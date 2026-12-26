@@ -597,6 +597,7 @@ pub(crate) async fn sync_enforces_guest_cutoff_preserves_guest_authorship_and_at
         )),
         suggested_replies: Vec::new(),
         blocks: Vec::new(),
+        queued: false,
     };
     let guest_seq = app
         .state

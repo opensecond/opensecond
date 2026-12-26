@@ -91,6 +91,31 @@ impl AnchorThread {
     }
 }
 
+/// The original message that started a thread, kept intact with its attachments and source room.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ThreadAnchor {
+    /// Source message id in [`Self::room`].
+    pub id: MessageId,
+    /// Source room or parent thread id.
+    pub room: RoomId,
+    /// Display name of the source room or parent thread.
+    pub room_name: String,
+    /// Whether the owner wrote the source message.
+    pub mine: bool,
+    /// Configured agent that authored the source message, when not the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_agent_id: Option<crate::ids::ConfiguredAgentId>,
+    /// Full original message text (never truncated to a preview).
+    pub text: String,
+    /// When the source message was sent.
+    pub at: Timestamp,
+    /// Files attached to the source message (e.g., screenshots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ChatFile>,
+}
+
 /// Metadata carried when viewing a task thread room or task page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +135,9 @@ pub struct ThreadMeta {
     /// Short preview of the anchor message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_preview: Option<String>,
+    /// Full original anchor message and attachments, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_message: Option<ThreadAnchor>,
     /// Whether the task's worker or linked runner session is running a turn right now.
     #[serde(default)]
     pub running: bool,

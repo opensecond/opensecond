@@ -80,6 +80,7 @@ pub(crate) fn chat_lines(
                     .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
                 suggested_replies: Vec::new(),
                 blocks: Vec::new(),
+                queued: false,
             }
         })
         .collect()

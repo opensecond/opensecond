@@ -7,6 +7,8 @@ import type {
   CancelDelegationResponse,
   CreateThreadRequest,
   DelegationGroupListResponse,
+  SendNowThreadReply,
+  SendNowThreadRequest,
   SendThreadMessageReply,
   SendThreadMessageRequest,
   ThreadDetail,
@@ -54,6 +56,9 @@ export function threadEndpoints(http: OpenSecondHttp) {
         request.files ? { ...request, files: request.files.map(fileForSend) } : request,
         { timeoutMs: 30_000 },
       );
+    },
+    sendNow(id: string | number, request: SendNowThreadRequest = {}): Promise<SendNowThreadReply> {
+      return http.post<SendNowThreadReply>(`/api/threads/${encodeURIComponent(String(id))}/send-now`, request, { timeoutMs: 30_000 });
     },
     updateWork(id: string | number, request: UpdateThreadWorkRequest): Promise<ThreadDetail> {
       return http.patch<ThreadDetail>(`/api/threads/${encodeURIComponent(String(id))}/work`, request);

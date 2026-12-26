@@ -335,6 +335,9 @@ pub struct ThreadDetail {
     /// Full canonical work-item detail projection (finish line, checks, evidence, relations, audit history).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_item_detail: Option<crate::work_items::WorkItemDetail>,
+    /// Full original anchor message and attachments that started this thread, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_message: Option<crate::task_thread::ThreadAnchor>,
 }
 
 /// Query parameters for `GET /api/threads`.
@@ -713,6 +716,42 @@ pub struct SendThreadMessageReply {
     /// Whether execution started or resumed immediately.
     #[serde(default)]
     pub started: bool,
+    /// Updated canonical thread lifecycle status after dispatch.
+    pub status: ThreadStatus,
+    /// Updated canonical execution activity after dispatch.
+    pub activity: ExecutionActivity,
+}
+
+/// Request body for `POST /api/threads/{id}/send-now`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct SendNowThreadRequest {
+    /// Specific queued message id to deliver immediately. When omitted, delivers waiting
+    /// messages in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub message_id: Option<MessageId>,
+}
+
+/// Response body for `POST /api/threads/{id}/send-now`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SendNowThreadReply {
+    /// Always `true`; refusals return [`crate::error::ErrorBody`].
+    pub ok: bool,
+    /// Canonical thread room id.
+    pub thread_id: RoomId,
+    /// Canonical thread handle (`thread-<id>`).
+    pub handle: String,
+    /// Whether an active turn was interrupted to deliver waiting messages.
+    #[serde(default)]
+    pub interrupted: bool,
+    /// Whether queued message delivery was triggered (false when already read).
+    #[serde(default)]
+    pub delivered: bool,
     /// Updated canonical thread lifecycle status after dispatch.
     pub status: ThreadStatus,
     /// Updated canonical execution activity after dispatch.

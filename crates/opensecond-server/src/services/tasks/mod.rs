@@ -2473,6 +2473,7 @@ impl TaskService {
             task: shape::task_to_api(id),
             anchor: row.anchor.map(message_to_api),
             anchor_preview,
+            anchor_message: None,
             running,
         }))
     }

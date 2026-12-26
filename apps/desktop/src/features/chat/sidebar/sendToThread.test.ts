@@ -59,17 +59,20 @@ describe("sendToThread", () => {
     const sendThreadMessage = vi.fn().mockResolvedValue({
       ok: true,
       threadId: 40,
+      messageId: 77,
       delivery: "worker",
-      queued: false,
-      started: true,
+      queued: true,
+      started: false,
       status: "active",
       activity: "thinking",
     });
     const client: ThreadSendClient = { ...base.client, sendThreadMessage };
-    await expect(sendToThread(client, { threadRoomId: 40, parentRoomId: 1, taskId: 12 }, payload)).resolves.toEqual({
+    await expect(sendToThread(client, { threadRoomId: 40, parentRoomId: 1, taskId: 12 }, { ...payload, sendNow: true })).resolves.toEqual({
       transport: "thread_messages",
+      messageId: 77,
+      queued: true,
     });
-    expect(sendThreadMessage).toHaveBeenCalledWith("40", payload);
+    expect(sendThreadMessage).toHaveBeenCalledWith("40", { ...payload, sendNow: true });
     expect(base.steerThread).not.toHaveBeenCalled();
   });
 
@@ -87,6 +90,7 @@ describe("sendToThread", () => {
     const client: ThreadSendClient = { ...base.client, sendThreadMessage };
     await expect(sendToThread(client, { threadRoomId: null, parentRoomId: 1, taskId: 19 }, payload)).resolves.toEqual({
       transport: "thread_messages",
+      queued: false,
     });
     expect(sendThreadMessage).toHaveBeenCalledWith("task:19", payload);
     expect(base.messageTask).not.toHaveBeenCalled();

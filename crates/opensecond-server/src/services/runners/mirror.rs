@@ -55,6 +55,7 @@ pub(crate) fn chat_message_from_stored(
             .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
         suggested_replies: Vec::new(),
         blocks,
+        queued: false,
     }
 }
 
@@ -248,6 +249,8 @@ impl RunnerService {
                     .await;
                 }
                 if kind == "turn_started" {
+                    self.clear_queued_on_turn_started(rt, room.id, turn_id.as_deref(), turn)
+                        .await;
                     self.start_live_relay(
                         rt,
                         machine,
@@ -305,6 +308,34 @@ impl RunnerService {
         }
     }
 
+    async fn clear_queued_on_turn_started(
+        &self,
+        rt: &RunnerThreads,
+        room: RoomId,
+        turn_id: Option<&str>,
+        turn: Option<&Value>,
+    ) {
+        let prompt = turn.and_then(|v| text(v, "prompt"));
+        let cleared = crate::services::task_threads::clear_queued_setting_on_turn_started(
+            &rt.settings,
+            room,
+            turn_id,
+            prompt.as_deref(),
+        )
+        .await;
+        if !cleared.is_empty() {
+            crate::services::task_threads::notify_queued_cleared(
+                &rt.db,
+                &rt.live,
+                self.sync.get(),
+                self.parts.clock.as_ref(),
+                room,
+                &cleared,
+            )
+            .await;
+        }
+    }
+
     async fn mirror_question_event(&self, ctx: QuestionMirror<'_>) {
         let live_turn = self.stop_live_relay(ctx.room, ctx.id);
         let payload = if ctx.event.get("questions").is_some_and(Value::is_array) {
@@ -347,8 +378,10 @@ impl RunnerService {
             at,
         } = ctx;
         let live_turn = self.stop_live_relay(room, id);
-        if turn.and_then(|v| text(v, "outcome")).as_deref() == Some("cancelled") {
-            end_relay_turn(rt, room, live_turn, TurnEndReason::Stopped, None);
+        let outcome = turn.and_then(|v| text(v, "outcome"));
+        if matches!(outcome.as_deref(), Some("cancelled" | "interrupted")) {
+            let reason = cancelled_turn_reason(rt, room, outcome.as_deref()).await;
+            end_relay_turn(rt, room, live_turn, reason, None);
             return;
         }
         let answer = turn
@@ -586,6 +619,9 @@ impl RunnerService {
             None if direct => Author::User,
             _ => Author::Assistant,
         };
+        if author == Author::Assistant && is_internal_worker_brief(prompt) {
+            return;
+        }
         let cleaned = if author == Author::Assistant {
             let trimmed = asked(prompt);
             if trimmed.trim().is_empty() {
@@ -615,13 +651,13 @@ impl RunnerService {
             .messages
             .page(room, HistoryQuery::default())
             .await
-            .ok()
-            .and_then(|page| {
+            .is_ok_and(|page| {
                 page.into_iter()
-                    .rfind(|m| m.author != Author::Event)
-                    .map(|m| m.author == author && m.text.trim() == text)
-            })
-            .unwrap_or(false);
+                    .rev()
+                    .filter(|m| m.author != Author::Event)
+                    .take(12)
+                    .any(|m| m.author == author && m.text.trim() == text)
+            });
         if already {
             return;
         }
@@ -760,6 +796,33 @@ impl RunnerService {
                 "a runner session's turn could not be kept on its task"
             );
         }
+    }
+}
+
+fn is_internal_worker_brief(prompt: &str) -> bool {
+    if prompt.contains("Update this task's state and plan only through the MCP task/plan tools") {
+        return true;
+    }
+    let trimmed = prompt.trim_start();
+    trimmed.starts_with("# T-") && trimmed.contains("Do not post directly to chat rooms.")
+}
+
+async fn cancelled_turn_reason(
+    rt: &RunnerThreads,
+    room: RoomId,
+    outcome: Option<&str>,
+) -> TurnEndReason {
+    let has_queued = rt
+        .settings
+        .get(&crate::services::task_threads::queued_key(room))
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|v| !v.is_empty());
+    if has_queued || outcome == Some("interrupted") {
+        TurnEndReason::Idle
+    } else {
+        TurnEndReason::Stopped
     }
 }
 

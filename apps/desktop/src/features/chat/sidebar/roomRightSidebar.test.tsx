@@ -128,16 +128,17 @@ describe("Right Sidebar Threads tab (RC1) and resizing", () => {
     expect(sidebar).toHaveAttribute("data-mode", "thread");
     expect(sidebar).toHaveAttribute("data-width-px", "600");
 
-    // Expand toggle widens to full width and hides resizer
+    // Expand toggle widens to full width and hides resizer; calm header replaces pill bar and overflow menu
     fireEvent.click(screen.getByTestId("sidebar-expand-toggle"));
     expect(Number(sidebar.getAttribute("data-width-px"))).toBeGreaterThanOrEqual(1000);
     expect(screen.queryByTestId("room-right-sidebar-resizer")).not.toBeInTheDocument();
-    expect(screen.getByTestId("thread-pill-bar")).toBeInTheDocument();
-    expect(screen.getByTestId("thread-pill-outputs")).toBeInTheDocument();
-    expect(screen.getByTestId("thread-pill-details")).toBeInTheDocument();
-    // Menu removes legacy "Open full task page" escape hatch
-    fireEvent.click(screen.getByTestId("thread-menu-trigger"));
-    expect(screen.queryByRole("menuitem", { name: /Open full task page/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("thread-pill-bar")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("thread-menu-trigger")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("thread-info-trigger"));
+    expect(screen.getByTestId("thread-info-popover")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-info-row-files")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-info-row-instructions")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-info-row-settings")).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
 
     // Back returns to Threads list at 440px
@@ -248,6 +249,7 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
       store,
     );
 
+    fireEvent.click(screen.getByTestId("thread-info-trigger"));
     const plan = await screen.findByTestId("inline-plan-expanded");
     expect(plan).toHaveTextContent("4 of 9 steps");
     expect(plan).toHaveTextContent("1 earlier step done");
@@ -258,10 +260,13 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
     expect(plan).toHaveTextContent("Audit existing connections table");
     fireEvent.click(screen.getByTestId("inline-plan-upcoming-toggle"));
     expect(plan).toHaveTextContent("Verify staging");
+    fireEvent.keyDown(document, { key: "Escape" });
 
-    // Send steer message to /api/rooms/401/steer
+    // Send steer message to /api/rooms/401/steer and keep Stop visible beside Send once typing
+    expect(screen.getByTestId("thread-stop-btn")).toBeInTheDocument();
     const input = screen.getByTestId("thread-composer-input");
     fireEvent.change(input, { target: { value: "Also test empty space fallback." } });
+    expect(screen.getByTestId("thread-stop-btn")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("thread-composer-send"));
     await waitFor(() => {
       expect(steerThread).toHaveBeenCalledWith(401, { text: "Also test empty space fallback.", files: [] });
@@ -287,6 +292,7 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
         </RoomRightSidebarSplit>,
         store,
       );
+      fireEvent.click(screen.getByTestId("thread-info-trigger"));
       const plan = await screen.findByTestId("inline-plan-expanded");
       await waitFor(() => expect(clicked).toBe(true));
       await act(async () => {});
@@ -296,7 +302,7 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
     }
   });
 
-  it("renders RC2 demo milestones collapsed and expands them inline", () => {
+  it("renders calm live line with Stop in composer and shows inline plan inside header info popover", () => {
     const store = createWorkspaceStore({ demoMode: "rc2" });
 
     renderWithProviders(
@@ -306,17 +312,15 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
       store,
     );
 
-    expect(screen.getByTestId("inline-plan-expanded")).toHaveTextContent("4 of 9 steps");
+    expect(screen.getByTestId("thread-live-line")).toBeInTheDocument();
     expect(screen.getByTestId("thread-stop-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("inline-plan-expanded")).not.toBeInTheDocument();
 
-    const milestone = screen.getByTestId("thread-milestone-ms-1");
-    expect(milestone).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(milestone);
-    expect(milestone).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/Read connections router/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("thread-info-trigger"));
+    expect(screen.getByTestId("inline-plan-expanded")).toHaveTextContent("4 of 9 steps");
   });
 
-  it("renders RC3 waiting thread with collapsed inline plan, single Waiting on you callout, and posts summary to channel", async () => {
+  it("renders RC3 waiting thread with plan behind info popover, single Waiting on you callout, and posts summary to channel", async () => {
     const store = createWorkspaceStore({ demoMode: "rc3" });
 
     renderWithProviders(
@@ -326,14 +330,11 @@ describe("Open Thread views (RC2 working, RC3 waiting, RC4 discussion)", () => {
       store,
     );
 
-    // Inline plan collapsed by default when waiting
-    const collapsed = screen.getByTestId("inline-plan-collapsed");
-    expect(collapsed).toHaveTextContent("Plan");
-    expect(collapsed).toHaveTextContent("7 of 9 steps");
-
-    // Clicking expands inline plan
-    fireEvent.click(collapsed);
-    expect(screen.getByTestId("inline-plan-expanded")).toBeInTheDocument();
+    // Plan lives cleanly inside header info popover
+    fireEvent.click(screen.getByTestId("thread-info-trigger"));
+    const plan = screen.getByTestId("inline-plan-expanded");
+    expect(plan).toHaveTextContent("7 of 9 steps");
+    fireEvent.keyDown(document, { key: "Escape" });
 
     // Waiting on you callout + post summary checkbox
     const callout = screen.getByTestId("thread-waiting-callout");

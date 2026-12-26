@@ -427,6 +427,7 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
             canonical_threads::update
         ))
         .routes(routes!(canonical_threads::send_message))
+        .routes(routes!(canonical_threads::send_now))
         .routes(routes!(canonical_threads::reply))
         .routes(routes!(canonical_threads::update_work))
         .routes(routes!(canonical_threads::assign))

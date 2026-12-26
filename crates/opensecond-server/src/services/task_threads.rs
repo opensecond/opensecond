@@ -1,28 +1,32 @@
 //! Task threads, "Branch as task", "Track as task" session promotion, and thread composer
 //! steering (ADR 0038 Phase 2).
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 use opensecond_api as api;
-use opensecond_api::chat::{ChatFile, ChatMessage};
+use opensecond_api::chat::{ChatFile, ChatMessage, DecisionCardState, MessageBlock};
+use opensecond_api::live::TurnEndReason;
 use opensecond_api::room_target::RoomTargetChange;
 use opensecond_api::task_live::LiveState;
 use opensecond_api::task_message::MessageTo;
 use opensecond_api::task_thread::{
-    AnchorThread, BranchTaskReply, BranchTaskRequest, ThreadMeta, ThreadSteerReply,
+    AnchorThread, BranchTaskReply, BranchTaskRequest, ThreadAnchor, ThreadMeta, ThreadSteerReply,
     TrackSessionReply, TrackSessionRequest,
 };
 use opensecond_api::tasks::{Issue, TaskStatus};
-use opensecond_core::message::{Author, NewMessage, ReplyQuote, preview};
+use opensecond_core::guard::key_mask::mask as mask_secrets;
+use opensecond_core::message::{Author, HistoryQuery, NewMessage, ReplyQuote, preview};
 use opensecond_core::room::Room;
 use opensecond_core::task::{Owner, Task, TaskChange, TaskId, Who};
 use opensecond_core::tree::{RoomTree, TreeRefusal};
 use opensecond_core::{Clock, FileId, MessageId, RoomId};
 use opensecond_db::{
-    Database, DbError, FamilyStore, MessageStore, NewTask, NewTaskThread, RoomCardStore, RoomStore,
-    TaskStore, TaskStoreError, ThreadStats, TrackedSessionTask,
+    Database, DbError, FamilyStore, FileStore, MessageBlockStore, MessageStore, NewTask,
+    NewTaskThread, RoomCardStore, RoomStore, SettingKey, SettingStore, TaskStore, TaskStoreError,
+    ThreadStats, TrackedSessionTask,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::convert::{
     message_from_api, message_to_api, room_to_api, task_to_api, timestamp_to_api,
@@ -142,11 +146,164 @@ pub enum ThreadRoute {
     Chat(TaskId),
 }
 
+/// A user message waiting in a task thread's durable queue behind an active turn (or held
+/// unread across a plain Stop).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QueuedThreadTurn {
+    pub message_id: i64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ChatFile>,
+    /// Preserved across plain Stop; re-delivered oldest-first on Send now or next reply/resume.
+    #[serde(default)]
+    pub held_after_stop: bool,
+}
+
+/// Result of attempting to deliver queued messages in a thread immediately (`Send now`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SendNowResult {
+    /// Whether an active turn was interrupted to deliver waiting messages.
+    pub interrupted: bool,
+    /// Whether queued message delivery was triggered (`false` when already read).
+    pub delivered: bool,
+    /// Message ids actually removed from the durable queue and delivered.
+    pub delivered_ids: Vec<MessageId>,
+}
+
+pub(crate) fn queued_key(room: RoomId) -> SettingKey<Vec<QueuedThreadTurn>> {
+    SettingKey::named(format!("threadQueued:{room}"))
+}
+
+pub(crate) async fn clear_queued_setting_on_turn_started(
+    settings: &SettingStore,
+    room: RoomId,
+    turn_id: Option<&str>,
+    prompt: Option<&str>,
+) -> Vec<MessageId> {
+    let key = queued_key(room);
+    let Ok(Some(mut entries)) = settings.get(&key).await else {
+        return Vec::new();
+    };
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let removed = if let Some(tid) = turn_id.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(pos) = entries
+            .iter()
+            .position(|e| e.turn_id.as_deref() == Some(tid))
+    {
+        Some(entries.remove(pos))
+    } else if let Some(text) = prompt.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(pos) = entries.iter().position(|e| e.text.trim() == text)
+    {
+        Some(entries.remove(pos))
+    } else {
+        None
+    };
+    let Some(removed) = removed else {
+        return Vec::new();
+    };
+    let write_res = if entries.is_empty() {
+        settings.remove(&key).await.map(drop)
+    } else {
+        settings.set(&key, &entries).await
+    };
+    if let Err(error) = write_res {
+        tracing::debug!(%room, %error, "failed updating queued thread entries on turn_started");
+        return Vec::new();
+    }
+    vec![MessageId::new(removed.message_id)]
+}
+
+/// Records `sync_changes` message updates and broadcasts `chat_message` (`queued: false`) SSE
+/// frames so SQLite mirrors and open thread views clear waiting rows immediately.
+pub(crate) async fn notify_queued_cleared(
+    db: &Database,
+    live: &LiveHub,
+    sync: Option<&crate::services::sync::SyncService>,
+    clock: &dyn Clock,
+    room: RoomId,
+    cleared_ids: &[MessageId],
+) {
+    if cleared_ids.is_empty() {
+        return;
+    }
+    let space_id = db.rooms().space_of(room).await.ok().flatten();
+    let now = clock.now();
+    let mut files_map = db
+        .files()
+        .of_messages(cleared_ids)
+        .await
+        .unwrap_or_default();
+    let mut blocks_map = db
+        .message_blocks()
+        .of_messages(cleared_ids)
+        .await
+        .unwrap_or_default();
+    let messages = db.messages();
+    let sync_changes = db.sync_changes();
+    for &msg_id in cleared_ids {
+        let Some(stored) = messages.get(msg_id).await.ok().flatten() else {
+            continue;
+        };
+        let seq = sync_changes
+            .record(&opensecond_db::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Message,
+                msg_id.get().to_string(),
+                Some(room),
+                space_id,
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ))
+            .await
+            .ok();
+        let blocks = blocks_map
+            .remove(&msg_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| MessageBlock::from_stored(&item.kind, &item.payload_json).ok())
+            .collect();
+        let files = files_map
+            .remove(&msg_id)
+            .unwrap_or_default()
+            .iter()
+            .map(chat_file)
+            .collect();
+        let mut chat_msg = crate::services::runners::chat_message_from_stored(&stored, now, blocks);
+        chat_msg.files = files;
+        chat_msg.queued = false;
+        live.push_message_with_sync(
+            room,
+            None,
+            chat_msg.clone(),
+            seq,
+            stored.client_id.clone(),
+            stored.author_is_guest,
+        );
+        if let Some(sync_svc) = sync {
+            sync_svc
+                .publish_message(room, None, &stored, &chat_msg, None, None)
+                .await;
+        }
+    }
+    live.notify_room_changed(room);
+}
+
 #[derive(Debug)]
 struct Inner {
+    db: Database,
+    sync: OnceLock<crate::services::sync::SyncService>,
     rooms: RoomStore,
     room_cards: RoomCardStore,
     messages: MessageStore,
+    files: FileStore,
+    blocks: MessageBlockStore,
+    settings: SettingStore,
     tasks_store: TaskStore,
     clock: Arc<dyn Clock>,
     tasks: TaskService,
@@ -163,9 +320,14 @@ impl TaskThreadService {
     pub fn new(parts: TaskThreadParts) -> Self {
         Self {
             inner: Arc::new(Inner {
+                db: parts.db.clone(),
+                sync: OnceLock::new(),
                 rooms: parts.db.rooms(),
                 room_cards: parts.db.room_cards(),
                 messages: parts.db.messages(),
+                files: parts.db.files(),
+                blocks: parts.db.message_blocks(),
+                settings: parts.db.settings(),
                 tasks_store: parts.db.tasks(),
                 clock: parts.clock,
                 tasks: parts.tasks,
@@ -176,6 +338,365 @@ impl TaskThreadService {
                 family: parts.family,
             }),
         }
+    }
+
+    /// Binds [`SyncService`](crate::services::sync::SyncService) so clearing queued messages
+    /// publishes updated `chat_message` (`queued: false`) frames to home SSE v5 streams.
+    pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
+        drop(self.inner.sync.set(sync));
+    }
+
+    async fn notify_queued_cleared(&self, room: RoomId, cleared_ids: &[MessageId]) {
+        notify_queued_cleared(
+            &self.inner.db,
+            &self.inner.live,
+            self.inner.sync.get(),
+            self.inner.clock.as_ref(),
+            room,
+            cleared_ids,
+        )
+        .await;
+    }
+
+    pub(crate) async fn queued_entries(
+        &self,
+        room: RoomId,
+    ) -> Result<Vec<QueuedThreadTurn>, DbError> {
+        Ok(self
+            .inner
+            .settings
+            .get(&queued_key(room))
+            .await?
+            .unwrap_or_default())
+    }
+
+    async fn set_queued_entries(
+        &self,
+        room: RoomId,
+        entries: &[QueuedThreadTurn],
+    ) -> Result<(), DbError> {
+        let key = queued_key(room);
+        if entries.is_empty() {
+            self.inner.settings.remove(&key).await?;
+        } else {
+            self.inner.settings.set(&key, &entries.to_vec()).await?;
+        }
+        Ok(())
+    }
+
+    async fn append_queued_entry(
+        &self,
+        room: RoomId,
+        entry: QueuedThreadTurn,
+    ) -> Result<(), DbError> {
+        let mut entries = self.queued_entries(room).await?;
+        if !entries.iter().any(|e| e.message_id == entry.message_id) {
+            entries.push(entry);
+            self.set_queued_entries(room, &entries).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn mark_queued_held_after_stop(&self, room: RoomId) -> Result<bool, DbError> {
+        let mut entries = self.queued_entries(room).await?;
+        if entries.is_empty() {
+            return Ok(false);
+        }
+        for entry in &mut entries {
+            entry.held_after_stop = true;
+            entry.turn_id = None;
+        }
+        self.set_queued_entries(room, &entries).await?;
+        Ok(true)
+    }
+
+    /// Marks any queued user messages inside `chat` for `room` with `queued = true`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading durable queue metadata fails.
+    pub async fn apply_queued_flags(
+        &self,
+        room: RoomId,
+        chat: &mut [ChatMessage],
+    ) -> Result<(), DbError> {
+        if chat.is_empty() {
+            return Ok(());
+        }
+        let entries = self.queued_entries(room).await?;
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let ids: BTreeSet<i64> = entries.into_iter().map(|e| e.message_id).collect();
+        for msg in chat {
+            if msg.mine && ids.contains(&msg.id.get()) {
+                msg.queued = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads the full original anchor message and its attachments for a thread.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading SQLite fails.
+    pub async fn resolve_anchor_message(
+        &self,
+        anchor_id: MessageId,
+        parent_id: RoomId,
+        parent_name: &str,
+    ) -> Result<Option<ThreadAnchor>, DbError> {
+        let Some(anchor_msg) = self.inner.messages.get(anchor_id).await? else {
+            return Ok(None);
+        };
+        if anchor_msg.room != parent_id {
+            return Ok(None);
+        }
+        let files = self
+            .inner
+            .files
+            .of_messages(&[anchor_id])
+            .await?
+            .remove(&anchor_id)
+            .unwrap_or_default()
+            .iter()
+            .map(chat_file)
+            .collect();
+        Ok(Some(ThreadAnchor {
+            id: message_to_api(anchor_msg.id),
+            room: room_to_api(parent_id),
+            room_name: parent_name.to_owned(),
+            mine: anchor_msg.author == Author::User,
+            author_agent_id: anchor_msg
+                .author_agent_id
+                .as_ref()
+                .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
+            text: anchor_msg.text,
+            at: timestamp_to_api(anchor_msg.created_at),
+            files,
+        }))
+    }
+
+    async fn close_open_runner_question(&self, room: RoomId, answer_text: &str) {
+        let trimmed = answer_text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Ok(page) = self
+            .inner
+            .messages
+            .page(room, HistoryQuery::default())
+            .await
+        else {
+            return;
+        };
+        let ids: Vec<MessageId> = page
+            .iter()
+            .filter(|m| m.author == Author::Assistant)
+            .map(|m| m.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Ok(mut blocks_map) = self.inner.blocks.of_messages(&ids).await else {
+            return;
+        };
+        let now = self.now();
+        let masked = mask_secrets(trimmed, &[], None);
+        for msg_id in ids.into_iter().rev() {
+            let Some(stored) = blocks_map.remove(&msg_id) else {
+                continue;
+            };
+            let mut decoded = Vec::with_capacity(stored.len());
+            let mut updated = false;
+            for item in stored {
+                match MessageBlock::from_stored(&item.kind, &item.payload_json) {
+                    Ok(MessageBlock::Decision(mut card))
+                        if card.session_id.is_some()
+                            && !matches!(
+                                card.state,
+                                Some(DecisionCardState::Answered | DecisionCardState::Resolved)
+                            ) =>
+                    {
+                        card.state = Some(DecisionCardState::Answered);
+                        card.answered_choice = Some(masked.clone());
+                        card.answered_at = Some(timestamp_to_api(now));
+                        decoded.push(MessageBlock::Decision(card));
+                        updated = true;
+                    }
+                    Ok(other) => decoded.push(other),
+                    Err(error) => {
+                        tracing::debug!(%error, %room, "skipped malformed block while closing question");
+                    }
+                }
+            }
+            if updated {
+                if let Err(error) =
+                    crate::services::message_blocks::keep(&self.inner.blocks, msg_id, &decoded, now)
+                        .await
+                {
+                    tracing::warn!(%error, %room, "failed closing runner question card on typed reply");
+                }
+                return;
+            }
+        }
+    }
+
+    fn keep_live_transitioning(&self, room: RoomId) {
+        if self.inner.live.now(room).is_some() {
+            self.inner.live.update(room, |l| {
+                l.doing = Some("Reading your message".to_owned());
+            });
+        } else {
+            let turn = self.inner.live.begin_turn(
+                room,
+                timestamp_to_api(self.now()),
+                Some("Reading your message".to_owned()),
+            );
+            tracing::debug!(%room, turn, "keeping thread live while delivering queued message");
+        }
+    }
+
+    async fn flush_held_to_session(
+        &self,
+        room: RoomId,
+        session_id: &SessionId,
+    ) -> Result<(Vec<QueuedThreadTurn>, bool, Vec<MessageId>), TaskThreadError> {
+        let entries = self.queued_entries(room).await?;
+        let mut remaining = Vec::new();
+        let mut started_any = false;
+        let mut delivered_ids = Vec::new();
+        for mut entry in entries {
+            if entry.held_after_stop {
+                let sent = self
+                    .inner
+                    .runners
+                    .reply(session_id, &entry.text, &entry.files)
+                    .await?;
+                let queued = sent
+                    .get("queued")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                if queued {
+                    entry.session_id = Some(session_id.as_str().to_owned());
+                    entry.turn_id = sent
+                        .get("turn")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned);
+                    entry.held_after_stop = false;
+                    remaining.push(entry);
+                } else {
+                    started_any = true;
+                    delivered_ids.push(MessageId::new(entry.message_id));
+                }
+            } else {
+                remaining.push(entry);
+            }
+        }
+        self.set_queued_entries(room, &remaining).await?;
+        Ok((remaining, started_any, delivered_ids))
+    }
+
+    /// Interrupts the current turn without discarding waiting messages and immediately delivers
+    /// queued messages in oldest-first order. When `message_id` is supplied and no longer queued,
+    /// performs no work and returns `delivered: false`.
+    ///
+    /// # Errors
+    ///
+    /// [`TaskThreadError`] on database, lookup, or runner failure.
+    pub async fn send_now(
+        &self,
+        room: RoomId,
+        message_id: Option<MessageId>,
+    ) -> Result<SendNowResult, TaskThreadError> {
+        let Some(row) = self.inner.rooms.get(room).await? else {
+            return Err(TaskThreadError::NotFound);
+        };
+        let Some(task_id) = row.task else {
+            return Ok(SendNowResult::default());
+        };
+        let entries = self.queued_entries(room).await?;
+        if entries.is_empty() {
+            return Ok(SendNowResult::default());
+        }
+        if let Some(target_id) = message_id
+            && !entries.iter().any(|e| e.message_id == target_id.get())
+        {
+            return Ok(SendNowResult::default());
+        }
+        if let Some(session_id) = self.active_session_for_task(task_id).await? {
+            let (mut remaining, started_any, mut delivered_ids) =
+                self.flush_held_to_session(room, &session_id).await?;
+            if remaining.is_empty() {
+                if !delivered_ids.is_empty() {
+                    self.notify_queued_cleared(room, &delivered_ids).await;
+                }
+                if started_any {
+                    self.keep_live_transitioning(room);
+                }
+                return Ok(SendNowResult {
+                    interrupted: false,
+                    delivered: started_any,
+                    delivered_ids,
+                });
+            }
+            // Interrupt the active turn while preserving waiting turns on the runner.
+            self.inner.runners.halt(&session_id, false).await?;
+            let removed = remaining.remove(0);
+            delivered_ids.push(MessageId::new(removed.message_id));
+            self.set_queued_entries(room, &remaining).await?;
+            self.notify_queued_cleared(room, &delivered_ids).await;
+            self.keep_live_transitioning(room);
+            return Ok(SendNowResult {
+                interrupted: true,
+                delivered: true,
+                delivered_ids,
+            });
+        }
+        // Worker without an active runner session: preserve queued instructions, stop active
+        // worker, and resume immediately.
+        let held_texts: Vec<String> = entries
+            .iter()
+            .filter(|e| e.held_after_stop && !e.text.trim().is_empty())
+            .map(|e| e.text.trim().to_owned())
+            .collect();
+        if !held_texts.is_empty()
+            && let Some(task_row) = self.inner.tasks_store.get(task_id).await?
+            && task_row.next.as_deref().is_none_or(|n| n.trim().is_empty())
+        {
+            let combined = held_texts.join("\n\n");
+            self.inner
+                .tasks_store
+                .queue_next(task_id, &combined, true, self.now())
+                .await?;
+        }
+        let had_active_worker = self.inner.tasks_store.get(task_id).await?.is_some_and(|t| {
+            t.worker.is_some() || t.status == opensecond_core::task::Status::Working
+        });
+        if had_active_worker && let Err(error) = self.inner.tasks.stop_worker(task_id).await {
+            tracing::debug!(%error, task = task_id.get(), "stop_worker during send_now");
+        }
+        if let Err(error) = self.inner.tasks.workers().resume(task_id).await {
+            tracing::info!(%error, task = task_id.get(), "worker resume during send_now deferred");
+            return Ok(SendNowResult {
+                interrupted: had_active_worker,
+                delivered: false,
+                delivered_ids: Vec::new(),
+            });
+        }
+        let delivered_ids: Vec<MessageId> = entries
+            .into_iter()
+            .map(|e| MessageId::new(e.message_id))
+            .collect();
+        self.set_queued_entries(room, &[]).await?;
+        self.notify_queued_cleared(room, &delivered_ids).await;
+        self.keep_live_transitioning(room);
+        Ok(SendNowResult {
+            interrupted: had_active_worker,
+            delivered: true,
+            delivered_ids,
+        })
     }
 
     fn now(&self) -> jiff::Timestamp {
@@ -457,10 +978,6 @@ impl TaskThreadService {
     /// # Errors
     ///
     /// As [`Self::steer`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "deduplicates client_id, resolves quotes/files, persists message, and steers active session or worker"
-    )]
     pub async fn steer_with_client_id(
         &self,
         room: RoomId,
@@ -468,6 +985,30 @@ impl TaskThreadService {
         files: Vec<Attachment>,
         quotes: Vec<ReplyQuote>,
         client_id: Option<&str>,
+    ) -> Result<ThreadSteerReply, TaskThreadError> {
+        self.steer_with_options(room, text, files, quotes, client_id, false)
+            .await
+    }
+
+    /// [`Self::steer_with_client_id`] with `send_now` support: when `send_now` is `true` and the
+    /// active worker or runner session queues the message, interrupts the running turn without
+    /// dropping waiting turns so the queued message runs next.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::steer`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "deduplicates client_id, resolves quotes/files, persists message, and steers active session or worker"
+    )]
+    pub async fn steer_with_options(
+        &self,
+        room: RoomId,
+        text: String,
+        files: Vec<Attachment>,
+        quotes: Vec<ReplyQuote>,
+        client_id: Option<&str>,
+        send_now: bool,
     ) -> Result<ThreadSteerReply, TaskThreadError> {
         let Some(room_row) = self.inner.rooms.get(room).await? else {
             return Err(TaskThreadError::NotFound);
@@ -546,7 +1087,12 @@ impl TaskThreadService {
             }
             many => format!("{}{text}", crate::services::talk::replying_to_quotes(many)),
         };
+        self.close_open_runner_question(room, &text).await;
         if let Some(session_id) = self.active_session_for_task(task_id).await? {
+            let (_, _, delivered_ids) = self.flush_held_to_session(room, &session_id).await?;
+            if !delivered_ids.is_empty() {
+                self.notify_queued_cleared(room, &delivered_ids).await;
+            }
             return self
                 .steer_active_session(
                     (room, task_id, stored_msg.id),
@@ -554,6 +1100,7 @@ impl TaskThreadService {
                     &text,
                     &forwarded,
                     &files,
+                    send_now,
                 )
                 .await;
         }
@@ -569,7 +1116,34 @@ impl TaskThreadService {
             .tasks
             .message(task_id, &forwarded, &msg_files)
             .await?;
-        if reply.to == MessageTo::Worker
+        let mut queued = reply.queued.unwrap_or(false);
+        if queued {
+            let chat_files: Vec<ChatFile> = files
+                .iter()
+                .map(|att| ChatFile {
+                    path: Some(att.path.to_string_lossy().into_owned()),
+                    ..chat_file(&att.file)
+                })
+                .collect();
+            self.append_queued_entry(
+                room,
+                QueuedThreadTurn {
+                    message_id: stored_msg.id.get(),
+                    text: forwarded.clone(),
+                    session_id: None,
+                    turn_id: None,
+                    files: chat_files,
+                    held_after_stop: false,
+                },
+            )
+            .await?;
+            if send_now {
+                let res = self.send_now(room, Some(stored_msg.id)).await?;
+                if res.delivered_ids.contains(&stored_msg.id) {
+                    queued = false;
+                }
+            }
+        } else if reply.to == MessageTo::Worker
             && reply.queued == Some(false)
             && let Err(error) = self.inner.tasks.workers().resume(task_id).await
         {
@@ -582,7 +1156,7 @@ impl TaskThreadService {
             message: message_to_api(stored_msg.id),
             to: reply.to,
             session: reply.session,
-            queued: reply.queued.unwrap_or(false),
+            queued,
         })
     }
 
@@ -593,6 +1167,7 @@ impl TaskThreadService {
         text: &str,
         forwarded: &str,
         files: &[Attachment],
+        send_now: bool,
     ) -> Result<ThreadSteerReply, TaskThreadError> {
         let (room, task_id, message_id) = ids;
         let chat_files: Vec<ChatFile> = files
@@ -607,10 +1182,34 @@ impl TaskThreadService {
             .runners
             .reply(session_id, forwarded, &chat_files)
             .await?;
-        let queued = sent
+        let mut queued = sent
             .get("queued")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
+        let turn_id = sent
+            .get("turn")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        if queued {
+            self.append_queued_entry(
+                room,
+                QueuedThreadTurn {
+                    message_id: message_id.get(),
+                    text: forwarded.to_owned(),
+                    session_id: Some(session_id.as_str().to_owned()),
+                    turn_id,
+                    files: chat_files,
+                    held_after_stop: false,
+                },
+            )
+            .await?;
+            if send_now {
+                let res = self.send_now(room, Some(message_id)).await?;
+                if res.delivered_ids.contains(&message_id) {
+                    queued = false;
+                }
+            }
+        }
         let note_text = if text.trim().is_empty() {
             "(see the attached)".to_owned()
         } else {
@@ -649,28 +1248,49 @@ impl TaskThreadService {
         Ok(None)
     }
 
-    /// Stops any worker or linked runner session running for `room` when `room` is a task thread.
-    /// Returns `Ok(true)` if handled as a task thread, `Ok(false)` otherwise.
+    /// Stops any worker or linked runner session running for `room` when `room` is a steered
+    /// task thread. Preserves queued messages durably (marked held until Send now or the next
+    /// reply/resume) so a plain Stop never drops messages waiting to be read.
+    /// Returns `Ok(true)` if handled as a steered task thread, `Ok(false)` otherwise so the
+    /// caller can fall through to [`TalkService::interrupt`](crate::services::talk::TalkService::interrupt).
     ///
     /// # Errors
     ///
     /// [`TaskThreadError`] on database or stop failure.
     pub async fn interrupt_thread(&self, room: RoomId) -> Result<bool, TaskThreadError> {
+        let Some(ThreadRoute::Steer) = self.route_for(room).await? else {
+            return Ok(false);
+        };
         let Some(row) = self.inner.rooms.get(room).await? else {
             return Ok(false);
         };
         let Some(task_id) = row.task else {
             return Ok(false);
         };
+        let had_queued = self.mark_queued_held_after_stop(room).await?;
+        let had_worker_running = self.inner.tasks_store.get(task_id).await?.is_some_and(|t| {
+            t.worker.is_some()
+                || t.status == opensecond_core::task::Status::Working
+                || self.inner.tasks.workers().is_starting(task_id)
+        });
         if let Err(error) = self.inner.tasks.stop_worker(task_id).await {
             tracing::debug!(%error, task = task_id.get(), "stop_worker during thread interrupt");
         }
-        if let Some(session_id) = self.active_session_for_task(task_id).await?
-            && let Err(error) = self.inner.runners.halt(&session_id, false).await
+        if !had_worker_running
+            && let Some(session_id) = self.active_session_for_task(task_id).await?
+            && let Err(error) = self.inner.runners.halt(&session_id, true).await
         {
             tracing::debug!(%error, session = %session_id, "runner halt during thread interrupt");
         }
-        self.inner.live.set(room, None);
+        if had_queued {
+            self.inner.live.set(room, None);
+        } else if let Some(live) = self.inner.live.now(room) {
+            self.inner
+                .live
+                .end_turn(room, live.turn, TurnEndReason::Stopped, None);
+        } else {
+            self.inner.live.set(room, None);
+        }
         Ok(true)
     }
 
@@ -866,16 +1486,17 @@ impl TaskThreadService {
             .get(parent_id)
             .await?
             .map_or_else(|| "Main".to_owned(), |p| p.name);
-        let anchor_preview = match row.anchor {
-            Some(anchor_id) => self
-                .inner
-                .messages
-                .get(anchor_id)
-                .await?
-                .map(|m| preview(&m.text, PREVIEW_CHARS))
-                .filter(|s| !s.is_empty()),
+        let anchor_message = match row.anchor {
+            Some(anchor_id) => {
+                self.resolve_anchor_message(anchor_id, parent_id, &parent_name)
+                    .await?
+            }
             None => None,
         };
+        let anchor_preview = anchor_message
+            .as_ref()
+            .map(|m| preview(&m.text, PREVIEW_CHARS))
+            .filter(|s| !s.is_empty());
         let running = self.is_thread_running(room, task_id).await?;
         Ok(Some(ThreadMeta {
             room: room_to_api(room),
@@ -884,6 +1505,7 @@ impl TaskThreadService {
             task: task_to_api(task_id),
             anchor: row.anchor.map(message_to_api),
             anchor_preview,
+            anchor_message,
             running,
         }))
     }
@@ -1109,7 +1731,7 @@ fn room_tree_info(rooms: &[Room]) -> BTreeMap<RoomId, (Option<RoomId>, bool)> {
 
 fn root_room_of(room_info: &BTreeMap<RoomId, (Option<RoomId>, bool)>, start: RoomId) -> RoomId {
     let mut cur = start;
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited = BTreeSet::new();
     for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
         if !visited.insert(cur) {
             return RoomId::MAIN;

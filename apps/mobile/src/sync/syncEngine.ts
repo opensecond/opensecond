@@ -1007,31 +1007,34 @@ export function createSyncEngine(deps: SyncEngineDeps) {
           const quoteWire = quotesToWire(payload.quotes ?? []);
           if (payload.isThread && typeof api.threads?.sendMessage === "function") {
             try {
+              const clientId = payload.clientId ?? item.clientId;
               const reply = await api.threads.sendMessage(payload.roomId, {
                 text: payload.text,
                 files: payload.files,
                 ...quoteWire,
+                ...(clientId ? { clientId } : {}),
               });
-              if (reply.queued === true || (!reply.started && typeof reply.messageId !== "number")) {
-                return { discardOptimistic: true };
+              if (typeof reply.messageId !== "number") {
+                if (reply.queued === true || !reply.started) {
+                  return { discardOptimistic: true };
+                }
+                return;
               }
               const ts = new Date(now()).toISOString();
-              if (typeof reply.messageId === "number") {
-                return {
-                  serverMessage: {
-                    id: reply.messageId,
-                    text: payload.text,
-                    mine: true,
-                    at: ts,
-                    time: "now",
-                    files: payload.files,
-                    quotes: payload.quotes?.length ? payload.quotes : undefined,
-                    reply: payload.reply ?? payload.quotes?.[0] ?? null,
-                    clientId: payload.clientId ?? item.clientId,
-                  },
-                };
-              }
-              return;
+              return {
+                serverMessage: {
+                  id: reply.messageId,
+                  text: payload.text,
+                  mine: true,
+                  at: ts,
+                  time: "now",
+                  files: payload.files,
+                  quotes: payload.quotes?.length ? payload.quotes : undefined,
+                  reply: payload.reply ?? payload.quotes?.[0] ?? null,
+                  clientId,
+                  ...(reply.queued ? { queued: true } : {}),
+                },
+              };
             } catch (error) {
               if (!isUnsupportedThreadRoute(error)) throw error;
             }

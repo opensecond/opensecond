@@ -24,16 +24,19 @@ import type {
   LiveStep,
   LiveSubagent,
   LiveTypingState,
+  QueuedMessage,
   RoomRow,
   TaskStatus,
   ThinkingStep,
+  ThreadAnchor,
 } from "@/api";
+import { daysFromToday, parseInstant, shortDate, weekdayClock } from "@/format/time";
 import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { inBackground } from "@/log";
 import { OWN_LIVE_KEY, liveAgentKey, type TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
-import { MOTION, makeUpwardSettle, useTheme } from "@/theme";
-import { ActionSheet, Button, Icon, Loading, Markdown, Text, type MentionMeta, type SheetAction } from "@/ui";
+import { MOTION, makeUpwardSettle, useTheme, type CastRole } from "@/theme";
+import { ActionSheet, Button, Icon, Loading, Text, type MentionMeta, type SheetAction } from "@/ui";
 import { copyText } from "@/ui/markdownParse";
 import { USER_TURN_GAP, workedDurationMs } from "./agentSurfaces";
 import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
@@ -65,12 +68,31 @@ import { ThreadUpdateFold, ThreadUpdateRow } from "./ThreadUpdateRow";
 import { isThreadUpdate } from "./threadUpdates";
 import { useWarmChat } from "./warmChat";
 import { Welcome } from "./Welcome";
+import { LivingHairBot } from "./LivingHairBot";
+import { isLegacyWorkerBriefMessage, resolveThreadLiveLine } from "./threadChatModel";
 import { MAIN_AGENT_ID } from "./liveAgents";
 import { LiveTurns, SETTLE_TOTAL_MS, TurnOutcomeRow } from "./WorkingGroup";
 import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
+export interface ThreadOriginInfo {
+  roomId: number;
+  roomName: string;
+  at?: string | null;
+  anchorMessage?: ThreadAnchor | null;
+}
+
+export interface ThreadStatusFooterInfo {
+  kind: "done" | "stuck" | "stopped";
+  agentName: string;
+}
+
 export type MessageListItem =
-  Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" } | { kind: "outcome"; key: "outcome" };
+  | Row
+  | { kind: "pending"; key: "pending" }
+  | { kind: "working"; key: "working" }
+  | { kind: "outcome"; key: "outcome" }
+  | { kind: "queued"; key: string; item: QueuedMessage }
+  | { kind: "threadStatus"; key: "thread-status" };
 
 export type MessageListItemType =
   | "user"
@@ -82,7 +104,9 @@ export type MessageListItemType =
   | "event_batch"
   | "pending"
   | "working"
-  | "outcome";
+  | "outcome"
+  | "queued"
+  | "thread_status";
 
 /** Classifies each chat row into a dedicated FlashList recycling pool. */
 export function getMessageListItemType(item: MessageListItem): MessageListItemType {
@@ -95,6 +119,10 @@ export function getMessageListItemType(item: MessageListItem): MessageListItemTy
       return "outcome";
     case "threadUpdateFold":
       return "thread_update_fold";
+    case "queued":
+      return "queued";
+    case "threadStatus":
+      return "thread_status";
     case "groupEvent":
       return "group_event";
     case "events":
@@ -224,8 +252,30 @@ export interface MessageListProps {
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
   onJumpNotFound?: (messageId: number) => void;
-  /** Full task description rendered at the top of a task thread chat (one tap from the ring story). */
+  /** Raw task brief used to filter legacy copied worker brief messages inside thread chats. */
   threadBrief?: string | null;
+  /** Enables calm version-1 thread chat presentation inside this list. */
+  isThread?: boolean;
+  /** Name of the agent answering in this thread chat. */
+  threadAgentName?: string;
+  /** Cast role used for the agent's calm live avatar in this thread chat. */
+  threadAgentRole?: CastRole;
+  /** Source chat link and original message anchored at the start of this thread. */
+  threadOrigin?: ThreadOriginInfo | null;
+  /** Navigates back to the source chat and jumps to the original message. */
+  onOpenOrigin?: () => void;
+  /** Opens the unified thread info sheet when tapping the calm live line. */
+  onOpenThreadInfo?: () => void;
+  /** One calm, human-readable line showing what the agent is doing right now. */
+  threadLiveLine?: string | null;
+  /** Terminal status row shown at the bottom of an idle thread with no queued messages. */
+  threadStatusFooter?: ThreadStatusFooterInfo | null;
+  /** Retries a stuck thread. */
+  onRetryStuck?: () => void;
+  /** Stops current work without losing queued messages and delivers the queued message immediately. */
+  onSendNow?: (messageId: number) => void;
+  /** Talk-service queued messages waiting to be read in this thread. */
+  threadQueuedItems?: readonly QueuedMessage[];
 }
 
 /**
@@ -423,7 +473,12 @@ export function MessageList(props: MessageListProps) {
     };
   }, []);
 
-  const rows = useMemo(() => buildRows(chat ?? [], props.issues), [chat, props.issues]);
+  const displayChat = useMemo(() => {
+    if (!chat) return undefined;
+    if (!props.isThread) return chat;
+    return chat.filter((m) => !isLegacyWorkerBriefMessage(m, props.threadBrief));
+  }, [chat, props.isThread, props.threadBrief]);
+  const rows = useMemo(() => buildRows(displayChat ?? [], props.issues), [displayChat, props.issues]);
   const dmAgentId = useMemo(() => {
     if (!props.isDirectDm) return null;
     const match = (props.agents ?? []).find((a) => (a.dmRoomId ?? a.room) === room);
@@ -433,20 +488,20 @@ export function MessageList(props: MessageListProps) {
   const replyingById = useMemo(() => {
     const out = new Map<number, string>();
     if (!mentionHandles || mentionHandles.length === 0) return out;
-    (chat ?? []).forEach((m, i) => {
-      const who = replyingTo(chat ?? [], i, mentionHandles);
+    (displayChat ?? []).forEach((m, i) => {
+      const who = replyingTo(displayChat ?? [], i, mentionHandles);
       if (who) out.set(m.id, who);
     });
     return out;
-  }, [chat, mentionHandles]);
+  }, [displayChat, mentionHandles]);
   const workedById = useMemo(() => {
     const out = new Map<number, number>();
-    (chat ?? []).forEach((m, i) => {
-      const ms = workedDurationMs(chat ?? [], i);
+    (displayChat ?? []).forEach((m, i) => {
+      const ms = workedDurationMs(displayChat ?? [], i);
       if (ms !== null) out.set(m.id, ms);
     });
     return out;
-  }, [chat]);
+  }, [displayChat]);
   const hasStreamText = liveText.trim() !== "";
   // Every live turn in the Channel with whose it is: its own first (also while your message is on its way), then the
   // other Agents' beside it in the order they started. Those streaming prose keep their own rows; the rest share a pill.
@@ -526,22 +581,57 @@ export function MessageList(props: MessageListProps) {
     const timer = setTimeout(() => setSettlingHold(false), SETTLE_TOTAL_MS);
     return () => clearTimeout(timer);
   }, [active, handedOffId, reduced]);
+  const queuedIdsInChat = useMemo(() => {
+    const ids = new Set<number>();
+    for (const m of displayChat ?? []) {
+      if (m.mine && m.queued) ids.add(m.id);
+    }
+    return ids;
+  }, [displayChat]);
+  const extraThreadQueued = useMemo(() => {
+    if (!props.isThread || !props.threadQueuedItems || props.threadQueuedItems.length === 0) return [];
+    return props.threadQueuedItems.filter((q) => !queuedIdsInChat.has(q.id));
+  }, [props.isThread, props.threadQueuedItems, queuedIdsInChat]);
+  const hasAnyQueued = queuedIdsInChat.size > 0 || extraThreadQueued.length > 0;
   const { items, ephemeralHeadCount } = useMemo<{ items: MessageListItem[]; ephemeralHeadCount: number }>(() => {
     const top: MessageListItem[] = [];
+    const suppressStoppedOutcome = Boolean(
+      props.isThread && props.lastOutcome?.kind === "stopped" && (hasAnyQueued || props.threadStatusFooter?.kind === "stopped"),
+    );
     if (active || settlingHold) top.push({ kind: "working", key: "working" });
-    else if (props.lastOutcome) top.push({ kind: "outcome", key: "outcome" });
+    else if (props.isThread && !hasAnyQueued && props.threadStatusFooter) {
+      top.push({ kind: "threadStatus", key: "thread-status" });
+    } else if (props.lastOutcome && !suppressStoppedOutcome) {
+      top.push({ kind: "outcome", key: "outcome" });
+    }
+    if (extraThreadQueued.length > 0) {
+      for (const q of [...extraThreadQueued].reverse()) {
+        top.push({ kind: "queued", key: `queued-${q.id}`, item: q });
+      }
+    }
     if (pending && !delivered) top.push({ kind: "pending", key: "pending" });
     return { items: [...top, ...[...rows].reverse()], ephemeralHeadCount: top.length };
-  }, [rows, pending, delivered, active, settlingHold, props.lastOutcome]);
+  }, [
+    rows,
+    pending,
+    delivered,
+    active,
+    settlingHold,
+    props.isThread,
+    props.lastOutcome,
+    props.threadStatusFooter,
+    hasAnyQueued,
+    extraThreadQueued,
+  ]);
 
   // The list is there from the first frame, empty while the chat is on its way: react-native-screens applies the chat
   // screen's scroll-edge settings to the scroll view it finds when the screen attaches, and finds none if a loading
   // view stands in its place (a cold start opens straight into the chat).
-  const opening = chat === undefined;
+  const opening = displayChat === undefined;
   // One-tap answers show only under the newest message, and hide the moment something of yours is on its way.
-  const quickId = quickRepliesOf(chat, pending !== undefined && !delivered)?.id ?? null;
+  const quickId = quickRepliesOf(displayChat, pending !== undefined && !delivered)?.id ?? null;
 
-  const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
+  const latest = useMemo(() => displayChat?.findLast((m) => !m.mine && !m.event)?.id, [displayChat]);
   const seenLatest = useRef(latest);
   useEffect(() => {
     if (latest !== seenLatest.current && (away || holdingPosition)) setUnseen(true);
@@ -549,7 +639,7 @@ export function MessageList(props: MessageListProps) {
   }, [latest, away, holdingPosition]);
   // At the newest, what arrives (a reply, even behind the working row, or quick replies/proposals) keeps the newest in
   // view; away, it doesn't move.
-  const latestMsg = chat?.at(-1);
+  const latestMsg = displayChat?.at(-1);
   const latestRow = rows.at(-1);
   const followSignature = useMemo(
     () =>
@@ -694,7 +784,18 @@ export function MessageList(props: MessageListProps) {
     onReportAgainFromCard: propsOnReportAgainFromCard,
     onJumpToRoomMessage: propsOnJumpToRoomMessage,
     onJumpNotFound: propsOnJumpNotFound,
+    isThread: propsIsThread,
+    threadAgentName: propsThreadAgentName,
+    threadAgentRole: propsThreadAgentRole,
+    onOpenThreadInfo: propsOnOpenThreadInfo,
+    threadLiveLine: propsThreadLiveLine,
+    threadStatusFooter: propsThreadStatusFooter,
+    onRetryStuck: propsOnRetryStuck,
+    onSendNow: propsOnSendNow,
   } = props;
+  const resolvedThreadAgentName = propsThreadAgentName ?? agent?.name ?? noticer;
+  const ownTypingState = typingStates[agent?.id ?? MAIN_AGENT_ID] ?? typingStates[OWN_LIVE_KEY] ?? null;
+  const threadLivePhase = ownTypingState === "composing" || hasStreamText ? "typing" : "thinking";
 
   useEffect(() => {
     if (!missingJump) return;
@@ -705,7 +806,32 @@ export function MessageList(props: MessageListProps) {
     ({ item }: { item: MessageListItem }) => {
       switch (item.kind) {
         case "working":
-          return <LiveTurns turns={liveSplit} handedOffId={handedOffId} paused={!screenFocused || away} onLink={onLink} />;
+          return propsIsThread ? (
+            <ThreadLiveLineRow
+              agentName={resolvedThreadAgentName}
+              agentRole={propsThreadAgentRole ?? "lead"}
+              line={propsThreadLiveLine ?? resolveThreadLiveLine({ doing })}
+              phase={threadLivePhase}
+              paused={!screenFocused || away}
+              onPress={propsOnOpenThreadInfo}
+            />
+          ) : (
+            <LiveTurns turns={liveSplit} handedOffId={handedOffId} paused={!screenFocused || away} onLink={onLink} />
+          );
+        case "threadStatus":
+          return propsThreadStatusFooter ? <ThreadStatusFooterRow status={propsThreadStatusFooter} onRetry={propsOnRetryStuck} /> : null;
+        case "queued":
+          return (
+            <View style={{ gap: spacing.xs }}>
+              <UserBubble messageId={item.item.id} text={item.item.fullText ?? item.item.text} onLink={onLink} />
+              <QueuedWaitingRow
+                agentName={resolvedThreadAgentName}
+                working={Boolean(active)}
+                messageId={item.item.id}
+                onSendNow={propsOnSendNow}
+              />
+            </View>
+          );
         case "outcome":
           return propsLastOutcome ? (
             <TurnOutcomeRow outcome={propsLastOutcome} onRetry={propsOnRetryOutcome} onDismiss={propsOnDismissOutcome} />
@@ -790,12 +916,27 @@ export function MessageList(props: MessageListProps) {
               onRetryOpsReport={propsOnRetryOpsReport}
               onReportAgainFromCard={propsOnReportAgainFromCard}
               taskStatus={taskStatus}
+              showQueuedRow={Boolean(propsIsThread && m.mine && m.queued)}
+              queuedAgentName={resolvedThreadAgentName}
+              queuedWorking={Boolean(active)}
+              onSendNow={propsOnSendNow}
             />
           );
         }
       }
     },
     [
+      propsIsThread,
+      resolvedThreadAgentName,
+      propsThreadAgentRole,
+      propsThreadLiveLine,
+      doing,
+      threadLivePhase,
+      propsOnOpenThreadInfo,
+      propsThreadStatusFooter,
+      propsOnRetryStuck,
+      active,
+      propsOnSendNow,
       liveSplit,
       handedOffId,
       screenFocused,
@@ -1004,6 +1145,14 @@ export function MessageList(props: MessageListProps) {
       ) : undefined,
     [props.liveDelegations, props.agents, props.onOpenThread, props.onCancelDelegation, spacing.sm, spacing.xs],
   );
+  const anchorAlreadyShown = useMemo(() => {
+    const anchor = props.threadOrigin?.anchorMessage;
+    const first = displayChat?.[0];
+    if (!anchor || !first) return false;
+    if (first.id === anchor.id) return true;
+    const anchorText = anchor.text.trim();
+    return Boolean(first.mine && anchorText !== "" && first.text.trim() === anchorText);
+  }, [props.threadOrigin?.anchorMessage, displayChat]);
   const listEmpty = useMemo(
     () => (
       // One View: the inverted list flips it back upright through its style; a bare element, a Fragment or a component
@@ -1011,23 +1160,27 @@ export function MessageList(props: MessageListProps) {
       <View style={styles.fill}>
         {opening ? (
           (props.waiting ?? <Loading label="Opening the chat" />)
-        ) : props.threadBrief ? (
-          <ThreadBriefCard brief={props.threadBrief} onLink={onLink} />
+        ) : props.isThread && props.threadOrigin ? (
+          <ThreadOriginBlock
+            origin={props.threadOrigin}
+            showAnchorMessage={!anchorAlreadyShown}
+            onOpenOrigin={props.onOpenOrigin}
+            onLink={onLink}
+          />
         ) : (
           <Welcome onStarter={props.onStarter} />
         )}
       </View>
     ),
-    [opening, props.waiting, props.threadBrief, props.onStarter, onLink],
+    [opening, props.waiting, props.isThread, props.threadOrigin, anchorAlreadyShown, props.onOpenOrigin, props.onStarter, onLink],
   );
   const listFooter = useMemo(() => {
     if (opening) return undefined;
     const showEarlier = hasEarlier && rows.length > 0;
-    const showBrief = Boolean(props.threadBrief) && items.length > 0;
-    if (!showEarlier && !showBrief) return undefined;
+    const showOrigin = Boolean(props.isThread && props.threadOrigin && !hasEarlier && items.length > 0);
+    if (!showEarlier && !showOrigin) return undefined;
     return (
-      <View style={[styles.footer, showEarlier && showBrief && { gap: rowGap }, showBrief && { paddingBottom: rowGap }]}>
-        {showBrief ? <ThreadBriefCard brief={props.threadBrief!} onLink={onLink} /> : null}
+      <View style={[styles.footer, showEarlier && showOrigin && { gap: rowGap }, showOrigin && { paddingBottom: rowGap }]}>
         {showEarlier ? (
           <View style={styles.earlier}>
             <Button
@@ -1038,9 +1191,30 @@ export function MessageList(props: MessageListProps) {
             />
           </View>
         ) : null}
+        {showOrigin && props.threadOrigin ? (
+          <ThreadOriginBlock
+            origin={props.threadOrigin}
+            showAnchorMessage={!anchorAlreadyShown}
+            onOpenOrigin={props.onOpenOrigin}
+            onLink={onLink}
+          />
+        ) : null}
       </View>
     );
-  }, [opening, hasEarlier, rows.length, props.threadBrief, items.length, rowGap, loading, earlier, onLink]);
+  }, [
+    opening,
+    hasEarlier,
+    rows.length,
+    props.isThread,
+    props.threadOrigin,
+    items.length,
+    anchorAlreadyShown,
+    props.onOpenOrigin,
+    rowGap,
+    loading,
+    earlier,
+    onLink,
+  ]);
 
   return (
     <View style={styles.fill}>
@@ -1147,6 +1321,10 @@ const MessageRow = memo(function MessageRow({
   onRetryOpsReport,
   onReportAgainFromCard,
   taskStatus,
+  showQueuedRow,
+  queuedAgentName,
+  queuedWorking,
+  onSendNow,
 }: {
   msg: ChatMsg;
   stamp?: Date | null;
@@ -1190,6 +1368,10 @@ const MessageRow = memo(function MessageRow({
   onRetryOpsReport?: (clientId: string) => void;
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   taskStatus: (id: number) => TaskStatus | undefined;
+  showQueuedRow?: boolean;
+  queuedAgentName?: string;
+  queuedWorking?: boolean;
+  onSendNow?: (messageId: number) => void;
 }) {
   const handleMenu = useCallback(() => onOpenMenu(msg), [onOpenMenu, msg]);
   const handleReply = useCallback(() => onReply(msg), [onReply, msg]);
@@ -1320,6 +1502,14 @@ const MessageRow = memo(function MessageRow({
         <SwipeReplyRow recycleKey={msg.id} enabled={canSwipeReplyMessage(msg)} onReply={handleReply} reducedMotion={reduced}>
           {bubble}
         </SwipeReplyRow>
+        {showQueuedRow ? (
+          <QueuedWaitingRow
+            agentName={queuedAgentName ?? noticer}
+            working={Boolean(queuedWorking)}
+            messageId={msg.id}
+            onSendNow={onSendNow}
+          />
+        ) : null}
         {!msg.mine && msg.proposals && msg.proposals.length > 0 ? (
           <ProposalCards room={room} proposals={msg.proposals} onOpenThread={onOpenThread} />
         ) : null}
@@ -1376,26 +1566,162 @@ function PendingRow({
   );
 }
 
-function ThreadBriefCard({ brief, onLink }: { brief: string; onLink: (url: string) => void }) {
+function formatOriginTime(at?: string | null): string | null {
+  const d = parseInstant(at);
+  if (!d) return null;
+  const days = daysFromToday(d);
+  if (days === 0) return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (days < 0 && days > -7) return weekdayClock(d);
+  return shortDate(d);
+}
+
+function ThreadOriginBlock({
+  origin,
+  showAnchorMessage,
+  onOpenOrigin,
+  onLink,
+}: {
+  origin: ThreadOriginInfo;
+  showAnchorMessage: boolean;
+  onOpenOrigin?: () => void;
+  onLink: (url: string) => void;
+}) {
   const { colors, spacing } = useTheme();
+  const timeLabel = formatOriginTime(origin.at ?? origin.anchorMessage?.at);
+  const label = timeLabel ? `${timeLabel} · ${origin.roomName}` : origin.roomName;
+  const anchor = origin.anchorMessage;
   return (
-    <View
-      testID="thread-brief-card"
-      style={[
-        styles.briefCard,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-          paddingHorizontal: spacing.md + 2,
-          paddingVertical: spacing.md,
-          gap: spacing.xs,
-        },
-      ]}
+    <View style={{ gap: spacing.sm }}>
+      <Pressable
+        testID="thread-origin-header"
+        onPress={onOpenOrigin}
+        accessibilityRole="button"
+        accessibilityLabel={`Open original message in ${origin.roomName}`}
+        style={({ pressed }) => [styles.originHeader, pressed && { opacity: 0.6 }]}
+      >
+        <Text variant="footnote" tone="secondary" numberOfLines={1}>
+          {label}
+        </Text>
+        <Icon name="chevron-forward" size={14} color={colors.textTertiary} />
+      </Pressable>
+      {showAnchorMessage && anchor && (anchor.text.trim() !== "" || (anchor.files?.length ?? 0) > 0) ? (
+        <View testID="thread-origin-message">
+          <UserBubble text={anchor.text} files={anchor.files} onLink={onLink} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function ThreadLiveLineRow({
+  agentName,
+  agentRole,
+  line,
+  phase,
+  paused,
+  onPress,
+}: {
+  agentName: string;
+  agentRole: CastRole;
+  line: string;
+  phase: "thinking" | "typing";
+  paused: boolean;
+  onPress?: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      testID="thread-live-line"
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${agentName}: ${line}`}
+      accessibilityLiveRegion="polite"
+      style={({ pressed }) => [styles.liveLine, pressed && { opacity: 0.65 }]}
     >
-      <Text variant="footnote" tone="secondary" weight="600">
-        The full description
+      <LivingHairBot role={agentRole} name={agentName} size={28} orbSize={28} phase={phase} paused={paused} />
+      <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.liveLineText}>
+        {line}
       </Text>
-      <Markdown text={brief} onLink={onLink} selectable />
+      <View style={[styles.liveDot, { backgroundColor: colors.textTertiary }]} />
+    </Pressable>
+  );
+}
+
+function QueuedWaitingRow({
+  agentName,
+  working,
+  messageId,
+  onSendNow,
+}: {
+  agentName: string;
+  working: boolean;
+  messageId: number;
+  onSendNow?: (messageId: number) => void;
+}) {
+  const { colors } = useTheme();
+  const statusText = working ? `Waiting for ${agentName} to finish` : "Not read yet";
+  return (
+    <View testID="queued-waiting-row" style={styles.queuedRow}>
+      <Text variant="caption" tone="secondary">
+        {statusText}
+      </Text>
+      {onSendNow ? (
+        <Pressable
+          testID="queued-send-now"
+          onPress={() => onSendNow(messageId)}
+          accessibilityRole="button"
+          accessibilityLabel={`${statusText}. Send now`}
+          style={({ pressed }) => [styles.sendNowBtn, pressed && { opacity: 0.6 }]}
+        >
+          <Text variant="caption" weight="600" style={{ color: colors.text }}>
+            Send now
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function ThreadStatusFooterRow({ status, onRetry }: { status: ThreadStatusFooterInfo; onRetry?: () => void }) {
+  const { colors } = useTheme();
+  if (status.kind === "done") {
+    return (
+      <View testID="thread-status-done" style={styles.statusFooterRow}>
+        <Icon name="checkmark-circle" size={16} color={colors.done} />
+        <Text variant="footnote" tone="secondary">
+          Finished
+        </Text>
+      </View>
+    );
+  }
+  if (status.kind === "stuck") {
+    return (
+      <View testID="thread-status-stuck" style={styles.statusFooterRow}>
+        <Icon name="alert-circle" size={16} color={colors.danger} />
+        <Text variant="footnote" tone="danger">
+          {`${status.agentName} is stuck`}
+        </Text>
+        {onRetry ? (
+          <Pressable
+            testID="thread-status-retry"
+            onPress={onRetry}
+            accessibilityRole="button"
+            accessibilityLabel="Try again"
+            style={({ pressed }) => [styles.retryLink, pressed && { opacity: 0.6 }]}
+          >
+            <Text variant="footnote" weight="600" style={{ color: colors.text }}>
+              Try again
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+  return (
+    <View testID="thread-status-stopped" style={styles.statusFooterRow}>
+      <Text variant="footnote" tone="secondary">
+        {`You stopped ${status.agentName}. Write to carry on.`}
+      </Text>
     </View>
   );
 }
@@ -1405,11 +1731,48 @@ const styles = StyleSheet.create({
   grow: { flexGrow: 1 },
   footer: { width: "100%" },
   earlier: { alignItems: "center", paddingBottom: 4 },
-  briefCard: {
-    width: "100%",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 20,
-    borderBottomLeftRadius: 8,
+  originHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 2,
+    minHeight: 32,
+  },
+  liveLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 10,
+    minHeight: 40,
+    paddingVertical: 4,
+    maxWidth: "100%",
+  },
+  liveLineText: { flexShrink: 1 },
+  liveDot: { width: 5, height: 5, borderRadius: 3 },
+  queuedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 8,
+    minHeight: 44,
+    paddingHorizontal: 4,
+  },
+  sendNowBtn: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  statusFooterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 36,
+    paddingVertical: 4,
+  },
+  retryLink: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 8,
   },
   note: { alignSelf: "flex-end" },
   pill: {

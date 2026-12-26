@@ -305,12 +305,15 @@ describe("ThreadPane assignee chip, calm header, and 409 stale_fence handling", 
       store,
     );
 
-    // Calm default header: no fence token or budget pill when uncapped.
+    // Calm default header: only agent face, name, and topic (no budget pill or fence token clutter).
     expect(screen.queryByTestId("thread-budget-pill")).toBeNull();
-    expect(screen.getByTestId("thread-assignee-chip").textContent).toContain("Coder");
-    expect(screen.getByTestId("thread-assignee-chip").textContent).not.toContain("fence");
+    expect(screen.queryByTestId("thread-assignee-chip")).toBeNull();
+    expect(screen.getByTestId("thread-info-trigger").textContent).toContain("Coder");
+    expect(screen.getByTestId("thread-info-trigger").textContent).not.toContain("fence");
 
-    fireEvent.click(screen.getByTestId("thread-assignee-chip"));
+    fireEvent.click(screen.getByTestId("thread-info-trigger"));
+    await waitFor(() => expect(screen.getByTestId("thread-info-popover")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("thread-info-row-agent"));
     await waitFor(() => expect(screen.getByTestId("assign-thread-popover")).toBeTruthy());
 
     fireEvent.click(screen.getByTestId("assign-option-scout"));

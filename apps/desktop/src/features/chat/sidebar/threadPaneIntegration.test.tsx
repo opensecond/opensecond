@@ -13,6 +13,7 @@ import { resetWorkStrip } from "@/features/workStrip/workStripStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { resetRoomSidebar, roomSidebarStore } from "./roomSidebarStore.ts";
+import { RoomRightSidebarSplit } from "./RoomRightSidebar.tsx";
 import { ThreadPane } from "./ThreadPane.tsx";
 import type { ChannelThreadItem } from "./threadModel.ts";
 
@@ -153,19 +154,31 @@ describe("ThreadPane pills, lazy panels, and live SSE streaming", () => {
       store,
     );
 
-    await waitFor(() => expect(screen.getByTestId("thread-sse-live")).toBeInTheDocument());
-    expect(screen.getByTestId("thread-pill-live-screen")).toHaveTextContent("Live screen");
-    await waitFor(() => expect(screen.getByTestId("thread-pill-outputs")).toHaveTextContent("Outputs · 2"));
+    expect(screen.getByTestId("thread-info-trigger")).toHaveTextContent("Coder");
+    expect(screen.getByTestId("thread-info-trigger")).toHaveTextContent("Build header polish");
+    expect(screen.queryByTestId("thread-pill-bar")).not.toBeInTheDocument();
+    expect(screen.getByTestId("thread-live-line")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-stop-btn")).toBeInTheDocument();
 
-    // Outputs pill mounts lazy ThreadOutputsPanel
-    fireEvent.click(screen.getByTestId("thread-pill-outputs"));
+    // Tapping header opens unified info popover containing Files, Full instructions, and Model, computer, alerts.
+    fireEvent.click(screen.getByTestId("thread-info-trigger"));
+    expect(await screen.findByTestId("thread-info-popover")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("thread-info-row-files")).toHaveTextContent("2"));
+
+    fireEvent.click(screen.getByTestId("thread-info-row-files"));
     expect(await screen.findByTestId("thread-outputs-panel")).toHaveTextContent("PR #55");
 
-    // Details pill mounts lazy ThreadDetailsPanel
-    fireEvent.click(screen.getByTestId("thread-pill-details"));
-    expect(await screen.findByTestId("thread-details-panel")).toHaveTextContent("Ship clean header spacing.");
+    fireEvent.click(screen.getByTestId("thread-info-back"));
+    fireEvent.click(screen.getByTestId("thread-info-row-instructions"));
+    expect(screen.getByTestId("thread-info-popover")).toHaveTextContent("Ship clean header spacing.");
 
-    // Live SSE delta & runner question appear inline inside ThreadPane
+    fireEvent.click(screen.getByTestId("thread-info-back"));
+    fireEvent.click(screen.getByTestId("thread-info-row-settings"));
+    expect(await screen.findByTestId("thread-details-panel")).toHaveTextContent("Run on device");
+    expect(screen.getByTestId("thread-info-popover")).toHaveTextContent("Live screen");
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Live SSE runner question appears inline inside ThreadPane and answering steers the thread.
     await waitFor(() => expect(sseMock.onEvent).not.toBeNull());
     act(() => {
       sseMock.onEvent?.({ type: "delta", turn: "r-42:1", text: "Streaming token output" });
@@ -181,10 +194,131 @@ describe("ThreadPane pills, lazy panels, and live SSE streaming", () => {
       });
     });
 
-    expect(screen.getByTestId("thread-live-stream")).toHaveTextContent("Streaming token output");
     expect(screen.getByTestId("thread-waiting-callout")).toHaveTextContent("Keep compact padding?");
     fireEvent.click(screen.getByTestId("thread-decision-opt-0"));
     await waitFor(() => expect(steerThread).toHaveBeenCalledWith(140, { text: "Keep", files: [] }));
+  });
+
+  it("opens w1 thread beside main chat with expand-wide, chronological stream, origin anchor, legacy brief filter, queued Send now, and refresh on send", async () => {
+    const store = createWorkspaceStore({ demoMode: "rc2" });
+    const sendNowThread = vi.fn().mockResolvedValue({ ok: true, interrupted: true, delivered: true });
+    const sendThreadMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      threadId: 140,
+      messageId: 205,
+      delivery: "runner_session",
+      queued: true,
+      started: false,
+      status: "active",
+      activity: "running_tools",
+    });
+    const getThread = vi.fn().mockResolvedValue({
+      id: 140,
+      handle: "thread-140",
+      title: "Pick a search vendor",
+      spaceId: 1,
+      channelId: 3,
+      status: "active",
+      activity: "running_tools",
+      threadGroup: "working",
+      threadState: "running",
+      surface: "home_direct",
+      statusLabel: "Working",
+      statusSummary: "",
+      createdAt: "2026-12-26T10:00:00Z",
+      updatedAt: "2026-12-26T10:05:00Z",
+      anchorMessage: {
+        id: 88,
+        room: 3,
+        roomName: "Product",
+        mine: true,
+        text: "Search is broken on winter boots.",
+        at: "2026-12-26T10:00:00Z",
+        files: [],
+      },
+      messages: [
+        {
+          id: 1,
+          mine: false,
+          text: "# T-12: Pick a search vendor\n\nUpdate this task's state and plan only through the MCP task/plan tools.",
+          time: "10:00",
+          at: "2026-12-26T10:00:05Z",
+        },
+        { id: 2, mine: false, text: "Checking vendor pricing first.", time: "10:01", at: "2026-12-26T10:01:00Z" },
+        { id: 3, mine: true, text: "Keep it under $250.", time: "10:02", at: "2026-12-26T10:02:00Z", queued: true },
+        { id: 4, mine: false, text: "Will keep budget in mind.", time: "10:03", at: "2026-12-26T10:03:00Z" },
+      ],
+      earlier: false,
+    });
+    let onStreamEvent: ((evt: { kind: string; payload: unknown }) => void) | null = null;
+    const followRoomLive = vi.fn((opts: { onStreamEvent?: (evt: { kind: string; payload: unknown }) => void }) => {
+      onStreamEvent = opts.onStreamEvent ?? null;
+      return Promise.resolve();
+    });
+    store.setState({
+      connectionMode: "live",
+      getClient: () =>
+        ({
+          getThread,
+          sendThreadMessage,
+          sendNowThread,
+          listThreadDelegations: vi.fn().mockResolvedValue({ threadId: 140, groups: [] }),
+          followRoomLive,
+          resolveUrl: (path: string) => path,
+        }) as unknown as OpenSecondApiClient,
+    });
+    roomSidebarStore.setState({
+      open: true,
+      expanded: false,
+      rooms: { 1: { tab: "threads", activeThreadId: "room:140", searchQuery: "", filterMode: "all", inspectAgentId: null } },
+    });
+
+    renderWithStore(
+      <RoomRightSidebarSplit roomId={1} header={<div>Room Header</div>} isMac={false} onOpenExternal={vi.fn()}>
+        <div data-testid="main-chat-column">Main chat</div>
+      </RoomRightSidebarSplit>,
+      store,
+    );
+
+    // Side-by-side: main chat and thread pane coexist in w1 with resizer.
+    expect(screen.getByTestId("main-chat-column")).toBeVisible();
+    expect(screen.getByTestId("room-right-sidebar")).toHaveAttribute("data-mode", "thread");
+    expect(screen.getByTestId("room-right-sidebar-resizer")).toBeInTheDocument();
+
+    await waitFor(() => expect(screen.getByTestId("thread-origin-link")).toHaveTextContent("Product"));
+    expect(screen.getByTestId("thread-origin-message")).toHaveTextContent("Search is broken on winter boots.");
+    expect(screen.queryByText(/MCP task\/plan tools/)).not.toBeInTheDocument();
+
+    // Chronological order preserved: reply 2 appears before user msg 3 which appears before reply 4.
+    const stream = screen.getByTestId("thread-detail-view").textContent ?? "";
+    expect(stream.indexOf("Checking vendor pricing first.")).toBeLessThan(stream.indexOf("Keep it under $250."));
+    expect(stream.indexOf("Keep it under $250.")).toBeLessThan(stream.indexOf("Will keep budget in mind."));
+
+    // Inline queued row wires Send now to sendNowThread, and clears when SSE chat_message reports queued: false.
+    fireEvent.click(screen.getByTestId("thread-queued-send-now"));
+    await waitFor(() => expect(sendNowThread).toHaveBeenCalledWith("140", { messageId: 3 }));
+    expect(screen.getByTestId("thread-queued-row")).toBeInTheDocument();
+    await waitFor(() => expect(onStreamEvent).not.toBeNull());
+    act(() => {
+      onStreamEvent?.({
+        kind: "chat_message",
+        payload: {
+          message: { id: 3, mine: true, text: "Keep it under $250.", time: "10:02", at: "2026-12-26T10:02:00Z", queued: false },
+        },
+      });
+    });
+    await waitFor(() => expect(screen.queryByTestId("thread-queued-row")).not.toBeInTheDocument());
+
+    // Typing a message refreshes thread detail so open decisions close.
+    const callsBeforeSend = getThread.mock.calls.length;
+    fireEvent.change(screen.getByTestId("thread-composer-input"), { target: { value: "Use Typesense" } });
+    fireEvent.click(screen.getByTestId("thread-composer-send"));
+    await waitFor(() => expect(sendThreadMessage).toHaveBeenCalledWith("140", { text: "Use Typesense", files: [] }));
+    await waitFor(() => expect(getThread.mock.calls.length).toBeGreaterThan(callsBeforeSend));
+
+    // Expand wide hides resizer and main chat column.
+    fireEvent.click(screen.getByTestId("sidebar-expand-toggle"));
+    expect(screen.queryByTestId("room-right-sidebar-resizer")).not.toBeInTheDocument();
   });
 });
 

@@ -215,6 +215,7 @@ impl HistoryService {
         }
         if let Some(tt) = self.task_threads.get() {
             tt.fill_anchors(&mut chat, &[]).await?;
+            tt.apply_queued_flags(room, &mut chat).await?;
         }
         Ok(ChatPage { chat })
     }

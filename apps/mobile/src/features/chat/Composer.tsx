@@ -28,7 +28,7 @@ import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
 import { inBackground } from "@/log";
 import { monoFont, useTheme } from "@/theme";
 import { ActionSheet, GlassPill, Icon, Text, castRoleFor, mentionTagColor, type IconName, type MentionChipRole } from "@/ui";
-import { appendSaid, busySendHint, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
+import { appendSaid, busySendHint, composerActions, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
 import {
   RTL_RE,
   applyMentionTextChange,
@@ -75,6 +75,8 @@ export interface ComposerProps {
   dictation?: boolean;
   /** OpenSecond is answering: with nothing typed, the button stops it. */
   working?: boolean;
+  /** Keep Stop visible beside Send once there is text while working (used in thread chats). */
+  keepStopVisible?: boolean;
   /** Configured behavior when sending while working (`queue` vs `interrupt`). */
   busySendMode?: BusySendMode;
   onStop?: () => void;
@@ -133,6 +135,7 @@ export function Composer({
   onDraftAttachmentsChange,
   dictation = false,
   working = false,
+  keepStopVisible = false,
   busySendMode = "queue",
   onStop,
   stopLabel = "Stop OpenSecond",
@@ -460,7 +463,15 @@ export function Composer({
   // A shortcut being picked isn't a message yet: Queue and Send now wait for it, and Stop stays.
   const choosing = turn !== null && action === "send" && shortcuts.length === 0;
   const stopOnly = turn !== null && (action === "stop" || (action === "send" && shortcuts.length > 0));
-  const workingHint = action === "send" && !turn ? busySendHint(working, busySendMode) : undefined;
+  const dualActions = composerActions({
+    text: inputText,
+    files: mergedFiles.length,
+    sending: uploads.sending,
+    working: working && onStop !== undefined,
+    keepStopVisible,
+  });
+  const showDualStopAndSend = turn === null && keepStopVisible && working && dualActions.showSend;
+  const workingHint = action === "send" && !turn && !keepStopVisible ? busySendHint(working, busySendMode) : undefined;
   const activeQuotes: readonly ChatQuote[] = quotes !== undefined ? quotes : replying ? [replying] : [];
 
   const send = (how: "send" | "queue" | "now" = "send") => {
@@ -643,7 +654,7 @@ export function Composer({
               ]}
               accessibilityLabel={placeholder}
             />
-            {dictation && (
+            {dictation && !(showDualStopAndSend && inputText.trim() !== "") && (
               <Pressable
                 onPress={voice.toggle}
                 disabled={disabled || voice.preparing}
@@ -662,7 +673,27 @@ export function Composer({
             {stopOnly && (
               <TurnButton label="Stop" icon="stop" tone="danger" onPress={() => turn.onStop()} a11y="Stop this turn" disabled={disabled} />
             )}
-            {!choosing && !stopOnly && (
+            {showDualStopAndSend && (
+              <View style={styles.dualRow}>
+                <Pressable
+                  testID="composer-stop"
+                  onPress={onStop}
+                  disabled={disabled}
+                  accessibilityRole="button"
+                  accessibilityLabel={stopLabel}
+                  hitSlop={goSlop}
+                  style={({ pressed }) => [
+                    styles.dualStop,
+                    { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Icon name="stop" size={14} color={colors.text} weight="fill" />
+                </Pressable>
+                <SendButton action={action} onPress={() => send()} stopLabel={stopLabel} sendLabel={workingHint} disabled={disabled} />
+              </View>
+            )}
+            {!choosing && !stopOnly && !showDualStopAndSend && (
               <SendButton
                 action={action}
                 onPress={() => send()}
@@ -1021,6 +1052,15 @@ const styles = StyleSheet.create({
   inputLtr: { writingDirection: "ltr", textAlign: "left" },
   inputRtl: { writingDirection: "rtl", textAlign: "right" },
   inline: { width: inlineSize, height: inlineSize, marginBottom: 1, alignItems: "center", justifyContent: "center" },
+  dualRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  dualStop: {
+    width: goSize,
+    height: goSize,
+    borderRadius: goSize / 2,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   send: {
     width: goSize,
     height: goSize,

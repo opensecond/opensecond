@@ -25,7 +25,7 @@ use opensecond_core::task::lifecycle::{
 };
 use opensecond_core::task::live::RunKind;
 use opensecond_core::task::{Owner, Status, Task, TaskId};
-use opensecond_core::{Clock, RoomId};
+use opensecond_core::{Clock, MessageId, RoomId};
 use opensecond_db::{Database, DbError, RunStore, TaskStore};
 use serde_json::{Map, Value, json};
 
@@ -81,6 +81,8 @@ struct Inner {
     max_working: Option<usize>,
     compute: OnceLock<ComputeService>,
     tasks: OnceLock<TaskService>,
+    live: OnceLock<crate::services::live::LiveHub>,
+    sync: OnceLock<crate::services::sync::SyncService>,
     starting: Mutex<HashSet<TaskId>>,
     queued: Mutex<HashSet<TaskId>>,
     draining: tokio::sync::Mutex<()>,
@@ -109,6 +111,8 @@ impl RunnerTaskDispatcher {
                 max_working,
                 compute: OnceLock::new(),
                 tasks: OnceLock::new(),
+                live: OnceLock::new(),
+                sync: OnceLock::new(),
                 starting: Mutex::default(),
                 queued: Mutex::default(),
                 draining: tokio::sync::Mutex::new(()),
@@ -127,6 +131,82 @@ impl RunnerTaskDispatcher {
     /// opened runner sessions cleanly.
     pub fn use_tasks(&self, tasks: TaskService) {
         drop(self.inner.tasks.set(tasks));
+    }
+
+    /// Binds [`LiveHub`](crate::services::live::LiveHub) so clearing queued messages notifies
+    /// active thread views immediately.
+    pub fn use_live(&self, live: crate::services::live::LiveHub) {
+        drop(self.inner.live.set(live));
+    }
+
+    /// Binds [`SyncService`](crate::services::sync::SyncService) so clearing queued messages
+    /// publishes updated `chat_message` (`queued: false`) frames to home SSE v5 streams.
+    pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
+        drop(self.inner.sync.set(sync));
+    }
+
+    async fn clear_thread_queued(&self, task: TaskId, context: &str) {
+        let Ok(Some(thread_room)) = self.inner.db.rooms().of_task(task).await else {
+            return;
+        };
+        let key = crate::services::task_threads::queued_key(thread_room.id);
+        let existing = self
+            .inner
+            .db
+            .settings()
+            .get(&key)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if let Err(error) = self.inner.db.settings().remove(&key).await {
+            tracing::debug!(%error, task = task.get(), context, "failed clearing threadQueued");
+            return;
+        }
+        let cleared: Vec<MessageId> = existing
+            .into_iter()
+            .map(|e| MessageId::new(e.message_id))
+            .collect();
+        if cleared.is_empty() {
+            return;
+        }
+        if let Some(live) = self.inner.live.get() {
+            crate::services::task_threads::notify_queued_cleared(
+                &self.inner.db,
+                live,
+                self.inner.sync.get(),
+                self.inner.clock.as_ref(),
+                thread_room.id,
+                &cleared,
+            )
+            .await;
+        } else {
+            let space_id = self
+                .inner
+                .db
+                .rooms()
+                .space_of(thread_room.id)
+                .await
+                .ok()
+                .flatten();
+            let now = self.inner.clock.now();
+            let changes = self.inner.db.sync_changes();
+            for msg_id in cleared {
+                if let Err(error) = changes
+                    .record(&opensecond_db::NewSyncChange::new(
+                        opensecond_core::sync::SyncEntityKind::Message,
+                        msg_id.get().to_string(),
+                        Some(thread_room.id),
+                        space_id,
+                        opensecond_core::sync::SyncOp::Upsert,
+                        now,
+                    ))
+                    .await
+                {
+                    tracing::debug!(%error, task = task.get(), "failed recording sync_changes for cleared queued message");
+                }
+            }
+        }
     }
 
     fn lock_starting(&self) -> std::sync::MutexGuard<'_, HashSet<TaskId>> {
@@ -627,6 +707,9 @@ impl RunnerTaskDispatcher {
             .await
             .map_err(|e| e.to_string())?
             .filter(|n| !n.trim().is_empty());
+        if next.is_some() {
+            self.clear_thread_queued(id, "worker launch").await;
+        }
         let brief = build_runner_brief(task, next.as_deref());
         let mut meta = Map::new();
         meta.insert(session_meta::TASK.to_owned(), json!(id.get()));
@@ -989,7 +1072,10 @@ fn build_runner_brief(task: &Task, follow_up: Option<&str>) -> String {
         out.push_str("\n\n");
     }
     out.push_str(
-        "Update this task's state and plan only through the MCP task/plan tools \
+        "Begin with a short 1-2 sentence opening reply in the thread via `thread_reply` \
+         summarizing what you will do (or why you opened the thread if agent-initiated). Never \
+         repeat this brief verbatim.\n\n\
+         Update this task's state and plan only through the MCP task/plan tools \
          (`plan_set`, `plan_step`, `thread_update`, `thread_ask`, `task_note`, `task_done`). \
          Do not post directly to chat rooms.",
     );
@@ -1031,6 +1117,7 @@ impl TaskWorkers for RunnerTaskDispatcher {
                     .reply(&session_id, &next, &[])
                     .await
                     .map_err(|e| e.to_string())?;
+                this.clear_thread_queued(task, "worker resume").await;
                 return Ok(());
             }
             this.dispatch(task, false).await

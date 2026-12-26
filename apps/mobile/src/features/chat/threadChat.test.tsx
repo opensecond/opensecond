@@ -66,6 +66,7 @@ vi.mock("@/ui", () => ({
   Sheet: piece("Sheet"),
   TextField: piece("TextField"),
   VEIL_FADE: 20,
+  castRoleFor: () => "coder",
   floatingBarBottom: (top: number, circle: number) => top + 4 + circle,
   useBarInsets: () => ({ top: 0, bottom: 0 }),
   useSeeThrough: () => true,
@@ -178,8 +179,7 @@ vi.mock("./QuoteSelectionSheet", () => ({ QuoteSelectionSheet: () => null }));
 vi.mock("./ThreadAssigneeSheet", () => ({ ThreadAssigneeSheet: piece("ThreadAssigneeSheet") }));
 vi.mock("./ThreadPillBar", () => ({ ThreadPillBar: piece("ThreadPillBar") }));
 vi.mock("./ThreadSecondScreenSheets", () => ({
-  ThreadPlanSheet: piece("ThreadPlanSheet"),
-  ThreadOutputsDetailsSheet: piece("ThreadOutputsDetailsSheet"),
+  ThreadInfoSheet: piece("ThreadInfoSheet"),
   ThreadDecisionInline: piece("ThreadDecisionInline"),
 }));
 vi.mock("./useSeen", () => ({ useSeen: vi.fn() }));
@@ -250,65 +250,54 @@ describe("an open thread's conversation", () => {
     setParams.mockClear();
   });
 
-  it("holds the messages, the three-control bar, the compact pill bar and the message box", () => {
+  it("holds the messages, calm two-line header with no pill bar or menu, info sheet, and message box", () => {
     const { pieces } = open();
-    expect(pieces).toEqual([
-      "MessageList",
-      "ChatTitle",
-      "ThreadPillBar",
-      "Composer",
-      "ThreadPlanSheet",
-      "ThreadOutputsDetailsSheet",
-      "ThreadAssigneeSheet",
-    ]);
+    expect(pieces).toEqual(["MessageList", "ChatTitle", "Composer", "ThreadInfoSheet", "ThreadAssigneeSheet"]);
     expect(topBar().left).toMatchObject({ kind: "threadBack", label: "Launch" });
-    expect(topBar().right).toEqual({ kind: "menu", waiting: false });
+    expect(topBar().right).toEqual({ kind: "none" });
+    const title = drawn<{ name: string; subtitle?: string; showChevron?: boolean }>("ChatTitle");
+    expect(title.subtitle).toBe("Launch page");
+    expect(title.showChevron).toBe(true);
+    const list = drawn<{ isThread?: boolean; threadOrigin?: { roomId: number; roomName: string }; threadLiveLine?: string }>("MessageList");
+    expect(list.isThread).toBe(true);
+    expect(list.threadOrigin).toMatchObject({ roomId: 2 });
+    expect(list.threadLiveLine).toBeTruthy();
     topBar().onBack();
     expect(navigate).toHaveBeenCalledWith("Chat", { room: 2 });
   });
 
-  it("starts the messages right below the top bar, compact pill bar, and its veil's fade", () => {
+  it("starts the messages right below the top bar and its veil's fade without a pinned pill bar", () => {
     open();
-    expect(listTop()).toBe(UNDER_BAR + 38 + 20);
-    expect(topBar().below).toBe(38 + 4);
+    expect(listTop()).toBe(UNDER_BAR + 20);
+    expect(topBar().below).toBe(4);
   });
 
   it("moves them down further for messages pinned in the thread", () => {
     const { pieces } = open({ pinned: [{ id: 5, text: "Ship on Tuesday", mine: true }] as unknown as PinnedMessage[] });
-    expect(pieces).toEqual([
-      "MessageList",
-      "ChatTitle",
-      "ThreadPillBar",
-      "PinnedMessagesBar",
-      "Composer",
-      "ThreadPlanSheet",
-      "ThreadOutputsDetailsSheet",
-      "ThreadAssigneeSheet",
-    ]);
-    expect(listTop()).toBe(UNDER_BAR + 38 + 36 + 20);
+    expect(pieces).toEqual(["MessageList", "ChatTitle", "PinnedMessagesBar", "Composer", "ThreadInfoSheet", "ThreadAssigneeSheet"]);
+    expect(listTop()).toBe(UNDER_BAR + 36 + 20);
   });
 
-  it("opens the in-place outputs sheet from the title instead of bouncing to TaskScreen", () => {
+  it("opens the unified info sheet from the title instead of bouncing to TaskScreen", () => {
     open();
     drawn<{ onPress: () => void }>("ChatTitle").onPress();
     expect(navigate).not.toHaveBeenCalledWith("Task", expect.anything());
   });
 
-  it("opens in-place Plan and Outputs sheets from the thread's menu without bouncing to TaskScreen", () => {
+  it("keeps the header menu removed in threads and routes menu actions to the info sheet", () => {
     open();
-    const { menu, onMenu } = topBar();
-    expect(menu[0]).toMatchObject({ id: "plan", label: "Plan & progress" });
-    expect(menu[1]).toMatchObject({ id: "details", label: "Outputs & details" });
+    expect(topBar().right).toEqual({ kind: "none" });
+    const { onMenu } = topBar();
     onMenu("plan");
     onMenu("details");
     expect(navigate).not.toHaveBeenCalledWith("Task", expect.anything());
   });
 
-  it("dots the menu, shows inline decision card, and labels its row while waiting on your answer", () => {
+  it("hides the pill bar, shows inline decision card, and switches composer placeholder when waiting on your answer", () => {
     shown.chat = [];
     const { pieces } = open({ asks: true });
-    expect(topBar().right.waiting).toBe(true);
-    expect(topBar().menu[0]!.label).toBe("Plan & progress · waits on you");
+    expect(topBar().right).toEqual({ kind: "none" });
+    expect(pieces).not.toContain("ThreadPillBar");
     // Decision card mounts as fallback when issue carries a decision with no inline bubble card.
     shown.state = {
       room: 40,
@@ -326,7 +315,7 @@ describe("an open thread's conversation", () => {
       />,
     );
     expect(html2).toContain('data-piece="ThreadDecisionInline"');
-    expect(pieces).toContain("ThreadPillBar");
+    expect(drawn<{ placeholder: string }>("Composer").placeholder).toMatch(/^Or answer .+ here$/);
 
     // When an open ask-linked DecisionCardBlock is already inline in chat, the floating overlay is suppressed.
     shown.chat = [
@@ -351,11 +340,32 @@ describe("an open thread's conversation", () => {
     shown.chat = [];
   });
 
-  it("keeps Stop in the message box while the thread's turn runs", () => {
-    open();
-    const box = drawn<{ working: boolean; onStop: unknown }>("Composer");
+  it("keeps Stop visible beside Send in the message box while the thread's turn runs and hides QueuedTray", () => {
+    shown.state = {
+      room: 40,
+      thread,
+      rooms: [],
+      pinned: [],
+      queued: [{ id: 91, text: "Check mobile too", at: "2026-12-26T12:00:00Z" }],
+      issues: [issue],
+    } as unknown as OpenSecondState;
+    const html = renderToStaticMarkup(
+      <ChatScreen
+        {...({
+          route: { params: { room: 40 } },
+          navigation: { navigate, goBack, setOptions: vi.fn(), setParams: vi.fn() },
+        } as unknown as Parameters<typeof ChatScreen>[0])}
+      />,
+    );
+    const box = drawn<{ working: boolean; keepStopVisible?: boolean; placeholder: string; onStop: unknown }>("Composer");
     expect(box.working).toBe(true);
+    expect(box.keepStopVisible).toBe(true);
+    expect(box.placeholder).toMatch(/^Message /);
     expect(box.onStop).toBeTypeOf("function");
+    expect(html).not.toContain('data-piece="QueuedTray"');
+    const list = drawn<{ threadQueuedItems?: readonly { id: number }[]; onSendNow?: unknown }>("MessageList");
+    expect(list.threadQueuedItems?.map((q) => q.id)).toEqual([91]);
+    expect(list.onSendNow).toBeTypeOf("function");
   });
 
   it("pops back to the parent room when the thread was pushed over it", () => {

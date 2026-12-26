@@ -333,28 +333,68 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
     />
   );
 
+  const resizer = (showGrip = false) => (
+    <div
+      role="separator"
+      tabIndex={0}
+      data-testid="room-right-sidebar-resizer"
+      aria-label="Resize threads and context sidebar"
+      aria-orientation="vertical"
+      aria-valuemin={SIDEBAR_MIN_PX}
+      aria-valuemax={maxWidthPx}
+      aria-valuenow={clampedWidth}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onDoubleClick={() => {
+        setRoomSidebarExpanded(false);
+        setRoomSidebarWidth(widthMode, defaultWidthPx);
+      }}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        "group relative z-20 -mx-[6px] flex w-[12px] shrink-0 cursor-col-resize select-none justify-center focus-visible:outline-none",
+        showGrip && "items-center",
+      )}
+    >
+      <div
+        className={cn(
+          "h-full w-px transition-colors duration-150",
+          dragging
+            ? "bg-[var(--eh-border-heavy)]"
+            : "bg-[var(--eh-border-subtle)] group-hover:bg-[var(--eh-border)] group-focus-visible:bg-[var(--eh-border-heavy)]",
+        )}
+      />
+      {showGrip && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute h-9 w-[3px] rounded-full transition-colors duration-150",
+            dragging ? "bg-[var(--eh-text-muted)]" : "bg-[var(--eh-border)]/80 group-hover:bg-[var(--eh-border-heavy)]",
+          )}
+        />
+      )}
+    </div>
+  );
+
   if (w1 && activeThread) {
-    // W1.2: the list under the room's header, the thread as its own pane beside it; the chat stays mounted, out of sight.
+    // Version 1 ("the same chat, one level in"): thread opens beside the main chat and can expand wide.
     return (
       <div ref={containerRef} data-layout="w1" className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <section
-          data-testid="room-threads-pane"
-          className={cn("flex min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-hidden", expanded && "hidden")}
-        >
+        <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", expanded && "hidden")}>
           {header}
-          {threadsList}
-        </section>
-        <div hidden className="hidden">
-          {children}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
         </div>
+        {!expanded && resizer()}
         <aside
           data-testid="room-right-sidebar"
           data-mode="thread"
-          data-width-px={expanded ? containerWidth : Math.round(containerWidth / 2)}
+          data-width-px={expanded ? containerWidth : clampedWidth}
+          style={expanded ? undefined : { width: clampedWidth }}
           aria-label="Thread"
           className={cn(
-            "flex h-full min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-hidden bg-[var(--eh-bg)]",
-            !expanded && "border-l border-[var(--eh-border-subtle)]",
+            "flex h-full min-h-0 flex-col overflow-hidden bg-[var(--eh-bg)]",
+            expanded ? "min-w-0 flex-1" : "shrink-0 border-l border-[var(--eh-border-subtle)]",
           )}
         >
           {threadDetail}
@@ -370,35 +410,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
         {header}
         <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
-          <div
-            role="separator"
-            tabIndex={0}
-            data-testid="room-right-sidebar-resizer"
-            aria-label="Resize threads and context sidebar"
-            aria-orientation="vertical"
-            aria-valuemin={SIDEBAR_MIN_PX}
-            aria-valuemax={maxWidthPx}
-            aria-valuenow={clampedWidth}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            onDoubleClick={() => {
-              setRoomSidebarExpanded(false);
-              setRoomSidebarWidth(widthMode, defaultWidthPx);
-            }}
-            onKeyDown={handleKeyDown}
-            className="group relative z-20 -mx-[6px] flex w-[12px] shrink-0 cursor-col-resize select-none justify-center focus-visible:outline-none"
-          >
-            <div
-              className={cn(
-                "h-full w-px transition-colors duration-150",
-                dragging
-                  ? "bg-[var(--eh-border-heavy)]"
-                  : "bg-[var(--eh-border-subtle)] group-hover:bg-[var(--eh-border)] group-focus-visible:bg-[var(--eh-border-heavy)]",
-              )}
-            />
-          </div>
+          {resizer()}
           <aside
             data-testid="room-right-sidebar"
             data-mode={roomState.tab}
@@ -440,44 +452,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
       <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", expanded && isThreadMode && "hidden")}>{children}</div>
 
       {/* Subtle draggable seam grip */}
-      {!(expanded && isThreadMode) && (
-        <div
-          role="separator"
-          tabIndex={0}
-          data-testid="room-right-sidebar-resizer"
-          aria-label="Resize threads and context sidebar"
-          aria-orientation="vertical"
-          aria-valuemin={SIDEBAR_MIN_PX}
-          aria-valuemax={maxWidthPx}
-          aria-valuenow={clampedWidth}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          onDoubleClick={() => {
-            setRoomSidebarExpanded(false);
-            setRoomSidebarWidth(widthMode, defaultWidthPx);
-          }}
-          onKeyDown={handleKeyDown}
-          className="group relative z-20 -mx-[6px] flex w-[12px] shrink-0 cursor-col-resize select-none items-center justify-center focus-visible:outline-none"
-        >
-          <div
-            className={cn(
-              "h-full w-px transition-colors duration-150",
-              dragging
-                ? "bg-[var(--eh-border-heavy)]"
-                : "bg-[var(--eh-border-subtle)] group-hover:bg-[var(--eh-border)] group-focus-visible:bg-[var(--eh-border-heavy)]",
-            )}
-          />
-          <span
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute h-9 w-[3px] rounded-full transition-colors duration-150",
-              dragging ? "bg-[var(--eh-text-muted)]" : "bg-[var(--eh-border)]/80 group-hover:bg-[var(--eh-border-heavy)]",
-            )}
-          />
-        </div>
-      )}
+      {!(expanded && isThreadMode) && resizer(true)}
 
       {/* Right sidebar pane */}
       <aside

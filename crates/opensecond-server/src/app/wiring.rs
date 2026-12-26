@@ -230,6 +230,7 @@ pub(super) fn build_runners_and_wires(
         deps.max_working,
     );
     runner_dispatch.use_tasks(f.core.tasks.clone());
+    runner_dispatch.use_live(f.live.clone());
     f.core.late_dispatch.set(runner_dispatch.clone());
     area.runner_service
         .use_execution_tokens(f.core.execution_tokens.clone());
@@ -237,6 +238,7 @@ pub(super) fn build_runners_and_wires(
         .use_mcp_base_url(f.core.runner_own.clone());
     area.runner_service
         .use_threads(crate::services::runners::RunnerThreads {
+            db: db.clone(),
             rooms: db.rooms(),
             messages: db.messages(),
             blocks: db.message_blocks(),
@@ -662,6 +664,9 @@ pub(super) fn assemble_inner(
     tm.rooms.use_sync(sync.clone());
     f.agents.use_sync(sync.clone());
     f.approvals.use_sync(sync.clone());
+    inputs.runners.task_threads.use_sync(sync.clone());
+    inputs.runners.runner_service.use_sync(sync.clone());
+    inputs.runners.runner_dispatch.use_sync(sync.clone());
     tm.talk
         .use_issues(crate::services::issues::IssuesService::new(
             crate::services::issues::IssuesParts {
