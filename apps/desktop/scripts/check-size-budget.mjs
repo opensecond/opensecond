@@ -10,9 +10,9 @@ const MAIN_BUNDLE = path.join(DIST_DIR, "main", "index.cjs");
 const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 
 const BUDGETS = {
-  // Always-on sidebar teammate rings, # issues channel row, Report to Ops v2, message menu wiring, inline one-line mention tags, 4-state failover, and shared ring story text cleaning.
-  entryJsRawBytes: 806_000,
-  entryJsGzipBytes: 242_000,
+  // Always-on sidebar teammate rings, # issues channel row, Report to Ops v2, message menu wiring, inline one-line mention tags, 4-state failover, shared ring story text cleaning, and parent-chat timeline ask-dedup & attachment fold detection.
+  entryJsRawBytes: 808_000,
+  entryJsGzipBytes: 243_500,
   // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
   entryCssRawBytes: 124_000,
   entryCssGzipBytes: 21_500,
