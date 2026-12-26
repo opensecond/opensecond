@@ -92,6 +92,8 @@ export const LIVE_STREAM_V3 = 3;
 export const LIVE_STREAM_V4 = 4;
 /** Delivery query value (`?delivery=buffered`) for server-buffered typing heartbeats on live streams. */
 export const LIVE_DELIVERY_BUFFERED = "buffered";
+/** Delivery query value (`?delivery=streaming`) for incremental live token streaming (`delta`/`think`). */
+export const LIVE_DELIVERY_STREAMING = "streaming";
 
 export const HISTORY_PAGE_SIZE = 60;
 export const REPLY_QUOTE_MAX = 1000;

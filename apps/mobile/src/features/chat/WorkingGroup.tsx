@@ -9,6 +9,7 @@ import { useTheme } from "@/theme";
 import { Icon, Text, castRoleFor } from "@/ui";
 import { AgentEmblem } from "./AgentMarks";
 import { LivingHairBot } from "./LivingHairBot";
+import { StreamingBubble } from "./StreamingBubble";
 import { ThinkingSheet } from "./ThinkingSheet";
 import { TYPING_DEBOUNCE_MS, stackedFaces, type WorkingTurn } from "./workingTurns";
 
@@ -32,19 +33,37 @@ function earliestStartMs(turns: readonly WorkingTurn[]): number | null {
   return Number.isFinite(min) ? min : null;
 }
 
-/** Room-chat live turn renderer: W12.6 Hair Bot character(s) playing thinking moves and J-swap typing dots. */
+const NOOP_LINK = () => undefined;
+
+/**
+ * Room-chat live turn renderer:
+ * - In 1:1 direct chats (`turns.streaming` non-empty), streams assistant reply text live via `StreamingBubble`.
+ * - For turns still thinking/tooling and all turns in multi-agent group channels, renders the calm W12.6 Hair Bot
+ *   `WorkingGroup` waiting row.
+ */
 export function LiveTurns({
   turns,
   handedOffId = null,
   paused = false,
+  onLink,
 }: {
   turns: { streaming: readonly WorkingTurn[]; waiting: readonly WorkingTurn[] };
   handedOffId?: number | null;
   paused?: boolean;
   onLink?: (url: string) => void;
 }) {
-  const all = [...turns.streaming, ...turns.waiting];
-  return <WorkingGroup turns={all} handedOffId={handedOffId} paused={paused} />;
+  if (turns.streaming.length === 0) {
+    return <WorkingGroup turns={turns.waiting} handedOffId={handedOffId} paused={paused} />;
+  }
+  const handleLink = onLink ?? NOOP_LINK;
+  return (
+    <View style={styles.liveTurnsStack}>
+      {turns.streaming.map((t) => (
+        <StreamingBubble key={t.key} text={t.text} turnId={t.turnId} onLink={handleLink} />
+      ))}
+      {turns.waiting.length > 0 ? <WorkingGroup turns={turns.waiting} handedOffId={handedOffId} paused={paused} /> : null}
+    </View>
+  );
 }
 
 /**
@@ -289,6 +308,10 @@ export function TurnOutcomeRow({ outcome, onRetry, onDismiss }: { outcome: TurnO
 }
 
 const styles = StyleSheet.create({
+  liveTurnsStack: {
+    alignSelf: "stretch",
+    gap: 8,
+  },
   group: {
     alignSelf: "flex-start",
     paddingVertical: 8,

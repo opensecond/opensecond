@@ -1,6 +1,14 @@
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { followRoomLive, followSession, type Live, type RoomEntityStreamEvent, type RoomStreamEvent, type SessionLiveEvent } from "@/api";
+import {
+  LIVE_DELIVERY_STREAMING,
+  followRoomLive,
+  followSession,
+  type Live,
+  type RoomEntityStreamEvent,
+  type RoomStreamEvent,
+  type SessionLiveEvent,
+} from "@/api";
 import { parseSse, type SseMessage } from "@/api/sse";
 import { fakeApi, streamBody } from "@/test/fakes";
 
@@ -108,6 +116,32 @@ describe("followRoomLive", () => {
       kind: "typing",
       payload: { turn: 9, seq: 12, agentId: "main", state: "tooling", hint: "Reading files" },
     });
+  });
+
+  it("supports delivery=streaming for 1:1 direct rooms and decodes delta/think frames", async () => {
+    const { server, http } = fakeApi();
+    const streams: ReturnType<typeof streamBody>[] = [];
+    server.on("GET", "/api/live", () => {
+      const s = streamBody();
+      streams.push(s);
+      return sse(s.body);
+    });
+    const events: RoomStreamEvent[] = [];
+    const controller = new AbortController();
+    const done = followRoomLive(http, 1, () => undefined, {
+      signal: controller.signal,
+      retryMs: 5,
+      delivery: LIVE_DELIVERY_STREAMING,
+      onStreamEvent: (e) => events.push(e),
+    });
+    await until(() => streams.length === 1);
+    streams[0]!.write('event: think\ndata: {"turn":4,"seq":1,"start":true,"text":"Checking notes"}\n\n');
+    streams[0]!.write('event: delta\ndata: {"turn":4,"seq":2,"start":true,"text":"Hello live"}\n\n');
+    await until(() => events.length === 2);
+    controller.abort();
+    await done;
+    expect(server.to("/api/live")[0]!.url.searchParams.get("delivery")).toBe("streaming");
+    expect(events.map((e) => e.kind)).toEqual(["think", "delta"]);
   });
 
   it("decodes v3 plan, subagent, and grouped step stream events", async () => {

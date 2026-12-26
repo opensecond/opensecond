@@ -1600,7 +1600,9 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         if (
           (event.kind === "snapshot" && event.payload.live !== null) ||
           (event.kind === "typing" && event.payload.state !== "idle") ||
-          event.kind === "step"
+          event.kind === "step" ||
+          event.kind === "delta" ||
+          event.kind === "think"
         ) {
           idlePrefetch.cancel();
           cancelStage2Bootstrap();

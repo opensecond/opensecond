@@ -24,22 +24,33 @@ export const WORKING_FACES = 3;
 export const TYPING_DEBOUNCE_MS = 150;
 
 /** Shows a plain muted tool hint line beneath the typing dots after this delay. */
-export const TOOL_HINT_DELAY_MS = 3_000;
+export const TOOL_HINT_DELAY_MS = 400;
 
 /** Aligns with mobile `liveActivity.ts` `LONG_TURN_MS`: shows elapsed reassurance after 20s. */
 export const LONG_TURN_MS = 20_000;
 
 /**
- * Splits a Channel's live turns for Phase 1 WhatsApp-style client-buffered delivery:
- * every attributed turn stays in the calm typing bubble until its complete message arrives
- * (no char-by-char mid-word streaming in room chats). Unattributed raw turns remain in `streaming`.
+ * Splits a room's live turns:
+ * - In 1:1 direct chats (`streamLive: true`), turns that already have non-empty reply text stream live via `LiveTurnView`
+ *   while turns still thinking/tooling stay in `working` (`WorkingGroupRow`).
+ * - In multi-agent group channels (`streamLive: false`, default), every attributed turn stays buffered in the calm
+ *   WhatsApp-style `WorkingGroupRow` typing bubble until its complete message lands.
  */
-export function splitLiveTurns(turns: readonly AttributedLive[]): { streaming: AttributedLive[]; working: WorkingTurn[] } {
+export function splitLiveTurns(
+  turns: readonly AttributedLive[],
+  options?: { streamLive?: boolean },
+): { streaming: AttributedLive[]; working: WorkingTurn[] } {
+  const streamLive = options?.streamLive === true;
   const streaming: AttributedLive[] = [];
   const working: WorkingTurn[] = [];
   for (const turn of turns) {
-    if (turn.agent) working.push({ live: turn.live, agent: turn.agent, typingState: turn.typingState ?? null });
-    else streaming.push(turn);
+    if (streamLive && turn.live.text.trim().length > 0) {
+      streaming.push(turn);
+    } else if (turn.agent) {
+      working.push({ live: turn.live, agent: turn.agent, typingState: turn.typingState ?? null });
+    } else {
+      streaming.push(turn);
+    }
   }
   return { streaming, working };
 }
@@ -61,7 +72,7 @@ export function workingNames(names: readonly string[]): string {
   return `${names[0]}, ${names[1]} +${names.length - 2}`;
 }
 
-/** Plain lowercase tool hint shown after >3s, or null when only generic `"Thinking"` / `"Working"` is present. */
+/** Plain lowercase tool hint shown after >400ms, or null when only generic `"Thinking"` / `"Working"` is present. */
 export function toolHintFor(live: Pick<Live, "doing" | "thinkingHeading" | "steps" | "groups" | "text">): string | null {
   const word = phaseWord(live);
   if (!word || word.toLowerCase() === "thinking" || word.toLowerCase() === "working") {

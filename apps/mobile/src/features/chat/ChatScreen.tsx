@@ -16,6 +16,8 @@ import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
+  LIVE_DELIVERY_BUFFERED,
+  LIVE_DELIVERY_STREAMING,
   isUnsupportedThreadRoute,
   type ChatFile,
   type ChatMsg,
@@ -188,7 +190,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   }, [asked, focused, room]);
 
   const state = useOpenSecondState(room);
-  useRoomLive(room);
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
   const slowConnecting = diagnosis === "slow_connecting";
@@ -328,6 +329,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     [agent, data?.agents, room],
   );
   const isDirectDm = current?.kind === "direct" || agent != null || room === mainRoom;
+  useRoomLive(room, { delivery: isDirectDm ? LIVE_DELIVERY_STREAMING : LIVE_DELIVERY_BUFFERED });
   const device = useBrowserDevice();
   const handoff = handoffLine(data?.browser, device);
   const threadBrief = useMemo(() => {

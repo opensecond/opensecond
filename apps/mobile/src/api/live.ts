@@ -13,6 +13,7 @@ import {
   type GroupInfoResponse,
   type GroupMemberView,
   type Live,
+  type LiveDeliveryMode,
   type LiveDelta,
   type LiveMessageEvent,
   type LivePlanEvent,
@@ -116,6 +117,8 @@ export const LIVE_STREAM_V3 = 3;
 export const LIVE_STREAM_V4 = 4;
 /** Delivery query value (`?delivery=buffered`) for server-buffered typing heartbeats on v5 live streams. */
 export const LIVE_DELIVERY_BUFFERED = "buffered";
+/** Delivery query value (`?delivery=streaming`) for incremental live token streaming (`delta`/`think`). */
+export const LIVE_DELIVERY_STREAMING = "streaming";
 
 /** SSE `event:` names for the v2/v3/v5 room live stream. */
 export const SNAPSHOT_EVENT = "snapshot";
@@ -215,6 +218,8 @@ export type RoomEntityStreamEvent =
     };
 
 export interface RoomLiveOptions extends FollowOptions {
+  /** Reply delivery mode (`"streaming"` for 1:1 direct chats, `"buffered"` for group channels). Defaults to `"buffered"`. */
+  delivery?: LiveDeliveryMode;
   /** An approval request changed (an `approvals` event): what shows approvals should be fetched again. */
   onApprovals?: (event: ApprovalsEvent) => void;
   /** Any room's notification preferences changed (`room_notifications` event). */
@@ -408,9 +413,9 @@ export function decodeRoomStreamEvent(http: OpenSecondHttp, event: string, data:
 }
 
 /**
- * A room's live stream while OpenSecond works (GET /api/live?v=5&delivery=buffered): handles buffered
- * `typing` heartbeats, debounced `step`/`plan`/`subagent` updates, `chat_message`, `turn_end`,
- * `queue`, legacy unnamed v1 `LiveEvent` frames, and room metadata events.
+ * A room's live stream while OpenSecond works (GET /api/live?v=5&delivery=<buffered|streaming>): handles
+ * incremental `delta`/`think` chunks in streaming mode, buffered `typing` heartbeats, `step`/`plan`/`subagent`
+ * updates, `chat_message`, `turn_end`, `queue`, legacy unnamed v1 `LiveEvent` frames, and room metadata events.
  */
 export function followRoomLive(
   http: OpenSecondHttp,
@@ -426,7 +431,7 @@ export function followRoomLive(
         {
           room,
           v: LIVE_STREAM_V5,
-          delivery: LIVE_DELIVERY_BUFFERED,
+          delivery: options.delivery ?? LIVE_DELIVERY_BUFFERED,
           ...(options.decompressZstd ? { sseCompress: "zstd" } : {}),
         },
         { signal, idleMs: options.idleMs, lastEventId: options.getLastEventId?.() ?? null },

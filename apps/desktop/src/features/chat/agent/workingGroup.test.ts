@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentInitials } from "./liveAgents.ts";
-import { liveDetails, splitLiveTurns, stackFaces, toolHintFor, typingCaption, workingNames } from "./workingGroup.ts";
+import { TOOL_HINT_DELAY_MS, liveDetails, splitLiveTurns, stackFaces, toolHintFor, typingCaption, workingNames } from "./workingGroup.ts";
 
 describe("agentInitials", () => {
   it("takes two initials from a multi-word name and one from a single word", () => {
@@ -27,7 +27,7 @@ describe("grouped working row helpers", () => {
     expect(stackFaces(["a", "b", "c", "d", "e"])).toEqual({ shown: ["a", "b", "c"], more: 2 });
   });
 
-  it("keeps attributed turns buffered in the typing group even after text deltas arrive", () => {
+  it("keeps attributed turns buffered in the typing group in group channels even after text deltas arrive", () => {
     const a = { id: "analyst", name: "Maya" };
     const b = { id: "release-ops", name: "Designer" };
     const { streaming, working } = splitLiveTurns([
@@ -37,6 +37,21 @@ describe("grouped working row helpers", () => {
     ]);
     expect(streaming.map((t) => t.agent?.id ?? null)).toEqual([null]);
     expect(working.map((t) => t.agent.id)).toEqual(["analyst", "release-ops"]);
+  });
+
+  it("streams non-empty replies live in 1:1 direct chats while keeping waiting turns in the typing group", () => {
+    const main = { id: "main", name: "Maya" };
+    const architect = { id: "architect", name: "Architect" };
+    const { streaming, working } = splitLiveTurns(
+      [
+        { live: { turn: 1, doing: null, text: "First token" }, agent: main },
+        { live: { turn: 2, doing: "Reading files", text: "   " }, agent: architect },
+      ],
+      { streamLive: true },
+    );
+    expect(streaming.map((t) => t.agent?.id)).toEqual(["main"]);
+    expect(working.map((t) => t.agent.id)).toEqual(["architect"]);
+    expect(TOOL_HINT_DELAY_MS).toBe(400);
   });
 
   it("formats WhatsApp-style typing captions and plain tool hints", () => {

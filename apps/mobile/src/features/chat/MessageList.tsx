@@ -543,7 +543,7 @@ export function MessageList(props: MessageListProps) {
         typingState: typingStates[liveAgentKey(lane)] ?? null,
       });
     }
-    return splitLiveTurns(turns);
+    return splitLiveTurns(turns, { streamLive: Boolean(props.isDirectDm) });
   }, [
     working,
     hasStreamText,
@@ -563,14 +563,16 @@ export function MessageList(props: MessageListProps) {
     startedAt,
     liveText,
     typingStates,
+    props.isDirectDm,
   ]);
   const active = working || hasStreamText || lanes.length > 0 || (pending && !delivered && pending.note === null && !pending.failed);
+  const hasWaiting = liveSplit.waiting.length > 0;
   const [settlingHold, setSettlingHold] = useState(false);
-  const prevActiveRef = useRef(active);
+  const prevWaitingRef = useRef(hasWaiting);
   const prevHandedOffRef = useRef<number | null>(handedOffId);
   useIsomorphicLayoutEffect(() => {
-    const endedOnHandoff = prevActiveRef.current && !active && handedOffId !== null && handedOffId !== prevHandedOffRef.current;
-    prevActiveRef.current = active;
+    const endedOnHandoff = prevWaitingRef.current && !active && handedOffId !== null && handedOffId !== prevHandedOffRef.current;
+    prevWaitingRef.current = hasWaiting;
     prevHandedOffRef.current = handedOffId;
     if (active) {
       setSettlingHold(false);
@@ -580,7 +582,7 @@ export function MessageList(props: MessageListProps) {
     setSettlingHold(true);
     const timer = setTimeout(() => setSettlingHold(false), SETTLE_TOTAL_MS);
     return () => clearTimeout(timer);
-  }, [active, handedOffId, reduced]);
+  }, [active, hasWaiting, handedOffId, reduced]);
   const queuedIdsInChat = useMemo(() => {
     const ids = new Set<number>();
     for (const m of displayChat ?? []) {

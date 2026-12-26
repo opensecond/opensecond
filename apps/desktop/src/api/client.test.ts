@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, OpenSecondApiClient, apiErrorCode, fileForSend } from "./client.ts";
 import { FailoverController } from "./failover.ts";
+import { LIVE_DELIVERY_BUFFERED, LIVE_DELIVERY_STREAMING } from "./wire.ts";
+import { resolveRoomLiveDelivery } from "@/state/workspaceStore/sync.ts";
 
 function urlString(input: RequestInfo | URL): string {
   if (typeof input === "string") return input;
@@ -1489,5 +1491,60 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
       "PUT /api/connections/connectors/gmail/routing",
       "PATCH /api/connections/connectors/gmail/routing",
     ]);
+  });
+
+  it("sends delivery=streaming for direct chats and defaults to delivery=buffered on followRoomLive", async () => {
+    const requestedUrls: URL[] = [];
+    const encoder = new TextEncoder();
+    const makeStream = () =>
+      new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          ctrl.enqueue(encoder.encode(`event: snapshot\ndata: {"seq":1,"live":null,"lanes":[]}\n\n`));
+          ctrl.close();
+        },
+      });
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input) => {
+        requestedUrls.push(new URL(urlString(input)));
+        return Promise.resolve(new Response(makeStream(), { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+      },
+    });
+
+    const directCtrl = new AbortController();
+    await client.followRoomLive({
+      room: 1,
+      delivery: LIVE_DELIVERY_STREAMING,
+      signal: directCtrl.signal,
+      retryMs: 5,
+      onStreamEvent: () => directCtrl.abort(),
+    });
+
+    const groupCtrl = new AbortController();
+    await client.followRoomLive({
+      room: 5,
+      signal: groupCtrl.signal,
+      retryMs: 5,
+      onStreamEvent: () => groupCtrl.abort(),
+    });
+
+    expect(requestedUrls[0]?.searchParams.get("v")).toBe("5");
+    expect(requestedUrls[0]?.searchParams.get("delivery")).toBe(LIVE_DELIVERY_STREAMING);
+    expect(requestedUrls[1]?.searchParams.get("v")).toBe("5");
+    expect(requestedUrls[1]?.searchParams.get("delivery")).toBe(LIVE_DELIVERY_BUFFERED);
+
+    const mockState = {
+      rooms: [
+        { id: 1, name: "Main", kind: "direct" },
+        { id: 4, name: "Architect", kind: "direct" },
+        { id: 9, name: "Engineering", kind: "ongoing" },
+      ],
+      agents: [{ id: "architect", name: "Architect", dmRoomId: 4, room: 4 }],
+    } as never;
+    expect(resolveRoomLiveDelivery(1, mockState)).toBe(LIVE_DELIVERY_STREAMING);
+    expect(resolveRoomLiveDelivery(4, mockState)).toBe(LIVE_DELIVERY_STREAMING);
+    expect(resolveRoomLiveDelivery(9, mockState)).toBe(LIVE_DELIVERY_BUFFERED);
+    expect(resolveRoomLiveDelivery(1, null)).toBe(LIVE_DELIVERY_STREAMING);
+    expect(resolveRoomLiveDelivery(9, null)).toBe(LIVE_DELIVERY_BUFFERED);
   });
 });

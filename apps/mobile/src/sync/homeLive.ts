@@ -6,7 +6,7 @@ import {
   APPROVAL_UPDATED_EVENT,
   decodeRoomStreamEvent,
   GROUP_INFO_UPDATED_EVENT,
-  LIVE_DELIVERY_BUFFERED,
+  LIVE_DELIVERY_STREAMING,
   MESSAGE_EVENT,
   ROOM_UPDATED_EVENT,
   SPACE_UPDATED_EVENT,
@@ -21,6 +21,7 @@ import {
   type Approval,
   type GroupInfoResponse,
   type GroupMemberView,
+  type LiveDeliveryMode,
   type RoomPatchResponse,
   type RoomRow,
   type RoomStreamEvent,
@@ -202,6 +203,8 @@ export interface FollowHomeLiveOptions {
   onStreamReady?: (streamId: string) => void;
   /** Receives ephemeral room live events (`snapshot`, `step`, `turn_end`, `typing`, etc.) multiplexed onto Home SSE. */
   onStreamEvent?: (event: RoomStreamEvent, focusedRoomId: number | null) => void;
+  /** Reply delivery mode for focused-room ephemeral frames (defaults to `"streaming"` so 1:1 direct chats stream live while group channels stay buffered client-side). */
+  delivery?: LiveDeliveryMode;
   /** Optional Zstd frame decompressor enabling `?sseCompress=zstd` on `GET /api/live`. */
   decompressZstd?: (data: Uint8Array) => Uint8Array;
   onConnection?: (connected: boolean) => void;
@@ -224,10 +227,11 @@ function waitMs(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * Connects to the single multiplexed Global Home SSE stream
- * (`GET /api/live?v=5&scope=home&delivery=buffered&streamId=<uuid>&focusRoom=<opt>`).
+ * (`GET /api/live?v=5&scope=home&delivery=streaming&streamId=<uuid>&focusRoom=<opt>`).
  * Sends `Last-Event-ID` and `?since=` on reconnects, dispatches both typed entity frames and
- * focused-room ephemeral live frames over one connection, and stops cleanly on `400`/`404`/`405`
- * so pre-delta servers fall back to standard polling without retry spam.
+ * focused-room ephemeral live frames (`delta`/`think`/`step`/`typing`/`turn_end`) over one
+ * connection, and stops cleanly on `400`/`404`/`405` so pre-delta servers fall back to standard
+ * polling without retry spam.
  */
 export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLiveOptions): Promise<void> {
   const { signal } = options;
@@ -257,7 +261,7 @@ export async function followHomeLive(http: OpenSecondHttp, options: FollowHomeLi
         query: {
           v: LIVE_STREAM_V5,
           scope: "home",
-          delivery: LIVE_DELIVERY_BUFFERED,
+          delivery: options.delivery ?? LIVE_DELIVERY_STREAMING,
           streamId,
           ...(focusRoom !== null && focusRoom > 0 ? { focusRoom } : {}),
           ...(since > 0 ? { since } : {}),

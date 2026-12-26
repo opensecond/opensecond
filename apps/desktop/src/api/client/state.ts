@@ -98,10 +98,13 @@ export function createStateEndpoints(t: ApiTransport) {
         try {
           resetIdle();
           const token = t.getAccessToken();
-          const res = await t.fetchRaw(t.resolveUrl("/api/live", { room, v: LIVE_STREAM_V5, delivery: LIVE_DELIVERY_BUFFERED }), {
-            headers: t.headers({ Accept: "text/event-stream" }, token),
-            signal: idleController.signal,
-          });
+          const res = await t.fetchRaw(
+            t.resolveUrl("/api/live", { room, v: LIVE_STREAM_V5, delivery: options.delivery ?? LIVE_DELIVERY_BUFFERED }),
+            {
+              headers: t.headers({ Accept: "text/event-stream" }, token),
+              signal: idleController.signal,
+            },
+          );
           if (!res.ok || !res.body) {
             clearTimeout(idleTimer); // a renewal may take longer than the stream's idle limit
             renewed = await t.renewAfter(res, token);

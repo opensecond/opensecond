@@ -58,7 +58,13 @@ function live(text: string): Live {
   return { turn: 7, doing: "Writing…", text };
 }
 
-function list(props: { roomId?: number; messages?: ChatMsg[]; liveTurn?: Live | null; liveTurns?: AttributedLive[] }) {
+function list(props: {
+  roomId?: number;
+  isDirectDm?: boolean;
+  messages?: ChatMsg[];
+  liveTurn?: Live | null;
+  liveTurns?: AttributedLive[];
+}) {
   return (
     <ThemeProvider initialReducedMotion>
       <ToastProvider>
@@ -67,6 +73,7 @@ function list(props: { roomId?: number; messages?: ChatMsg[]; liveTurn?: Live | 
             roomId={props.roomId ?? 1}
             roomName="OpenSecond"
             authorLabel="Ember"
+            isDirectDm={props.isDirectDm}
             messages={props.messages ?? baseMessages}
             pinnedIds={new Set()}
             liveTurn={props.liveTurn === undefined ? live("Thinking") : props.liveTurn}
@@ -398,5 +405,29 @@ describe("MessageList W12.6 Hair Bot waiting row", () => {
     expect(screen.getByTestId("working-group")).toHaveAttribute("data-count", "1");
     expect(screen.queryByTestId("waiting-shimmer-pill")).not.toBeInTheDocument();
     expect(screen.getByTestId("waiting-bot-main")).toHaveAttribute("data-phase", "typing");
+  });
+
+  it("streams tokens live in 1:1 direct chats once text arrives while keeping the waiting row before text arrives", () => {
+    store = createWorkspaceStore({ demoMode: null });
+    const { rerender } = render(
+      list({
+        isDirectDm: true,
+        liveTurn: null,
+        liveTurns: [{ live: { turn: 9, doing: "Thinking", text: "" }, agent: assistant }],
+      }),
+    );
+    expect(screen.getByTestId("working-group")).toBeInTheDocument();
+    expect(screen.queryByTestId("streaming-bubble")).not.toBeInTheDocument();
+
+    rerender(
+      list({
+        isDirectDm: true,
+        liveTurn: null,
+        liveTurns: [{ live: { turn: 9, doing: "Writing", text: "Here is the live answer." }, agent: assistant }],
+      }),
+    );
+    expect(screen.queryByTestId("working-group")).not.toBeInTheDocument();
+    expect(screen.getByTestId("live-turn-spine")).toBeInTheDocument();
+    expect(screen.getByTestId("streaming-bubble")).toHaveTextContent("Here is the live answer.");
   });
 });
