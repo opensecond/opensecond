@@ -144,6 +144,16 @@ pub(crate) struct Model {
     pub(crate) budget_spent_cents: i64,
     /// Monotonic lease fence token (`>= 1`).
     pub(crate) fence_token: i64,
+    /// Canonical 6-state lifecycle stage (`backlog`, `todo`, `working`, `in_review`, `done`, `canceled`).
+    pub(crate) work_status: Option<String>,
+    /// Immutable timestamp (epoch millis) when the item first reached `done`.
+    pub(crate) first_done_at: Option<i64>,
+    /// Whether this child item gates its parent's completion (`1` = required, `0` = optional).
+    pub(crate) child_required: bool,
+    /// Classification separating board issues from internal items (`issue`, `subtask`, `personal_todo`, `finding`, `session_task`).
+    pub(crate) work_kind: String,
+    /// How a `done` item closed (`verified` or `manual`), or `None` when not `done`.
+    pub(crate) closure_kind: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

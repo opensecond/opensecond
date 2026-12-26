@@ -99,6 +99,7 @@ mod token_leases;
 mod turn_usage;
 mod url;
 mod vectors;
+mod work_items;
 mod workers;
 
 pub use accounts::UsageStore;
@@ -221,6 +222,15 @@ pub use url::{DatabaseUrl, InvalidDatabaseUrl};
 pub use vectors::{
     VECS_FILE, VecDatabase, VecMigrationReport, migrate_legacy_vecs, vecs_path_for,
     verify_and_clear_legacy_vecs,
+};
+pub use work_items::{
+    ActivePrBinding, AddRelationInput, LinkPrBindingInput, LinkPrBindingOutcome, NewWorkCheck,
+    NewWorkEvent, OwnerAcceptInput, OwnerAcceptOutcome, RecordEvidenceInput, RecordEvidenceOutcome,
+    ResolveDoneInput, ResolveDoneOutcome, RevertBeforeShipInput, RevertBeforeShipOutcome,
+    StoredWorkAssignment, StoredWorkCheck, StoredWorkEvent, StoredWorkEvidence, StoredWorkItem,
+    StoredWorkRelation, TransitionStageInput, TransitionStageOutcome, UpdateWorkCheck,
+    UpsertAssignmentInput, WorkItemBoardData, WorkItemBoardQuery, WorkItemChildSnapshot,
+    WorkItemDetailRecord, WorkItemSnapshot, WorkItemStore, WorkItemStoreError,
 };
 pub use workers::{Agent, AgentSeen, StreamPlace, WorkerStore, WorkingUnit};
 
@@ -826,6 +836,13 @@ impl Database {
         RoomLinkStore::new(self.conn.clone())
     }
 
+    /// Canonical work-item lifecycle store (`work_item_*` tables and `thread_work` lifecycle
+    /// columns).
+    #[must_use]
+    pub fn work_items(&self) -> WorkItemStore {
+        WorkItemStore::new(self.conn.clone(), self.read_conn.clone())
+    }
+
     /// Per-room notification preferences (`room_notification_prefs`).
     #[must_use]
     pub fn room_notifications(&self) -> RoomNotificationStore {
@@ -1043,7 +1060,7 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(12))
+    migration::Migrator::down(&txn, Some(13))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1063,7 +1080,7 @@ pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), D
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(11))
+    migration::Migrator::down(&txn, Some(12))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1096,7 +1113,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
 pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
     let conn = open(url, true, Timing::SERVER).await?;
     let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(11))
+    migration::Migrator::down(&txn, Some(12))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;

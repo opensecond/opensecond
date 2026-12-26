@@ -48,4 +48,5 @@ mod task_views;
 mod tasks;
 mod threads;
 mod token_leases;
+mod work_items;
 mod workers;

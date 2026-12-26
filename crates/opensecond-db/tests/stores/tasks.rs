@@ -223,8 +223,9 @@ async fn subtasks_roll_up_and_settle_their_parent() {
     assert_eq!(
         settled.status,
         Status::Done,
-        "every subtask is done or canceled"
+        "every required subtask is done or canceled with at least one done"
     );
+    let parent_done_at = settled.done_at;
     tasks
         .update(
             b.id,
@@ -235,10 +236,15 @@ async fn subtasks_roll_up_and_settle_their_parent() {
         )
         .await
         .unwrap();
+    let after_child_reopen = tasks.get(parent.id).await.unwrap().unwrap();
     assert_eq!(
-        tasks.get(parent.id).await.unwrap().unwrap().status,
-        Status::Todo,
-        "open again"
+        after_child_reopen.status,
+        Status::Done,
+        "reopening a subtask must not auto-reopen a done parent"
+    );
+    assert_eq!(
+        after_child_reopen.done_at, parent_done_at,
+        "parent done_at must remain intact"
     );
     assert!(matches!(
         tasks

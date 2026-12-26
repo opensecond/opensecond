@@ -131,3 +131,8 @@ pub(crate) mod voice_note;
 pub(crate) mod wa_chat;
 pub(crate) mod wa_msg;
 pub(crate) mod wa_sent;
+pub(crate) mod work_item_assignment;
+pub(crate) mod work_item_check;
+pub(crate) mod work_item_event;
+pub(crate) mod work_item_evidence;
+pub(crate) mod work_item_relation;

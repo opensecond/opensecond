@@ -453,6 +453,10 @@ impl TaskStore {
     /// # Errors
     ///
     /// [`DbError`] when the transaction fails or the Thread has no `thread_work` row.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "thread reassignment, lead sync, approval withdrawal, and event append run in one txn"
+    )]
     pub async fn assign_thread(
         &self,
         room: RoomId,
@@ -479,6 +483,32 @@ impl TaskStore {
         active.fence_token = Set(new_fence_i64);
         active.updated = Set(millis(now));
         active.update(&txn).await?;
+
+        let _ =
+            crate::work_items::sync_lead_assignment_in_tx(&txn, room, assignee, Some("owner"), now)
+                .await?;
+        let _ = crate::work_items::append_event_in_tx(
+            &txn,
+            &crate::work_items::NewWorkEvent {
+                thread_id: room,
+                kind: opensecond_core::work_item::WorkEventKind::AssigneeChanged,
+                from_status: None,
+                to_status: None,
+                actor_kind: opensecond_core::work_item::ActorKind::Human,
+                actor_id: Some("owner".to_owned()),
+                reason: None,
+                evidence_id: None,
+                payload_json: serde_json::json!({
+                    "role": "lead",
+                    "principalKind": assignee.kind_str(),
+                    "agentId": assignee.agent_id().map(opensecond_core::agents::AgentId::as_str),
+                })
+                .to_string(),
+                idempotency_key: None,
+                at: now,
+            },
+        )
+        .await?;
 
         // Atomically withdraw open approvals bound to (thread_id, old_fence).
         let withdrawn = crate::entity::approval_request::Entity::update_many()
@@ -1255,8 +1285,13 @@ impl TaskStore {
     /// [`DbError`].
     pub async fn done_on(&self, id: TaskId, at: Timestamp) -> Result<bool, DbError> {
         let txn = begin_write(&self.conn).await?;
+        let ts = millis(at);
         let done = thread_work::Entity::update_many()
-            .col_expr(thread_work::Column::DoneAt, Expr::value(millis(at)))
+            .col_expr(thread_work::Column::DoneAt, Expr::value(ts))
+            .col_expr(
+                thread_work::Column::FirstDoneAt,
+                Expr::cust_with_values("COALESCE(first_done_at, ?)", [ts]),
+            )
             .filter(thread_work::Column::TaskId.eq(id.get()))
             .filter(thread_work::Column::Status.eq(Status::Done.as_str()))
             .exec(&txn)
@@ -1362,7 +1397,13 @@ impl TaskStore {
             .await?
             .ok_or(TaskRefusal::NoTask(id))?;
         let mut active = row.clone().into_active_model();
+        let next_work_status = if row.work_status.as_deref() == Some("in_review") {
+            "in_review"
+        } else {
+            "working"
+        };
         active.status = Set(Status::Waiting.as_str().to_owned());
+        active.work_status = Set(Some(next_work_status.to_owned()));
         active.decision = Set(Some(decision));
         active.action = Set(Some(action));
         active.decide_by = Set(decide_by.map(|d| d.to_string()));
@@ -1434,7 +1475,13 @@ impl TaskStore {
             return Ok(None);
         }
         let mut active = row.clone().into_active_model();
+        let next_work_status = if row.work_status.as_deref() == Some("in_review") {
+            "in_review"
+        } else {
+            "working"
+        };
         active.status = Set(Status::Waiting.as_str().to_owned());
+        active.work_status = Set(Some(next_work_status.to_owned()));
         active.decision = Set(Some(decision));
         active.action = Set(Some(action));
         active.decide_by = Set(decide_by.map(|d| d.to_string()));
@@ -1827,16 +1874,21 @@ impl TaskStore {
     ///
     /// [`DbError`].
     pub async fn set_made_for_session(&self, id: TaskId, session: &str) -> Result<bool, DbError> {
-        Ok(thread_work::Entity::update_many()
+        let txn = begin_write(&self.conn).await?;
+        let updated = thread_work::Entity::update_many()
             .col_expr(
                 thread_work::Column::MadeForSession,
                 Expr::value(session.to_owned()),
             )
+            .col_expr(
+                thread_work::Column::WorkKind,
+                Expr::cust("CASE WHEN kind = 'finding' THEN 'finding' ELSE 'session_task' END"),
+            )
             .filter(thread_work::Column::TaskId.eq(id.get()))
-            .exec(&self.conn)
-            .await?
-            .rows_affected
-            > 0)
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
+        Ok(updated.rows_affected > 0)
     }
 
     /// The runner session the task was made for automatically, if it was.
@@ -2541,6 +2593,32 @@ async fn create(
             }
         }
     };
+    let is_issues_channel = match new.room {
+        Some(origin) => room::Entity::find_by_id(origin.get())
+            .one(txn)
+            .await?
+            .is_some_and(|r| r.task.is_none() && r.name.trim().eq_ignore_ascii_case("issues")),
+        None => false,
+    };
+    let initial_work_kind = if new.finding {
+        opensecond_core::work_item::WorkKind::Finding
+    } else if parent_thread_id.is_some() {
+        opensecond_core::work_item::WorkKind::Subtask
+    } else if initial_assignee.agent_id().is_some() || is_issues_channel {
+        opensecond_core::work_item::WorkKind::Issue
+    } else {
+        opensecond_core::work_item::WorkKind::PersonalTodo
+    };
+    let initial_work_status =
+        opensecond_core::work_item::WorkStatus::from_legacy_status(status, false);
+    let initial_first_done =
+        (initial_work_status == opensecond_core::work_item::WorkStatus::Done).then(|| millis(now));
+    let initial_closure_kind =
+        (initial_work_status == opensecond_core::work_item::WorkStatus::Done).then(|| {
+            opensecond_core::work_item::ClosureKind::Manual
+                .as_str()
+                .to_owned()
+        });
     let mut work = thread_work::ActiveModel {
         room_id: Set(thread_room.id.get()),
         task_id: Set(id.get()),
@@ -2607,9 +2685,43 @@ async fn create(
         budget_allocated_cents: Set(None),
         budget_spent_cents: Set(0),
         fence_token: Set(1),
+        work_status: Set(Some(initial_work_status.as_str().to_owned())),
+        first_done_at: Set(initial_first_done),
+        child_required: Set(true),
+        work_kind: Set(initial_work_kind.as_str().to_owned()),
+        closure_kind: Set(initial_closure_kind),
     };
     apply_assignee_to_active_model(&mut work, &initial_assignee);
     work.insert(txn).await?;
+
+    let _ = crate::work_items::sync_lead_assignment_in_tx(
+        txn,
+        thread_room.id,
+        &initial_assignee,
+        Some(by.as_str()),
+        now,
+    )
+    .await?;
+    let _ = crate::work_items::append_event_in_tx(
+        txn,
+        &crate::work_items::NewWorkEvent {
+            thread_id: thread_room.id,
+            kind: opensecond_core::work_item::WorkEventKind::Created,
+            from_status: None,
+            to_status: Some(initial_work_status),
+            actor_kind: match by {
+                Who::Person => opensecond_core::work_item::ActorKind::Human,
+                Who::Assistant | Who::Worker => opensecond_core::work_item::ActorKind::Agent,
+            },
+            actor_id: Some(by.as_str().to_owned()),
+            reason: None,
+            evidence_id: None,
+            payload_json: "{}".to_owned(),
+            idempotency_key: None,
+            at: now,
+        },
+    )
+    .await?;
 
     let line = match (&parent, landed) {
         (Some(p), Some(landed)) => {
@@ -2619,10 +2731,12 @@ async fn create(
         _ => "Created by the assistant".to_owned(),
     };
     note(txn, id, by, &line, now).await?;
-    if let Some(p) = &parent
+    if let Some(parent_rid) = parent_thread_id
         && !new.finding
     {
-        settle(txn, p.id, now, 0).await?;
+        crate::work_items::reconcile_parent_in_tx(txn, RoomId::new(parent_rid), now, 0)
+            .await
+            .map_err(|e| DbError::Query(DbErr::Custom(e.to_string())))?;
     }
     let task = find(txn, id).await?.ok_or(TaskRefusal::NoTask(id))?;
     let final_room = crate::rooms::from_row(
@@ -2744,6 +2858,18 @@ fn update<'a, C: ConnectionTrait>(
             .await?
             .ok_or(TaskRefusal::NoTask(id))?;
         let my_room_id = row.room_id;
+        let before_parent_room_id = row.parent_thread_id;
+        let before_first_done_at = row.first_done_at;
+        let before_done_at = row.done_at;
+        let before_closure_kind = row.closure_kind.clone();
+        let before_work_status = row
+            .work_status
+            .as_deref()
+            .and_then(opensecond_core::work_item::WorkStatus::parse)
+            .unwrap_or_else(|| {
+                opensecond_core::work_item::WorkStatus::from_legacy_status(before.status, false)
+            });
+        let before_work_kind = row.work_kind.clone();
         let mut active = row.into_active_model();
         if let Some(title) = change.title.clone() {
             room::Entity::update_many()
@@ -2754,7 +2880,7 @@ fn update<'a, C: ConnectionTrait>(
         }
         put(change.body.clone(), &mut active.body);
         let existing_agent = active.assignee_agent_id.clone();
-        if let Some(owner) = change.owner {
+        let owner_changed_assignee = if let Some(owner) = change.owner {
             let assignee = match owner {
                 Owner::Person => opensecond_core::task::ThreadAssignee::Human,
                 Owner::Assistant => {
@@ -2767,7 +2893,10 @@ fn update<'a, C: ConnectionTrait>(
                 }
             };
             apply_assignee_to_active_model(&mut active, &assignee);
-        }
+            Some(assignee)
+        } else {
+            None
+        };
         if let Some(status) = change.status {
             active.status = Set(status.as_str().to_owned());
         }
@@ -2827,11 +2956,59 @@ fn update<'a, C: ConnectionTrait>(
         if leaves_channel {
             active.origin_room = Set(None);
         }
+        if !before.finding
+            && let Some(parent_patch) = parent_thread_id_patch
+        {
+            if parent_patch.is_some() {
+                active.work_kind = Set(opensecond_core::work_item::WorkKind::Subtask
+                    .as_str()
+                    .to_owned());
+            } else if before_work_kind == opensecond_core::work_item::WorkKind::Subtask.as_str() {
+                let promoted = if active
+                    .assignee_agent_id
+                    .try_as_ref()
+                    .and_then(Option::as_deref)
+                    .is_some()
+                {
+                    opensecond_core::work_item::WorkKind::Issue
+                } else {
+                    opensecond_core::work_item::WorkKind::PersonalTodo
+                };
+                active.work_kind = Set(promoted.as_str().to_owned());
+            }
+        }
         let moved = change.status.filter(|status| *status != before.status);
+        let mut logged_work_status = None;
         if let Some(status) = moved {
-            active.done_at = Set((status == Status::Done).then(|| millis(now)));
+            let ts = millis(now);
+            let mapped_work_status = match status {
+                Status::Waiting
+                    if before_work_status == opensecond_core::work_item::WorkStatus::InReview =>
+                {
+                    opensecond_core::work_item::WorkStatus::InReview
+                }
+                _ => opensecond_core::work_item::WorkStatus::from_legacy_status(status, false),
+            };
+            active.work_status = Set(Some(mapped_work_status.as_str().to_owned()));
+            // Preserve first_done_at and done_at immutably across reopens/status changes.
+            active.first_done_at = Set(opensecond_core::work_item::resolve_first_done_at(
+                before_first_done_at,
+                mapped_work_status,
+                ts,
+            ));
             if status == Status::Done {
+                active.done_at = Set(before_done_at.or(Some(ts)));
+                active.closure_kind = Set(Some(before_closure_kind.unwrap_or_else(|| {
+                    opensecond_core::work_item::ClosureKind::Manual
+                        .as_str()
+                        .to_owned()
+                })));
                 active.today = Set(false);
+            } else {
+                active.done_at = Set(before_done_at);
+                if before.status == Status::Done {
+                    active.closure_kind = Set(None);
+                }
             }
             if status.is_closed() {
                 active.eta = Set(None);
@@ -2841,8 +3018,70 @@ fn update<'a, C: ConnectionTrait>(
                 active.action = Set(None);
                 active.decide_by = Set(None);
             }
+            if mapped_work_status != before_work_status {
+                logged_work_status = Some((before_work_status, mapped_work_status));
+            }
         }
         active.update(txn).await?;
+        if let Some(ref assignee) = owner_changed_assignee {
+            let _ = crate::work_items::sync_lead_assignment_in_tx(
+                txn,
+                RoomId::new(my_room_id),
+                assignee,
+                Some(by.as_str()),
+                now,
+            )
+            .await?;
+            let _ = crate::work_items::append_event_in_tx(
+                txn,
+                &crate::work_items::NewWorkEvent {
+                    thread_id: RoomId::new(my_room_id),
+                    kind: opensecond_core::work_item::WorkEventKind::AssigneeChanged,
+                    from_status: None,
+                    to_status: None,
+                    actor_kind: match by {
+                        Who::Person => opensecond_core::work_item::ActorKind::Human,
+                        Who::Assistant | Who::Worker => opensecond_core::work_item::ActorKind::Agent,
+                    },
+                    actor_id: Some(by.as_str().to_owned()),
+                    reason: None,
+                    evidence_id: None,
+                    payload_json: serde_json::json!({
+                        "role": "lead",
+                        "principalKind": assignee.kind_str(),
+                        "agentId": assignee.agent_id().map(opensecond_core::agents::AgentId::as_str),
+                    })
+                    .to_string(),
+                    idempotency_key: None,
+                    at: now,
+                },
+            )
+            .await?;
+        }
+        if let Some((from_ws, to_ws)) = logged_work_status {
+            let _ = crate::work_items::append_event_in_tx(
+                txn,
+                &crate::work_items::NewWorkEvent {
+                    thread_id: RoomId::new(my_room_id),
+                    kind: opensecond_core::work_item::WorkEventKind::StatusChanged,
+                    from_status: Some(from_ws),
+                    to_status: Some(to_ws),
+                    actor_kind: match by {
+                        Who::Person => opensecond_core::work_item::ActorKind::Human,
+                        Who::Assistant | Who::Worker => {
+                            opensecond_core::work_item::ActorKind::Agent
+                        }
+                    },
+                    actor_id: Some(by.as_str().to_owned()),
+                    reason: said.map(str::to_owned),
+                    evidence_id: None,
+                    payload_json: "{}".to_owned(),
+                    idempotency_key: None,
+                    at: now,
+                },
+            )
+            .await?;
+        }
         let reconcile_status = moved.or_else(|| {
             change.status.filter(|s| {
                 matches!(
@@ -3003,10 +3242,20 @@ fn update<'a, C: ConnectionTrait>(
         }
         touch(txn, id, now).await?;
         if depth < 50 {
-            let mut parents: Vec<TaskId> = before.parent.into_iter().chain(after.parent).collect();
-            parents.dedup();
-            for parent in parents {
-                settle(txn, parent, now, depth + 1).await?;
+            let mut parent_rooms: Vec<i64> = before_parent_room_id
+                .into_iter()
+                .chain(parent_thread_id_patch.flatten())
+                .collect();
+            parent_rooms.dedup();
+            for parent_room in parent_rooms {
+                crate::work_items::reconcile_parent_in_tx(
+                    txn,
+                    RoomId::new(parent_room),
+                    now,
+                    depth + 1,
+                )
+                .await
+                .map_err(|e| DbError::Query(DbErr::Custom(e.to_string())))?;
             }
             if before.status == Status::Waiting && after.status != Status::Waiting {
                 let key = id.key();
@@ -3047,60 +3296,6 @@ fn names_key(text: &str, key: &str) -> bool {
         let after = text[at + key.len()..].chars().next();
         before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
             && after.is_none_or(|c| !c.is_alphanumeric() && c != '_')
-    })
-}
-
-/// A parent is done when every subtask is done or canceled, and open again when one reopens.
-fn settle<C: ConnectionTrait>(
-    txn: &C,
-    parent: TaskId,
-    now: Timestamp,
-    depth: usize,
-) -> Boxed<'_, ()> {
-    Box::pin(async move {
-        let Some(p) = find(txn, parent).await? else {
-            return Ok(());
-        };
-        let kids = under(txn, parent, false).await?;
-        if kids.is_empty() {
-            touch(txn, parent, now).await?;
-            return Ok(());
-        }
-        let finished = kids.iter().all(|kid| kid.status.is_closed());
-        if finished && p.status.is_open() {
-            note(
-                txn,
-                parent,
-                Who::Assistant,
-                "All its subtasks are done",
-                now,
-            )
-            .await?;
-            update(
-                txn,
-                parent,
-                TaskChange::status(Status::Done),
-                Who::Assistant,
-                None,
-                now,
-                depth,
-            )
-            .await?;
-        } else if !finished && p.status == Status::Done {
-            update(
-                txn,
-                parent,
-                TaskChange::status(Status::Todo),
-                Who::Assistant,
-                None,
-                now,
-                depth,
-            )
-            .await?;
-        } else {
-            touch(txn, parent, now).await?;
-        }
-        Ok(())
     })
 }
 
