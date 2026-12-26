@@ -1,5 +1,7 @@
 // License: PolyForm-Noncommercial-1.0.0
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/client/errors.ts";
@@ -16,6 +18,8 @@ import type {
   WorkItemSummary,
 } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { contrastRatio } from "@/design-system/theme/colorMath.ts";
+import { PALETTES } from "@/design-system/theme/palette.ts";
 import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -909,5 +913,20 @@ describe("Desktop Issues PR 5 Board, Finish-Line Panel & Older Issues", () => {
     });
     expect(screen.getByTestId("issue-detail-panel")).toHaveTextContent("OS-424");
     expect(screen.getByTestId("issue-detail-panel")).not.toHaveTextContent("OS-419");
+  });
+
+  it("styles .iss-sun-btn with --eh-sun and --eh-sun-ink matching Doop C37X2i8KBN with >= 4.5:1 contrast", () => {
+    const css = readFileSync(path.resolve(import.meta.dirname, "issuesBoard.css"), "utf8");
+    const blockMatch = css.match(/\.iss-sun-btn\s*\{([^}]*)\}/);
+    expect(blockMatch).not.toBeNull();
+    const block = blockMatch![1]!;
+    expect(block).toContain("background: var(--eh-sun)");
+    expect(block).toContain("color: var(--eh-sun-ink)");
+    expect(block).not.toContain("var(--eh-ring-needs)");
+    expect(block).not.toMatch(/#1b1712/i);
+
+    expect(PALETTES.light.sun).toBe("#FFB84D");
+    expect(contrastRatio(PALETTES.light.sunInk, PALETTES.light.sun)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(PALETTES.dark.sunInk, PALETTES.dark.sun)).toBeGreaterThanOrEqual(4.5);
   });
 });

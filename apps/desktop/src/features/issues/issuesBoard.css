@@ -85,8 +85,12 @@
 }
 
 .iss-sun-btn {
-  background: var(--eh-ring-needs);
-  color: #1b1712;
+  background: var(--eh-sun);
+  color: var(--eh-sun-ink);
+}
+
+.iss-sun-btn:hover:not(:disabled) {
+  background: var(--eh-sun-hover);
 }
 
 .iss-part-row {

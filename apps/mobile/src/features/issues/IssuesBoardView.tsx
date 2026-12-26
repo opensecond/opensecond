@@ -31,7 +31,7 @@ export interface IssuesBoardViewProps {
  * - Ends `Done` with `"Find older or cancelled"`.
  */
 export function IssuesBoardView({ roomId, spaceId, topInset, bottomInset, onOpenIssue, onOpenOlderIssues }: IssuesBoardViewProps) {
-  const { colors, warm } = useTheme();
+  const { scheme, colors, warm } = useTheme();
   const [stage, setStage] = useState<Pr5BoardStage>("working");
   const { counts, cardsByStage, needsBannerItems, isLoading, isFetching, refetch } = useIssuesBoard(spaceId, roomId);
 
@@ -44,7 +44,7 @@ export function IssuesBoardView({ roomId, spaceId, topInset, bottomInset, onOpen
   const cards = cardsByStage[stage];
 
   const sunColor = warm.chipSelectedInk;
-  const needBg = warm.sunFill;
+  const needBg = scheme === "dark" ? colors.statusWarningBg : warm.sunFill;
   const needLine = warm.sunLine;
 
   return (
@@ -128,6 +128,8 @@ export function IssuesBoardView({ roomId, spaceId, topInset, bottomInset, onOpen
             key={card.threadId}
             card={card}
             sunColor={sunColor}
+            needBg={needBg}
+            needLine={needLine}
             onPress={() => onOpenIssue(card.threadId, card.key, card.title)}
           />
         ))
@@ -149,7 +151,19 @@ export function IssuesBoardView({ roomId, spaceId, topInset, bottomInset, onOpen
   );
 }
 
-function MobileIssueCard({ card, sunColor, onPress }: { card: Pr5BoardCardView; sunColor: string; onPress: () => void }) {
+function MobileIssueCard({
+  card,
+  sunColor,
+  needBg,
+  needLine,
+  onPress,
+}: {
+  card: Pr5BoardCardView;
+  sunColor: string;
+  needBg: string;
+  needLine: string;
+  onPress: () => void;
+}) {
   const { colors } = useTheme();
   const leadRole = card.lead ? castRoleFor({ id: card.lead.agentId ?? "main", name: card.lead.displayName }) : null;
 
@@ -159,7 +173,14 @@ function MobileIssueCard({ card, sunColor, onPress }: { card: Pr5BoardCardView; 
       accessibilityRole="button"
       accessibilityLabel={`${card.title}. ${card.statusText}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.card,
+        {
+          backgroundColor: card.isAmberCard ? needBg : colors.surface,
+          borderColor: card.isAmberCard ? needLine : colors.border,
+        },
+        pressed && styles.pressed,
+      ]}
     >
       <Text style={[styles.cardTitle, { color: colors.text }]}>{card.title}</Text>
 
