@@ -634,14 +634,38 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         .await;
         let tools: ToolsList = serde_json::from_value(list_val).unwrap();
         let names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_str()).collect();
+        let more_desc = tools
+            .tools
+            .iter()
+            .find(|t| t.name == "more_tools")
+            .map_or_default(|t| t.description.as_str());
+        let in_more = |tool: &str| {
+            more_desc
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|tok| tok == tool)
+        };
+        let assert_absent = |tool: &str, msg: &str| {
+            assert!(!names.contains(&tool), "{msg} (found eager)");
+            assert!(!in_more(tool), "{msg} (found in more_tools)");
+        };
+        let assert_eager = |tool: &str, msg: &str| {
+            assert!(
+                names.contains(&tool),
+                "{msg} (missing from eager tools/list)"
+            );
+        };
+        let assert_lazy = |tool: &str, msg: &str| {
+            assert!(!names.contains(&tool), "{tool} should be lazy, not eager");
+            assert!(in_more(tool), "{msg} (missing from more_tools)");
+        };
         if disabled_id == HEALTH_PLUGIN_ID {
-            assert!(!names.contains(&"health_plugin_summary"));
-            assert!(!names.contains(&"health"));
-            assert!(!names.contains(&"screen_time"));
+            assert_absent("health_plugin_summary", "health_plugin_summary disabled");
+            assert_absent("health", "health disabled");
+            assert_absent("screen_time", "screen_time disabled");
         } else {
-            assert!(names.contains(&"health_plugin_summary"));
-            assert!(names.contains(&"health"));
-            assert!(names.contains(&"screen_time"));
+            assert_lazy("health_plugin_summary", "health_plugin_summary mounted");
+            assert_lazy("health", "health mounted");
+            assert_lazy("screen_time", "screen_time mounted");
         }
         if disabled_id == opensecond_plugin_memory::MEMORY_PLUGIN_ID {
             for tool in [
@@ -651,87 +675,67 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
                 "corrections",
                 "memory_summary",
             ] {
-                assert!(
-                    !names.contains(&tool),
-                    "{tool} must not mount when memory disabled"
-                );
+                assert_absent(tool, &format!("{tool} must not mount when memory disabled"));
             }
         } else {
-            for tool in [
-                "facts",
-                "fact_set",
-                "recall",
-                "corrections",
-                "memory_summary",
-            ] {
-                assert!(names.contains(&tool), "{tool} must stay mounted");
+            for tool in ["facts", "fact_set", "recall"] {
+                assert_eager(tool, &format!("{tool} must stay mounted"));
+            }
+            for tool in ["corrections", "memory_summary"] {
+                assert_lazy(tool, &format!("{tool} must stay mounted"));
             }
         }
         if disabled_id == "calendar" {
             for tool in ["calendar", "reminders", "add_event", "add_reminder"] {
-                assert!(
-                    !names.contains(&tool),
-                    "{tool} must not mount when calendar disabled"
+                assert_absent(
+                    tool,
+                    &format!("{tool} must not mount when calendar disabled"),
                 );
             }
         } else {
             for tool in ["calendar", "reminders", "add_event", "add_reminder"] {
-                assert!(names.contains(&tool), "{tool} must stay mounted");
+                assert_eager(tool, &format!("{tool} must stay mounted"));
             }
         }
         if disabled_id == "routines" {
-            assert!(
-                !names.contains(&"set_routines"),
-                "set_routines must not mount when routines disabled"
+            assert_absent(
+                "set_routines",
+                "set_routines must not mount when routines disabled",
             );
         } else {
-            assert!(
-                names.contains(&"set_routines"),
-                "set_routines must stay mounted"
-            );
+            assert_lazy("set_routines", "set_routines must stay mounted");
         }
         if disabled_id == "notes" {
             for tool in ["notes", "note_search", "diary_write"] {
-                assert!(
-                    !names.contains(&tool),
-                    "{tool} must not mount when notes disabled"
-                );
+                assert_absent(tool, &format!("{tool} must not mount when notes disabled"));
             }
         } else {
-            for tool in ["notes", "note_search", "diary_write"] {
-                assert!(names.contains(&tool), "{tool} must stay mounted");
+            for tool in ["notes", "note_search"] {
+                assert_eager(tool, &format!("{tool} must stay mounted"));
             }
+            assert_lazy("diary_write", "diary_write must stay mounted");
         }
         if disabled_id == "theme" {
-            assert!(
-                !names.contains(&"theme"),
-                "theme must not mount when theme disabled"
-            );
+            assert_absent("theme", "theme must not mount when theme disabled");
         } else {
-            assert!(names.contains(&"theme"), "theme must stay mounted");
+            assert_lazy("theme", "theme must stay mounted");
         }
         if disabled_id == "calls" {
             for tool in ["mac_record", "call_transcribe"] {
-                assert!(
-                    !names.contains(&tool),
-                    "{tool} must not mount when calls disabled"
-                );
+                assert_absent(tool, &format!("{tool} must not mount when calls disabled"));
             }
         } else {
             for tool in ["mac_record", "call_transcribe"] {
-                assert!(names.contains(&tool), "{tool} must stay mounted");
+                assert_lazy(tool, &format!("{tool} must stay mounted"));
             }
         }
         if disabled_id == "hands" {
             for tool in ["browser_open", "chrome_pair", "mac_screen"] {
-                assert!(
-                    !names.contains(&tool),
-                    "{tool} must not mount when hands disabled"
-                );
+                assert_absent(tool, &format!("{tool} must not mount when hands disabled"));
             }
         } else {
             for tool in ["browser_open", "chrome_pair", "mac_screen"] {
-                assert!(names.contains(&tool), "{tool} must stay mounted");
+                assert_lazy(tool, &format!("{tool} must stay mounted"));
             }
         }
         if disabled_id == "messaging" {
@@ -741,9 +745,9 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
                 "whatsapp_send",
                 "gmail_connect",
             ] {
-                assert!(
-                    !names.contains(&tool),
-                    "{tool} must not mount when messaging disabled"
+                assert_absent(
+                    tool,
+                    &format!("{tool} must not mount when messaging disabled"),
                 );
             }
         } else {
@@ -753,7 +757,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
                 "whatsapp_send",
                 "gmail_connect",
             ] {
-                assert!(names.contains(&tool), "{tool} must stay mounted");
+                assert_lazy(tool, &format!("{tool} must stay mounted"));
             }
         }
 
@@ -996,6 +1000,11 @@ async fn health_plugin_e2e_separation_walks_hooks_mcp_and_sse() {
     )
     .unwrap();
     let names: BTreeSet<&str> = list.tools.iter().map(|t| t.name.as_str()).collect();
+    let more_desc = list
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
     for tool in [
         "health",
         "screen_time",
@@ -1003,7 +1012,13 @@ async fn health_plugin_e2e_separation_walks_hooks_mcp_and_sse() {
         "health_sync_log",
         "health_plugin_configure",
     ] {
-        assert!(names.contains(tool), "missing health MCP tool {tool}");
+        assert!(!names.contains(tool), "{tool} should be lazy, not eager");
+        assert!(
+            more_desc
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|tok| tok == tool),
+            "missing health MCP tool {tool} from more_tools: {more_desc}"
+        );
     }
 
     let tool_res: CallToolResult = serde_json::from_value(
@@ -1078,6 +1093,13 @@ async fn dark_plugin_e2e_privacy_isolation_routing_policy_and_zero_tools() {
             "Dark Room must expose zero MCP tools, found {}",
             tool.name
         );
+        if tool.name == "more_tools" {
+            assert!(
+                !tool.description.to_ascii_lowercase().contains("dark"),
+                "Dark Room must expose zero lazy MCP tools, found {}",
+                tool.description
+            );
+        }
     }
 
     // Querying /api/plugins/dark/summary before /api/dark leaves dark.db uncreated on disk.

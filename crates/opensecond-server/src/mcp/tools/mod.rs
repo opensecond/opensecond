@@ -599,6 +599,26 @@ impl ToolSet {
             self.tools.push(tool);
         }
     }
+
+    /// Appends `extra` tools as deferred lazy entries without promoting them to the eager
+    /// `tools/list` catalog.
+    ///
+    /// Exact duplicate semantics (matching [`Self::with_lazy`]):
+    /// - If an eager tool with the same name already exists in `self.tools`, the incoming lazy
+    ///   entry is skipped so eager tools are never duplicated or demoted.
+    /// - If a lazy tool with the same name already exists in `self.lazy`, the earlier lazy entry
+    ///   is replaced so the later entry wins.
+    /// - Every lazy entry remains discoverable via `more_tools` / `use_tool` and directly
+    ///   callable via [`Self::get`] (`tools/call`).
+    pub(crate) fn extend_lazy(&mut self, extra: Vec<Box<dyn AnyTool>>) {
+        for tool in extra {
+            if self.tools.iter().any(|kept| kept.name() == tool.name()) {
+                continue;
+            }
+            self.lazy.retain(|kept| kept.name() != tool.name());
+            self.lazy.push(tool);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -877,7 +897,61 @@ mod tests {
             }
         }
         let full = registry.room_tools();
+        let full_eager: Vec<&str> = full.iter_eager().map(AnyTool::name).collect();
         let full_lazy: Vec<&str> = full.iter_lazy().map(AnyTool::name).collect();
+        let expected_full_eager =
+            eager.len() + crate::plugins::tool_registry::EAGER_PLUGIN_ROOM_TOOLS.len();
+        assert_eq!(
+            full_eager.len(),
+            expected_full_eager,
+            "unexpected full eager count: {full_eager:?}"
+        );
+        for allowlisted in crate::plugins::tool_registry::EAGER_PLUGIN_ROOM_TOOLS {
+            assert!(
+                full_eager.contains(allowlisted),
+                "{allowlisted} must stay eager in full room_tools()"
+            );
+            assert!(
+                !full_lazy.contains(allowlisted),
+                "{allowlisted} must not be duplicated in lazy list"
+            );
+            assert!(
+                full.get(allowlisted).is_some(),
+                "{allowlisted} must stay callable via ToolSet::get()"
+            );
+        }
+        for lazy_plugin_tool in [
+            "browser_open",
+            "mac_screen",
+            "messages_chats",
+            "slack_send",
+            "health",
+            "health_plugin_summary",
+            "theme",
+            "mcp_call",
+            "briefings_status",
+            "focus_stack_status",
+            "perceive_status",
+            "jisr_status",
+            "show_onboarding_card",
+            "set_routines",
+            "mac_record",
+            "memory_configure",
+        ] {
+            assert!(
+                !full_eager.contains(&lazy_plugin_tool),
+                "{lazy_plugin_tool} must be lazy by default in full room_tools()"
+            );
+            assert!(
+                full_lazy.contains(&lazy_plugin_tool),
+                "{lazy_plugin_tool} must be disclosed in full lazy list"
+            );
+            assert!(
+                full.get(lazy_plugin_tool).is_some(),
+                "{lazy_plugin_tool} must stay directly callable via ToolSet::get()"
+            );
+        }
+
         let full_before = ToolsList {
             tools: full.iter().map(to_info).collect(),
         };
@@ -896,11 +970,15 @@ mod tests {
             full_before_bytes,
             full_before_bytes.div_ceil(4),
             full_after.tools.len(),
-            full.iter_eager().count(),
+            full_eager.len(),
             full_after_bytes,
             full_after_bytes.div_ceil(4),
             full_saved,
             full_saved.div_ceil(4),
+        );
+        assert!(
+            full_after_bytes * 100 <= full_before_bytes * 50,
+            "expected >=50% full room+plugins byte reduction, got before={full_before_bytes} after={full_after_bytes}"
         );
 
         let without_move = room_tools().without(&[SESSION_MOVE]);
@@ -909,6 +987,90 @@ mod tests {
             !without_move
                 .iter_lazy()
                 .any(|tool| tool.name() == SESSION_MOVE)
+        );
+    }
+
+    #[test]
+    fn extend_lazy_preserves_eager_precedence_replaces_lazy_duplicates_and_keeps_get_callable() {
+        struct StubTool {
+            name: &'static str,
+            description: &'static str,
+        }
+
+        impl AnyTool for StubTool {
+            fn name(&self) -> &str {
+                self.name
+            }
+
+            fn description(&self) -> &str {
+                self.description
+            }
+
+            fn input_schema(&self) -> Value {
+                serde_json::json!({ "type": "object", "properties": {} })
+            }
+
+            fn call<'a>(
+                &'a self,
+                _ctx: &'a ToolContext,
+                _args: Value,
+            ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+                Box::pin(async { Ok(ToolOutput::text("ok")) })
+            }
+        }
+
+        let mut set = ToolSet::with_lazy(
+            vec![Box::new(StubTool {
+                name: "eager_core",
+                description: "original eager",
+            })],
+            vec![Box::new(StubTool {
+                name: "lazy_core",
+                description: "original lazy",
+            })],
+        );
+
+        set.extend_lazy(vec![
+            Box::new(StubTool {
+                name: "eager_core",
+                description: "shadow attempt",
+            }),
+            Box::new(StubTool {
+                name: "lazy_core",
+                description: "updated lazy",
+            }),
+            Box::new(StubTool {
+                name: "plugin_lazy",
+                description: "first plugin",
+            }),
+            Box::new(StubTool {
+                name: "plugin_lazy",
+                description: "second plugin",
+            }),
+        ]);
+
+        let eager_names: Vec<&str> = set.iter_eager().map(AnyTool::name).collect();
+        let lazy_names: Vec<&str> = set.iter_lazy().map(AnyTool::name).collect();
+        assert_eq!(eager_names, vec!["eager_core"]);
+        assert_eq!(lazy_names, vec!["lazy_core", "plugin_lazy"]);
+        assert_eq!(
+            set.get("eager_core").map(AnyTool::description),
+            Some("original eager")
+        );
+        assert_eq!(
+            set.get("lazy_core").map(AnyTool::description),
+            Some("updated lazy")
+        );
+        assert_eq!(
+            set.get("plugin_lazy").map(AnyTool::description),
+            Some("second plugin")
+        );
+
+        let stripped = set.without(&["plugin_lazy"]);
+        assert!(stripped.get("plugin_lazy").is_none());
+        assert_eq!(
+            stripped.iter_lazy().map(AnyTool::name).collect::<Vec<_>>(),
+            vec!["lazy_core"]
         );
     }
 }

@@ -664,7 +664,19 @@ async fn external_plugin_full_lifecycle_hooks_circuit_breaker_mcp_proxy_and_pers
     assert_eq!(st, 200);
     let list_rpc: RpcResponse = serde_json::from_str(&list_body).unwrap();
     let tools_list: ToolsList = serde_json::from_value(list_rpc.result.unwrap()).unwrap();
-    assert!(tools_list.tools.iter().any(|t| t.name == "external_lookup"));
+    assert!(
+        !tools_list.tools.iter().any(|t| t.name == "external_lookup"),
+        "external_lookup should be lazy by default rather than eager in tools/list"
+    );
+    let more_desc = tools_list
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
+    assert!(
+        more_desc.contains("external_lookup"),
+        "external_lookup missing from more_tools: {more_desc}"
+    );
 
     let (st, call_body) = send_req(
         &router,

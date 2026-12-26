@@ -946,6 +946,11 @@ async fn mcp_tools_list_and_invoke_briefings_tools() {
     let tools_list: ToolsList = serde_json::from_value(list_val).unwrap();
     let unique_names: BTreeSet<&str> = tools_list.tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(unique_names.len(), tools_list.tools.len());
+    let more_desc = tools_list
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
     for expected in [
         "briefings_status",
         "briefings_generate_digest",
@@ -953,7 +958,16 @@ async fn mcp_tools_list_and_invoke_briefings_tools() {
         "briefings_prep_action",
         "set_routines",
     ] {
-        assert!(unique_names.contains(expected), "missing tool {expected}");
+        assert!(
+            !unique_names.contains(expected),
+            "{expected} should be lazy, not eager"
+        );
+        assert!(
+            more_desc
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|tok| tok == expected),
+            "missing tool {expected} from more_tools: {more_desc}"
+        );
     }
 
     let cfg_res: CallToolResult = serde_json::from_value(

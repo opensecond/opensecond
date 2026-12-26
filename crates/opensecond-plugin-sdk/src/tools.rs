@@ -20,6 +20,10 @@ use crate::manifest::{Capability, PluginManifest};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ToolScope {
     /// Owner room sessions (`/mcp/opensecond` and room `/mcp/hut`).
+    ///
+    /// Room-scoped plugin tools are loaded lazily by default (disclosed via `more_tools` /
+    /// `use_tool` and directly callable via `tools/call`); only tools explicitly allowlisted by
+    /// the server's `ToolRegistry` are advertised eagerly in `tools/list`.
     Room,
     /// Runner task sessions (`/mcp/runner`).
     Runner,
@@ -333,6 +337,9 @@ impl<'a> PluginToolRegistrar<'a> {
     }
 
     /// Convenience helper registering a tool exclusively in [`ToolScope::Room`].
+    ///
+    /// Room-scoped plugin tools are exposed lazily by default (via `more_tools` / `use_tool` and
+    /// direct `tools/call`) unless explicitly allowlisted as eager by the kernel `ToolRegistry`.
     ///
     /// # Errors
     ///

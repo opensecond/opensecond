@@ -994,10 +994,21 @@ async fn perceive_local_and_hosted_backends_hooks_mcp_and_sse() {
     let _init: InitializeResult = serde_json::from_value(init_val).unwrap();
     let list_val = mcp_call(&router, &agent_bearer, 2, "tools/list", json!({})).await;
     let tools: ToolsList = serde_json::from_value(list_val).unwrap();
+    let more_desc = tools
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
     for name in ["perceive_status", "perceive_recent", "perceive_feedback"] {
         assert!(
-            tools.tools.iter().any(|t| t.name == name),
-            "missing tool {name}"
+            !tools.tools.iter().any(|t| t.name == name),
+            "{name} should be lazy, not eager"
+        );
+        assert!(
+            more_desc
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|tok| tok == name),
+            "missing lazy tool {name} from more_tools: {more_desc}"
         );
     }
 

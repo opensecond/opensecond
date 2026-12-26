@@ -15,6 +15,29 @@ use crate::mcp::tools::{
     family_tools, room_tools, runner_tools,
 };
 
+/// High-frequency everyday [`ToolScope::Room`] plugin tools advertised eagerly in `tools/list`.
+///
+/// Following an on-demand module loading model, the kernel (`ToolRegistry`) — not individual
+/// plugins — enforces this allowlist so plugins cannot unilaterally inflate the eager MCP schema
+/// budget. Every other [`ToolScope::Room`] plugin tool is appended lazily via
+/// [`ToolSet::extend_lazy`], keeping it discoverable via `more_tools` / `use_tool` and 100%
+/// directly callable via `tools/call`.
+pub(crate) const EAGER_PLUGIN_ROOM_TOOLS: &[&str] = &[
+    // Memory core
+    "recall",
+    "facts",
+    "fact_set",
+    "person_set",
+    "fact_drop",
+    // Calendar & Notes
+    "calendar",
+    "reminders",
+    "add_event",
+    "add_reminder",
+    "notes",
+    "note_search",
+];
+
 #[derive(Default)]
 struct PluginToolState {
     registered: Vec<RegisteredPluginTool>,
@@ -144,12 +167,24 @@ impl ToolRegistry {
     }
 
     /// Projects the full owner room `ToolSet` (core room tools + [`ToolScope::Room`] plugin tools).
+    ///
+    /// Plugin tools in [`EAGER_PLUGIN_ROOM_TOOLS`] are appended eagerly; all other room plugin
+    /// tools are appended lazily via [`ToolSet::extend_lazy`] so they stay behind
+    /// `more_tools` / `use_tool` while remaining directly callable via `tools/call`.
     #[must_use]
     pub(crate) fn room_tools(&self) -> ToolSet {
         let mut set = room_tools();
         let extra = self.tools_for_scope(ToolScope::Room);
         if !extra.is_empty() {
-            set.extend(extra);
+            let (eager, lazy): (Vec<_>, Vec<_>) = extra
+                .into_iter()
+                .partition(|tool| EAGER_PLUGIN_ROOM_TOOLS.contains(&tool.name()));
+            if !eager.is_empty() {
+                set.extend(eager);
+            }
+            if !lazy.is_empty() {
+                set.extend_lazy(lazy);
+            }
         }
         set
     }
@@ -252,5 +287,99 @@ impl AnyTool for PluginToolAdapter {
                 is_error: output.is_error,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opensecond_plugin_sdk::{
+        Capability, NoPluginArgs, PluginManifest, PluginTool, PluginToolOutput, PluginToolRegistrar,
+    };
+
+    use super::*;
+
+    #[derive(Debug)]
+    struct TestPluginTool(&'static str);
+
+    impl PluginTool for TestPluginTool {
+        type Args = NoPluginArgs;
+
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn description(&self) -> &'static str {
+            "test plugin tool"
+        }
+
+        fn call<'a>(
+            &'a self,
+            _ctx: &'a PluginToolContext,
+            _args: Self::Args,
+        ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+            Box::pin(async { Ok(PluginToolOutput::text("ok")) })
+        }
+    }
+
+    #[test]
+    fn room_plugin_tools_are_lazy_unless_kernel_allowlisted_while_other_scopes_stay_eager() {
+        use std::borrow::Cow;
+
+        let manifest = PluginManifest {
+            id: Cow::Borrowed("test-lazy-scope"),
+            name: Cow::Borrowed("Test Lazy Scope"),
+            version: Cow::Borrowed("0.1.0"),
+            description: Cow::Borrowed("test"),
+            capabilities: Cow::Borrowed(&[Capability::RegisterTools]),
+            hooks: Cow::Borrowed(&[]),
+            migrations: Cow::Borrowed(&[]),
+            ui_slots: Cow::Borrowed(&[]),
+            settings_schema: None,
+            default_enabled: true,
+        };
+        let mut registrar = PluginToolRegistrar::new(&manifest);
+        registrar
+            .register(
+                &[ToolScope::Room, ToolScope::Family],
+                TestPluginTool("recall"),
+            )
+            .unwrap();
+        registrar
+            .register(&[ToolScope::Room], TestPluginTool("custom_plugin_tool"))
+            .unwrap();
+        registrar
+            .register(&[ToolScope::Family], TestPluginTool("family_only_tool"))
+            .unwrap();
+        registrar
+            .register(&[ToolScope::Runner], TestPluginTool("runner_only_tool"))
+            .unwrap();
+        registrar
+            .register(&[ToolScope::Agent], TestPluginTool("agent_only_tool"))
+            .unwrap();
+
+        let registry = ToolRegistry::new();
+        registry
+            .register_plugin_tools(registrar.into_tools())
+            .unwrap();
+
+        let room = registry.room_tools();
+        assert!(room.iter_eager().any(|t| t.name() == "recall"));
+        assert!(!room.iter_lazy().any(|t| t.name() == "recall"));
+        assert!(!room.iter_eager().any(|t| t.name() == "custom_plugin_tool"));
+        assert!(room.iter_lazy().any(|t| t.name() == "custom_plugin_tool"));
+        assert!(room.get("custom_plugin_tool").is_some());
+
+        let family = registry.family_tools();
+        assert!(family.iter_eager().any(|t| t.name() == "recall"));
+        assert!(family.iter_eager().any(|t| t.name() == "family_only_tool"));
+        assert!(!family.has_lazy());
+
+        let runner = registry.runner_tools();
+        assert!(runner.iter_eager().any(|t| t.name() == "runner_only_tool"));
+        assert!(!runner.has_lazy());
+
+        let agent = registry.agent_tools(&Agent::main(), &[]);
+        assert!(agent.iter_eager().any(|t| t.name() == "agent_only_tool"));
+        assert!(!agent.has_lazy());
     }
 }

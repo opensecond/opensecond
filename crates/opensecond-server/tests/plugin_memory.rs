@@ -965,10 +965,15 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
         tools_list.tools.len(),
         "MCP tool name collision detected!"
     );
+    let more_desc = tools_list
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
+    for expected in ["facts", "fact_set", "recall"] {
+        assert!(names.contains(expected), "missing eager tool '{expected}'");
+    }
     for expected in [
-        "facts",
-        "fact_set",
-        "recall",
         "corrections",
         "memory_summary",
         "memory_profile_preview",
@@ -978,7 +983,16 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
         "memory_cue_action",
         "memory_configure",
     ] {
-        assert!(names.contains(expected), "missing tool '{expected}'");
+        assert!(
+            !names.contains(expected),
+            "'{expected}' should be lazy, not eager"
+        );
+        assert!(
+            more_desc
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|tok| tok == expected),
+            "missing lazy tool '{expected}' from more_tools: {more_desc}"
+        );
     }
 
     // Mutate config & cue via MCP tools in Room scope.

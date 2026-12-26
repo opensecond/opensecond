@@ -823,10 +823,19 @@ async fn show_onboarding_card_tool_and_onboarding_changed_sse() {
     )
     .unwrap();
     assert!(
-        listed
+        !listed
             .tools
             .iter()
             .any(|t| t.name == "show_onboarding_card")
+    );
+    let more_desc = listed
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
+    assert!(
+        more_desc.contains("show_onboarding_card"),
+        "show_onboarding_card missing from more_tools: {more_desc}"
     );
 
     let call_res: CallToolResult = serde_json::from_value(
@@ -931,6 +940,12 @@ async fn disabling_onboarding_plugin_omits_routes_hooks_and_tools() {
             .iter()
             .any(|t| t.name == "show_onboarding_card")
     );
+    let more_desc = listed
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
+    assert!(!more_desc.contains("show_onboarding_card"));
 
     let input_main = TurnContextInput {
         room: RoomId::MAIN,

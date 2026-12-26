@@ -1336,8 +1336,17 @@ async fn plugin_http_routes_discovery_mcp_tool_sse_and_shutdown() {
     let list_rpc: RpcResponse = serde_json::from_str(&list_body).unwrap();
     let tools_list: ToolsList = serde_json::from_value(list_rpc.result.unwrap()).unwrap();
     assert!(
-        tools_list.tools.iter().any(|t| t.name == "demo_echo"),
-        "demo_echo missing from tools/list"
+        !tools_list.tools.iter().any(|t| t.name == "demo_echo"),
+        "demo_echo should be lazy by default rather than eager in tools/list"
+    );
+    let more_desc = tools_list
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
+    assert!(
+        more_desc.contains("demo_echo"),
+        "demo_echo missing from more_tools: {more_desc}"
     );
 
     let (call_status, call_body) = send_req(
