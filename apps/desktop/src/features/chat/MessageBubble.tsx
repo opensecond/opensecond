@@ -32,6 +32,7 @@ import { EventBatch } from "./EventBatch.tsx";
 import { GroupEventPill } from "./GroupEventPill.tsx";
 import { getGroupEventBlock } from "./groupInfoModel.ts";
 import { isRollup } from "./eventRows.ts";
+import { isThreadUpdate } from "./threadUpdateDetect.ts";
 import { openRoomSidebarAgentInfo } from "./sidebar/roomSidebarStore.ts";
 import { buildExtraMessageMenuEntries, formatForPasting } from "./messageExtraActions.ts";
 import { QuoteCard } from "./QuoteCard.tsx";
@@ -46,6 +47,7 @@ import { linkedIssueIdOf } from "@/features/issues/issuesChannel.ts";
 
 const LazyMessageBlocks = lazy(() => import("./MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 const LazyOpsReportReceiptPill = lazy(() => import("./OpsReportReceiptPill.tsx").then((m) => ({ default: m.OpsReportReceiptPill })));
+const LazyThreadUpdateRow = lazy(() => import("./ThreadUpdateRow.tsx").then((m) => ({ default: m.ThreadUpdateRow })));
 
 export function isHtmlReportTarget(href: string): boolean {
   const clean = href.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
@@ -83,6 +85,8 @@ export interface MessageBubbleProps {
   authorTitle?: string | null;
   /** True in a private 1:1 Agent DM to keep turn headers quiet without repeating role badges. */
   isDirectDm?: boolean;
+  /** False when a newer ask rollup for the same thread supersedes this one in a parent timeline. */
+  isLatestAskForThread?: boolean;
   /** True right after this reply hands off so the character settles with happy `^ ^` eyes. */
   justArrived?: boolean;
   /** Whether the active room supports reporting messages to `#ops`. */
@@ -125,6 +129,7 @@ export function MessageBubble({
   authorRole = "lead",
   authorTitle,
   isDirectDm = false,
+  isLatestAskForThread,
   justArrived = false,
   canReport = false,
   localOpsReport = null,
@@ -218,6 +223,36 @@ export function MessageBubble({
 
   if (message.event && !isRollup(message)) {
     return <EventBatch text={message.text} noticer={authorLabel} ids={[message.id]} isHighlighted={isHighlighted} />;
+  }
+
+  if (isThreadUpdate(message)) {
+    return (
+      <Suspense fallback={null}>
+        <LazyThreadUpdateRow
+          message={message}
+          roomId={roomId}
+          isDirectDm={isDirectDm}
+          isHighlighted={isHighlighted}
+          isLatestAskForThread={isLatestAskForThread}
+          onOpenThread={onOpenThread}
+          onOpenReport={onOpenReport}
+          onOpenExternal={onOpenExternal}
+          onOpenLink={(href) => {
+            if (isHtmlReportTarget(href)) {
+              const label = href.split("/").pop()?.split("?")[0] ?? "HTML Report";
+              onOpenReport(label, href);
+              return;
+            }
+            if (href.startsWith("opensecond://")) {
+              openOpensecondHref(store, href, roomId, onNavigate);
+              return;
+            }
+            onOpenExternal(href);
+          }}
+          resolveTaskTitle={resolveTaskTitle}
+        />
+      </Suspense>
+    );
   }
 
   const handleLink = (href: string) => {
@@ -460,29 +495,12 @@ export function MessageBubble({
     </div>
   );
 
-  const statusBadges = (isPinned || message.rollup) && (
+  const statusBadges = isPinned && (
     <div className="flex flex-wrap items-center gap-1.5">
-      {message.rollup && (
-        <Badge
-          tone={
-            message.rollup.trigger === "done"
-              ? "success"
-              : message.rollup.trigger === "blocked" || message.rollup.trigger === "ask"
-                ? "warn"
-                : "accent"
-          }
-          variant="soft"
-          data-testid={`rollup-badge-${message.id}`}
-        >
-          {`Roll-up · ${message.rollup.key} · ${message.rollup.trigger}`}
-        </Badge>
-      )}
-      {isPinned && (
-        <Badge tone="accent" variant="soft" data-testid={`pinned-badge-${message.id}`}>
-          <Icon name="pin" weight="fill" className="mr-1 h-2.5 w-2.5" />
-          Pinned
-        </Badge>
-      )}
+      <Badge tone="accent" variant="soft" data-testid={`pinned-badge-${message.id}`}>
+        <Icon name="pin" weight="fill" className="mr-1 h-2.5 w-2.5" />
+        Pinned
+      </Badge>
     </div>
   );
 

@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 import { chatCardSurface } from "./chatCard";
-import { eventLines, eventSummary, noticedLine } from "./rows";
+import { eventLines, eventSummary, isIgnoredEventOnly, noticedLine } from "./rows";
 
 /**
  * What the server told the ember (events, check-ins): not conversation, so one quiet whisper in the middle, `Juniper
@@ -13,6 +13,7 @@ export function EventBatch({ text, noticer }: { text: string; noticer: string })
   const theme = useTheme();
   const { colors, spacing } = theme;
   const [openForText, setOpenForText] = useState<string | null>(null);
+  if (isIgnoredEventOnly(text)) return null;
   const open = openForText === text;
   const lines = eventLines(text);
   const summary = lines.length > 0 ? eventSummary(lines) : text;

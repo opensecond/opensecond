@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { cn, Icon } from "@/design-system/index.ts";
-import { eventLines, eventSummary, noticedLine } from "./eventRows.ts";
+import { eventLines, eventSummary, isIgnoredEventOnly, noticedLine } from "./eventRows.ts";
 
 export interface EventBatchProps {
   text: string;
@@ -12,6 +12,7 @@ export interface EventBatchProps {
 /** Quiet collapsible 1-line summary of consecutive non-conversation server event lines. */
 export function EventBatch({ text, noticer, ids, isHighlighted = false }: EventBatchProps) {
   const [open, setOpen] = useState(false);
+  if (isIgnoredEventOnly(text)) return null;
   const lines = eventLines(text);
   const canExpand = lines.length > 0;
   const summary = canExpand ? eventSummary(lines) : text.replace(/\s+/g, " ").trim();

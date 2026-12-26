@@ -65,6 +65,7 @@ vi.mock("react-native-reanimated", () => {
     useReducedMotion: () => false,
   };
 });
+vi.mock("./ThreadUpdateRow", () => ({ ThreadUpdateRow: () => null }));
 
 vi.mock("@/theme", () => ({
   monoFont: "monospace",

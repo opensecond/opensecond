@@ -1351,6 +1351,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             mentions={mentionProfiles}
             onMentionPress={handleMentionPress}
             agents={data?.agents ?? undefined}
+            issues={data?.issues ?? undefined}
+            rooms={data?.rooms ?? undefined}
             roomRow={current}
             isDirectDm={isDirectDm}
             liveDelegations={liveDelegations}

@@ -102,6 +102,12 @@ vi.mock("./Bubbles", () => ({
   UserBubble: ({ text }: { text: string }) => <div data-testid="user-bubble">{text}</div>,
 }));
 vi.mock("./EventBatch", () => ({ EventBatch: ({ text }: { text: string }) => <div>{text}</div> }));
+vi.mock("./ThreadUpdateRow", () => ({
+  ThreadUpdateRow: ({ message }: { message: ChatMsg }) => <div data-testid={`thread-update-${message.id}`}>{message.text}</div>,
+  ThreadUpdateFold: ({ id, msgs }: { id: string; msgs: readonly ChatMsg[] }) => (
+    <div data-testid={`thread-update-fold-${id}`}>{`${msgs.length} finished`}</div>
+  ),
+}));
 vi.mock("./ProposalCards", () => ({ ProposalCards: () => <div data-testid="proposal-cards" /> }));
 vi.mock("./QuickReplies", () => ({
   QuickReplies: ({ replies }: { replies: readonly { label: string }[] }) => (
@@ -273,6 +279,30 @@ describe("MessageList FlashList wiring", () => {
     ).toBe("group_event");
     expect(getMessageListItemType({ kind: "message", key: "1", msg: msg(1, true, "Hi"), stamp: null })).toBe("user");
     expect(getMessageListItemType({ kind: "message", key: "2", msg: msg(2, false, "Hello"), stamp: null })).toBe("assistant");
+    expect(
+      getMessageListItemType({
+        kind: "message",
+        key: "4",
+        msg: msg(4, false, 'Thread "Fix cards" finished: Done', {
+          event: true,
+          rollup: { room: 42, task: 12, key: "K-12", title: "Fix cards", trigger: "done" },
+        }),
+        stamp: null,
+      }),
+    ).toBe("thread_update");
+    expect(
+      getMessageListItemType({
+        kind: "threadUpdateFold",
+        key: "fold-4",
+        msgs: [
+          msg(4, false, "One", { event: true, rollup: { room: 42, task: 12, key: "K-12", title: "One", trigger: "done" } }),
+          msg(5, false, "Two", { event: true, rollup: { room: 43, task: 13, key: "K-13", title: "Two", trigger: "done" } }),
+          msg(6, false, "Three", { event: true, rollup: { room: 44, task: 14, key: "K-14", title: "Three", trigger: "done" } }),
+        ],
+        ids: [4, 5, 6],
+        stamp: null,
+      }),
+    ).toBe("thread_update_fold");
     expect(
       getMessageListItemType({
         kind: "message",

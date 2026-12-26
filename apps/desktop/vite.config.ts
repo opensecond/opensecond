@@ -238,6 +238,9 @@ export default defineConfig({
           ) {
             return "issues-lazy";
           }
+          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:ThreadUpdateRow\.tsx|threadUpdates\.ts)$/.test(id)) {
+            return "thread-updates-lazy";
+          }
           return undefined;
         },
       },

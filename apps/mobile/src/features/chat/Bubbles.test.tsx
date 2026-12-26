@@ -135,6 +135,7 @@ vi.mock("./TraceRow", () => ({ TraceRow: () => null }));
 vi.mock("./Attachments", () => ({ Attachments: () => null }));
 vi.mock("./QuoteView", () => ({ QuoteView: () => null }));
 vi.mock("./RefChips", () => ({ RefChips: () => null }));
+vi.mock("./ThreadUpdateRow", () => ({ ThreadUpdateRow: () => null }));
 vi.mock("./AnchorThreadLine", () => ({ AnchorThreadLine: () => null }));
 vi.mock("./DelegationGroupCard", () => ({ DelegationGroupCard: () => null }));
 vi.mock("./chatCard", () => ({ chatInk: () => "#111111" }));

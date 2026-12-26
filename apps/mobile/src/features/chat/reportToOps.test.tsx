@@ -107,6 +107,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-reanimated", () => ({
   useReducedMotion: () => false,
 }));
+vi.mock("./ThreadUpdateRow", () => ({ ThreadUpdateRow: () => null }));
 vi.mock("@/ui", () => ({
   Button: ({ label, disabled }: { label: string; disabled?: boolean }) => (
     <button type="button" disabled={disabled}>

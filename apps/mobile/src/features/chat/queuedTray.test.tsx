@@ -56,6 +56,7 @@ vi.mock("./AnchorThreadLine", () => ({ AnchorThreadLine: () => null }));
 vi.mock("./Attachments", () => ({ Attachments: () => null }));
 vi.mock("./TraceRow", () => ({ TraceRow: () => null }));
 vi.mock("./RefChips", () => ({ RefChips: () => null }));
+vi.mock("./ThreadUpdateRow", () => ({ ThreadUpdateRow: () => null }));
 vi.mock("@/features/files/ServerImage", () => ({ ServerImage: () => null }));
 
 const long = `Also: ${"check every step of the launch plan. ".repeat(6)}`.trim();
