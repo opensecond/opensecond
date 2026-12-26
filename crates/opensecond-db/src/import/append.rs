@@ -106,6 +106,10 @@ impl ImportStore {
     /// # Errors
     ///
     /// [`DbError::Query`], for one when a task is not there.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "maps every legacy task column and work-item lifecycle column into thread_work"
+    )]
     pub async fn update_tasks(&self, rows: &[ImportedTask]) -> Result<(), DbError> {
         use sea_orm::{ActiveModelTrait as _, ActiveValue::Set, sea_query::Expr};
         for row in rows {
@@ -144,6 +148,24 @@ impl ImportStore {
             } else {
                 opensecond_core::task::ThreadAssignee::Human
             };
+            let mapped_work_status = match row.status.as_str() {
+                "working" | "waiting" => "working",
+                "done" => "done",
+                "canceled" => "canceled",
+                _ => "todo",
+            };
+            let mapped_work_kind = if row.kind.as_deref() == Some("finding") {
+                "finding"
+            } else if parent_thread_id.is_some() {
+                "subtask"
+            } else if row.owner == "assistant" {
+                "issue"
+            } else {
+                "personal_todo"
+            };
+            let mapped_first_done =
+                (mapped_work_status == "done").then_some(row.done_at.unwrap_or(row.updated));
+            let mapped_closure_kind = (mapped_work_status == "done").then(|| "manual".to_owned());
             thread_work::ActiveModel {
                 room_id: Set(existing.room_id),
                 task_id: Set(row.id),
@@ -191,6 +213,11 @@ impl ImportStore {
                 requested_by: Set(row.requested_by.clone()),
                 assignee_kind: Set(assignee.kind_str().to_owned()),
                 assignee_agent_id: Set(assignee.agent_id().map(|a| a.as_str().to_owned())),
+                work_status: Set(Some(mapped_work_status.to_owned())),
+                first_done_at: Set(mapped_first_done),
+                child_required: Set(true),
+                work_kind: Set(mapped_work_kind.to_owned()),
+                closure_kind: Set(mapped_closure_kind),
                 ..Default::default()
             }
             .update(&self.txn)

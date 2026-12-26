@@ -31,6 +31,7 @@ pub use threads::{AgentThread, ThreadPlace};
 
 use crate::entity::{
     approval_request, configured_agent, message, project, room, space, thread_work,
+    work_item_assignment,
 };
 use crate::time::millis;
 use crate::{DbError, begin_write};
@@ -498,6 +499,13 @@ impl AgentStore {
             .one(&txn)
             .await?;
         if assigned_tasks.is_some() {
+            return Err(AgentStoreError::HasTasks(id.clone()));
+        }
+        let assigned_work_items = work_item_assignment::Entity::find()
+            .filter(work_item_assignment::Column::AgentId.eq(id.as_str()))
+            .one(&txn)
+            .await?;
+        if assigned_work_items.is_some() {
             return Err(AgentStoreError::HasTasks(id.clone()));
         }
         let authored = message::Entity::find()

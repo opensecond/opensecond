@@ -24,6 +24,10 @@ use opensecond_core::delegation::{
 };
 use opensecond_core::scope::{AgentMode, LanePolicy, ScopeLifetime, ScopeRole};
 use opensecond_core::task::{Status, ThreadAssignee};
+use opensecond_core::work_item::{
+    ActorKind, ClosureKind, DodOutcome, RelationKind, WorkActor, WorkEventKind, WorkKind,
+    WorkStatus, evaluate_dod, resolve_first_done_at,
+};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -589,10 +593,40 @@ impl DelegationStore {
                 budget_allocated_cents: Set(child.budget_allocated_cents.map(to_i64_saturating)),
                 budget_spent_cents: Set(0),
                 fence_token: Set(1),
+                work_status: Set(Some(WorkStatus::Todo.as_str().to_owned())),
+                first_done_at: Set(None),
+                child_required: Set(true),
+                work_kind: Set(WorkKind::Subtask.as_str().to_owned()),
+                closure_kind: Set(None),
                 ..Default::default()
             };
             apply_assignee_to_active_model(&mut work, &assignee);
             work.insert(&txn).await.map_err(DbError::Query)?;
+            let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
+                &txn,
+                child_room_id,
+                &assignee,
+                Some("assistant"),
+                now,
+            ))
+            .await?;
+            let _ = Box::pin(crate::work_items::append_event_in_tx(
+                &txn,
+                &crate::work_items::NewWorkEvent {
+                    thread_id: child_room_id,
+                    kind: WorkEventKind::Created,
+                    from_status: None,
+                    to_status: Some(WorkStatus::Todo),
+                    actor_kind: ActorKind::Agent,
+                    actor_id: Some(params.delegated_by_agent_id.as_str().to_owned()),
+                    reason: None,
+                    evidence_id: None,
+                    payload_json: "{}".to_owned(),
+                    idempotency_key: None,
+                    at: now,
+                },
+            ))
+            .await?;
 
             let role = if child.guest {
                 ScopeRole::ThreadGuest
@@ -644,6 +678,18 @@ impl DelegationStore {
                     note: Set(Some(format!("delegation group {}", params.group_id))),
                     created_at: Set(ts),
                     created_by: Set("assistant".to_owned()),
+                    ..Default::default()
+                }
+                .insert(&txn)
+                .await
+                .map_err(DbError::Query)?;
+                crate::entity::work_item_relation::ActiveModel {
+                    from_thread_id: Set(from_room.get()),
+                    to_thread_id: Set(to_room.get()),
+                    kind: Set(RelationKind::DependsOn.as_str().to_owned()),
+                    note: Set(Some(format!("delegation group {}", params.group_id))),
+                    created_by: Set("assistant".to_owned()),
+                    created_at_ms: Set(ts),
                     ..Default::default()
                 }
                 .insert(&txn)
@@ -834,26 +880,76 @@ impl DelegationStore {
         let mut propagated_canceled = Vec::new();
         let mut propagated_blocked = Vec::new();
 
+        let previous_work_status = tw
+            .work_status
+            .as_deref()
+            .and_then(WorkStatus::parse)
+            .unwrap_or_else(|| {
+                let legacy = Status::parse(&tw.status).unwrap_or(Status::Todo);
+                WorkStatus::from_legacy_status(legacy, false)
+            });
+        let previous_first_done = tw.first_done_at;
+        let previous_done_at = tw.done_at;
         let mut active = tw.clone().into_active_model();
         active.delegation_state = Set(Some(next.as_str().to_owned()));
         active.updated = Set(ts);
+        let mut logged_work_status = None;
         match next {
             DelegationState::Running => {
                 active.status = Set(Status::Working.as_str().to_owned());
+                active.work_status = Set(Some(WorkStatus::Working.as_str().to_owned()));
+                if previous_work_status != WorkStatus::Working {
+                    logged_work_status = Some((previous_work_status, WorkStatus::Working));
+                }
             }
             DelegationState::WaitingApproval => {
                 active.status = Set(Status::Waiting.as_str().to_owned());
+                let keep = if previous_work_status == WorkStatus::InReview {
+                    WorkStatus::InReview
+                } else {
+                    WorkStatus::Working
+                };
+                active.work_status = Set(Some(keep.as_str().to_owned()));
             }
             DelegationState::Completed => {
-                active.status = Set(Status::Done.as_str().to_owned());
-                active.done_at = Set(Some(ts));
+                let dod = Box::pin(evaluate_completed_child_dod_in_txn(&txn, thread_id)).await?;
+                if matches!(dod, DodOutcome::SatisfiedVerified) {
+                    active.work_status = Set(Some(WorkStatus::Done.as_str().to_owned()));
+                    active.status = Set(Status::Done.as_str().to_owned());
+                    active.closure_kind = Set(Some(ClosureKind::Verified.as_str().to_owned()));
+                    active.first_done_at = Set(resolve_first_done_at(
+                        previous_first_done,
+                        WorkStatus::Done,
+                        ts,
+                    ));
+                    active.done_at = Set(previous_done_at.or(Some(ts)));
+                    if previous_work_status != WorkStatus::Done {
+                        logged_work_status = Some((previous_work_status, WorkStatus::Done));
+                    }
+                } else {
+                    active.work_status = Set(Some(WorkStatus::InReview.as_str().to_owned()));
+                    active.status = Set(WorkStatus::InReview
+                        .legacy_status_for_dual_write(false, false)
+                        .as_str()
+                        .to_owned());
+                    active.first_done_at = Set(previous_first_done);
+                    active.done_at = Set(previous_done_at);
+                    if previous_work_status != WorkStatus::InReview {
+                        logged_work_status = Some((previous_work_status, WorkStatus::InReview));
+                    }
+                }
                 if let Some(note) = reason.filter(|s| !s.trim().is_empty()) {
                     active.last_note = Set(Some(note.trim().to_owned()));
                 }
             }
             DelegationState::Failed | DelegationState::Canceled => {
                 active.status = Set(Status::Canceled.as_str().to_owned());
-                active.done_at = Set(Some(ts));
+                active.work_status = Set(Some(WorkStatus::Canceled.as_str().to_owned()));
+                active.first_done_at = Set(previous_first_done);
+                active.done_at = Set(previous_done_at.or(Some(ts)));
+                if previous_work_status != WorkStatus::Canceled {
+                    logged_work_status = Some((previous_work_status, WorkStatus::Canceled));
+                }
                 if let Some(note) = reason.filter(|s| !s.trim().is_empty()) {
                     active.last_note = Set(Some(note.trim().to_owned()));
                 }
@@ -863,6 +959,39 @@ impl DelegationStore {
             | DelegationState::Blocked => {}
         }
         active.update(&txn).await.map_err(DbError::Query)?;
+        if let Some((from_ws, to_ws)) = logged_work_status {
+            let _ = Box::pin(crate::work_items::append_event_in_tx(
+                &txn,
+                &crate::work_items::NewWorkEvent {
+                    thread_id,
+                    kind: WorkEventKind::StatusChanged,
+                    from_status: Some(from_ws),
+                    to_status: Some(to_ws),
+                    actor_kind: ActorKind::Agent,
+                    actor_id: tw.assignee_agent_id.clone(),
+                    reason: reason
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    evidence_id: None,
+                    payload_json: "{}".to_owned(),
+                    idempotency_key: None,
+                    at: now,
+                },
+            ))
+            .await?;
+        }
+        if matches!(
+            next,
+            DelegationState::Completed | DelegationState::Failed | DelegationState::Canceled
+        ) && let Some(parent_id) = parent_thread_id
+        {
+            Box::pin(crate::work_items::reconcile_parent_in_tx(
+                &txn, parent_id, now, 0,
+            ))
+            .await
+            .map_err(|e| DbError::Query(sea_orm::DbErr::Custom(e.to_string())))?;
+        }
 
         if next == DelegationState::Completed {
             refunded_cents = release_for_threads_in_txn(&txn, &[thread_id], now).await?;
@@ -1474,14 +1603,121 @@ async fn cancel_single_in_txn(
 ) -> Result<RevokedThreadRecord, DbError> {
     let tid = RoomId::new(tw.room_id);
     let ts = millis(now);
+    let preserved_first_done = tw.first_done_at;
+    let preserved_done_at = tw.done_at;
+    let from_ws = tw
+        .work_status
+        .as_deref()
+        .and_then(WorkStatus::parse)
+        .unwrap_or_else(|| {
+            let legacy = Status::parse(&tw.status).unwrap_or(Status::Todo);
+            WorkStatus::from_legacy_status(legacy, false)
+        });
     let mut active = tw.into_active_model();
     active.delegation_state = Set(Some(DelegationState::Canceled.as_str().to_owned()));
     active.status = Set(Status::Canceled.as_str().to_owned());
-    active.done_at = Set(Some(ts));
+    active.work_status = Set(Some(WorkStatus::Canceled.as_str().to_owned()));
+    active.first_done_at = Set(preserved_first_done);
+    active.done_at = Set(preserved_done_at.or(Some(ts)));
     active.last_note = Set(Some(reason.to_owned()));
     active.updated = Set(ts);
     active.update(txn).await?;
+    if from_ws != WorkStatus::Canceled {
+        let _ = Box::pin(crate::work_items::append_event_in_tx(
+            txn,
+            &crate::work_items::NewWorkEvent {
+                thread_id: tid,
+                kind: WorkEventKind::StatusChanged,
+                from_status: Some(from_ws),
+                to_status: Some(WorkStatus::Canceled),
+                actor_kind: ActorKind::System,
+                actor_id: Some("delegation".to_owned()),
+                reason: Some(reason.to_owned()),
+                evidence_id: None,
+                payload_json: "{}".to_owned(),
+                idempotency_key: None,
+                at: now,
+            },
+        ))
+        .await?;
+    }
     revoke_thread_in_txn(txn, tid, now).await
+}
+
+async fn evaluate_completed_child_dod_in_txn(
+    txn: &DatabaseTransaction,
+    thread_id: RoomId,
+) -> Result<DodOutcome, DbError> {
+    let checks_rows = crate::entity::work_item_check::Entity::find()
+        .filter(crate::entity::work_item_check::Column::ThreadId.eq(thread_id.get()))
+        .all(txn)
+        .await?;
+    let ev_rows = crate::entity::work_item_evidence::Entity::find()
+        .filter(crate::entity::work_item_evidence::Column::ThreadId.eq(thread_id.get()))
+        .all(txn)
+        .await?;
+    let trust_map: std::collections::HashMap<i64, opensecond_core::work_item::EvidenceTrustLevel> =
+        ev_rows
+            .iter()
+            .filter_map(|e| {
+                opensecond_core::work_item::EvidenceTrustLevel::parse(&e.trust_level)
+                    .map(|t| (e.id, t))
+            })
+            .collect();
+    let domain_checks: Vec<opensecond_core::work_item::WorkCheck> = checks_rows
+        .into_iter()
+        .filter_map(|c| {
+            Some(opensecond_core::work_item::WorkCheck {
+                id: c.id,
+                kind: opensecond_core::work_item::CheckKind::parse(&c.kind)?,
+                label: c.label,
+                target_ref: c.target_ref,
+                required: c.required,
+                status: opensecond_core::work_item::CheckStatus::parse(&c.status)?,
+                satisfied_by_evidence_id: c.satisfied_by_evidence_id,
+                satisfied_trust_level: c
+                    .satisfied_by_evidence_id
+                    .and_then(|id| trust_map.get(&id).copied()),
+                satisfied_by_actor_kind: c
+                    .satisfied_by_actor_kind
+                    .as_deref()
+                    .and_then(ActorKind::parse),
+                waive_reason: c.waive_reason,
+            })
+        })
+        .collect();
+    let child_rows = thread_work::Entity::find()
+        .filter(thread_work::Column::ParentThreadId.eq(thread_id.get()))
+        .filter(thread_work::Column::Kind.is_null())
+        .all(txn)
+        .await?;
+    let domain_children: Vec<opensecond_core::work_item::ChildWorkItem> = child_rows
+        .into_iter()
+        .map(|c| {
+            let stage = c
+                .work_status
+                .as_deref()
+                .and_then(WorkStatus::parse)
+                .unwrap_or_else(|| {
+                    let legacy = Status::parse(&c.status).unwrap_or(Status::Todo);
+                    WorkStatus::from_legacy_status(legacy, false)
+                });
+            opensecond_core::work_item::ChildWorkItem {
+                thread_id: c.room_id,
+                key: format!("{}{}", opensecond_core::task::wire::KEY_PREFIX, c.task_id),
+                title: String::new(),
+                stage,
+                required: c.child_required,
+                depends_on_child_ids: Vec::new(),
+            }
+        })
+        .collect();
+    Ok(evaluate_dod(
+        &domain_checks,
+        &domain_children,
+        &WorkActor::system(),
+        false,
+    ))
 }
 
 async fn revoke_thread_in_txn(

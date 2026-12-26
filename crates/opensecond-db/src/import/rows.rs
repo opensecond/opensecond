@@ -984,6 +984,24 @@ impl ImportStore {
             } else {
                 opensecond_core::task::ThreadAssignee::Human
             };
+            let mapped_work_status = match row.status.as_str() {
+                "working" | "waiting" => "working",
+                "done" => "done",
+                "canceled" => "canceled",
+                _ => "todo",
+            };
+            let mapped_work_kind = if row.kind.as_deref() == Some("finding") {
+                "finding"
+            } else if row.parent.is_some() {
+                "subtask"
+            } else if row.owner == "assistant" {
+                "issue"
+            } else {
+                "personal_todo"
+            };
+            let mapped_first_done =
+                (mapped_work_status == "done").then_some(row.done_at.unwrap_or(row.updated));
+            let mapped_closure_kind = (mapped_work_status == "done").then(|| "manual".to_owned());
             thread_work::Entity::insert(thread_work::ActiveModel {
                 room_id: Set(room_id),
                 task_id: Set(row.id),
@@ -1046,6 +1064,11 @@ impl ImportStore {
                 budget_allocated_cents: Set(None),
                 budget_spent_cents: Set(0),
                 fence_token: Set(1),
+                work_status: Set(Some(mapped_work_status.to_owned())),
+                first_done_at: Set(mapped_first_done),
+                child_required: Set(true),
+                work_kind: Set(mapped_work_kind.to_owned()),
+                closure_kind: Set(mapped_closure_kind),
             })
             .on_conflict(
                 OnConflict::column(thread_work::Column::RoomId)
@@ -1056,6 +1079,11 @@ impl ImportStore {
                         thread_work::Column::AssigneeKind,
                         thread_work::Column::AssigneeAgentId,
                         thread_work::Column::Status,
+                        thread_work::Column::WorkStatus,
+                        thread_work::Column::FirstDoneAt,
+                        thread_work::Column::ChildRequired,
+                        thread_work::Column::WorkKind,
+                        thread_work::Column::ClosureKind,
                         thread_work::Column::Goal,
                         thread_work::Column::Project,
                         thread_work::Column::Pid,
