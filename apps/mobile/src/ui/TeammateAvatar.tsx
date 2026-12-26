@@ -7,6 +7,7 @@ import {
   BOT_CAST,
   BOT_FACE_INK,
   BOT_FACE_SPARK,
+  BOT_VIEW_BOX,
   botGradients,
   resolveBotIcon,
   type BotHairstyleCode,
@@ -29,6 +30,8 @@ export interface TeammateAvatarProps {
   size?: number;
   /** A small ink star at its lower right: your own lead, the one that answers for every Space. */
   lead?: boolean;
+  /** `"native"` uses the shared `-52 -61 104 104` viewBox so grouped faces align on one disc baseline. */
+  frame?: "centered" | "native";
   testID?: string;
 }
 
@@ -146,6 +149,7 @@ export function TeammateAvatar({
   state = "idle",
   size = 40,
   lead = false,
+  frame = "centered",
   testID,
 }: TeammateAvatarProps) {
   const { warm, colors } = useTheme();
@@ -158,6 +162,8 @@ export function TeammateAvatar({
     asleep: state === "sleep",
     happy: state === "happy",
   };
+  const nativeFrame = frame === "native";
+  const viewBox = nativeFrame ? BOT_VIEW_BOX : `${-FACE_SIDE / 2} ${-FACE_SIDE / 2} ${FACE_SIDE} ${FACE_SIDE}`;
   return (
     <View
       testID={testID}
@@ -166,8 +172,8 @@ export function TeammateAvatar({
       accessibilityLabel={castLabel(name, state)}
       style={{ width: size, height: size, opacity: ink.asleep ? 0.6 : 1 }}
     >
-      <Svg width={size} height={size} viewBox={`${-FACE_SIDE / 2} ${-FACE_SIDE / 2} ${FACE_SIDE} ${FACE_SIDE}`}>
-        <CastFace role={resolved.role} ink={ink} hairstyle={resolved.style} hands={hands} />
+      <Svg width={size} height={size} viewBox={viewBox}>
+        <CastFace role={resolved.role} ink={ink} hairstyle={resolved.style} hands={hands} centered={!nativeFrame} />
         {state === "waiting" ? (
           <Circle testID="teammate-waiting-dot" cx={34} cy={-34} r={11} fill={warm.sun} stroke={colors.background} strokeWidth={4} />
         ) : null}

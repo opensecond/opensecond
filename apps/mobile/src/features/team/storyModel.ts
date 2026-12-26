@@ -1,4 +1,4 @@
-import type { StoryIssue, TeammateRingSummary } from "./rings";
+import type { GroupRingSummary, StoryIssue, TeammateRingSummary } from "./rings";
 
 export interface StorySession {
   teammateId: string;
@@ -18,9 +18,18 @@ export function openTeammateStory(teammateId: string, rings: ReadonlyMap<string,
   return { teammateId, queue: summary.issues, index: 0, confirmation: null, visitedIds: [teammateId] };
 }
 
+/** Opens a group channel's issue story at its highest-priority open issue, or `null` when clear. */
+export function openGroupStory(roomId: number, groupRings: ReadonlyMap<number, GroupRingSummary>): StorySession | null {
+  const summary = groupRings.get(roomId);
+  if (!summary || summary.issues.length === 0) return null;
+  const key = `group:${roomId}`;
+  return { teammateId: key, queue: summary.issues, index: 0, confirmation: null, visitedIds: [key] };
+}
+
 /**
  * Steps backward or forward inside a story session.
  * Going backward clamps at index 0.
+ * Going forward past a group's last issue closes the story (`null`).
  * Going forward past a teammate's last issue jumps directly to the next unvisited teammate who
  * still needs the owner (`needsCount > 0`), or closes the story (`null`) when nobody else waits.
  */
@@ -31,6 +40,7 @@ export function stepStory(session: StorySession, delta: -1 | 1, orderedTeammates
   if (session.index + 1 < session.queue.length) {
     return { ...session, index: session.index + 1, confirmation: null };
   }
+  if (session.teammateId.startsWith("group:")) return null;
   const visited = new Set(session.visitedIds ?? [session.teammateId]);
   visited.add(session.teammateId);
   const seen = new Set(session.queue.map((i) => i.taskId));

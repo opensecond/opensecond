@@ -42,8 +42,8 @@ import { ChatsSearchBar, HomeRowView, SpaceChipsRow } from "./HomeParts";
 import { HomeStandIn } from "./HomeStates";
 import { IssueStoryModal } from "./IssueStoryModal";
 import { buildChatList, chatCountsSummary, duplicateChatNames, homeRows, homeStage, isMainRow, type ChatListEntry } from "./model";
-import { buildTeammateRings, type TeammateRingSummary } from "./rings";
-import { openTeammateStory, stepStory, storyConfirmationText, type StorySession } from "./storyModel";
+import { buildTeammateRings, buildGroupRings, type TeammateRingSummary } from "./rings";
+import { openGroupStory, openTeammateStory, stepStory, storyConfirmationText, type StorySession } from "./storyModel";
 
 /** Splits Home chat rows by row kind and whether a search snippet is shown. */
 export function getHomeListItemType(entry: { row: { kind: string }; matchedSnippet?: string | null }): string {
@@ -105,6 +105,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
 
   const allRows = useMemo(() => homeRows(state.data, gone, null), [state.data, gone]);
   const rings = useMemo(() => buildTeammateRings(state.data, gone, null), [state.data, gone]);
+  const groupRings = useMemo(() => buildGroupRings(state.data, gone, null), [state.data, gone]);
   const mutedRooms = useMemo(() => {
     const set = new Set<number>();
     for (const r of state.data?.rooms ?? []) {
@@ -347,16 +348,18 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           data={listResult.entries}
           keyExtractor={(entry) => entry.row.key}
           getItemType={getHomeListItemType}
-          extraData={{ rings, mutedRooms, serverDrafts, trimmedQuery, space, dupNames }}
+          extraData={{ rings, groupRings, mutedRooms, serverDrafts, trimmedQuery, space, dupNames }}
           renderItem={({ item }) => {
             const { row, matchedSnippet, matchedMessageId } = item;
             const ring = row.agentId ? rings.get(row.agentId) : undefined;
+            const groupRing = row.kind === "channel" ? groupRings.get(row.room) : undefined;
             const showSpaceTag = space === null && row.space != null && dupNames.has(row.name.trim().toLowerCase());
             const spaceTag = showSpaceTag ? (spaceNameById.get(row.space!) ?? null) : null;
             return (
               <HomeRowView
                 row={row}
                 ring={ring}
+                groupRing={groupRing}
                 spaceTag={spaceTag}
                 query={trimmedQuery}
                 matchedSnippet={matchedSnippet}
@@ -370,7 +373,11 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
                         if (opened) setStorySession(opened);
                         else openRoomChat(row.room, row.unread);
                       }
-                    : undefined
+                    : () => {
+                        const opened = openGroupStory(row.room, groupRings);
+                        if (opened) setStorySession(opened);
+                        else openRoomChat(row.room, row.unread);
+                      }
                 }
               />
             );

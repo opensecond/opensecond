@@ -2,7 +2,7 @@ import { OWNER, type AgentRow, type Decision, type Issue, type OpenSecondState, 
 import { fitStoryLine, selectStoryTextSource, storyTitle } from "@opensecond/content-core/storyText";
 import { assistantName } from "@/features/chat/channels";
 import { hostRoom, threadRoomOf } from "@/features/liveWork/agentWork";
-import { mainRoomOf } from "@/features/chat/rooms";
+import { isTaskThread, mainRoomOf, splitAgentRooms } from "@/features/chat/rooms";
 import { visible } from "@/features/approvals/model";
 import { hasActiveRunner, planComplete } from "@/features/tasks/threadState";
 import type { CastRole } from "@/theme/warm";
@@ -45,11 +45,7 @@ export interface StoryIssue {
   options: readonly StoryOption[];
 }
 
-export interface TeammateRingSummary {
-  agentId: string;
-  name: string;
-  role: CastRole;
-  room: number;
+export interface IssueRingSummary {
   issues: readonly StoryIssue[];
   needsCount: number;
   movingCount: number;
@@ -57,6 +53,19 @@ export interface TeammateRingSummary {
   waitingCount: number;
   signature: string;
   spokenLabel: string;
+}
+
+export interface TeammateRingSummary extends IssueRingSummary {
+  agentId: string;
+  name: string;
+  role: CastRole;
+  room: number;
+}
+
+export interface GroupRingSummary extends IssueRingSummary {
+  room: number;
+  name: string;
+  isIssues: boolean;
 }
 
 export interface RingArcSegment {
@@ -193,15 +202,19 @@ export function resolveIssueAgentId(
   return issue.owner === "assistant" ? "main" : null;
 }
 
-/** Spoken label for screen readers so ring status never relies on color alone. */
-export function ringAccessibilityLabel(name: string, counts: { needs: number; moving: number; paused?: number; waiting: number }): string {
+/** Human-readable status summary shared by teammate and group ring accessibility labels. */
+export function ringStatusText(counts: { needs: number; moving: number; paused?: number; waiting: number }): string {
   const parts: string[] = [];
   if (counts.needs > 0) parts.push(`${counts.needs} needs you`);
   if (counts.moving > 0) parts.push(`${counts.moving} working`);
   if ((counts.paused ?? 0) > 0) parts.push(`${counts.paused} paused`);
   if (counts.waiting > 0) parts.push(`${counts.waiting} up next`);
-  if (parts.length === 0) return `${name}, no open issues`;
-  return `${name}, ${parts.join(", ")}`;
+  return parts.length === 0 ? "no open issues" : parts.join(", ");
+}
+
+/** Spoken label for screen readers so ring status never relies on color alone. */
+export function ringAccessibilityLabel(name: string, counts: { needs: number; moving: number; paused?: number; waiting: number }): string {
+  return `${name}, ${ringStatusText(counts)}`;
 }
 
 /** Caps ring segments at `MAX_RING_SEGMENTS` while preserving at least one segment per active state. */
@@ -261,19 +274,20 @@ export function ringArcSegments(states: readonly RingIssueState[], radius: numbe
   }));
 }
 
-/**
- * Builds per-teammate ring summaries from existing `state.issues`, `state.agents`, and
- * `state.approvals` — zero duplicate client store.
- */
-export function buildTeammateRings(
-  state: OpenSecondState | undefined,
-  gone: ReadonlySet<number>,
-  space: number | null = null,
-): Map<string, TeammateRingSummary> {
-  const result = new Map<string, TeammateRingSummary>();
-  if (!state) return result;
+interface RingContext {
+  rooms: readonly RoomRow[];
+  roomsById: Map<number, RoomRow>;
+  agents: readonly AgentRow[];
+  mainRoom: number;
+  pendingApprovalTaskIds: Set<number>;
+  busyRooms: Set<number>;
+  liveRunningTaskIds: Set<number>;
+  meta: Map<string, { name: string; role: CastRole; room: number }>;
+}
 
+function collectRingContext(state: OpenSecondState): RingContext {
   const rooms = state.rooms ?? [];
+  const roomsById = new Map(rooms.map((r) => [r.id, r]));
   const agents = state.agents ?? [];
   const mainRoom = mainRoomOf(rooms, agents) ?? 1;
   const leadName = assistantName(state);
@@ -302,72 +316,190 @@ export function buildTeammateRings(
     });
   }
 
+  return { rooms, roomsById, agents, mainRoom, pendingApprovalTaskIds, busyRooms, liveRunningTaskIds, meta };
+}
+
+function toStoryIssue(
+  issue: Issue,
+  ringState: RingIssueState,
+  bucketKey: string,
+  info: { name: string; role: CastRole; room: number },
+  threadRoom: number | null,
+  fallbackRoom?: number | null,
+): StoryIssue {
+  const bodySource = selectStoryTextSource(ringState, {
+    question: issue.decision?.question,
+    action: issue.action,
+    planCurrentTitle: issue.plan?.current?.title,
+    waitingOn: issue.live?.waitingOn,
+    statusSummary: issue.live?.statusSummary,
+    idleMessage: issue.live?.idle?.message,
+    last: issue.last,
+    body: issue.body,
+    isPersonal: issue.owner === OWNER,
+  });
+  const fitted = fitStoryLine(ringState, bodySource, 1);
+  return {
+    taskId: issue.id,
+    key: issue.key,
+    title: storyTitle(issue.title),
+    body: fitted.text,
+    bodySource,
+    bodyCut: fitted.cut,
+    state: ringState,
+    teammateId: bucketKey,
+    teammateName: info.name,
+    role: info.role,
+    threadRoom,
+    chatRoom: threadRoom ?? issue.channelId ?? fallbackRoom ?? info.room,
+    decision: issue.decision ?? null,
+    options: ringState === "needs" ? optionListFor(issue) : [],
+  };
+}
+
+function finalizeRingIssues(name: string, rawIssues: readonly StoryIssue[]): IssueRingSummary {
+  const issues = [...rawIssues].sort((a, b) => STORY_STATE_ORDER.indexOf(a.state) - STORY_STATE_ORDER.indexOf(b.state));
+  const needsCount = issues.filter((i) => i.state === "needs").length;
+  const movingCount = issues.filter((i) => i.state === "moving").length;
+  const pausedCount = issues.filter((i) => i.state === "paused").length;
+  const waitingCount = issues.filter((i) => i.state === "waiting").length;
+  const signature = issues.map((i) => `${i.taskId}:${i.state}`).join("|");
+  return {
+    issues,
+    needsCount,
+    movingCount,
+    pausedCount,
+    waitingCount,
+    signature,
+    spokenLabel: ringAccessibilityLabel(name, {
+      needs: needsCount,
+      moving: movingCount,
+      paused: pausedCount,
+      waiting: waitingCount,
+    }),
+  };
+}
+
+function isIssuesChannelRoom(room: Pick<RoomRow, "name" | "task" | "kind">): boolean {
+  if (room.task != null || room.kind === "direct") return false;
+  return room.name.trim().toLowerCase() === "issues";
+}
+
+/**
+ * Builds per-teammate ring summaries from existing `state.issues`, `state.agents`, and
+ * `state.approvals` — zero duplicate client store.
+ */
+export function buildTeammateRings(
+  state: OpenSecondState | undefined,
+  gone: ReadonlySet<number>,
+  space: number | null = null,
+): Map<string, TeammateRingSummary> {
+  const result = new Map<string, TeammateRingSummary>();
+  if (!state) return result;
+
+  const ctx = collectRingContext(state);
   const buckets = new Map<string, StoryIssue[]>();
-  for (const id of meta.keys()) buckets.set(id, []);
+  for (const id of ctx.meta.keys()) buckets.set(id, []);
 
   for (const issue of state.issues ?? []) {
     if (space !== null && issue.spaceId != null && issue.spaceId !== space) continue;
     const threadRoom = threadRoomOf(issue, state);
-    const ringState = ringIssueStateOf(issue, gone, pendingApprovalTaskIds, liveRunningTaskIds, busyRooms, threadRoom);
+    const ringState = ringIssueStateOf(issue, gone, ctx.pendingApprovalTaskIds, ctx.liveRunningTaskIds, ctx.busyRooms, threadRoom);
     if (!ringState) continue;
-    const agentId = resolveIssueAgentId(issue, agents, rooms, state);
+    const agentId = resolveIssueAgentId(issue, ctx.agents, ctx.rooms, state);
     if (!agentId) continue;
-    const info = meta.get(agentId) ?? meta.get("main")!;
-    const bucketKey = meta.has(agentId) ? agentId : "main";
-    const bodySource = selectStoryTextSource(ringState, {
-      question: issue.decision?.question,
-      action: issue.action,
-      planCurrentTitle: issue.plan?.current?.title,
-      waitingOn: issue.live?.waitingOn,
-      statusSummary: issue.live?.statusSummary,
-      idleMessage: issue.live?.idle?.message,
-      last: issue.last,
-      body: issue.body,
-      isPersonal: issue.owner === OWNER,
-    });
-    const fitted = fitStoryLine(ringState, bodySource, 1);
-    buckets.get(bucketKey)!.push({
-      taskId: issue.id,
-      key: issue.key,
-      title: storyTitle(issue.title),
-      body: fitted.text,
-      bodySource,
-      bodyCut: fitted.cut,
-      state: ringState,
-      teammateId: bucketKey,
-      teammateName: info.name,
-      role: info.role,
-      threadRoom,
-      chatRoom: threadRoom ?? issue.channelId ?? info.room,
-      decision: issue.decision ?? null,
-      options: ringState === "needs" ? optionListFor(issue) : [],
-    });
+    const info = ctx.meta.get(agentId) ?? ctx.meta.get("main")!;
+    const bucketKey = ctx.meta.has(agentId) ? agentId : "main";
+    buckets.get(bucketKey)!.push(toStoryIssue(issue, ringState, bucketKey, info, threadRoom));
   }
 
-  for (const [agentId, info] of meta) {
-    const issues = (buckets.get(agentId) ?? []).sort((a, b) => STORY_STATE_ORDER.indexOf(a.state) - STORY_STATE_ORDER.indexOf(b.state));
-    const needsCount = issues.filter((i) => i.state === "needs").length;
-    const movingCount = issues.filter((i) => i.state === "moving").length;
-    const pausedCount = issues.filter((i) => i.state === "paused").length;
-    const waitingCount = issues.filter((i) => i.state === "waiting").length;
-    const signature = issues.map((i) => `${i.taskId}:${i.state}`).join("|");
+  for (const [agentId, info] of ctx.meta) {
     result.set(agentId, {
       agentId,
       name: info.name,
       role: info.role,
       room: info.room,
-      issues,
-      needsCount,
-      movingCount,
-      pausedCount,
-      waitingCount,
-      signature,
-      spokenLabel: ringAccessibilityLabel(info.name, {
-        needs: needsCount,
-        moving: movingCount,
-        paused: pausedCount,
-        waiting: waitingCount,
-      }),
+      ...finalizeRingIssues(info.name, buckets.get(agentId) ?? []),
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Builds per-group ring summaries from existing `state.issues`, attributing each open issue to its
+ * hosting group room (via thread room, `channelId`, or matching project `pid`) and aggregating
+ * Space-scoped open issues onto each Space's `# issues` tracker channel.
+ */
+export function buildGroupRings(
+  state: OpenSecondState | undefined,
+  gone: ReadonlySet<number>,
+  space: number | null = null,
+): Map<number, GroupRingSummary> {
+  const result = new Map<number, GroupRingSummary>();
+  if (!state) return result;
+
+  const ctx = collectRingContext(state);
+  const split = splitAgentRooms(ctx.rooms, ctx.agents);
+  const groupRooms = split.rooms.filter((r) => r.id !== ctx.mainRoom && !isTaskThread(r));
+
+  const buckets = new Map<number, StoryIssue[]>();
+  const issuesRooms: RoomRow[] = [];
+  for (const room of groupRooms) {
+    buckets.set(room.id, []);
+    if (isIssuesChannelRoom(room)) issuesRooms.push(room);
+  }
+
+  const projectRoomByPid = new Map<number, number>();
+  for (const room of groupRooms) {
+    if (room.project != null && !projectRoomByPid.has(room.project)) {
+      projectRoomByPid.set(room.project, room.id);
+    }
+  }
+
+  for (const issue of state.issues ?? []) {
+    const threadRoom = threadRoomOf(issue, state);
+    const issueHostRoom =
+      threadRoom != null && ctx.roomsById.has(threadRoom)
+        ? hostRoom(threadRoom, ctx.roomsById)
+        : issue.channelId != null
+          ? ctx.roomsById.has(issue.channelId)
+            ? hostRoom(issue.channelId, ctx.roomsById)
+            : issue.channelId
+          : issue.pid != null
+            ? (projectRoomByPid.get(issue.pid) ?? null)
+            : null;
+    const issueSpace = issue.spaceId ?? (issueHostRoom != null ? (ctx.roomsById.get(issueHostRoom)?.space ?? null) : null);
+    if (space !== null && issueSpace != null && issueSpace !== space) continue;
+
+    const ringState = ringIssueStateOf(issue, gone, ctx.pendingApprovalTaskIds, ctx.liveRunningTaskIds, ctx.busyRooms, threadRoom);
+    if (!ringState) continue;
+
+    const agentId = resolveIssueAgentId(issue, ctx.agents, ctx.rooms, state) ?? "main";
+    const info = ctx.meta.get(agentId) ?? ctx.meta.get("main")!;
+    const bucketKey = ctx.meta.has(agentId) ? agentId : "main";
+    const story = toStoryIssue(issue, ringState, bucketKey, info, threadRoom, issueHostRoom);
+
+    if (issueHostRoom != null && buckets.has(issueHostRoom)) {
+      const target = ctx.roomsById.get(issueHostRoom);
+      if (target && !isIssuesChannelRoom(target)) {
+        buckets.get(issueHostRoom)!.push(story);
+      }
+    }
+
+    for (const tracker of issuesRooms) {
+      if (tracker.space == null || issueSpace == null || tracker.space === issueSpace) {
+        buckets.get(tracker.id)!.push(story);
+      }
+    }
+  }
+
+  for (const room of groupRooms) {
+    result.set(room.id, {
+      room: room.id,
+      name: room.name,
+      isIssues: isIssuesChannelRoom(room),
+      ...finalizeRingIssues(room.name, buckets.get(room.id) ?? []),
     });
   }
 

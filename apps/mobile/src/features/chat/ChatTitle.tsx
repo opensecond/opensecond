@@ -2,10 +2,9 @@ import * as Haptics from "expo-haptics";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { AgentRow } from "@/api";
 import { agentCaption } from "@/features/approvals/model";
-import { ChannelIcon } from "@/features/notifications/ChannelIcon";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { GlassPill, TeammateAvatar, Text } from "@/ui";
+import { GlassPill, GroupAvatar, TeammateAvatar, Text } from "@/ui";
 import type { ChatFace } from "./chatHeader";
 import type { OpenSecondStatus } from "./status";
 
@@ -50,7 +49,7 @@ export function ChatTitle({
       >
         <View style={styles.row}>
           {face.kind === "channel" ? (
-            <ChannelIcon room={face.room} name={name} icon={face.icon} working={false} size={26} />
+            <GroupAvatar testID={`chat-header-group-avatar-${face.room}`} faces={face.faces} size={28} showRing={false} />
           ) : (
             <TeammateAvatar role={face.role} name={name} size={26} state={asleep ? "sleep" : "idle"} />
           )}
