@@ -73,7 +73,16 @@ export type MessageListItem =
   Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" } | { kind: "outcome"; key: "outcome" };
 
 export type MessageListItemType =
-  "user" | "assistant" | "media" | "thread_update" | "group_event" | "event_batch" | "pending" | "working" | "outcome";
+  | "user"
+  | "assistant"
+  | "media"
+  | "thread_update"
+  | "thread_update_fold"
+  | "group_event"
+  | "event_batch"
+  | "pending"
+  | "working"
+  | "outcome";
 
 /** Classifies each chat row into a dedicated FlashList recycling pool. */
 export function getMessageListItemType(item: MessageListItem): MessageListItemType {
@@ -85,7 +94,7 @@ export function getMessageListItemType(item: MessageListItem): MessageListItemTy
     case "outcome":
       return "outcome";
     case "threadUpdateFold":
-      return "thread_update";
+      return "thread_update_fold";
     case "groupEvent":
       return "group_event";
     case "events":
@@ -760,6 +769,7 @@ export function MessageList(props: MessageListProps) {
               roomRow={propsRoomRow}
               isDirectDm={propsIsDirectDm}
               dmAgentId={dmAgentId}
+              isLatestAskForThread={item.isLatestAskForThread}
               mentions={propsMentions}
               onMentionPress={propsOnMentionPress}
               onOpenThread={propsOnOpenThread}
@@ -1116,6 +1126,7 @@ const MessageRow = memo(function MessageRow({
   roomRow,
   isDirectDm,
   dmAgentId,
+  isLatestAskForThread,
   mentions,
   onMentionPress,
   onOpenThread,
@@ -1158,6 +1169,7 @@ const MessageRow = memo(function MessageRow({
   roomRow?: Pick<RoomRow, "id" | "kind" | "agents">;
   isDirectDm?: boolean;
   dmAgentId?: string | null;
+  isLatestAskForThread?: boolean;
   mentions?: readonly MentionMeta[];
   onMentionPress?: (meta: MentionMeta) => void;
   onOpenThread?: (room: number) => void;
@@ -1220,6 +1232,7 @@ const MessageRow = memo(function MessageRow({
             rooms={rooms}
             isDirectDm={isDirectDm}
             dmAgentId={dmAgentId}
+            isLatestAskForThread={isLatestAskForThread}
             mentions={mentions}
             onMentionPress={onMentionPress}
             onLink={onLink}

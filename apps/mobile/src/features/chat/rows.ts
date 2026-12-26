@@ -3,14 +3,14 @@ import { isLegacyRecheckMessage } from "./decisionCards";
 import { getGroupEventBlock } from "./groupEvents";
 import { hasIncidentReportBlock } from "./opsBlocks";
 import { normalizeQuoteExcerpt } from "./quoteSelection";
-import { isFoldableFinishedUpdate } from "./threadUpdates";
+import { isFoldableFinishedUpdate, isLatestAskInTimeline, latestAskIdByThread } from "./threadUpdates";
 
 // The chat as rows: each message on its own, group event pills standalone, every run of the server's event lines folded
 // into one, 3+ consecutive bare finished thread updates folded into one expandable row, a time over a row when 15
 // minutes passed since the one before (as Messages does).
 
 export type Row =
-  | { kind: "message"; key: string; msg: ChatMsg; stamp: Date | null }
+  | { kind: "message"; key: string; msg: ChatMsg; stamp: Date | null; isLatestAskForThread?: boolean }
   | { kind: "threadUpdateFold"; key: string; msgs: ChatMsg[]; ids: number[]; stamp: Date | null }
   | { kind: "groupEvent"; key: string; msg: ChatMsg; block: GroupEventBlock; stamp: Date | null }
   | { kind: "events"; key: string; text: string; ids: number[]; stamp: Date | null };
@@ -36,6 +36,7 @@ export function isIgnoredEventOnly(text: string): boolean {
 
 export function buildRows(chat: readonly ChatMsg[], issues?: readonly Issue[]): Row[] {
   const out: Row[] = [];
+  const latestAsk = latestAskIdByThread(chat);
   let last: number | null = null;
   for (const m of chat) {
     if (isLegacyRecheckMessage(m)) continue;
@@ -58,7 +59,9 @@ export function buildRows(chat: readonly ChatMsg[], issues?: readonly Issue[]): 
       out.push(
         eventRow
           ? { kind: "events", key: String(m.id), text: m.text, ids: [m.id], stamp }
-          : { kind: "message", key: String(m.id), msg: m, stamp },
+          : isLatestAskInTimeline(m, latestAsk)
+            ? { kind: "message", key: String(m.id), msg: m, stamp }
+            : { kind: "message", key: String(m.id), msg: m, stamp, isLatestAskForThread: false },
       );
     }
     if (!Number.isNaN(at)) last = at;

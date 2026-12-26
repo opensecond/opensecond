@@ -18,6 +18,8 @@ export interface ThreadUpdateAttachment {
   url: string;
   file?: ChatFile;
   ref?: MessageRef;
+  fileKind?: ChatFile["kind"];
+  isHtmlReport?: boolean;
 }
 
 export interface ParsedLegacyRollup {
@@ -61,6 +63,7 @@ export interface ResolveThreadUpdateInput {
   rooms?: readonly RoomRow[] | null;
   isDirectDm?: boolean;
   dmAgentId?: string | null;
+  isLatestAskForThread?: boolean;
 }
 
 const LEGACY_THREAD_RE =
@@ -186,6 +189,57 @@ function normalizeOptions(
   return out;
 }
 
+function hasKey(a?: string | null, b?: string | null, c?: string | null, d?: string | null): boolean {
+  return Boolean((a || b || c || d)?.trim());
+}
+
+export function threadUpdateTrigger(m: ChatMsg, matchedIssue?: Issue): string {
+  const ref = threadRefOf(m);
+  const rawTitle = m.rollup?.title ?? ref?.title ?? matchedIssue?.title ?? null;
+  return (
+    m.rollup?.trigger ??
+    ref?.trigger ??
+    inferTriggerFromVerb(parseLegacyRollupText(m.text, rawTitle, m.rollup?.key ?? null).parsedVerb) ??
+    "done"
+  ).toLowerCase();
+}
+
+export function hasUpdateAttachments(m: ChatMsg, matchedIssue: Issue | undefined): boolean {
+  if (m.files?.some((f) => hasKey(f.url, f.name))) return true;
+  if (m.refs?.some((r) => r.kind !== "thread" && hasKey(r.url, r.name, r.title, r.label))) return true;
+  if (matchedIssue?.artifacts?.some((a) => hasKey(a.url, a.name))) return true;
+  return false;
+}
+
+export interface LatestAskMap {
+  byTask: Map<number, number>;
+  byRoom: Map<number, number>;
+}
+
+export function latestAskIdByThread(chat: readonly ChatMsg[]): LatestAskMap {
+  const byTask = new Map<number, number>();
+  const byRoom = new Map<number, number>();
+  for (const m of chat) {
+    if (!isThreadUpdate(m) || threadUpdateTrigger(m) !== "ask") continue;
+    const ref = threadRefOf(m);
+    const taskId = m.rollup?.task ?? ref?.task ?? null;
+    const roomId = m.rollup?.room ?? ref?.room ?? null;
+    if (taskId != null) byTask.set(taskId, m.id);
+    if (roomId != null) byRoom.set(roomId, m.id);
+  }
+  return { byTask, byRoom };
+}
+
+export function isLatestAskInTimeline(m: ChatMsg, latest: LatestAskMap): boolean {
+  if (!isThreadUpdate(m) || threadUpdateTrigger(m) !== "ask") return true;
+  const ref = threadRefOf(m);
+  const taskId = m.rollup?.task ?? ref?.task ?? null;
+  const roomId = m.rollup?.room ?? ref?.room ?? null;
+  if (taskId != null && latest.byTask.get(taskId) !== m.id) return false;
+  if (roomId != null && latest.byRoom.get(roomId) !== m.id) return false;
+  return true;
+}
+
 function collectAttachments(msg: ChatMsg, matchedIssue: Issue | undefined): ThreadUpdateAttachment[] {
   const out: ThreadUpdateAttachment[] = [];
   const seen = new Set<string>();
@@ -197,16 +251,31 @@ function collectAttachments(msg: ChatMsg, matchedIssue: Issue | undefined): Thre
   };
 
   for (const file of msg.files ?? []) {
-    push({ kind: "file", name: file.name, url: file.url, file });
+    push({ kind: "file", name: file.name, url: file.url, file, fileKind: file.kind });
   }
   for (const ref of msg.refs ?? []) {
     if (ref.kind === "thread") continue;
-    const isFile = ref.kind === "file" || ref.kind === "report";
-    push({ kind: isFile ? "file" : "link", name: ref.name || ref.title || ref.label, url: ref.url ?? "", ref });
+    const url = ref.url ?? "";
+    const isFile = ref.kind === "file" || ref.kind === "report" || url.startsWith("/");
+    push({
+      kind: isFile ? "file" : "link",
+      name: ref.name || ref.title || ref.label,
+      url,
+      ref,
+      fileKind: isFile ? "file" : undefined,
+      isHtmlReport: ref.kind === "report",
+    });
   }
   for (const artifact of matchedIssue?.artifacts ?? []) {
-    const isLink = artifact.kind === "link" || /^https?:\/\//.test(artifact.url);
-    push({ kind: isLink ? "link" : "file", name: artifact.name, url: artifact.url });
+    const isLink = artifact.kind === "link" || /^(?:https?|opensecond):\/\//i.test(artifact.url);
+    const fileKind: ChatFile["kind"] = artifact.kind === "video" ? "video" : artifact.kind === "image" || artifact.thumb ? "image" : "file";
+    push({
+      kind: isLink ? "link" : "file",
+      name: artifact.name,
+      url: artifact.url,
+      fileKind: isLink ? undefined : fileKind,
+      isHtmlReport: !isLink && artifact.kind === "html",
+    });
   }
   return out;
 }
@@ -302,7 +371,7 @@ function leadFor(kind: ThreadUpdateKind, agentName: string | null, hideAgent: bo
 
 /** Resolves a thread update message into the single-row or single-card view model without falling back to the room lead. */
 export function resolveThreadUpdate(input: ResolveThreadUpdateInput): ThreadUpdateModel {
-  const { message, issues, agents, rooms, isDirectDm = false, dmAgentId = null } = input;
+  const { message, issues, agents, rooms, isDirectDm = false, dmAgentId = null, isLatestAskForThread = true } = input;
   const threadRef = threadRefOf(message);
   const taskId = message.rollup?.task ?? threadRef?.task ?? null;
   const threadRoomId = message.rollup?.room ?? threadRef?.room ?? null;
@@ -317,7 +386,7 @@ export function resolveThreadUpdate(input: ResolveThreadUpdateInput): ThreadUpda
   const hideAgent = agentName === null || (Boolean(isDirectDm) && dmAgentId != null && agentId === dmAgentId);
 
   const decisionBlock = decisionBlockOf(message);
-  const trigger = (message.rollup?.trigger ?? threadRef?.trigger ?? inferTriggerFromVerb(parsed.parsedVerb) ?? "done").toLowerCase();
+  const trigger = threadUpdateTrigger(message, matchedIssue);
   const attachments = collectAttachments(message, matchedIssue);
 
   let kind: ThreadUpdateKind;
@@ -328,13 +397,21 @@ export function resolveThreadUpdate(input: ResolveThreadUpdateInput): ThreadUpda
   let chosenAnswer: string | null = null;
   let realWords: string | null = parsed.realWords;
 
-  if (decisionBlock?.state === "answered" && decisionBlock.answeredChoice?.trim()) {
-    kind = "answered";
-    chosenAnswer = decisionBlock.answeredChoice.trim();
+  if (decisionBlock?.state === "answered" || decisionBlock?.state === "resolved") {
+    const choice = decisionBlock.answeredChoice?.trim();
+    if (choice) {
+      kind = "answered";
+      chosenAnswer = choice;
+    } else {
+      kind = "resolved_ask";
+    }
     realWords = null;
   } else if (trigger === "ask") {
     const parsedSplit = splitQuestionAndWhy(parsed.rawBody, title);
-    if (decisionBlock && decisionBlock.state !== "answered" && decisionBlock.state !== "resolved") {
+    if (!isLatestAskForThread) {
+      kind = "resolved_ask";
+      realWords = null;
+    } else if (decisionBlock) {
       kind = "ask";
       question = decisionBlock.question?.trim() || parsedSplit.question;
       why = decisionBlock.context?.trim() || decisionBlock.brief?.[0]?.trim() || parsedSplit.why;
@@ -400,12 +477,13 @@ export function isFoldableFinishedUpdate(m: ChatMsg, issues?: readonly Issue[]):
   if (!isThreadUpdate(m)) return false;
   if (m.blocks?.some((b) => b.kind === "decision")) return false;
   const threadRef = threadRefOf(m);
-  const rawTitle = m.rollup?.title ?? threadRef?.title ?? null;
+  const taskId = m.rollup?.task ?? threadRef?.task ?? null;
+  const roomId = m.rollup?.room ?? threadRef?.room ?? null;
+  const matchedIssue = findMatchedIssue(issues, taskId, roomId);
+  const rawTitle = m.rollup?.title ?? threadRef?.title ?? matchedIssue?.title ?? null;
   const parsed = parseLegacyRollupText(m.text, rawTitle, m.rollup?.key ?? null);
   const trigger = (m.rollup?.trigger ?? threadRef?.trigger ?? inferTriggerFromVerb(parsed.parsedVerb) ?? "done").toLowerCase();
   if (trigger !== "done") return false;
   if (parsed.realWords !== null) return false;
-  const matchedIssue = findMatchedIssue(issues, m.rollup?.task ?? threadRef?.task ?? null, m.rollup?.room ?? threadRef?.room ?? null);
-  if (collectAttachments(m, matchedIssue).length > 0) return false;
-  return true;
+  return !hasUpdateAttachments(m, matchedIssue);
 }

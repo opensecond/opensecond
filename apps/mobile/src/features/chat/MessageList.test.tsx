@@ -282,6 +282,30 @@ describe("MessageList FlashList wiring", () => {
     expect(
       getMessageListItemType({
         kind: "message",
+        key: "4",
+        msg: msg(4, false, 'Thread "Fix cards" finished: Done', {
+          event: true,
+          rollup: { room: 42, task: 12, key: "K-12", title: "Fix cards", trigger: "done" },
+        }),
+        stamp: null,
+      }),
+    ).toBe("thread_update");
+    expect(
+      getMessageListItemType({
+        kind: "threadUpdateFold",
+        key: "fold-4",
+        msgs: [
+          msg(4, false, "One", { event: true, rollup: { room: 42, task: 12, key: "K-12", title: "One", trigger: "done" } }),
+          msg(5, false, "Two", { event: true, rollup: { room: 43, task: 13, key: "K-13", title: "Two", trigger: "done" } }),
+          msg(6, false, "Three", { event: true, rollup: { room: 44, task: 14, key: "K-14", title: "Three", trigger: "done" } }),
+        ],
+        ids: [4, 5, 6],
+        stamp: null,
+      }),
+    ).toBe("thread_update_fold");
+    expect(
+      getMessageListItemType({
+        kind: "message",
         key: "3",
         msg: msg(3, false, "Photo", { files: [{ id: 1, kind: "image", name: "a.png", url: "/uploads/a.png" } as never] }),
         stamp: null,

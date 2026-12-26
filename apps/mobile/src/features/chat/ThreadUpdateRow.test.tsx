@@ -11,6 +11,11 @@ const state = vi.hoisted(() => ({
   scheme: "dark" as "dark" | "light",
   pressables: new Map<string, () => void>(),
   styles: new Map<string, unknown>(),
+  navigate: vi.fn(),
+}));
+
+vi.mock("@react-navigation/native", () => ({
+  useNavigation: () => ({ navigate: state.navigate }),
 }));
 
 vi.mock("expo-haptics", () => ({
@@ -173,6 +178,7 @@ describe("mobile ThreadUpdateRow", () => {
     state.scheme = "dark";
     state.pressables.clear();
     state.styles.clear();
+    state.navigate.mockReset();
   });
 
   it("renders a finished thread once as a single calm row in Evening Dark and Morning Light and taps through to the thread", () => {
@@ -409,5 +415,118 @@ describe("mobile ThreadUpdateRow", () => {
     expect(foldHtml).toContain("3 finished");
     expect(foldHtml).toContain('aria-expanded="false"');
     expect(resolveThreadUpdate({ message: makeRollupMsg(100), agents, rooms, issues: [] }).lead).toBe("Theo finished");
+  });
+
+  it("routes uploaded files and artifacts to the in-app File screen while keeping external and opensecond links on onLink", () => {
+    const onLink = vi.fn();
+    renderToStaticMarkup(
+      <ThreadUpdateRow
+        message={makeRollupMsg(26, {
+          files: [{ name: "Vendor comparison.pdf", url: "/u/vendor.pdf", kind: "file" }],
+          refs: [
+            {
+              kind: "thread",
+              label: "Fix saved cards at checkout",
+              task: 12,
+              title: "Fix saved cards at checkout",
+              room: 42,
+              trigger: "done",
+            },
+            { kind: "pr", label: "PR #99", url: "https://example.com/pr/99" },
+            { kind: "task", label: "Task link", url: "opensecond://task/12" },
+          ],
+        })}
+        agents={agents}
+        rooms={rooms}
+        issues={[
+          makeIssue({
+            id: 12,
+            threadRoom: 42,
+            status: "done",
+            artifacts: [
+              { id: 1, kind: "video", name: "Demo.mp4", url: "/api/artifacts/1", at: "2026-12-26T12:58:00Z" },
+              { id: 2, kind: "image", name: "Shot.png", url: "/api/artifacts/2", at: "2026-12-26T12:58:00Z" },
+            ],
+          }),
+        ]}
+        onLink={onLink}
+      />,
+    );
+
+    state.pressables.get("thread-update-att-26-0")?.();
+    expect(state.navigate).toHaveBeenCalledWith("File", { path: "/u/vendor.pdf", name: "Vendor comparison.pdf", kind: "file" });
+    expect(onLink).not.toHaveBeenCalled();
+
+    state.pressables.get("thread-update-att-26-1")?.();
+    expect(onLink).toHaveBeenCalledWith("https://example.com/pr/99");
+
+    state.pressables.get("thread-update-att-26-2")?.();
+    expect(onLink).toHaveBeenCalledWith("opensecond://task/12");
+    expect(state.navigate).toHaveBeenCalledTimes(1);
+
+    state.pressables.get("thread-update-att-26-3")?.();
+    expect(state.navigate).toHaveBeenCalledWith("File", { path: "/api/artifacts/1", name: "Demo.mp4", kind: "video" });
+
+    state.pressables.get("thread-update-att-26-4")?.();
+    expect(state.navigate).toHaveBeenCalledWith("File", { path: "/api/artifacts/2", name: "Shot.png", kind: "image" });
+  });
+
+  it("never falls through resolved or answered decisionBlocks to a live waiting issue and demotes superseded asks", () => {
+    const waitingIssue = makeIssue();
+    const askMsg = (id: number, overrides: Partial<ChatMsg> = {}) =>
+      makeRollupMsg(id, {
+        text: 'Thread "Pick a search vendor" needs your decision: Which search vendor should we use?',
+        rollup: { room: 43, task: 13, key: "Pick a search vendor", title: "Pick a search vendor", trigger: "ask" },
+        refs: [{ kind: "thread", label: "Pick a search vendor", task: 13, title: "Pick a search vendor", room: 43, trigger: "ask" }],
+        ...overrides,
+      });
+
+    const resolvedHtml = renderToStaticMarkup(
+      <ThreadUpdateRow
+        message={askMsg(30, {
+          blocks: [{ kind: "decision", payload: { question: "Which vendor?", state: "resolved" } }],
+        })}
+        agents={agents}
+        rooms={rooms}
+        issues={[waitingIssue]}
+        onLink={vi.fn()}
+      />,
+    );
+    expect(resolvedHtml).toContain('data-testid="thread-update-row-30"');
+    expect(resolvedHtml).not.toContain("thread-update-card-30");
+    expect(resolvedHtml).not.toContain("thread-update-option-30");
+
+    const answeredWithoutChoiceHtml = renderToStaticMarkup(
+      <ThreadUpdateRow
+        message={askMsg(31, {
+          blocks: [{ kind: "decision", payload: { question: "Which vendor?", state: "answered" } }],
+        })}
+        agents={agents}
+        rooms={rooms}
+        issues={[waitingIssue]}
+        onLink={vi.fn()}
+      />,
+    );
+    expect(answeredWithoutChoiceHtml).toContain('data-testid="thread-update-row-31"');
+    expect(answeredWithoutChoiceHtml).not.toContain("thread-update-card-31");
+
+    const supersededHtml = renderToStaticMarkup(
+      <ThreadUpdateRow
+        message={askMsg(32)}
+        agents={agents}
+        rooms={rooms}
+        issues={[waitingIssue]}
+        isLatestAskForThread={false}
+        onLink={vi.fn()}
+      />,
+    );
+    expect(supersededHtml).toContain('data-testid="thread-update-row-32"');
+    expect(supersededHtml).not.toContain("thread-update-card-32");
+
+    const latestHtml = renderToStaticMarkup(
+      <ThreadUpdateRow message={askMsg(33)} agents={agents} rooms={rooms} issues={[waitingIssue]} isLatestAskForThread onLink={vi.fn()} />,
+    );
+    expect(latestHtml).toContain('data-testid="thread-update-card-33"');
+    expect(latestHtml).toContain("thread-update-option-33-0");
   });
 });

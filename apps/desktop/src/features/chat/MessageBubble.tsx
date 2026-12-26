@@ -85,6 +85,8 @@ export interface MessageBubbleProps {
   authorTitle?: string | null;
   /** True in a private 1:1 Agent DM to keep turn headers quiet without repeating role badges. */
   isDirectDm?: boolean;
+  /** False when a newer ask rollup for the same thread supersedes this one in a parent timeline. */
+  isLatestAskForThread?: boolean;
   /** True right after this reply hands off so the character settles with happy `^ ^` eyes. */
   justArrived?: boolean;
   /** Whether the active room supports reporting messages to `#ops`. */
@@ -127,6 +129,7 @@ export function MessageBubble({
   authorRole = "lead",
   authorTitle,
   isDirectDm = false,
+  isLatestAskForThread,
   justArrived = false,
   canReport = false,
   localOpsReport = null,
@@ -229,6 +232,8 @@ export function MessageBubble({
           message={message}
           roomId={roomId}
           isDirectDm={isDirectDm}
+          isHighlighted={isHighlighted}
+          isLatestAskForThread={isLatestAskForThread}
           onOpenThread={onOpenThread}
           onOpenReport={onOpenReport}
           onOpenExternal={onOpenExternal}

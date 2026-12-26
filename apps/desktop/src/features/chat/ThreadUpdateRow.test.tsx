@@ -96,6 +96,7 @@ function renderList(
     isDirectDm?: boolean;
     roomId?: number;
     issues?: Issue[];
+    jumpRequest?: { room: number; messageId: number; seq: number } | null;
     onOpenThread?: ReturnType<typeof vi.fn>;
   } = {},
 ) {
@@ -116,7 +117,7 @@ function renderList(
             failedSends={[]}
             hasEarlier={false}
             loadingEarlier={false}
-            jumpRequest={null}
+            jumpRequest={opts.jumpRequest ?? null}
             onClearJumpRequest={vi.fn()}
             onLoadEarlier={vi.fn().mockResolvedValue(undefined)}
             onReply={vi.fn()}
@@ -312,5 +313,205 @@ describe("desktop ThreadUpdateRow", () => {
       ),
     );
     expect(screen.getByText("Vendor comparison.pdf")).toBeInTheDocument();
+  });
+
+  it("routes PDFs and relative server files to openFileViewer, HTML reports to onOpenReport, opensecond links to onOpenLink, and external URLs to onOpenExternal", () => {
+    const store = makeStore([
+      makeIssue({
+        id: 12,
+        threadRoom: 42,
+        status: "done",
+        artifacts: [
+          { id: 7, kind: "html", name: "Summary.html", url: "/api/artifacts/7", at: "2026-12-26T12:58:00Z" },
+          { id: 9, kind: "video", name: "Clip.mp4", url: "/api/artifacts/9", at: "2026-12-26T12:58:00Z" },
+        ],
+      }),
+    ]);
+    const onOpenReport = vi.fn();
+    const onOpenExternal = vi.fn();
+    const onOpenLink = vi.fn();
+    const openFileViewerSpy = vi.spyOn(store.getState(), "openFileViewer");
+    const pdfFile = { name: "Vendor comparison.pdf", url: "/u/vendor.pdf", kind: "file" as const };
+
+    render(
+      <ThemeProvider initialAppearance="dark" initialReducedMotion>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <ThreadUpdateRow
+              message={makeRollupMsg(50, {
+                files: [pdfFile],
+                refs: [
+                  {
+                    kind: "thread",
+                    label: "Fix saved cards at checkout",
+                    task: 12,
+                    title: "Fix saved cards at checkout",
+                    room: 42,
+                    trigger: "done",
+                  },
+                  { kind: "link", label: "Report URL", url: "/uploads/out.html?v=1" },
+                  { kind: "link", label: "Preview", url: "preview://report" },
+                  { kind: "task", label: "Open task", url: "opensecond://task/12" },
+                  { kind: "pr", label: "PR #42", url: "https://example.com/pr/42" },
+                ],
+              })}
+              onOpenReport={onOpenReport}
+              onOpenExternal={onOpenExternal}
+              onOpenLink={onOpenLink}
+            />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("thread-update-att-50-0"));
+    expect(openFileViewerSpy).toHaveBeenCalledWith(pdfFile, "modal");
+
+    fireEvent.click(screen.getByTestId("thread-update-att-50-1"));
+    expect(onOpenReport).toHaveBeenCalledWith("Report URL", "/uploads/out.html?v=1");
+
+    fireEvent.click(screen.getByTestId("thread-update-att-50-2"));
+    expect(onOpenReport).toHaveBeenCalledWith("Preview", "preview://report");
+
+    fireEvent.click(screen.getByTestId("thread-update-att-50-3"));
+    expect(onOpenLink).toHaveBeenCalledWith("opensecond://task/12");
+
+    fireEvent.click(screen.getByTestId("thread-update-att-50-4"));
+    expect(onOpenExternal).toHaveBeenCalledWith("https://example.com/pr/42");
+
+    fireEvent.click(screen.getByTestId("thread-update-att-50-5"));
+    expect(onOpenReport).toHaveBeenCalledWith("Summary.html", "/api/artifacts/7");
+
+    fireEvent.click(screen.getByTestId("thread-update-att-50-6"));
+    expect(openFileViewerSpy).toHaveBeenCalledWith({ name: "Clip.mp4", url: "/api/artifacts/9", kind: "video" }, "modal");
+
+    expect(onOpenExternal).toHaveBeenCalledTimes(1);
+    expect(onOpenLink).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects answers and shows an error when offline or missing target thread", async () => {
+    const wrap = (store: ReturnType<typeof makeStore>, node: React.ReactNode) => (
+      <ThemeProvider initialAppearance="dark" initialReducedMotion>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>{node}</WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    );
+
+    const offlineStore = makeStore([makeIssue()]);
+    offlineStore.setState({ connectionMode: "offline", getClient: () => null });
+    const askMsg = makeRollupMsg(60, {
+      text: 'Thread "Pick a search vendor" needs your decision',
+      rollup: { room: 43, task: 13, key: "Pick a search vendor", title: "Pick a search vendor", trigger: "ask" },
+    });
+    const { rerender } = render(wrap(offlineStore, <ThreadUpdateRow message={askMsg} onOpenReport={vi.fn()} onOpenExternal={vi.fn()} />));
+    fireEvent.click(screen.getByTestId("thread-update-option-60-0"));
+    await waitFor(() => expect(screen.getByTestId("thread-update-error-60")).toHaveTextContent("Could not send. Try again"));
+    expect(decideIssueMock.fn).not.toHaveBeenCalled();
+
+    const liveNoClientStore = makeStore([]);
+    liveNoClientStore.setState({ connectionMode: "live", getClient: () => null });
+    const roomOnlyAsk = makeRollupMsg(61, {
+      text: 'Thread "Room only" needs your decision',
+      rollup: { room: 43, key: "Room only", title: "Room only", trigger: "ask" },
+      refs: [{ kind: "thread", label: "Room only", room: 43, title: "Room only", trigger: "ask" }],
+      blocks: [{ kind: "decision", payload: { question: "Proceed?", options: ["Yes", "No"], recommend: 0 } }],
+    });
+    rerender(wrap(liveNoClientStore, <ThreadUpdateRow message={roomOnlyAsk} onOpenReport={vi.fn()} onOpenExternal={vi.fn()} />));
+    fireEvent.click(screen.getByTestId("thread-update-option-61-0"));
+    await waitFor(() => expect(screen.getByTestId("thread-update-error-61")).toHaveTextContent("Could not send. Try again"));
+
+    const missingTargetStore = makeStore([]);
+    missingTargetStore.setState({ connectionMode: "preview", getClient: () => null });
+    const noTargetAsk = makeRollupMsg(62, {
+      text: 'Thread "Orphan" needs your decision',
+      rollup: { room: null as unknown as number, key: "Orphan", title: "Orphan", trigger: "ask" },
+      refs: [],
+      blocks: [{ kind: "decision", payload: { question: "Proceed?", options: ["Yes", "No"], recommend: 0 } }],
+    });
+    rerender(wrap(missingTargetStore, <ThreadUpdateRow message={noTargetAsk} onOpenReport={vi.fn()} onOpenExternal={vi.fn()} />));
+    fireEvent.click(screen.getByTestId("thread-update-option-62-0"));
+    await waitFor(() => expect(screen.getByTestId("thread-update-error-62")).toHaveTextContent("Could not send. Try again"));
+  });
+
+  it("renders only the newest ask rollup as an active card and never falls through a resolved decisionBlock", async () => {
+    const waitingIssue = makeIssue();
+    const ask = (id: number) =>
+      makeRollupMsg(id, {
+        text: 'Thread "Pick a search vendor" needs your decision: Which search vendor should we use?',
+        rollup: { room: 43, task: 13, key: "Pick a search vendor", title: "Pick a search vendor", trigger: "ask" },
+        refs: [{ kind: "thread", label: "Pick a search vendor", task: 13, title: "Pick a search vendor", room: 43, trigger: "ask" }],
+      });
+
+    renderList([ask(70), ask(71)], { issues: [waitingIssue] });
+    expect(await screen.findByTestId("thread-update-row-70")).toBeInTheDocument();
+    expect(screen.queryByTestId("thread-update-card-70")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("thread-update-option-70-0")).not.toBeInTheDocument();
+    expect(await screen.findByTestId("thread-update-card-71")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-update-option-71-0")).toBeInTheDocument();
+
+    cleanup();
+    const store = makeStore([waitingIssue]);
+    render(
+      <ThemeProvider initialAppearance="dark" initialReducedMotion>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <ThreadUpdateRow message={ask(72)} onOpenReport={vi.fn()} onOpenExternal={vi.fn()} />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("thread-update-card-72")).toBeInTheDocument();
+
+    cleanup();
+    render(
+      <ThemeProvider initialAppearance="dark" initialReducedMotion>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <ThreadUpdateRow
+              message={{
+                ...ask(73),
+                blocks: [{ kind: "decision", payload: { question: "Which vendor?", state: "resolved" } }],
+              }}
+              onOpenReport={vi.fn()}
+              onOpenExternal={vi.fn()}
+            />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("thread-update-row-73")).toBeInTheDocument();
+    expect(screen.queryByTestId("thread-update-card-73")).not.toBeInTheDocument();
+  });
+
+  it("highlights jumped ThreadUpdateRow and auto-expands and highlights jumped items inside ThreadUpdateFold", async () => {
+    renderList([makeRollupMsg(80)], { jumpRequest: { room: 1, messageId: 80, seq: 1 } });
+    const row = await screen.findByTestId("thread-update-row-80");
+    expect(row.className).toContain("ring-2");
+
+    cleanup();
+    renderList(
+      [
+        makeRollupMsg(81, {
+          rollup: { room: 42, task: 12, key: "One", title: "One", trigger: "done" },
+          text: 'Thread "One" finished: Done',
+        }),
+        makeRollupMsg(82, {
+          rollup: { room: 43, task: 13, key: "Two", title: "Two", trigger: "done" },
+          text: 'Thread "Two" finished: Done',
+        }),
+        makeRollupMsg(83, {
+          rollup: { room: 44, task: 14, key: "Three", title: "Three", trigger: "done" },
+          text: 'Thread "Three" finished: Done',
+        }),
+      ],
+      { jumpRequest: { room: 1, messageId: 82, seq: 2 } },
+    );
+
+    const fold = await screen.findByTestId("thread-update-fold-81");
+    expect(fold.className).toContain("ring-2");
+    expect(screen.getByTestId("thread-update-fold-list-81")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-update-fold-item-82").className).toContain("ring-2");
+    expect(screen.getByTestId("thread-update-fold-item-81").className).not.toContain("ring-2");
   });
 });

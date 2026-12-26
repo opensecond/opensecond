@@ -2,14 +2,14 @@ import type { ChatMsg, GroupEventBlock, Issue } from "@/api/types.ts";
 import { isLegacyRecheckMessage } from "./decisionCards.ts";
 import { getGroupEventBlock } from "./groupInfoModel.ts";
 import { hasIncidentReportBlock } from "./opsBlocks.ts";
-import { isFoldableFinishedUpdate } from "./threadUpdateDetect.ts";
+import { isFoldableFinishedUpdate, isLatestAskInTimeline, latestAskIdByThread } from "./threadUpdateDetect.ts";
 
 /**
  * Chat timeline row: standalone messages (including structured thread roll-ups), folded runs of 3+ bare finished
  * thread updates, standalone centered GroupEvent pills, or folded runs of consecutive server event notifications.
  */
 export type Row =
-  | { kind: "message"; key: string; msg: ChatMsg; stamp: Date | null }
+  | { kind: "message"; key: string; msg: ChatMsg; stamp: Date | null; isLatestAskForThread?: boolean }
   | { kind: "threadUpdateFold"; key: string; msgs: ChatMsg[]; ids: number[]; stamp: Date | null }
   | { kind: "groupEvent"; key: string; msg: ChatMsg; block: GroupEventBlock; stamp: Date | null }
   | { kind: "events"; key: string; text: string; ids: number[]; stamp: Date | null };
@@ -41,6 +41,7 @@ export function isIgnoredEventOnly(text: string): boolean {
 /** Folds consecutive non-rollup `message.event` rows into collapsible event batches, folds 3+ bare finished updates, and computes 15m timestamps. */
 export function buildRows(chat: readonly ChatMsg[], issues?: readonly Issue[]): Row[] {
   const out: Row[] = [];
+  const latestAsk = latestAskIdByThread(chat);
   let last: number | null = null;
   for (const m of chat) {
     if (isLegacyRecheckMessage(m)) continue;
@@ -63,7 +64,9 @@ export function buildRows(chat: readonly ChatMsg[], issues?: readonly Issue[]): 
       out.push(
         eventRow
           ? { kind: "events", key: String(m.id), text: m.text, ids: [m.id], stamp }
-          : { kind: "message", key: String(m.id), msg: m, stamp },
+          : isLatestAskInTimeline(m, latestAsk)
+            ? { kind: "message", key: String(m.id), msg: m, stamp }
+            : { kind: "message", key: String(m.id), msg: m, stamp, isLatestAskForThread: false },
       );
     }
     if (!Number.isNaN(at)) last = at;

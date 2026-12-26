@@ -73,24 +73,85 @@ export function inferTriggerFromVerb(verb: string | null): string | null {
   return null;
 }
 
+export function findMatchedIssue(
+  issues: readonly Issue[] | undefined,
+  taskId: number | null,
+  threadRoomId: number | null,
+): Issue | undefined {
+  if (!issues || issues.length === 0) return undefined;
+  if (taskId != null) {
+    const byTask = issues.find((i) => i.id === taskId);
+    if (byTask) return byTask;
+  }
+  if (threadRoomId != null) {
+    return issues.find((i) => i.threadRoom === threadRoomId);
+  }
+  return undefined;
+}
+
+export function threadUpdateTrigger(m: ChatMsg, matchedIssue?: Issue): string {
+  const ref = threadRefOf(m);
+  const rawTitle = m.rollup?.title ?? ref?.title ?? matchedIssue?.title ?? null;
+  return (
+    m.rollup?.trigger ??
+    ref?.trigger ??
+    inferTriggerFromVerb(parseLegacyRollupText(m.text, rawTitle, m.rollup?.key ?? null).parsedVerb) ??
+    "done"
+  ).toLowerCase();
+}
+
+function hasKey(a?: string | null, b?: string | null, c?: string | null, d?: string | null): boolean {
+  return Boolean((a || b || c || d)?.trim());
+}
+
+export function hasUpdateAttachments(m: ChatMsg, matchedIssue: Issue | undefined): boolean {
+  if (m.files?.some((f) => hasKey(f.url, f.name))) return true;
+  if (m.refs?.some((r) => r.kind !== "thread" && hasKey(r.url, r.name, r.title, r.label))) return true;
+  if (matchedIssue?.artifacts?.some((a) => hasKey(a.url, a.name))) return true;
+  return false;
+}
+
+export interface LatestAskMap {
+  byTask: Map<number, number>;
+  byRoom: Map<number, number>;
+}
+
+export function latestAskIdByThread(chat: readonly ChatMsg[]): LatestAskMap {
+  const byTask = new Map<number, number>();
+  const byRoom = new Map<number, number>();
+  for (const m of chat) {
+    if (!isThreadUpdate(m) || threadUpdateTrigger(m) !== "ask") continue;
+    const ref = threadRefOf(m);
+    const taskId = m.rollup?.task ?? ref?.task ?? null;
+    const roomId = m.rollup?.room ?? ref?.room ?? null;
+    if (taskId != null) byTask.set(taskId, m.id);
+    if (roomId != null) byRoom.set(roomId, m.id);
+  }
+  return { byTask, byRoom };
+}
+
+export function isLatestAskInTimeline(m: ChatMsg, latest: LatestAskMap): boolean {
+  if (!isThreadUpdate(m) || threadUpdateTrigger(m) !== "ask") return true;
+  const ref = threadRefOf(m);
+  const taskId = m.rollup?.task ?? ref?.task ?? null;
+  const roomId = m.rollup?.room ?? ref?.room ?? null;
+  if (taskId != null && latest.byTask.get(taskId) !== m.id) return false;
+  if (roomId != null && latest.byRoom.get(roomId) !== m.id) return false;
+  return true;
+}
+
 /** Whether a thread update is a bare finished row eligible for folding when 3+ appear in a row. */
 export function isFoldableFinishedUpdate(m: ChatMsg, issues?: readonly Issue[]): boolean {
   if (!isThreadUpdate(m)) return false;
   if (m.blocks?.some((b) => b.kind === "decision")) return false;
   const threadRef = threadRefOf(m);
-  const rawTitle = m.rollup?.title ?? threadRef?.title ?? null;
+  const taskId = m.rollup?.task ?? threadRef?.task ?? null;
+  const roomId = m.rollup?.room ?? threadRef?.room ?? null;
+  const matchedIssue = findMatchedIssue(issues, taskId, roomId);
+  const rawTitle = m.rollup?.title ?? threadRef?.title ?? matchedIssue?.title ?? null;
   const parsed = parseLegacyRollupText(m.text, rawTitle, m.rollup?.key ?? null);
   const trigger = (m.rollup?.trigger ?? threadRef?.trigger ?? inferTriggerFromVerb(parsed.parsedVerb) ?? "done").toLowerCase();
   if (trigger !== "done") return false;
   if (parsed.realWords !== null) return false;
-  if ((m.files?.length ?? 0) > 0) return false;
-  if (m.refs?.some((r) => r.kind !== "thread")) return false;
-  const taskId = m.rollup?.task ?? threadRef?.task ?? null;
-  const roomId = m.rollup?.room ?? threadRef?.room ?? null;
-  const matchedIssue =
-    issues && issues.length > 0
-      ? ((taskId != null ? issues.find((i) => i.id === taskId) : undefined) ??
-        (roomId != null ? issues.find((i) => i.threadRoom === roomId) : undefined))
-      : undefined;
-  return (matchedIssue?.artifacts?.length ?? 0) === 0;
+  return !hasUpdateAttachments(m, matchedIssue);
 }

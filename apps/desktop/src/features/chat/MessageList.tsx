@@ -419,7 +419,7 @@ export function MessageList({
     const prev = at > 0 ? messages[at - 1] : undefined;
     return prev?.mine ? replyingToLine(prev.text, mentionInfo.agentNames, "you") : null;
   };
-  const renderBubble = (msg: ChatMsg) => {
+  const renderBubble = (msg: ChatMsg, isLatestAskForThread?: boolean) => {
     const isNew = seenOnMount.room === roomId && !seenOnMount.ids.has(msg.id);
     const bubble = (
       <MessageBubble
@@ -430,6 +430,7 @@ export function MessageList({
         authorRole={authorRole}
         authorTitle={authorTitle}
         isDirectDm={isDirectDm}
+        isLatestAskForThread={isLatestAskForThread}
         justArrived={msg.id === handedOffId}
         isPinned={Boolean(msg.pinned) || pinnedIds.has(msg.id)}
         isHighlighted={highlightedId === msg.id}
@@ -466,6 +467,7 @@ export function MessageList({
 
   const renderRow = (row: Row) => {
     if (row.kind === "threadUpdateFold") {
+      const foldHighlighted = highlightedId !== null && row.ids.includes(highlightedId);
       return (
         <Suspense fallback={null}>
           <LazyThreadUpdateFold
@@ -474,6 +476,8 @@ export function MessageList({
             issues={issues}
             roomId={roomId}
             isDirectDm={isDirectDm}
+            isHighlighted={foldHighlighted}
+            highlightedMessageId={foldHighlighted ? highlightedId : null}
             onOpenThread={onOpenThread}
           />
         </Suspense>
@@ -492,7 +496,7 @@ export function MessageList({
         />
       );
     }
-    return renderBubble(row.msg);
+    return renderBubble(row.msg, row.isLatestAskForThread);
   };
   // Above the highlight when there is room, else just under it; centred on it, kept inside the window.
   const popoverTop = selectionQuote

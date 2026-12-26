@@ -8,6 +8,27 @@ import { resolveThreadUpdate, type ThreadUpdateAttachment, type ThreadUpdateKind
 
 const ROW_BTN =
   "inline-flex min-h-[32px] max-w-full min-w-0 cursor-pointer items-center rounded-[10px] text-left text-chat leading-[22px] text-[var(--eh-text-muted)] transition-opacity active:opacity-60 hover:[&_b]:underline hover:[&_b]:decoration-1 hover:[&_b]:underline-offset-[3px] disabled:cursor-default";
+const HIGHLIGHT_RING = "bg-[var(--eh-selected-bg)] ring-2 ring-[var(--eh-text)] transition-all duration-200";
+
+interface AnswerState {
+  msgId: number;
+  optimisticChoice: string | null;
+  submitting: string | null;
+  sendError: string | null;
+}
+
+function isHtmlReportAttachment(item: ThreadUpdateAttachment): boolean {
+  if (item.isHtmlReport) return true;
+  const cleanUrl = item.url.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
+  const cleanName = item.name.trim().toLowerCase();
+  return (
+    cleanUrl.endsWith(".html") ||
+    cleanUrl.endsWith(".htm") ||
+    item.url.startsWith("preview://") ||
+    cleanName.endsWith(".html") ||
+    cleanName.endsWith(".htm")
+  );
+}
 
 function dmAgentIdOf(agents: readonly AgentRow[] | undefined, roomId: number | undefined, isDirectDm: boolean): string | null {
   if (!isDirectDm) return null;
@@ -69,15 +90,21 @@ function glyphKindFor(kind: ThreadUpdateKind): "done" | "stuck" | "stopped" | nu
 }
 
 function AttachmentList({
+  messageId,
   items,
   className,
+  store,
   onOpenReport,
   onOpenExternal,
+  onOpenLink,
 }: {
+  messageId: number;
   items: readonly ThreadUpdateAttachment[];
   className: string;
+  store: ReturnType<typeof useWorkspaceStoreApi>;
   onOpenReport: (title: string, url: string) => void;
   onOpenExternal: (url: string) => void;
+  onOpenLink?: (href: string) => void;
 }) {
   if (items.length === 0) return null;
   return (
@@ -86,15 +113,23 @@ function AttachmentList({
         <button
           key={`${item.url}-${idx}`}
           type="button"
+          data-testid={`thread-update-att-${messageId}-${idx}`}
           disabled={!item.url}
           onClick={() => {
             if (!item.url) return;
-            const clean = item.url.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
-            if (clean.endsWith(".html") || clean.endsWith(".htm") || item.url.startsWith("preview://")) {
+            if (isHtmlReportAttachment(item)) {
               onOpenReport(item.name, item.url);
-            } else {
-              onOpenExternal(item.url);
+              return;
             }
+            if (/^opensecond:\/\//i.test(item.url)) {
+              (onOpenLink ?? onOpenExternal)(item.url);
+              return;
+            }
+            if (item.kind === "file" || item.file != null || item.url.startsWith("/")) {
+              store.getState().openFileViewer(item.file ?? { name: item.name, url: item.url, kind: item.fileKind ?? "file" }, "modal");
+              return;
+            }
+            onOpenExternal(item.url);
           }}
           className="inline-flex h-[40px] max-w-full cursor-pointer items-center gap-2 rounded-[12px] border border-[var(--eh-border)] px-[13px] text-tab font-semibold text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-hover)] disabled:cursor-default disabled:opacity-60"
         >
@@ -110,6 +145,8 @@ export interface ThreadUpdateRowProps {
   message: ChatMsg;
   roomId?: number;
   isDirectDm?: boolean;
+  isHighlighted?: boolean;
+  isLatestAskForThread?: boolean;
   onOpenThread?: (thread: AnchorThread) => void;
   onOpenReport: (title: string, url: string) => void;
   onOpenExternal: (url: string) => void;
@@ -125,6 +162,8 @@ export function ThreadUpdateRow({
   message,
   roomId,
   isDirectDm = false,
+  isHighlighted = false,
+  isLatestAskForThread = true,
   onOpenThread,
   onOpenReport,
   onOpenExternal,
@@ -135,39 +174,52 @@ export function ThreadUpdateRow({
   const issues = useWorkspace((s) => s.state?.issues);
   const agents = useWorkspace((s) => s.state?.agents);
   const rooms = useWorkspace((s) => s.state?.rooms);
-  const [optimisticChoice, setOptimisticChoice] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState<string | null>(null);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [answerState, setAnswerState] = useState<AnswerState | null>(null);
+  const currentAnswer = answerState?.msgId === message.id ? answerState : null;
+  const optimisticChoice = currentAnswer?.optimisticChoice ?? null;
+  const submitting = currentAnswer?.submitting ?? null;
+  const sendError = currentAnswer?.sendError ?? null;
 
   const dmAgentId = dmAgentIdOf(agents, roomId, isDirectDm);
-  const model = resolveThreadUpdate({ message, issues, agents, rooms, isDirectDm, dmAgentId });
+  const model = resolveThreadUpdate({ message, issues, agents, rooms, isDirectDm, dmAgentId, isLatestAskForThread });
   const canOpen = model.threadRoomId != null || model.taskId != null;
   const openThread = () => openUpdateThread(store, model, roomId, onOpenThread);
   const showFace = !model.hideAgent && model.agentRole !== null;
 
   const handleAnswer = (choiceValue: string, displayLabel: string) => {
     if (submitting !== null) return;
-    setSendError(null);
-    setSubmitting(choiceValue);
-    setOptimisticChoice(displayLabel);
+    const targetMsgId = message.id;
+    setAnswerState({ msgId: targetMsgId, optimisticChoice: displayLabel, submitting: choiceValue, sendError: null });
     const send = async () => {
+      const state = store.getState();
+      const isPreview = state.connectionMode === "preview";
+      const client = isPreview ? null : state.getClient();
+      if (!isPreview && !client) {
+        throw new Error("Offline");
+      }
       if (model.taskId != null) {
         const { decideIssue } = await import("@/features/issues/decideIssue.ts");
         await decideIssue(store, { taskId: model.taskId, threadRoom: model.threadRoomId }, choiceValue);
         return;
       }
-      const client = store.getState().connectionMode === "preview" ? null : store.getState().getClient();
-      if (client && model.threadRoomId != null) {
-        await client.steerThread(model.threadRoomId, { text: choiceValue, files: [] });
-        await store.getState().refreshRoomState();
+      if (model.threadRoomId == null) {
+        throw new Error("Missing thread target");
       }
+      if (isPreview) return;
+      await client!.steerThread(model.threadRoomId, { text: choiceValue, files: [] });
+      await store.getState().refreshRoomState();
     };
     send()
       .catch(() => {
-        setOptimisticChoice(null);
-        setSendError("Could not send. Try again");
+        setAnswerState((prev) =>
+          prev?.msgId === targetMsgId
+            ? { msgId: targetMsgId, optimisticChoice: null, submitting: null, sendError: "Could not send. Try again" }
+            : prev,
+        );
       })
-      .finally(() => setSubmitting(null));
+      .finally(() => {
+        setAnswerState((prev) => (prev?.msgId === targetMsgId && prev.submitting !== null ? { ...prev, submitting: null } : prev));
+      });
   };
 
   const effectiveChosen = optimisticChoice ?? model.chosenAnswer;
@@ -176,10 +228,11 @@ export function ThreadUpdateRow({
       <button
         type="button"
         data-testid={`thread-update-row-${message.id}`}
+        data-message-id={message.id}
         onClick={openThread}
         disabled={!canOpen}
         aria-label={`You chose ${effectiveChosen}: ${model.title}. Opens the thread`}
-        className={cn(ROW_BTN, showFace ? "gap-[18px] pl-[5px]" : "gap-2 pl-0")}
+        className={cn(ROW_BTN, showFace ? "gap-[18px] pl-[5px]" : "gap-2 pl-0", isHighlighted && HIGHLIGHT_RING)}
       >
         {showFace && model.agentRole && <BotIconMark role={model.agentRole} size={24} />}
         <span className="min-w-0 truncate">
@@ -203,10 +256,15 @@ export function ThreadUpdateRow({
     return (
       <div
         data-testid={`thread-update-card-${message.id}`}
+        data-message-id={message.id}
         role="group"
         aria-label={questionText}
         style={{ backgroundColor: "var(--eh-sun-soft)", borderColor: "color-mix(in srgb, var(--eh-sun) 38%, transparent)" }}
-        className={cn("max-w-[560px] rounded-[var(--eh-radius-lg)] border px-[18px] pt-[12px] pb-[18px]", showFace ? "ml-[47px]" : "ml-0")}
+        className={cn(
+          "max-w-[560px] rounded-[var(--eh-radius-lg)] border px-[18px] pt-[12px] pb-[18px]",
+          showFace ? "ml-[47px]" : "ml-0",
+          isHighlighted && "ring-2 ring-[var(--eh-text)] transition-all duration-200",
+        )}
       >
         <button
           type="button"
@@ -294,7 +352,11 @@ export function ThreadUpdateRow({
 
   if (model.realWords) {
     return (
-      <div data-testid={`thread-update-result-${message.id}`} className="flex w-full items-start gap-[13px]">
+      <div
+        data-testid={`thread-update-result-${message.id}`}
+        data-message-id={message.id}
+        className={cn("flex w-full items-start gap-[13px]", isHighlighted && cn("rounded-[12px] p-1.5", HIGHLIGHT_RING))}
+      >
         {showFace && model.agentRole && <CastTile role={model.agentRole} size={34} radius={10} />}
         <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
           <button
@@ -317,10 +379,13 @@ export function ThreadUpdateRow({
               className={CHAT_PROSE}
             />
             <AttachmentList
+              messageId={message.id}
               items={model.attachments}
               className="mt-2 flex flex-wrap gap-2"
+              store={store}
               onOpenReport={onOpenReport}
               onOpenExternal={onOpenExternal}
+              onOpenLink={onOpenLink}
             />
           </div>
         </div>
@@ -333,10 +398,11 @@ export function ThreadUpdateRow({
       <button
         type="button"
         data-testid={`thread-update-row-${message.id}`}
+        data-message-id={message.id}
         onClick={openThread}
         disabled={!canOpen}
         aria-label={`${model.lead}: ${model.title}. Opens the thread`}
-        className={cn(ROW_BTN, showFace ? "gap-[18px] pl-[5px]" : "gap-2 pl-0")}
+        className={cn(ROW_BTN, showFace ? "gap-[18px] pl-[5px]" : "gap-2 pl-0", isHighlighted && HIGHLIGHT_RING)}
       >
         {showFace && model.agentRole && <BotIconMark role={model.agentRole} size={24} />}
         {titleSpan(showFace)}
@@ -353,10 +419,13 @@ export function ThreadUpdateRow({
       )}
 
       <AttachmentList
+        messageId={message.id}
         items={model.attachments}
         className={cn("mt-0.5 flex flex-wrap gap-2", showFace ? "pl-[47px]" : "pl-0")}
+        store={store}
         onOpenReport={onOpenReport}
         onOpenExternal={onOpenExternal}
+        onOpenLink={onOpenLink}
       />
     </div>
   );
@@ -368,15 +437,27 @@ export interface ThreadUpdateFoldProps {
   issues?: readonly Issue[];
   roomId?: number;
   isDirectDm?: boolean;
+  isHighlighted?: boolean;
+  highlightedMessageId?: number | null;
   onOpenThread?: (thread: AnchorThread) => void;
 }
 
 /** Three or more bare finished thread updates folded into one expandable calm row on Mac. */
-export function ThreadUpdateFold({ id, msgs, issues, roomId, isDirectDm = false, onOpenThread }: ThreadUpdateFoldProps) {
+export function ThreadUpdateFold({
+  id,
+  msgs,
+  issues,
+  roomId,
+  isDirectDm = false,
+  isHighlighted = false,
+  highlightedMessageId = null,
+  onOpenThread,
+}: ThreadUpdateFoldProps) {
   const store = useWorkspaceStoreApi();
   const agents = useWorkspace((s) => s.state?.agents);
   const rooms = useWorkspace((s) => s.state?.rooms);
-  const [open, setOpen] = useState(false);
+  const [openForId, setOpenForId] = useState<string | null>(null);
+  const open = openForId === id || Boolean(isHighlighted);
 
   const dmAgentId = dmAgentIdOf(agents, roomId, isDirectDm);
   const items = msgs.map((message) => ({
@@ -386,11 +467,14 @@ export function ThreadUpdateFold({ id, msgs, issues, roomId, isDirectDm = false,
   const faces = items.filter((item) => !item.model.hideAgent && item.model.agentRole !== null).slice(0, 3);
 
   return (
-    <div data-testid={`thread-update-fold-${id}`} className="flex flex-col items-start">
+    <div
+      data-testid={`thread-update-fold-${id}`}
+      className={cn("flex flex-col items-start", isHighlighted && cn("rounded-[12px] p-1.5", HIGHLIGHT_RING))}
+    >
       <button
         type="button"
         data-testid={`thread-update-fold-toggle-${id}`}
-        onClick={() => setOpen((cur) => !cur)}
+        onClick={() => setOpenForId((cur) => (cur === id ? null : id))}
         aria-expanded={open}
         aria-label={`${msgs.length} finished. Shows them`}
         className={cn(ROW_BTN, "gap-[18px] pl-[5px]")}
@@ -428,7 +512,11 @@ export function ThreadUpdateFold({ id, msgs, issues, roomId, isDirectDm = false,
                 onClick={() => openUpdateThread(store, model, roomId, onOpenThread)}
                 disabled={!canOpen}
                 aria-label={label}
-                className={cn(ROW_BTN, showFace ? "gap-[18px] pl-[5px]" : "gap-2 pl-0")}
+                className={cn(
+                  ROW_BTN,
+                  showFace ? "gap-[18px] pl-[5px]" : "gap-2 pl-0",
+                  highlightedMessageId === message.id && HIGHLIGHT_RING,
+                )}
               >
                 {showFace && model.agentRole && <BotIconMark role={model.agentRole} size={24} />}
                 <span className="min-w-0 truncate">

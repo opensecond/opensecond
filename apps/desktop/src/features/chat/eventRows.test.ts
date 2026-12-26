@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMsg } from "@/api/types.ts";
 import { buildRows, eventLines, eventSummary, isRollup, noticedLine } from "./eventRows.ts";
+import { isFoldableFinishedUpdate } from "./threadUpdateDetect.ts";
 
 const at = (minutes: number) => new Date(Date.UTC(2026, 11, 3, 9, minutes)).toISOString();
 
@@ -142,5 +143,79 @@ describe("eventRows", () => {
       }),
     ]);
     expect(neverFolded.every((r) => r.kind === "message")).toBe(true);
+  });
+
+  it("marks superseded ask rollups for the same thread as not latest while keeping separate threads active", () => {
+    const ask = (id: number, task: number, room: number, title: string) =>
+      msg(id, id, {
+        event: true,
+        text: `Thread "${title}" needs your decision`,
+        rollup: { room, task, key: `K-${task}`, title, trigger: "ask" },
+        refs: [{ kind: "thread", label: title, task, title, room, trigger: "ask" }],
+      });
+
+    const rows = buildRows([ask(1, 13, 43, "Pick vendor"), ask(2, 14, 44, "Pick region"), ask(3, 13, 43, "Pick vendor")]);
+    expect(rows.map((r) => r.kind)).toEqual(["message", "message", "message"]);
+    expect(rows[0]).toMatchObject({ kind: "message", isLatestAskForThread: false });
+    expect((rows[1] as Extract<(typeof rows)[number], { kind: "message" }>).isLatestAskForThread).toBeUndefined();
+    expect((rows[2] as Extract<(typeof rows)[number], { kind: "message" }>).isLatestAskForThread).toBeUndefined();
+  });
+
+  it("matches attachment emptiness rules when deciding whether a finished update folds", () => {
+    const bare = msg(1, 1, {
+      event: true,
+      text: 'Thread "Empty" finished: Done',
+      rollup: { room: 42, task: 12, key: "K-12", title: "Empty", trigger: "done" },
+    });
+    expect(isFoldableFinishedUpdate({ ...bare, files: [{ name: "  ", url: "   ", kind: "file" }] })).toBe(true);
+    expect(
+      isFoldableFinishedUpdate({
+        ...bare,
+        refs: [
+          { kind: "thread", label: "Empty", task: 12, title: "Empty", room: 42, trigger: "done" },
+          { kind: "file", label: "  ", url: "" },
+        ],
+      }),
+    ).toBe(true);
+    expect(isFoldableFinishedUpdate({ ...bare, files: [{ name: "spec.pdf", url: "/u/spec.pdf", kind: "file" }] })).toBe(false);
+    expect(
+      isFoldableFinishedUpdate({
+        ...bare,
+        refs: [
+          { kind: "thread", label: "Empty", task: 12, title: "Empty", room: 42, trigger: "done" },
+          { kind: "link", label: "PR", url: "https://example.com/pr/1" },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      isFoldableFinishedUpdate(bare, [
+        {
+          id: 12,
+          key: "K-12",
+          title: "Empty",
+          owner: "owner",
+          priority: 2,
+          status: "done",
+          today: false,
+          updated: "",
+          artifacts: [{ id: 1, kind: "file", name: "  ", url: "  ", at: "" }],
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      isFoldableFinishedUpdate(bare, [
+        {
+          id: 12,
+          key: "K-12",
+          title: "Empty",
+          owner: "owner",
+          priority: 2,
+          status: "done",
+          today: false,
+          updated: "",
+          artifacts: [{ id: 1, kind: "file", name: "out.pdf", url: "/api/artifacts/1", at: "" }],
+        },
+      ]),
+    ).toBe(false);
   });
 });

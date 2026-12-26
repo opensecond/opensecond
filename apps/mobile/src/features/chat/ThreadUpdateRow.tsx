@@ -1,3 +1,4 @@
+import { useNavigation } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -82,6 +83,7 @@ export interface ThreadUpdateRowProps {
   rooms?: readonly RoomRow[];
   isDirectDm?: boolean;
   dmAgentId?: string | null;
+  isLatestAskForThread?: boolean;
   mentions?: readonly MentionMeta[];
   onMentionPress?: (meta: MentionMeta) => void;
   onLink: (url: string) => void;
@@ -90,14 +92,33 @@ export interface ThreadUpdateRowProps {
   onPickDecision?: (block: DecisionCardBlock, choice: string) => Promise<void> | void;
 }
 
-function AttachmentButton({ item, onLink }: { item: ThreadUpdateAttachment; onLink: (url: string) => void }) {
+interface AnswerState {
+  msgId: number;
+  optimisticChoice: string | null;
+  submitting: string | null;
+  sendError: string | null;
+}
+
+function AttachmentButton({ item, onLink, testID }: { item: ThreadUpdateAttachment; onLink: (url: string) => void; testID?: string }) {
+  const navigation = useNavigation();
   const theme = useTheme();
   const ink = chatInk(theme);
+  const handlePress = () => {
+    if (!item.url) return;
+    if (/^(?:https?|opensecond):\/\//i.test(item.url)) {
+      onLink(item.url);
+      return;
+    }
+    navigation.navigate("File", {
+      path: item.url,
+      name: item.name,
+      kind: item.file?.kind ?? item.fileKind ?? "file",
+    });
+  };
   return (
     <Pressable
-      onPress={() => {
-        if (item.url) onLink(item.url);
-      }}
+      testID={testID}
+      onPress={handlePress}
       disabled={!item.url}
       accessibilityRole={item.kind === "link" ? "link" : "button"}
       accessibilityLabel={item.name}
@@ -122,6 +143,7 @@ export function ThreadUpdateRow({
   rooms,
   isDirectDm = false,
   dmAgentId = null,
+  isLatestAskForThread = true,
   mentions,
   onMentionPress,
   onLink,
@@ -134,11 +156,13 @@ export function ThreadUpdateRow({
   const ink = chatInk(theme);
   const p = useThreadPalette();
   const warmLook = useWarmChat();
-  const [optimisticChoice, setOptimisticChoice] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState<string | null>(null);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [answerState, setAnswerState] = useState<AnswerState | null>(null);
+  const currentAnswer = answerState?.msgId === message.id ? answerState : null;
+  const optimisticChoice = currentAnswer?.optimisticChoice ?? null;
+  const submitting = currentAnswer?.submitting ?? null;
+  const sendError = currentAnswer?.sendError ?? null;
 
-  const model = resolveThreadUpdate({ message, issues, agents, rooms, isDirectDm, dmAgentId });
+  const model = resolveThreadUpdate({ message, issues, agents, rooms, isDirectDm, dmAgentId, isLatestAskForThread });
   const canOpen = model.threadRoomId != null || model.taskId != null;
 
   const openThread = () => {
@@ -153,9 +177,8 @@ export function ThreadUpdateRow({
 
   const handleAnswer = (choiceValue: string, displayLabel: string) => {
     if (submitting !== null) return;
-    setSendError(null);
-    setSubmitting(choiceValue);
-    setOptimisticChoice(displayLabel);
+    const targetMsgId = message.id;
+    setAnswerState({ msgId: targetMsgId, optimisticChoice: displayLabel, submitting: choiceValue, sendError: null });
     inBackground(Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light), "ThreadUpdateRow: haptics");
     const block: DecisionCardBlock = {
       question: model.question ?? model.title,
@@ -168,11 +191,14 @@ export function ThreadUpdateRow({
       : Promise.reject(new Error("Could not send. Try again"));
     task
       .catch(() => {
-        setOptimisticChoice(null);
-        setSendError("Could not send. Try again");
+        setAnswerState((prev) =>
+          prev?.msgId === targetMsgId
+            ? { msgId: targetMsgId, optimisticChoice: null, submitting: null, sendError: "Could not send. Try again" }
+            : prev,
+        );
       })
       .finally(() => {
-        setSubmitting(null);
+        setAnswerState((prev) => (prev?.msgId === targetMsgId && prev.submitting !== null ? { ...prev, submitting: null } : prev));
       });
   };
 
@@ -337,7 +363,7 @@ export function ThreadUpdateRow({
           {model.attachments.length > 0 ? (
             <View style={styles.resultAttachments}>
               {model.attachments.map((att, idx) => (
-                <AttachmentButton key={`${att.url}-${idx}`} item={att} onLink={onLink} />
+                <AttachmentButton key={`${att.url}-${idx}`} testID={`thread-update-att-${message.id}-${idx}`} item={att} onLink={onLink} />
               ))}
             </View>
           ) : null}
@@ -345,7 +371,7 @@ export function ThreadUpdateRow({
       ) : model.attachments.length > 0 ? (
         <View style={[styles.indentedAttachments, { paddingLeft: indent }]}>
           {model.attachments.map((att, idx) => (
-            <AttachmentButton key={`${att.url}-${idx}`} item={att} onLink={onLink} />
+            <AttachmentButton key={`${att.url}-${idx}`} testID={`thread-update-att-${message.id}-${idx}`} item={att} onLink={onLink} />
           ))}
         </View>
       ) : null}
@@ -378,7 +404,8 @@ export function ThreadUpdateFold({
   onOpenIssueThread,
 }: ThreadUpdateFoldProps) {
   const { colors, scheme } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [openForId, setOpenForId] = useState<string | null>(null);
+  const open = openForId === id;
 
   const items = msgs.map((message) => ({
     message,
@@ -390,7 +417,7 @@ export function ThreadUpdateFold({
     <View testID={`thread-update-fold-${id}`}>
       <Pressable
         testID={`thread-update-fold-toggle-${id}`}
-        onPress={() => setOpen((cur) => !cur)}
+        onPress={() => setOpenForId((cur) => (cur === id ? null : id))}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         accessibilityLabel={`${msgs.length} finished. Shows them`}

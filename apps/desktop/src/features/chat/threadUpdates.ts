@@ -2,11 +2,12 @@ import type { AgentRow, ChatFile, ChatMsg, DecisionCardBlock, Issue, MessageRef,
 import type { TeammateRole } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import {
-  inferTriggerFromVerb,
+  findMatchedIssue,
   isFoldableFinishedUpdate,
   isThreadUpdate,
   parseLegacyRollupText,
   threadRefOf,
+  threadUpdateTrigger,
   type ParsedLegacyRollup,
 } from "./threadUpdateDetect.ts";
 
@@ -27,6 +28,8 @@ export interface ThreadUpdateAttachment {
   url: string;
   file?: ChatFile;
   ref?: MessageRef;
+  fileKind?: ChatFile["kind"];
+  isHtmlReport?: boolean;
 }
 
 export interface ThreadUpdateModel {
@@ -63,6 +66,7 @@ export interface ResolveThreadUpdateInput {
   rooms?: readonly RoomRow[] | null;
   isDirectDm?: boolean;
   dmAgentId?: string | null;
+  isLatestAskForThread?: boolean;
 }
 
 function decisionBlockOf(msg: ChatMsg): DecisionCardBlock | undefined {
@@ -134,30 +138,33 @@ function collectAttachments(msg: ChatMsg, matchedIssue: Issue | undefined): Thre
   };
 
   for (const file of msg.files ?? []) {
-    push({ kind: "file", name: file.name, url: file.url, file });
+    push({ kind: "file", name: file.name, url: file.url, file, fileKind: file.kind });
   }
   for (const ref of msg.refs ?? []) {
     if (ref.kind === "thread") continue;
-    const isFile = ref.kind === "file" || ref.kind === "report";
-    push({ kind: isFile ? "file" : "link", name: ref.name || ref.title || ref.label, url: ref.url ?? "", ref });
+    const url = ref.url ?? "";
+    const isFile = ref.kind === "file" || ref.kind === "report" || url.startsWith("/");
+    push({
+      kind: isFile ? "file" : "link",
+      name: ref.name || ref.title || ref.label,
+      url,
+      ref,
+      fileKind: isFile ? "file" : undefined,
+      isHtmlReport: ref.kind === "report",
+    });
   }
   for (const artifact of matchedIssue?.artifacts ?? []) {
-    const isLink = artifact.kind === "link" || /^https?:\/\//.test(artifact.url);
-    push({ kind: isLink ? "link" : "file", name: artifact.name, url: artifact.url });
+    const isLink = artifact.kind === "link" || /^(?:https?|opensecond):\/\//i.test(artifact.url);
+    const fileKind: ChatFile["kind"] = artifact.kind === "video" ? "video" : artifact.kind === "image" || artifact.thumb ? "image" : "file";
+    push({
+      kind: isLink ? "link" : "file",
+      name: artifact.name,
+      url: artifact.url,
+      fileKind: isLink ? undefined : fileKind,
+      isHtmlReport: !isLink && artifact.kind === "html",
+    });
   }
   return out;
-}
-
-function findMatchedIssue(issues: readonly Issue[] | undefined, taskId: number | null, threadRoomId: number | null): Issue | undefined {
-  if (!issues || issues.length === 0) return undefined;
-  if (taskId != null) {
-    const byTask = issues.find((i) => i.id === taskId);
-    if (byTask) return byTask;
-  }
-  if (threadRoomId != null) {
-    return issues.find((i) => i.threadRoom === threadRoomId);
-  }
-  return undefined;
 }
 
 function findMatchedRoom(rooms: readonly RoomRow[] | null | undefined, threadRoomId: number | null): RoomRow | undefined {
@@ -238,7 +245,7 @@ function leadFor(kind: ThreadUpdateKind, agentName: string | null, hideAgent: bo
 
 /** Resolves a thread update message into the single-row or single-card view model without falling back to the room lead. */
 export function resolveThreadUpdate(input: ResolveThreadUpdateInput): ThreadUpdateModel {
-  const { message, issues, agents, rooms, isDirectDm = false, dmAgentId = null } = input;
+  const { message, issues, agents, rooms, isDirectDm = false, dmAgentId = null, isLatestAskForThread = true } = input;
   const threadRef = threadRefOf(message);
   const taskId = message.rollup?.task ?? threadRef?.task ?? null;
   const threadRoomId = message.rollup?.room ?? threadRef?.room ?? null;
@@ -253,7 +260,7 @@ export function resolveThreadUpdate(input: ResolveThreadUpdateInput): ThreadUpda
   const hideAgent = agentName === null || (Boolean(isDirectDm) && dmAgentId != null && agentId === dmAgentId);
 
   const decisionBlock = decisionBlockOf(message);
-  const trigger = (message.rollup?.trigger ?? threadRef?.trigger ?? inferTriggerFromVerb(parsed.parsedVerb) ?? "done").toLowerCase();
+  const trigger = threadUpdateTrigger(message, matchedIssue);
   const attachments = collectAttachments(message, matchedIssue);
 
   let kind: ThreadUpdateKind;
@@ -264,13 +271,21 @@ export function resolveThreadUpdate(input: ResolveThreadUpdateInput): ThreadUpda
   let chosenAnswer: string | null = null;
   let realWords: string | null = parsed.realWords;
 
-  if (decisionBlock?.state === "answered" && decisionBlock.answeredChoice?.trim()) {
-    kind = "answered";
-    chosenAnswer = decisionBlock.answeredChoice.trim();
+  if (decisionBlock?.state === "answered" || decisionBlock?.state === "resolved") {
+    const choice = decisionBlock.answeredChoice?.trim();
+    if (choice) {
+      kind = "answered";
+      chosenAnswer = choice;
+    } else {
+      kind = "resolved_ask";
+    }
     realWords = null;
   } else if (trigger === "ask") {
     const parsedSplit = splitQuestionAndWhy(parsed.rawBody, title);
-    if (decisionBlock && decisionBlock.state !== "answered" && decisionBlock.state !== "resolved") {
+    if (!isLatestAskForThread) {
+      kind = "resolved_ask";
+      realWords = null;
+    } else if (decisionBlock) {
       kind = "ask";
       question = decisionBlock.question?.trim() || parsedSplit.question;
       why = decisionBlock.context?.trim() || decisionBlock.brief?.[0]?.trim() || parsedSplit.why;
