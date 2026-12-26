@@ -47,19 +47,35 @@ export function ServerImage({
   const requestPath = serverPath ? withThumbWidth(path, thumbWidth, thumbFormat) : path;
   // Route server images through the SQLite-indexed media LRU cache (and sealed tunnel when on relay).
   const useTransport = serverPath && serverImageLoader !== undefined;
-  const cachedUri = useTransport && serverImageLoader ? serverImageLoader.getCachedUri(requestPath) : null;
   const [transportState, setTransportState] = useState<{ key: string; uri: string | null; failed: boolean } | null>(null);
+  const [retryState, setRetryState] = useState<{ key: string; attempted: boolean }>({ key: requestPath, attempted: false });
+  const retryAttempted = retryState.key === requestPath && retryState.attempted;
+  const [imgState, setImgState] = useState<{ key: string; status: "shown" | "failed" } | null>(null);
+  const cachedUri = useTransport && serverImageLoader && !retryAttempted ? serverImageLoader.getCachedUri(requestPath, path) : null;
   const resolvedTransportUri = cachedUri ?? (transportState?.key === requestPath ? transportState.uri : null);
   const transportFailed = cachedUri === null && transportState?.key === requestPath && transportState.failed;
+  const needsFallbackThumb =
+    !thumbWidth &&
+    useTransport &&
+    serverImageLoader !== undefined &&
+    imgState?.key !== requestPath &&
+    (cachedUri === null || transportState?.key === requestPath);
+  const fallbackThumbUri = needsFallbackThumb ? serverImageLoader.getFallbackCachedUri(path) : null;
 
   useEffect(() => {
-    if (!useTransport || !serverImageLoader || cachedUri !== null) return;
+    if (!useTransport || !serverImageLoader) return;
+    if (!retryAttempted && cachedUri !== null) return;
     const controller = new AbortController();
     let cancelled = false;
-    serverImageLoader
-      .load(path, { thumbWidth, thumbFormat, signal: controller.signal })
+    const run = retryAttempted
+      ? serverImageLoader
+          .invalidate(requestPath, path)
+          .catch(() => undefined)
+          .then(() => (cancelled ? null : serverImageLoader.load(path, { thumbWidth, thumbFormat, signal: controller.signal })))
+      : serverImageLoader.load(path, { thumbWidth, thumbFormat, signal: controller.signal });
+    run
       .then((uri) => {
-        if (!cancelled) setTransportState({ key: requestPath, uri, failed: false });
+        if (!cancelled && uri !== null) setTransportState({ key: requestPath, uri, failed: false });
       })
       .catch(() => {
         if (!cancelled) setTransportState({ key: requestPath, uri: null, failed: true });
@@ -68,7 +84,7 @@ export function ServerImage({
       cancelled = true;
       controller.abort();
     };
-  }, [useTransport, cachedUri, path, requestPath, thumbWidth, thumbFormat]);
+  }, [useTransport, cachedUri, retryAttempted, path, requestPath, thumbWidth, thumbFormat]);
 
   // An https picture loads as itself, without the session; OpenSecond's own paths go through transport on relay or headers on LAN.
   const source = isHttps
@@ -81,8 +97,8 @@ export function ServerImage({
         ? api.files.source(requestPath)
         : null;
   const hasAttempt = isHttps || serverPath;
-  const [imgState, setImgState] = useState<{ key: string; status: "shown" | "failed" } | null>(null);
-  const effectiveState = !hasAttempt || transportFailed ? "failed" : imgState?.key === requestPath ? imgState.status : "loading";
+  const effectiveState =
+    !hasAttempt || (transportFailed && fallbackThumbUri === null) ? "failed" : imgState?.key === requestPath ? imgState.status : "loading";
   const aspectRatio = useMemo(() => resolveImageAspectRatio({ width, height, thumbhash }), [width, height, thumbhash]);
   const placeholderUri = useMemo(() => resolveThumbHashPlaceholder(thumbhash), [thumbhash]);
 
@@ -93,13 +109,38 @@ export function ServerImage({
       onImageSize?.({ width: size.width, height: size.height });
     }
   };
+  const handleFallbackLoad = (e: ImageLoadEvent) => {
+    const size = e?.nativeEvent?.source;
+    if (size && size.width > 0 && size.height > 0) {
+      onImageSize?.({ width: size.width, height: size.height });
+    }
+  };
   const handleError = () => {
+    const currentUri = source?.uri ?? null;
+    const isLocalFile = currentUri !== null && currentUri.startsWith("file://");
+    if (useTransport && serverImageLoader && isLocalFile && !retryAttempted) {
+      setTransportState({ key: requestPath, uri: null, failed: false });
+      setImgState(null);
+      setRetryState({ key: requestPath, attempted: true });
+      return;
+    }
     setImgState({ key: requestPath, status: "failed" });
   };
 
+  const showSpinner = effectiveState === "loading" && fallbackThumbUri === null && placeholderUri === null && resolvedTransportUri === null;
+
   return (
     <View style={[styles.frame, { backgroundColor: colors.surfaceRaised }, aspectRatio !== null ? { aspectRatio } : undefined, style]}>
-      {effectiveState === "loading" && placeholderUri !== null && (
+      {effectiveState !== "shown" && fallbackThumbUri !== null && (
+        <Image
+          testID="server-image-fallback-thumb"
+          source={{ uri: fallbackThumbUri }}
+          style={StyleSheet.absoluteFill}
+          resizeMode={resizeMode}
+          onLoad={handleFallbackLoad}
+        />
+      )}
+      {effectiveState === "loading" && fallbackThumbUri === null && placeholderUri !== null && (
         <Image
           testID="server-image-placeholder"
           source={{ uri: placeholderUri }}
@@ -118,13 +159,9 @@ export function ServerImage({
           accessibilityLabel={accessibilityLabel}
         />
       )}
-      {effectiveState !== "shown" && (effectiveState === "failed" || placeholderUri === null) && (
+      {(showSpinner || effectiveState === "failed") && (
         <View style={[StyleSheet.absoluteFill, styles.center]} pointerEvents="none">
-          {effectiveState === "loading" ? (
-            <ActivityIndicator color={colors.textTertiary} />
-          ) : (
-            <Icon name="image-outline" color={colors.textTertiary} />
-          )}
+          {showSpinner ? <ActivityIndicator color={colors.textTertiary} /> : <Icon name="image-outline" color={colors.textTertiary} />}
         </View>
       )}
     </View>

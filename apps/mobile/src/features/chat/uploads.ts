@@ -132,6 +132,7 @@ export interface SendDeps {
   sizeOf: (uri: string) => number | null;
   upload: (uri: string, name: string, onProgress: (fraction: number) => void) => Promise<ChatFile>;
   removed: (id: string) => boolean;
+  onUploaded?: (uploaded: { localUri: string; name: string; file: ChatFile; mimeType?: string | null }) => Promise<void> | void;
 }
 
 /** Progress as whole percents: the native side reports far more often than the strip can show. */
@@ -194,7 +195,14 @@ export async function sendUpload(u: Upload, size: number | null, deps: SendDeps,
   if (refused) return dispatch({ type: "failed", id: u.id, error: refused });
   if (deps.removed(u.id)) return;
   try {
-    dispatch({ type: "sent", id: u.id, file: await deps.upload(uri, name, reporter(dispatch, u.id)) });
+    const file = await deps.upload(uri, name, reporter(dispatch, u.id));
+    if (deps.onUploaded && file.url) {
+      const effectiveMime = uri === u.uri ? u.mimeType : null;
+      Promise.resolve()
+        .then(() => deps.onUploaded?.({ localUri: uri, name, file, mimeType: effectiveMime }))
+        .catch(() => undefined);
+    }
+    dispatch({ type: "sent", id: u.id, file });
   } catch (cause) {
     dispatch({ type: "failed", id: u.id, error: uploadFailure(cause) });
   }

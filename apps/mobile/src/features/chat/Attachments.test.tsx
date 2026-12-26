@@ -83,4 +83,26 @@ describe("Attachments frame-0 sizing and ThumbHash wiring", () => {
       style: { width: 240, height: 160, borderRadius: 10 },
     });
   });
+
+  it("uses canonical w=480 for all single photos and w=240 for multi-photo grids", () => {
+    renderToStaticMarkup(
+      <Attachments files={[{ name: "portrait.jpg", url: "/uploads/portrait.jpg", kind: "image", width: 800, height: 1600 }]} />,
+    );
+    expect(captured.serverImages[0]).toMatchObject({ path: "/uploads/portrait.jpg", thumbWidth: 480 });
+
+    captured.serverImages = [];
+    renderToStaticMarkup(<Attachments files={[{ name: "unknown.jpg", url: "/uploads/unknown.jpg", kind: "image" }]} />);
+    expect(captured.serverImages[0]).toMatchObject({ path: "/uploads/unknown.jpg", thumbWidth: 480 });
+
+    captured.serverImages = [];
+    renderToStaticMarkup(
+      <Attachments
+        files={[
+          { name: "one.jpg", url: "/uploads/one.jpg", kind: "image", width: 1200, height: 800 },
+          { name: "two.jpg", url: "/uploads/two.jpg", kind: "image", width: 800, height: 1200 },
+        ]}
+      />,
+    );
+    expect(captured.serverImages.map((img) => img.thumbWidth)).toEqual([240, 240]);
+  });
 });

@@ -402,7 +402,7 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     expect(h.engine.seedAgentInfo("main", sid)?.role).toBe("Coordinator");
     expect(h.engine.seedGroupInfo(1, sid)?.groupBrief).toBe("Brief from prefetch");
     expect(h.mirror.listRoomMembers(sid, 1)).toHaveLength(1);
-    expect(h.imageLoads).toEqual([{ path: "/uploads/shot.png", thumbWidth: 400, thumbFormat: "webp" }]);
+    expect(h.imageLoads).toEqual([{ path: "/uploads/shot.png", thumbWidth: 480, thumbFormat: "webp" }]);
 
     // Cold hydrate on a fresh engine reading the exact same SQLite DB.
     h.engine.dispose();

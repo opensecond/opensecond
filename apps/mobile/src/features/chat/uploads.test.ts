@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ChatFile } from "@/api";
+import { createMirrorDb } from "@/mirror";
+import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
+import { createMediaCache, type MediaFileSystem } from "@/features/files/mediaCache";
+import { CHAT_THUMB_WIDTH_SINGLE, createServerImageLoader, withThumbWidth } from "@/features/files/serverImageLoader";
 import {
   capture,
   compressAboveBytes,
@@ -272,5 +277,112 @@ describe("sending an upload", () => {
     const upload = vi.fn();
     await run(bigPhoto, 4_000_000, { compressPhoto, removed: () => true, upload });
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("seeds mediaCache via onUploaded (clearing stale MIME after compression) and never fails sends if seeding throws or rejects", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const files = new Map<string, Uint8Array>([
+      ["file:///c/sent.jpg", new Uint8Array([1, 2, 3, 4])],
+      ["file:///cache/IMG_9.jpg", new Uint8Array([5, 6, 7, 8])],
+    ]);
+    const fs: MediaFileSystem = {
+      mediaDirFor: (hash) => `file:///docs/media/${hash}`,
+      resolveUri: (stored) => (stored.startsWith("file://") ? stored : `file:///docs/${stored}`),
+      existsSync: (p) => (files.get(p)?.byteLength ?? 0) > 0,
+      exists: (p) => Promise.resolve((files.get(p)?.byteLength ?? 0) > 0),
+      writeFile: async (dir, name, bytes) => {
+        const uri = `${dir}/${name}`;
+        files.set(uri, bytes);
+        return uri;
+      },
+      copyFromUri: async (src, dir, name) => {
+        const bytes = files.get(src);
+        if (!bytes) throw new Error("missing");
+        const uri = `${dir}/${name}`;
+        files.set(uri, bytes.slice());
+        return { uri, byteSize: bytes.byteLength };
+      },
+      deleteFile: async (p) => {
+        files.delete(p);
+      },
+      deleteDir: async () => undefined,
+    };
+    const cache = createMediaCache({ mirror, fs });
+    const fetchResponse = vi.fn();
+    const loader = createServerImageLoader({
+      fetchResponse,
+      diskCache: cache.asDiskCache(() => "machine:seed"),
+    });
+
+    const photo: Upload = {
+      id: "u-seed",
+      name: "sent.jpg",
+      kind: "image",
+      uri: "file:///c/sent.jpg",
+      mimeType: "image/jpeg",
+      status: "sending",
+    };
+    const serverPhoto = { name: "sent.jpg", url: "/uploads/sent.jpg", kind: "image" as const, path: "/srv/sent.jpg" };
+    let seedDone: Promise<void> = Promise.resolve();
+    const onUploaded = vi.fn((uploaded: { localUri: string; name: string; file: ChatFile; mimeType?: string | null }) => {
+      seedDone = cache
+        .putFromLocalFile("machine:seed", uploaded.file.url, uploaded.localUri, { contentType: uploaded.mimeType })
+        .then(() => undefined);
+      return seedDone;
+    });
+    const res = await run(photo, 4, {
+      upload: async () => serverPhoto,
+      onUploaded,
+    });
+    expect(res.state[0]?.status).toBe("sent");
+    await seedDone;
+    expect(onUploaded).toHaveBeenCalledWith({
+      localUri: "file:///c/sent.jpg",
+      name: "sent.jpg",
+      file: serverPhoto,
+      mimeType: "image/jpeg",
+    });
+    // Thumb request is satisfied immediately by the seeded original with zero network fetches.
+    const thumbReq = withThumbWidth("/uploads/sent.jpg", CHAT_THUMB_WIDTH_SINGLE, "webp");
+    expect(loader.getCachedUri(thumbReq, "/uploads/sent.jpg")).toMatch(/^file:\/\/\/docs\/media\/.+\.jpg$/);
+    expect(fetchResponse).not.toHaveBeenCalled();
+
+    // Compressed upload clears stale pre-compression mimeType so mediaCache stores the new format.
+    const compressedPhoto: Upload = {
+      id: "u-comp",
+      name: "IMG_9.HEIC",
+      kind: "image",
+      uri: "file:///c/IMG_9.HEIC",
+      mimeType: "image/heic",
+      status: "compressing",
+      progress: 0,
+    };
+    const onCompressedUploaded = vi.fn();
+    await run(compressedPhoto, 4_000_000, {
+      compressPhoto: async () => ({ uri: "file:///cache/IMG_9.jpg", name: "IMG_9.jpg", compressed: true }),
+      sizeOf: () => 350_000,
+      upload: async () => ({ name: "IMG_9.jpg", url: "/uploads/IMG_9.jpg", kind: "image" as const, path: "/srv/IMG_9.jpg" }),
+      onUploaded: onCompressedUploaded,
+    });
+    await Promise.resolve();
+    expect(onCompressedUploaded).toHaveBeenCalledWith(expect.objectContaining({ localUri: "file:///cache/IMG_9.jpg", mimeType: null }));
+
+    // Sync throw or async rejection inside onUploaded never fails the upload.
+    const syncThrow = await run(photo, 4, {
+      upload: async () => serverPhoto,
+      onUploaded: () => {
+        throw new Error("disk full");
+      },
+    });
+    expect(syncThrow.state[0]?.status).toBe("sent");
+
+    const asyncReject = await run(photo, 4, {
+      upload: async () => serverPhoto,
+      onUploaded: async () => Promise.reject(new Error("permission denied")),
+    });
+    expect(asyncReject.state[0]?.status).toBe("sent");
+
+    adapter.closeSync();
   });
 });
