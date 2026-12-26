@@ -6,6 +6,7 @@ use std::sync::{MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 use opensecond_core::RoomId;
+use opensecond_core::SpaceId;
 use opensecond_core::compute::DriverKind as ComputeDriverKind;
 use opensecond_core::execution::ExecutionLaneKey;
 use opensecond_core::failover::{AccountPool, FailoverEvent};
@@ -27,6 +28,7 @@ pub(super) struct ResolvedTurnCompute {
     pub(super) effort: Option<String>,
     pub(super) mode: Option<opensecond_core::providers::RuntimeMode>,
     pub(super) account: Option<String>,
+    pub(super) automatic_account: bool,
 }
 
 fn non_empty(value: &str) -> Option<String> {
@@ -110,12 +112,32 @@ impl ClaudeAssistant {
             })
     }
 
-    pub(super) fn all_account_dirs(&self) -> Vec<PathBuf> {
+    pub(super) fn account_dirs_in(&self, allowed: Option<&[String]>) -> Vec<PathBuf> {
         self.config
             .accounts
             .iter()
+            .filter(|known| allowed.is_none_or(|ids| ids.iter().any(|id| id == &known.id)))
             .filter_map(|known| known.config_dir.clone())
             .collect()
+    }
+
+    /// Returns the server-local Claude account IDs permitted in `room`'s Space, or `None` when
+    /// `ComputeService` is not attached (standalone unit tests). Fails closed on lookup error.
+    pub(super) async fn allowed_accounts_for_room(
+        &self,
+        room: RoomId,
+    ) -> Option<(SpaceId, Vec<String>)> {
+        let compute = self.compute.get()?;
+        match compute
+            .permitted_server_claude_accounts_for_room(room)
+            .await
+        {
+            Ok(allowed) => Some(allowed),
+            Err(error) => {
+                tracing::warn!(%room, %error, "failed reading permitted Space accounts; failing closed");
+                Some((SpaceId::PERSONAL, Vec::new()))
+            }
+        }
     }
 
     pub(super) fn relink_enabled(&self) -> bool {
@@ -170,6 +192,7 @@ impl ClaudeAssistant {
         agent: &opensecond_core::agents::AgentId,
         is_event: bool,
         chosen: &RoomChoice,
+        allowed: Option<&[String]>,
     ) -> ResolvedTurnCompute {
         let mut out = ResolvedTurnCompute {
             model: chosen.model.as_deref().and_then(non_empty),
@@ -178,8 +201,9 @@ impl ClaudeAssistant {
             account: chosen
                 .account
                 .as_deref()
-                .filter(|id| self.can_take(id))
+                .filter(|id| self.can_take_in(id, allowed))
                 .map(str::to_owned),
+            automatic_account: false,
         };
         let Some(compute) = self.compute.get() else {
             return out;
@@ -206,8 +230,17 @@ impl ClaudeAssistant {
                 ComputeDriverKind::Claude | ComputeDriverKind::Http
             );
             if is_claude_driver {
-                if out.account.is_none() && self.can_take(&candidate.instance_id) {
-                    out.account = Some(candidate.instance_id.clone());
+                out.automatic_account = resolved.automatic_account;
+                if out.account.is_none() {
+                    if let Some(preferred) = resolved.preferred_account.as_deref() {
+                        if self.can_take_in(preferred, allowed) {
+                            out.account = Some(preferred.to_owned());
+                        }
+                    } else if !resolved.automatic_account
+                        && self.can_take_in(&candidate.instance_id, allowed)
+                    {
+                        out.account = Some(candidate.instance_id.clone());
+                    }
                 }
                 if resolved.has_brain_target {
                     if !resolved.has_explicit_brain_policy
@@ -350,19 +383,25 @@ impl ClaudeAssistant {
         }
     }
 
-    /// Best automatic Claude account based on `UsageStore` headroom, keeping `keep` sticky while
-    /// it still has >= 10% headroom so live sessions do not churn unnecessarily.
+    /// Best automatic Claude account based on `UsageStore` headroom, restricted to `allowed`
+    /// (when provided) and keeping `keep` sticky while it still has >= 10% headroom so live
+    /// sessions do not churn unnecessarily.
     pub(super) async fn best_auto_account(
         &self,
         exclude: &[&str],
         keep: Option<&str>,
+        allowed: Option<&[String]>,
     ) -> Option<String> {
         let usage = self.usage.as_ref()?;
         let now = self.clock.now();
         let eligible_ids: Vec<String> = self.with_pool(|pool| {
             pool.ids()
                 .iter()
-                .filter(|id| !exclude.contains(&id.as_str()) && pool.can_work(id, now))
+                .filter(|id| {
+                    !exclude.contains(&id.as_str())
+                        && allowed.is_none_or(|ids| ids.iter().any(|a| a == *id))
+                        && pool.can_work(id, now)
+                })
                 .cloned()
                 .collect()
         });
@@ -396,6 +435,7 @@ impl ClaudeAssistant {
             return None;
         }
         if let Some(kept) = keep
+            && eligible_ids.iter().any(|id| id == kept)
             && let Some(row) = freshest.get(kept)
             && row.room(now) >= 10.0
         {
@@ -452,8 +492,14 @@ impl ClaudeAssistant {
         }
     }
 
-    /// Whether account `id` is one of the runtime's and can take work now.
-    fn can_take(&self, id: &str) -> bool {
+    /// Whether account `id` is one of the runtime's, permitted in `allowed` (when given), and
+    /// can take work now.
+    pub(super) fn can_take_in(&self, id: &str, allowed: Option<&[String]>) -> bool {
+        if let Some(ids) = allowed
+            && !ids.iter().any(|allowed_id| allowed_id == id)
+        {
+            return false;
+        }
         let now = self.clock.now();
         self.with_pool(|pool| {
             pool.ids().iter().any(|known| known == id) && pool.limit(id, now).is_none()

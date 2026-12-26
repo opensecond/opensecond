@@ -24,6 +24,34 @@ use crate::providers::{
     DriverKind as ProviderDriverKind, ProviderRecord, RuntimeMode, continuation_family,
 };
 
+/// Per-Space preferred provider account for a Team Lead agent.
+///
+/// Leaving both `device` and `instance_id` as `None` explicitly selects Automatic balancing across
+/// permitted accounts of `driver` in `space_id`. Setting both prefers that concrete account first,
+/// failing over within `space_id` while unavailable and returning to it once it recovers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct AgentPreferredAccount {
+    /// Space identifier this preference applies to.
+    #[cfg_attr(feature = "serde", serde(with = "space_id_serde"))]
+    pub space_id: SpaceId,
+    /// Compute driver (`claude`, `acp`, `codex`, `opencode`, `http`).
+    pub driver: DriverKind,
+    /// Preferred device (`"server"` or runner name); `None` means Automatic.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub device: Option<String>,
+    /// Preferred account/instance identifier on `device`; `None` means Automatic.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub instance_id: Option<String>,
+}
+
 /// Persistent compute binding owned by a Team Lead agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -68,6 +96,12 @@ pub struct AgentBrain {
     /// Whether turns, threads, and task runs for this agent stay locked to the configured target's driver.
     #[cfg_attr(feature = "serde", serde(default))]
     pub strict_provider: bool,
+    /// Per-Space preferred accounts for this agent (one entry per `(space_id, driver)`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub preferred_accounts: Vec<AgentPreferredAccount>,
     /// Optional runtime access mode ceiling requested for this agent.
     #[cfg_attr(
         feature = "serde",
@@ -80,6 +114,20 @@ pub struct AgentBrain {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub updated_at: Option<i64>,
+}
+
+impl AgentBrain {
+    /// Returns this agent's explicit account preference for `(space_id, driver)`, if saved.
+    #[must_use]
+    pub fn preferred_account_for(
+        &self,
+        space_id: SpaceId,
+        driver: DriverKind,
+    ) -> Option<&AgentPreferredAccount> {
+        self.preferred_accounts
+            .iter()
+            .find(|entry| entry.space_id == space_id && entry.driver == driver)
+    }
 }
 
 /// Per-Space compute configuration mapping chat defaults and stateless worker profiles to policies.

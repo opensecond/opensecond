@@ -2,10 +2,14 @@ import { ApiError } from "../errors";
 import type { OpenSecondHttp } from "../http";
 import type {
   CatalogPage,
+  ConnectionPatch,
   ConnectionsPage,
+  ConnectionView,
   ImportedTeammate,
   InboundMemoryConfig,
   PrivacyIntake,
+  SpaceComputeView,
+  SpaceComputeWrite,
   SpacesPage,
   SpaceView,
   SpaceWrite,
@@ -76,6 +80,18 @@ export function spaceEndpoints(http: OpenSecondHttp) {
     /** PUT /api/connections/inbound/memory: the switch and the Spaces opted in. */
     setExternalMemory(config: InboundMemoryConfig): Promise<InboundMemoryConfig> {
       return http.put<InboundMemoryConfig>("/api/connections/inbound/memory", config);
+    },
+    /** GET /api/spaces/{id}/compute: a Space's explicit and effective compute grants; null from an older server. */
+    compute(spaceId: number, signal?: AbortSignal): Promise<SpaceComputeView | null> {
+      return orMissing(http.get<SpaceComputeView>(`/api/spaces/${encodeURIComponent(String(spaceId))}/compute`, undefined, { signal }));
+    },
+    /** PUT /api/spaces/{id}/compute: updates a Space's explicit compute grants and policy mappings. */
+    setCompute(spaceId: number, write: SpaceComputeWrite): Promise<SpaceComputeView> {
+      return http.put<SpaceComputeView>(`/api/spaces/${encodeURIComponent(String(spaceId))}/compute`, write);
+    },
+    /** PATCH /api/connections/{id}: updates a connection's label, pause state, policies, or Space bindings. */
+    patchConnection(id: string, patch: ConnectionPatch): Promise<ConnectionView> {
+      return http.patch<ConnectionView>(`/api/connections/${encodeURIComponent(id)}`, patch);
     },
     /** POST /api/teammates/import: a shared teammate, by its slug, joins your team. */
     async importTeammate(request: TeammateImport): Promise<ImportedTeammate> {

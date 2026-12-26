@@ -28,6 +28,8 @@ pub(crate) struct Model {
     pub(crate) low_effort_events: bool,
     /// Whether turns, threads, and task runs for this agent stay locked to the selected provider.
     pub(crate) strict_provider: bool,
+    /// Serialized per-Space preferred accounts JSON array.
+    pub(crate) preferred_accounts_json: String,
     /// Optional `RuntimeMode` word (`supervised`, `auto-edits`, `auto`, `full`).
     pub(crate) mode: Option<String>,
     /// Last update timestamp (epoch millis).

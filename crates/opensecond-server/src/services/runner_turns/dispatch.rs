@@ -399,7 +399,10 @@ impl RunnerAssistant {
                     });
                 }
                 Err(crate::services::compute::ComputeError::Routing(err))
-                    if compute
+                    if matches!(
+                        err,
+                        opensecond_core::compute::RoutingError::NoPermittedTargetsInSpace { .. }
+                    ) || compute
                         .agent_strict_provider(room, agent)
                         .await
                         .unwrap_or(false) =>

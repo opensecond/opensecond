@@ -151,6 +151,7 @@ async fn compute_store_agent_brains_and_health_ledger_round_trip() {
         work_options: BTreeMap::from([("effort".to_owned(), "high".to_owned())]),
         low_effort_events: true,
         strict_provider: true,
+        preferred_accounts: Vec::new(),
         mode: Some(RuntimeMode::Auto),
         updated_at: None,
     };

@@ -6,6 +6,7 @@ import { accountConfig } from "@/config/account";
 import { AboutYouScreen } from "@/features/aboutYou/AboutYouScreen";
 import { AgentDetailScreen } from "@/features/agents/AgentDetailScreen";
 import { AgentInfoScreen } from "@/features/agents/AgentInfoScreen";
+import { AgentThinkingScreen } from "@/features/agents/AgentThinkingScreen";
 import { AgentsScreen } from "@/features/agents/AgentsScreen";
 import { TeamDrawerScreen } from "@/features/agents/TeamDrawerScreen";
 import { ApprovalScreen } from "@/features/approvals/ApprovalScreen";
@@ -196,6 +197,7 @@ export function RootStack() {
           <Stack.Screen name="Threads" component={ThreadsScreen} options={THREADS_SCREEN_OPTIONS} />
           <Stack.Screen name="GroupInfo" component={GroupInfoScreen} options={{ headerShown: false, title: "Group info" }} />
           <Stack.Screen name="AgentInfo" component={AgentInfoScreen} options={{ headerShown: false, title: "Agent info" }} />
+          <Stack.Screen name="AgentThinking" component={AgentThinkingScreen} options={{ headerShown: false, title: "How it thinks" }} />
           <Stack.Screen
             name="Rooms"
             component={RoomsScreen}

@@ -237,6 +237,10 @@ pub struct SpaceComputeView {
     /// Explicit compute grants permitted for this Space.
     #[serde(default)]
     pub grants: Vec<SpaceComputeGrantDto>,
+    /// Server-authoritative effective grants permitted for this Space (explicit grants plus
+    /// default Space bindings when `explicitGrants` is `false`).
+    #[serde(default)]
+    pub effective_grants: Vec<SpaceComputeGrantDto>,
     /// Whether grants for this Space are explicitly governed.
     pub explicit_grants: bool,
     /// Default fallback policy id for persistent Team Leads in this Space.
@@ -270,6 +274,38 @@ pub struct SpaceComputeWrite {
     pub worker_policies: BTreeMap<WorkerProfileDto, String>,
 }
 
+/// Per-Space preferred provider account for an agent.
+///
+/// Leaving both `device` and `instanceId` unset explicitly picks Automatic balancing across
+/// permitted accounts of `driver` in `spaceId`. Setting both prefers that account first, failing
+/// over within `spaceId` while unavailable and returning to it once it recovers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct AgentPreferredAccountDto {
+    /// Space identifier this preference applies to.
+    #[cfg_attr(feature = "validate", garde(range(min = 1)))]
+    pub space_id: i64,
+    /// Engine driver (`claude`, `acp`, `codex`, `opencode`, `http`).
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub driver: DriverKindDto,
+    /// Preferred device (`"server"` or runner name); omit or set `null` for Automatic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "validate",
+        garde(inner(custom(crate::rules::not_blank), length(min = 1, max = 128)))
+    )]
+    pub device: Option<String>,
+    /// Preferred account/instance identifier on `device`; omit or set `null` for Automatic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "validate",
+        garde(inner(custom(crate::rules::not_blank), length(min = 1, max = 64)))
+    )]
+    pub instance_id: Option<String>,
+}
+
 /// `GET /api/agents/{id}/brain` and `PUT /api/agents/{id}/brain` response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -299,6 +335,9 @@ pub struct AgentBrainView {
     /// Whether this agent stays locked to its configured provider and never falls back to another driver.
     #[serde(default)]
     pub strict_provider: bool,
+    /// Per-Space preferred accounts for this agent (one entry per `(spaceId, driver)`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preferred_accounts: Vec<AgentPreferredAccountDto>,
     /// Optional runtime access mode requested for this Team Lead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<AccessMode>,
@@ -348,6 +387,10 @@ pub struct AgentBrainWrite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub strict_provider: Option<bool>,
+    /// Per-Space preferred accounts for this agent; left out keeps what is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub preferred_accounts: Option<Vec<AgentPreferredAccountDto>>,
     /// Optional runtime access mode requested for this Team Lead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]

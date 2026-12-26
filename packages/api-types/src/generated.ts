@@ -6935,6 +6935,8 @@ export interface components {
             };
             /** @description Optional fallback policy id evaluated after or instead of `primary`. */
             policyId?: string | null;
+            /** @description Per-Space preferred accounts for this agent (one entry per `(spaceId, driver)`). */
+            preferredAccounts?: components["schemas"]["AgentPreferredAccountDto"][];
             primary?: components["schemas"]["ComputeTargetDto"] | null;
             /** @description Whether this agent stays locked to its configured provider and never falls back to another driver. */
             strictProvider?: boolean;
@@ -6959,6 +6961,8 @@ export interface components {
             };
             /** @description Optional fallback policy id evaluated after or instead of `primary`. */
             policyId?: string | null;
+            /** @description Per-Space preferred accounts for this agent; left out keeps what is saved. */
+            preferredAccounts?: components["schemas"]["AgentPreferredAccountDto"][] | null;
             primary?: components["schemas"]["ComputeTargetDto"] | null;
             /** @description Whether this agent stays locked to its configured provider; left out keeps what is saved. */
             strictProvider?: boolean | null;
@@ -7326,6 +7330,26 @@ export interface components {
         AgentPermissionsRequest: {
             /** @description Target mode (`full`, `web_and_tools`, or `strict`). */
             mode: components["schemas"]["AgentPermissionMode"];
+        };
+        /**
+         * @description Per-Space preferred provider account for an agent.
+         *
+         *     Leaving both `device` and `instanceId` unset explicitly picks Automatic balancing across
+         *     permitted accounts of `driver` in `spaceId`. Setting both prefers that account first, failing
+         *     over within `spaceId` while unavailable and returning to it once it recovers.
+         */
+        AgentPreferredAccountDto: {
+            /** @description Preferred device (`"server"` or runner name); omit or set `null` for Automatic. */
+            device?: string | null;
+            /** @description Engine driver (`claude`, `acp`, `codex`, `opencode`, `http`). */
+            driver: components["schemas"]["DriverKindDto"];
+            /** @description Preferred account/instance identifier on `device`; omit or set `null` for Automatic. */
+            instanceId?: string | null;
+            /**
+             * Format: int64
+             * @description Space identifier this preference applies to.
+             */
+            spaceId: number;
         };
         /**
          * @description Security boundary classification of a persistent Agent.
@@ -22091,6 +22115,11 @@ export interface components {
         SpaceComputeView: {
             /** @description Default fallback policy id for persistent Team Leads in this Space. */
             defaultChatPolicyId?: string | null;
+            /**
+             * @description Server-authoritative effective grants permitted for this Space (explicit grants plus
+             *     default Space bindings when `explicitGrants` is `false`).
+             */
+            effectiveGrants?: components["schemas"]["SpaceComputeGrantDto"][];
             /** @description Whether grants for this Space are explicitly governed. */
             explicitGrants: boolean;
             /** @description Explicit compute grants permitted for this Space. */

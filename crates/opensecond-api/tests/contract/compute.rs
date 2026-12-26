@@ -4,7 +4,7 @@ use garde::Validate as _;
 use opensecond_api::compute::{
     ActorKindDto, AgentBrainView, AgentBrainWrite, ComputeDirectiveDto, ComputePolicyWrite,
     ComputeTargetDto, CostClassDto, DriverKindDto, PolicyTierDto, SpaceComputeGrantDto,
-    SpaceComputeWrite, SwarmModeDto, WorkerProfileDto,
+    SpaceComputeView, SpaceComputeWrite, SwarmModeDto, WorkerProfileDto,
 };
 use opensecond_api::error::ErrorBody;
 use opensecond_api::pools::ContinuationOutcome;
@@ -108,6 +108,7 @@ fn compute_request_validation_and_runner_wire_envelopes() {
         work_options: Some(BTreeMap::from([("effort".to_owned(), "high".to_owned())])),
         low_effort_events: Some(true),
         strict_provider: Some(true),
+        preferred_accounts: None,
         mode: None,
     };
     assert!(brain.validate().is_ok());
@@ -171,4 +172,26 @@ fn compute_request_validation_and_runner_wire_envelopes() {
     }))
     .unwrap();
     assert!(send.compute_directive.is_none());
+}
+
+#[test]
+fn space_compute_view_always_serializes_effective_grants() {
+    let empty_grants_view = SpaceComputeView {
+        space_id: 2,
+        grants: Vec::new(),
+        effective_grants: Vec::new(),
+        explicit_grants: true,
+        default_chat_policy_id: None,
+        worker_policies: BTreeMap::new(),
+        updated_at: None,
+    };
+    let encoded_view = serde_json::to_value(&empty_grants_view).unwrap();
+    assert_eq!(encoded_view.get("effectiveGrants"), Some(&json!([])));
+
+    let legacy_space_view: SpaceComputeView = serde_json::from_value(json!({
+        "spaceId": 1,
+        "explicitGrants": false
+    }))
+    .unwrap();
+    assert_eq!(legacy_space_view.effective_grants, []);
 }

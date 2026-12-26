@@ -656,6 +656,7 @@ async fn seed_acp_and_claude_work_brain(app: &TestApp) {
                 work_options: BTreeMap::from([("effort".to_owned(), "high".to_owned())]),
                 low_effort_events: true,
                 strict_provider: true,
+                preferred_accounts: Vec::new(),
                 mode: None,
                 updated_at: None,
             },

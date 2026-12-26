@@ -10,7 +10,9 @@ use std::sync::Arc;
 #[cfg(unix)]
 use opensecond_api::mcp::SERVER_NAME;
 use opensecond_core::agents::AgentId;
-use opensecond_core::compute::{AgentBrain, ComputeTarget, CostClass, DriverKind};
+use opensecond_core::compute::{
+    AgentBrain, ComputeTarget, CostClass, DriverKind, SpaceComputeGrant,
+};
 use opensecond_core::scope::{AgentMode, Visibility};
 use opensecond_core::{RoomId, SpaceId};
 use opensecond_db::{NewChannel, NewSpace, NewTask, NewThreadRoom};
@@ -394,6 +396,7 @@ fn claude_brain(
         work_options: std::collections::BTreeMap::new(),
         low_effort_events,
         strict_provider: false,
+        preferred_accounts: Vec::new(),
         mode: None,
         updated_at: None,
     }
@@ -704,7 +707,34 @@ async fn non_personal_space_fallback_and_low_effort_events() {
         .await
         .unwrap();
 
-    // User turn falls back directly to agent_brains when Space compute has no grants.
+    // With explicit_grants = true and zero grants, non-Personal Spaces fail closed.
+    app.state
+        .talk()
+        .talk(dm_c, "Blocked without grant".to_owned(), None)
+        .await
+        .unwrap();
+    app.settle().await;
+    assert_eq!(cli.launches().len(), 0);
+
+    // Grant the server account to the Space (still without a default chat policy) and verify
+    // the agent_brains model + low_effort_events fallback works cleanly.
+    db.compute()
+        .set_space_config(
+            other_space,
+            None,
+            &std::collections::BTreeMap::new(),
+            &[SpaceComputeGrant {
+                space_id: other_space.get(),
+                device: "server".to_owned(),
+                instance_id: "acct-a".to_owned(),
+            }],
+            true,
+            now,
+        )
+        .await
+        .unwrap();
+
+    // User turn uses agent_brains when Space compute has a grant but no default chat policy.
     app.state
         .talk()
         .talk(dm_c, "User turn".to_owned(), None)

@@ -4,18 +4,19 @@
 use std::collections::BTreeMap;
 
 use opensecond_api::compute::{
-    ActorKindDto, AgentBrainView, AgentBrainWrite, ComputeDirectiveDto, ComputePolicyView,
-    ComputePolicyWrite, ComputeTargetDto, CostClassDto, DowngradeReasonDto, DriverKindDto,
-    HandoffPayloadDto, PolicyTierDto, QuotaHitDto, SpaceComputeGrantDto, SpaceComputeView,
-    SwarmBudgetDto, SwarmDecisionDto, SwarmDemandDto, SwarmModeDto, WorkerProfileDto,
+    ActorKindDto, AgentBrainView, AgentBrainWrite, AgentPreferredAccountDto, ComputeDirectiveDto,
+    ComputePolicyView, ComputePolicyWrite, ComputeTargetDto, CostClassDto, DowngradeReasonDto,
+    DriverKindDto, HandoffPayloadDto, PolicyTierDto, QuotaHitDto, SpaceComputeGrantDto,
+    SpaceComputeView, SwarmBudgetDto, SwarmDecisionDto, SwarmDemandDto, SwarmModeDto,
+    WorkerProfileDto,
 };
 use opensecond_api::providers::AccessMode;
 use opensecond_core::SpaceId;
 use opensecond_core::compute::{
-    ActorKind, AgentBrain, ComputeDirective, ComputePolicy, ComputeTarget, CostClass,
-    DEFAULT_MAX_COOLDOWN_MS, DowngradeReason, DriverKind, HandoffDirective, PolicyTier, QuotaHit,
-    SpaceComputeConfig, SpaceComputeGrant, SwarmBudget, SwarmDecision, SwarmDemand, SwarmMode,
-    WorkerProfile,
+    ActorKind, AgentBrain, AgentPreferredAccount, ComputeDirective, ComputePolicy, ComputeTarget,
+    CostClass, DEFAULT_MAX_COOLDOWN_MS, DowngradeReason, DriverKind, HandoffDirective, PolicyTier,
+    QuotaHit, SpaceComputeConfig, SpaceComputeGrant, SwarmBudget, SwarmDecision, SwarmDemand,
+    SwarmMode, WorkerProfile,
 };
 use opensecond_core::providers::RuntimeMode;
 use opensecond_db::StoredComputePolicy;
@@ -158,6 +159,7 @@ pub(crate) fn space_config_to_api(
     space_id: SpaceId,
     config: Option<&SpaceComputeConfig>,
     grants: &[SpaceComputeGrant],
+    effective_grants: &[SpaceComputeGrant],
 ) -> SpaceComputeView {
     let worker_policies: BTreeMap<WorkerProfileDto, String> = config.map_or_default(|cfg| {
         cfg.worker_policies
@@ -169,19 +171,42 @@ pub(crate) fn space_config_to_api(
         .and_then(|cfg| cfg.updated_at)
         .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
         .map(timestamp_to_api);
+    let to_dto = |grant: &SpaceComputeGrant| SpaceComputeGrantDto {
+        device: grant.device.clone(),
+        instance_id: grant.instance_id.clone(),
+    };
     SpaceComputeView {
         space_id: space_id.get(),
-        grants: grants
-            .iter()
-            .map(|grant| SpaceComputeGrantDto {
-                device: grant.device.clone(),
-                instance_id: grant.instance_id.clone(),
-            })
-            .collect(),
+        grants: grants.iter().map(to_dto).collect(),
+        effective_grants: effective_grants.iter().map(to_dto).collect(),
         explicit_grants: config.is_some_and(|cfg| cfg.explicit_grants),
         default_chat_policy_id: config.and_then(|cfg| cfg.default_chat_policy_id.clone()),
         worker_policies,
         updated_at,
+    }
+}
+
+pub(crate) fn preferred_account_to_api(pref: &AgentPreferredAccount) -> AgentPreferredAccountDto {
+    AgentPreferredAccountDto {
+        space_id: pref.space_id.get(),
+        driver: driver_to_api(pref.driver),
+        device: pref.device.clone(),
+        instance_id: pref.instance_id.clone(),
+    }
+}
+
+pub(crate) fn preferred_account_from_api(dto: &AgentPreferredAccountDto) -> AgentPreferredAccount {
+    let clean = |opt: &Option<String>| {
+        opt.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    AgentPreferredAccount {
+        space_id: SpaceId::new(dto.space_id),
+        driver: driver_from_api(dto.driver),
+        device: clean(&dto.device),
+        instance_id: clean(&dto.instance_id),
     }
 }
 
@@ -199,12 +224,18 @@ pub(crate) fn brain_to_api(agent_id: &str, brain: Option<&AgentBrain>) -> AgentB
         work_options: brain.map_or_default(|b| b.work_options.clone()),
         low_effort_events: brain.is_some_and(|b| b.low_effort_events),
         strict_provider: brain.is_some_and(|b| b.strict_provider),
+        preferred_accounts: brain.map_or_default(|b| {
+            b.preferred_accounts
+                .iter()
+                .map(preferred_account_to_api)
+                .collect()
+        }),
         mode: brain.and_then(|b| b.mode).map(mode_to_api),
         updated_at,
     }
 }
 
-/// `write` for `agent_id`, with the work role and the event effort it leaves out as `saved`.
+/// `write` for `agent_id`, with the work role, preferred accounts, and event effort it leaves out as `saved`.
 pub(crate) fn brain_from_write(
     agent_id: &str,
     write: &AgentBrainWrite,
@@ -235,6 +266,10 @@ pub(crate) fn brain_from_write(
         strict_provider: write
             .strict_provider
             .unwrap_or_else(|| saved.is_some_and(|b| b.strict_provider)),
+        preferred_accounts: match &write.preferred_accounts {
+            Some(list) => list.iter().map(preferred_account_from_api).collect(),
+            None => saved.map_or_default(|b| b.preferred_accounts.clone()),
+        },
         mode,
         updated_at: None,
     })

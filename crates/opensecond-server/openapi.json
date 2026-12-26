@@ -27796,6 +27796,13 @@
             "type": "boolean",
             "description": "Whether this agent stays locked to its configured provider and never falls back to another driver."
           },
+          "preferredAccounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentPreferredAccountDto"
+            },
+            "description": "Per-Space preferred accounts for this agent (one entry per `(spaceId, driver)`)."
+          },
           "mode": {
             "oneOf": [
               {
@@ -27889,6 +27896,16 @@
               "null"
             ],
             "description": "Whether this agent stays locked to its configured provider; left out keeps what is saved."
+          },
+          "preferredAccounts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AgentPreferredAccountDto"
+            },
+            "description": "Per-Space preferred accounts for this agent; left out keeps what is saved."
           },
           "mode": {
             "oneOf": [
@@ -28860,6 +28877,39 @@
           "mode": {
             "$ref": "#/components/schemas/AgentPermissionMode",
             "description": "Target mode (`full`, `web_and_tools`, or `strict`)."
+          }
+        }
+      },
+      "AgentPreferredAccountDto": {
+        "type": "object",
+        "description": "Per-Space preferred provider account for an agent.\n\nLeaving both `device` and `instanceId` unset explicitly picks Automatic balancing across\npermitted accounts of `driver` in `spaceId`. Setting both prefers that account first, failing\nover within `spaceId` while unavailable and returning to it once it recovers.",
+        "required": [
+          "spaceId",
+          "driver"
+        ],
+        "properties": {
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Space identifier this preference applies to."
+          },
+          "driver": {
+            "$ref": "#/components/schemas/DriverKindDto",
+            "description": "Engine driver (`claude`, `acp`, `codex`, `opencode`, `http`)."
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Preferred device (`\"server\"` or runner name); omit or set `null` for Automatic."
+          },
+          "instanceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Preferred account/instance identifier on `device`; omit or set `null` for Automatic."
           }
         }
       },
@@ -65962,6 +66012,13 @@
               "$ref": "#/components/schemas/SpaceComputeGrantDto"
             },
             "description": "Explicit compute grants permitted for this Space."
+          },
+          "effectiveGrants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceComputeGrantDto"
+            },
+            "description": "Server-authoritative effective grants permitted for this Space (explicit grants plus\ndefault Space bindings when `explicitGrants` is `false`)."
           },
           "explicitGrants": {
             "type": "boolean",

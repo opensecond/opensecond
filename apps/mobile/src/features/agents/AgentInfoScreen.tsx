@@ -45,6 +45,7 @@ import {
   formatUsdFromCents,
   notificationLabel,
 } from "./agentInfoModel";
+import { formatBrainSummaryForRow } from "./modelPickerDial";
 
 const MODE_OPTIONS: readonly { value: AgentMode; label: string }[] = [
   { value: "active", label: modeBadgeLabel("active") },
@@ -60,6 +61,7 @@ export interface AgentInfoContentProps {
   onSearch: () => void;
   onUpdate: (patch: AgentInfoUpdateRequest) => void;
   onOpenApprovals: () => void;
+  onOpenModelCompute?: () => void;
   onOpenGroup: (group: AgentGroupMembership) => void;
   onChangeGroupMode: (group: AgentGroupMembership, mode: AgentMode) => void;
   onAddToGroup: (group: AvailableGroupSummary) => void;
@@ -77,6 +79,7 @@ export function AgentInfoContent({
   onSearch,
   onUpdate,
   onOpenApprovals,
+  onOpenModelCompute,
   onOpenGroup,
   onChangeGroupMode,
   onAddToGroup,
@@ -85,11 +88,9 @@ export function AgentInfoContent({
   const [editingRole, setEditingRole] = useState(false);
   const [roleDraft, setRoleDraft] = useState(info.role ?? "");
   const [instructionsDraft, setInstructionsDraft] = useState(info.instructions ?? "");
-  const [expanded, setExpanded] = useState<"none" | "apps" | "approvals" | "model" | "limit">("none");
+  const [expanded, setExpanded] = useState<"none" | "apps" | "approvals" | "limit">("none");
   const [addGroupOpen, setAddGroupOpen] = useState(false);
   const [customLimit, setCustomLimit] = useState(info.monthlyLimit.limitCents != null ? String(info.monthlyLimit.limitCents / 100) : "");
-  const [modelDraft, setModelDraft] = useState(info.modelCompute.brain?.primary?.model ?? "");
-  const [driverDraft, setDriverDraft] = useState(info.modelCompute.brain?.primary?.driver ?? "");
 
   const isMain = info.id === "main";
   const cardBg = scheme === "dark" ? colors.surfaceL1 : colors.surface;
@@ -131,7 +132,7 @@ export function AgentInfoContent({
     setEditingRole(false);
   };
 
-  const toggleExpand = (key: "apps" | "approvals" | "model" | "limit") => setExpanded((cur) => (cur === key ? "none" : key));
+  const toggleExpand = (key: "apps" | "approvals" | "limit") => setExpanded((cur) => (cur === key ? "none" : key));
 
   return (
     <View testID="agent-info-content" style={[styles.root, { gap: spacing.lg }]}>
@@ -381,76 +382,18 @@ export function AgentInfoContent({
 
         {/* Model & compute */}
         <Pressable
-          onPress={() => toggleExpand("model")}
+          testID="agent-model-compute-row"
+          onPress={() => onOpenModelCompute?.()}
           style={[styles.row, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderLight }]}
           accessibilityRole="button"
         >
           <Icon name="hardware-chip-outline" size={18} color={colors.textSecondary} />
           <Text style={styles.fill}>Model &amp; compute</Text>
           <Text tone="secondary" numberOfLines={1} style={styles.metaValue}>
-            {info.modelCompute.label}
+            {info.modelCompute.brain ? formatBrainSummaryForRow(info.modelCompute.brain, []) : info.modelCompute.label || "Auto"}
           </Text>
-          <Icon name={expanded === "model" ? "chevron-down" : "chevron-forward"} size={16} color={colors.textTertiary} />
+          <Icon name="chevron-forward" size={16} color={colors.textTertiary} />
         </Pressable>
-        {expanded === "model" ? (
-          <View style={[styles.expandPad, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderLight }]}>
-            <Text variant="caption" tone="tertiary">
-              Leave blank to use Auto routing.
-            </Text>
-            <TextField
-              value={driverDraft}
-              onChangeText={setDriverDraft}
-              placeholder={info.modelCompute.defaultProvider ?? "Provider driver (e.g. claude)"}
-              autoCapitalize="none"
-              autoCorrect={false}
-              accessibilityLabel="Provider override"
-            />
-            <TextField
-              value={modelDraft}
-              onChangeText={setModelDraft}
-              placeholder={info.modelCompute.defaultModel ?? "Model (optional)"}
-              autoCapitalize="none"
-              autoCorrect={false}
-              accessibilityLabel="Model override"
-            />
-            <View style={styles.btnRow}>
-              <Button
-                label="Use Auto"
-                variant="secondary"
-                onPress={() => {
-                  setDriverDraft("");
-                  setModelDraft("");
-                  onUpdate({ modelCompute: { primary: null, work: null } });
-                  setExpanded("none");
-                }}
-              />
-              <Button
-                label="Save"
-                onPress={() => {
-                  const existing = info.modelCompute.brain?.primary;
-                  const drv = driverDraft.trim();
-                  const m = modelDraft.trim();
-                  const driver = (drv || existing?.driver || "claude") as NonNullable<typeof existing>["driver"];
-                  onUpdate({
-                    modelCompute: {
-                      primary:
-                        drv || m
-                          ? {
-                              continuationFamily: existing?.continuationFamily ?? driver,
-                              device: existing?.device ?? "server",
-                              driver,
-                              instanceId: existing?.instanceId ?? "default",
-                              model: m || existing?.model || "",
-                            }
-                          : null,
-                    },
-                  });
-                  setExpanded("none");
-                }}
-              />
-            </View>
-          </View>
-        ) : null}
 
         {/* Monthly limit */}
         <Pressable
@@ -725,6 +668,13 @@ export function AgentInfoScreen({ route, navigation }: RootScreenProps<"AgentInf
             })
           }
           onOpenApprovals={() => navigation.navigate("Approvals", { agent: info.id })}
+          onOpenModelCompute={() =>
+            navigation.navigate("AgentThinking", {
+              id: info.id,
+              name: info.name,
+              room: info.dmRoomId ?? route.params.room,
+            })
+          }
           onOpenGroup={(g) => openChat(navigation, { room: g.room })}
           onChangeGroupMode={(g, mode) => {
             inBackground(
