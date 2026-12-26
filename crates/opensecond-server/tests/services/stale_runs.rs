@@ -237,7 +237,7 @@ pub(crate) async fn a_workers_run_is_listed_live_with_its_account_until_its_work
 
     // A task done with only closed runs is done, not running.
     tasks
-        .update(id, TaskChange::status(Status::Done), Who::Assistant, None)
+        .update(id, TaskChange::status(Status::Done), Who::Person, None)
         .await
         .unwrap();
     assert_eq!(live_state(&app, id).await, "done");

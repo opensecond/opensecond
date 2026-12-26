@@ -171,7 +171,7 @@ async fn task_lifecycle_rollups_post_parent_and_informs_messages_write_fallback_
                 status: Some(Status::Done),
                 ..TaskChange::default()
             },
-            Who::Assistant,
+            Who::Person,
             None,
         )
         .await
@@ -510,7 +510,7 @@ async fn an_ask_and_done_still_roll_up_and_wake_the_parent() {
                 status: Some(Status::Done),
                 ..TaskChange::default()
             },
-            Who::Assistant,
+            Who::Person,
             None,
         )
         .await

@@ -1129,7 +1129,7 @@ async fn on_task_event_runs_post_commit_and_on_signal_event_runs_from_wake() {
         .unwrap();
     state
         .tasks()
-        .done(made.id, "All verified", Who::Assistant)
+        .done(made.id, "All verified", Who::Person)
         .await
         .unwrap();
 

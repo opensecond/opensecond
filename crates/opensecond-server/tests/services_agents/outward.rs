@@ -4,11 +4,13 @@
 
 use std::sync::Arc;
 
+use opensecond_api::work_items::RevertBeforeShipRequest;
 use opensecond_core::RoomId;
 use opensecond_core::task::ask::OptionIn;
 use opensecond_core::task::{Status, TaskChange, TaskId, Who};
 use opensecond_server::services::guard::{GuardConfig, NoJudge};
 use opensecond_server::services::tasks::AskInput;
+use opensecond_server::services::work_items::WorkItemCaller;
 
 use crate::guard_common::{FakeJudge, FakeRemotes, guard_app, say, task};
 
@@ -308,6 +310,16 @@ async fn a_tapped_card_whose_words_name_the_push_covers_it_until_the_job_ends() 
         .await
         .unwrap();
     guard.outward_ended(site).await.unwrap();
+    app.state
+        .work_items()
+        .revert_before_ship(
+            &site.key(),
+            RevertBeforeShipRequest::default(),
+            &WorkItemCaller::HumanOwner { device_id: None },
+            None,
+        )
+        .await
+        .unwrap();
     app.state
         .tasks()
         .update(site, TaskChange::status(Status::Todo), Who::Person, None)

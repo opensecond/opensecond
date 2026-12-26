@@ -258,7 +258,7 @@ impl WorkItemService {
     }
 
     /// Hydrates compact [`WorkItemSummary`] projections for `thread_ids` in a batch, loading
-    /// [`NameBook`] once and sharing one relation target cache across all rows.
+    /// `NameBook` once and sharing one relation target cache across all rows.
     pub async fn summaries_for_threads(
         &self,
         thread_ids: &[RoomId],

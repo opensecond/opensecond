@@ -215,7 +215,7 @@ async fn an_ask_comes_down_once_everything_it_waits_on_is_settled() {
     // One of the two settles: the ask still waits.
     h.state
         .tasks()
-        .done(fix, "Fixed and merged.", Who::Assistant)
+        .done(fix, "Fixed and merged.", Who::Person)
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -354,7 +354,7 @@ async fn the_first_sweep_takes_down_asks_settled_before_the_plugin_saw_them() {
     h.clock.advance(jiff::SignedDuration::from_mins(30));
     h.state
         .tasks()
-        .done(blocker, "Merged.", Who::Assistant)
+        .done(blocker, "Merged.", Who::Person)
         .await
         .unwrap();
     assert_eq!(status(&h, stale).await, Status::Waiting);
