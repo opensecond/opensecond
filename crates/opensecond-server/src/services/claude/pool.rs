@@ -11,6 +11,7 @@ use opensecond_core::compute::DriverKind as ComputeDriverKind;
 use opensecond_core::execution::ExecutionLaneKey;
 use opensecond_core::failover::{AccountPool, FailoverEvent};
 use opensecond_core::providers::models;
+use opensecond_core::session_lifecycle::{is_pinned_lane, should_evict_idle};
 use opensecond_db::DbError;
 
 use super::ClaudeAssistant;
@@ -569,15 +570,10 @@ impl ClaudeAssistant {
     /// Closes the sessions of rooms (not Main, not `room`) idle for [`IDLE`].
     pub(super) fn close_idle_but(&self, lane: Option<&ExecutionLaneKey>) {
         let now = self.clock.now();
-        let idle = jiff::SignedDuration::try_from(IDLE).unwrap_or_default();
-        let main = crate::services::agent_turns::direct_dm_lane(
-            RoomId::MAIN,
-            opensecond_core::agents::AgentId::MAIN,
-        );
         let mut state = self.state();
         state.open.retain(|open, session| {
-            let keep =
-                *open == main || Some(open) == lane || now.duration_since(session.used_at) < idle;
+            let keep = Some(open) == lane
+                || !should_evict_idle(open, now.duration_since(session.used_at), IDLE);
             if !keep {
                 tracing::info!(room = %open, "closed a room's idle agent session");
             }
@@ -590,10 +586,6 @@ impl ClaudeAssistant {
     /// [`super::ClaudeConfig::max_sessions`] with `room`'s. When every other one is Main's or in
     /// a turn, `room`'s starts anyway.
     pub(super) fn make_room(&self, room: &ExecutionLaneKey) {
-        let main = crate::services::agent_turns::direct_dm_lane(
-            RoomId::MAIN,
-            opensecond_core::agents::AgentId::MAIN,
-        );
         let mut state = self.state();
         let Rooms { open, busy, .. } = &mut *state;
         loop {
@@ -608,7 +600,7 @@ impl ClaudeAssistant {
             }
             let oldest = open
                 .iter()
-                .filter(|(idle, _)| **idle != main && *idle != room && !busy.contains(*idle))
+                .filter(|(idle, _)| !is_pinned_lane(idle) && *idle != room && !busy.contains(*idle))
                 .min_by_key(|(_, session)| session.used_at)
                 .map(|(idle, _)| idle.clone());
             let Some(oldest) = oldest else {

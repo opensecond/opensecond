@@ -67,6 +67,7 @@ pub mod scope;
 mod secret;
 pub mod secret_link;
 pub mod session;
+pub mod session_lifecycle;
 pub mod space;
 pub mod supervise;
 pub mod sync;

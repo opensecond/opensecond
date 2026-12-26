@@ -45,6 +45,7 @@ use opensecond_core::providers::{
     AcpModelError, STARTED_AFRESH_PREFACE, is_invalid_argument_error, is_not_found_error,
 };
 use opensecond_core::room_context::fallback_context_window;
+use opensecond_core::session_lifecycle::{SERVER_IDLE_TIMEOUT, is_pinned_lane, should_evict_idle};
 use opensecond_core::upload::FileKind;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{DbError, SettingKey, SettingStore};
@@ -63,8 +64,8 @@ use crate::services::session_envelope::{
 };
 use crate::services::talk::{LiveSink, Turn};
 
-/// A room's session closes after this long without a turn.
-pub const IDLE: Duration = Duration::from_mins(30);
+/// A room's session closes after this long without a turn (Main's never does).
+pub const IDLE: Duration = SERVER_IDLE_TIMEOUT;
 
 /// How long a stopped turn waits for the agent to end it before its session is closed.
 const CANCEL_GRACE: Duration = Duration::from_secs(20);
@@ -433,7 +434,7 @@ impl AcpAssistant {
                         .await
                         .map_err(Failed::before)?;
                 }
-                self.make_room().await;
+                self.make_room(&lane).await;
                 self.start(room, prefix, envelope, token.as_deref())
                     .await
                     .map_err(Failed::before)?
@@ -487,7 +488,14 @@ impl AcpAssistant {
                         retried_not_found = true;
                         session.close().await;
                         session = self
-                            .restart_fresh_session(room, live, prefix, envelope, token.as_deref())
+                            .restart_fresh_session(
+                                room,
+                                &lane,
+                                live,
+                                prefix,
+                                envelope,
+                                token.as_deref(),
+                            )
                             .await
                             .map_err(|e| Failed {
                                 error: e,
@@ -514,6 +522,7 @@ impl AcpAssistant {
                             session = self
                                 .restart_fresh_session(
                                     room,
+                                    &lane,
                                     live,
                                     prefix,
                                     envelope,
@@ -578,6 +587,7 @@ impl AcpAssistant {
                             session = self
                                 .restart_fresh_session(
                                     room,
+                                    &lane,
                                     live,
                                     prefix,
                                     envelope,
@@ -621,6 +631,7 @@ impl AcpAssistant {
                                 session = self
                                     .restart_fresh_session(
                                         room,
+                                        &lane,
                                         live,
                                         prefix,
                                         envelope,
@@ -724,7 +735,14 @@ impl AcpAssistant {
                         acted_before_retry |= failure.failed.acted;
                         session.close().await;
                         session = self
-                            .restart_fresh_session(room, live, prefix, envelope, token.as_deref())
+                            .restart_fresh_session(
+                                room,
+                                &lane,
+                                live,
+                                prefix,
+                                envelope,
+                                token.as_deref(),
+                            )
                             .await
                             .map_err(|e| Failed {
                                 error: e,
@@ -760,6 +778,7 @@ impl AcpAssistant {
                             session = self
                                 .restart_fresh_session(
                                     room,
+                                    &lane,
                                     live,
                                     prefix,
                                     envelope,
@@ -840,6 +859,7 @@ impl AcpAssistant {
     async fn restart_fresh_session(
         &self,
         room: RoomId,
+        lane: &ExecutionLaneKey,
         live: &LiveSink,
         prefix: &StaticPrefix,
         envelope: &SessionEnvelope,
@@ -849,7 +869,7 @@ impl AcpAssistant {
         live.clear_trace();
         live.text_start();
         live.doing("Starting a fresh Gemini session");
-        self.make_room().await;
+        self.make_room(lane).await;
         let mut session = self.start(room, prefix, envelope, token).await?;
         session.lost_kept = false;
         session.retired = false;
@@ -1209,36 +1229,62 @@ impl AcpAssistant {
         }
     }
 
-    /// Closes the session idle longest while as many as allowed are open, so one more fits.
-    async fn make_room(&self) {
+    /// Closes the session idle longest (never a pinned lane such as Main's, never `lane`'s,
+    /// never one in a turn) while the open ones, those in a turn included, would be more than
+    /// [`AcpConfig::max_sessions`] with `lane`'s. When every other one is pinned or in a turn,
+    /// `lane`'s starts anyway.
+    async fn make_room(&self, lane: &ExecutionLaneKey) {
         let closing = {
             let mut state = self.state();
-            let open = state.open.len() + state.busy.len();
-            if open < self.config.max_sessions.max(1) {
-                None
-            } else {
-                let oldest = state
-                    .open
+            let Rooms { open, busy, .. } = &mut *state;
+            let mut evicted = Vec::new();
+            loop {
+                let others = open
+                    .keys()
+                    .chain(busy.iter())
+                    .filter(|other| *other != lane)
+                    .collect::<HashSet<_>>()
+                    .len();
+                if others < self.config.max_sessions.max(1) {
+                    break;
+                }
+                let oldest = open
                     .iter()
+                    .filter(|(idle, _)| {
+                        !is_pinned_lane(idle) && *idle != lane && !busy.contains(*idle)
+                    })
                     .min_by_key(|(_, session)| session.used_at)
-                    .map(|(lane, _)| lane.clone());
-                oldest.and_then(|lane| state.open.remove(&lane))
+                    .map(|(idle, _)| idle.clone());
+                let Some(oldest) = oldest else {
+                    tracing::debug!(
+                        %lane,
+                        others,
+                        "every other ACP session is pinned or in a turn"
+                    );
+                    break;
+                };
+                if let Some(session) = open.remove(&oldest) {
+                    tracing::info!(lane = %oldest, "closed an ACP session to make room");
+                    evicted.push(session);
+                }
             }
+            evicted
         };
-        if let Some(session) = closing {
+        for session in closing {
             session.close().await;
         }
     }
 
-    /// Closes the sessions idle for [`IDLE`].
+    /// Closes the sessions idle for [`IDLE`] (never pinned lanes such as Main).
     pub fn close_idle(&self) {
         let now = self.clock.now();
-        let idle = jiff::SignedDuration::try_from(IDLE).unwrap_or_default();
         let mut state = self.state();
         let lanes: Vec<ExecutionLaneKey> = state
             .open
             .iter()
-            .filter(|(_, session)| now.duration_since(session.used_at) >= idle)
+            .filter(|(lane, session)| {
+                should_evict_idle(lane, now.duration_since(session.used_at), IDLE)
+            })
             .map(|(lane, _)| lane.clone())
             .collect();
         for lane in lanes {
@@ -2416,5 +2462,192 @@ mod tests {
             "All done. NOT_FOUND (code 404): Requested entity was not found.",
         )]);
         assert!(mention.model_error().is_none());
+    }
+
+    fn dummy_session(id: &str, used_at: Timestamp) -> Session {
+        let (in_tx, _in_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+        let exited = CancellationToken::new();
+        exited.cancel();
+        let mut pipes = CliPipes {
+            input: in_tx,
+            output: out_rx,
+            stop: CancellationToken::new(),
+            exited,
+            killed: CancellationToken::new(),
+        };
+        let (client, events) = wire::connect(&mut pipes);
+        Session {
+            client,
+            events,
+            pipes,
+            id: id.to_owned(),
+            prefix: StaticPrefix::new(
+                String::new(),
+                opensecond_core::agents::AgentId::MAIN.as_str().to_owned(),
+            ),
+            made_with: 0,
+            model: None,
+            fresh_next_turn: false,
+            lost_kept: false,
+            retired: false,
+            used_at,
+        }
+    }
+
+    async fn acp_with_clock(
+        max_sessions: usize,
+        t0: Timestamp,
+    ) -> (
+        tempfile::TempDir,
+        Arc<opensecond_core::ManualClock>,
+        AcpAssistant,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let url =
+            opensecond_db::DatabaseUrl::from_path(&dir.path().join("acp-lifecycle.db")).unwrap();
+        let db = opensecond_db::Database::connect(&url).await.unwrap();
+        let clock = Arc::new(opensecond_core::ManualClock::new(t0));
+        let acp = AcpAssistant::new(
+            AcpConfig {
+                command: PathBuf::from("agy"),
+                args: Vec::new(),
+                model: None,
+                workdir: None,
+                mcp_url: "http://127.0.0.1:0/mcp".to_owned(),
+                max_sessions,
+            },
+            Arc::new(NoopSpawner),
+            db.settings(),
+            Arc::clone(&clock) as Arc<dyn Clock>,
+        );
+        (dir, clock, acp)
+    }
+
+    #[tokio::test]
+    async fn close_idle_keeps_pinned_main_and_evicts_non_main_rooms() {
+        let t0 = Timestamp::from_second(1_800_000_000).unwrap();
+        let (_dir, clock, acp) = acp_with_clock(4, t0).await;
+
+        let main_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let atlas_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::new(2),
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let birch_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::new(3),
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+
+        {
+            let mut state = acp.state();
+            state
+                .open
+                .insert(main_lane.clone(), dummy_session("s-main", t0));
+            state
+                .open
+                .insert(atlas_lane.clone(), dummy_session("s-atlas", t0));
+            state.open.insert(
+                birch_lane.clone(),
+                dummy_session("s-birch", t0 + jiff::SignedDuration::from_mins(10)),
+            );
+        }
+
+        // At 29 minutes, nothing has reached SERVER_IDLE_TIMEOUT (30m).
+        clock.advance(jiff::SignedDuration::from_mins(29));
+        acp.close_idle();
+        assert_eq!(acp.state().open.len(), 3);
+
+        // At 30 minutes, Atlas is evicted, Birch (idle 20m) stays, and Main stays pinned.
+        clock.advance(jiff::SignedDuration::from_mins(1));
+        acp.close_idle();
+        {
+            let state = acp.state();
+            assert!(
+                state.open.contains_key(&main_lane),
+                "Main stays pinned warm"
+            );
+            assert!(
+                !state.open.contains_key(&atlas_lane),
+                "Atlas evicted at 30m idle"
+            );
+            assert!(
+                state.open.contains_key(&birch_lane),
+                "Birch only idle 20m so far"
+            );
+        }
+
+        // Even hours later, Main stays open while Birch is evicted.
+        clock.advance(jiff::SignedDuration::from_hours(4));
+        acp.close_idle();
+        let state = acp.state();
+        assert!(
+            state.open.contains_key(&main_lane),
+            "Main never closes on idle"
+        );
+        assert!(!state.open.contains_key(&birch_lane));
+    }
+
+    #[tokio::test]
+    async fn make_room_never_evicts_pinned_main_and_evicts_oldest_non_main() {
+        let t0 = Timestamp::from_second(1_800_000_000).unwrap();
+        let (_dir, _clock, acp) = acp_with_clock(2, t0).await;
+
+        let main_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let atlas_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::new(2),
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let birch_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::new(3),
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+
+        // Main is older than Atlas, yet Atlas must be evicted when Birch needs a slot.
+        {
+            let mut state = acp.state();
+            state
+                .open
+                .insert(main_lane.clone(), dummy_session("s-main", t0));
+            state.open.insert(
+                atlas_lane.clone(),
+                dummy_session("s-atlas", t0 + jiff::SignedDuration::from_mins(5)),
+            );
+            state.busy.insert(birch_lane.clone());
+        }
+
+        acp.make_room(&birch_lane).await;
+        {
+            let state = acp.state();
+            assert!(
+                state.open.contains_key(&main_lane),
+                "Main must not be evicted by make_room even when oldest"
+            );
+            assert!(
+                !state.open.contains_key(&atlas_lane),
+                "Oldest non-Main session should be evicted"
+            );
+        }
+
+        // When only Main is open (even with max_sessions == 1), Main is never evicted.
+        let (_dir1, _clock1, acp1) = acp_with_clock(1, t0).await;
+        {
+            let mut state = acp1.state();
+            state
+                .open
+                .insert(main_lane.clone(), dummy_session("s-main", t0));
+            state.busy.insert(atlas_lane.clone());
+        }
+        acp1.make_room(&atlas_lane).await;
+        assert!(
+            acp1.state().open.contains_key(&main_lane),
+            "Main stays open when every other session is pinned"
+        );
     }
 }
