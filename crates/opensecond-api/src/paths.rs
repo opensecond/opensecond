@@ -935,10 +935,21 @@ pub const THREAD: &str = "/api/threads/{id}";
 /// ([`crate::canonical_threads::SendThreadMessageRequest`] →
 /// [`crate::canonical_threads::SendThreadMessageReply`]).
 pub const THREAD_MESSAGES: &str = "/api/threads/{id}/messages";
+/// `POST`: interrupt the running turn without dropping queued messages and deliver waiting
+/// messages immediately
+/// ([`crate::canonical_threads::SendNowThreadRequest`] →
+/// [`crate::canonical_threads::SendNowThreadReply`]).
+pub const THREAD_SEND_NOW: &str = "/api/threads/{id}/send-now";
 /// `PATCH`: update a Thread's attached work facet
 /// ([`crate::canonical_threads::UpdateThreadWorkRequest`] →
 /// [`crate::canonical_threads::ThreadDetail`]).
 pub const THREAD_WORK: &str = "/api/threads/{id}/work";
+
+/// [`THREAD_SEND_NOW`] for thread `id`.
+#[must_use]
+pub fn thread_send_now(id: impl std::fmt::Display) -> String {
+    format!("/api/threads/{id}/send-now")
+}
 
 /// [`AGENT`] for agent `id`.
 #[must_use]

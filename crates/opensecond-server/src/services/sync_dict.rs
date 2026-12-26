@@ -162,6 +162,7 @@ mod tests {
                 suggested_replies: Vec::new(),
                 author_agent_id: Some(ConfiguredAgentId::new("coordinator")),
                 blocks: Vec::new(),
+                queued: false,
             },
             client_id: client_id.map(str::to_owned),
             is_guest_authored: false,

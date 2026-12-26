@@ -633,6 +633,7 @@ impl TalkService {
             author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            queued: false,
         });
         let seq = if let Some(sync) = self.inner.sync.get() {
             Some(
@@ -735,6 +736,7 @@ impl TalkService {
             )),
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            queued: false,
         });
         msg.blocks = blocks.to_vec();
         msg.suggested_replies = suggested_replies.to_vec();

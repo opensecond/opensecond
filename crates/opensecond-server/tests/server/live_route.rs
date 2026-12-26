@@ -495,6 +495,7 @@ async fn v4_stream_remains_backwards_compatible_with_deltas_and_buffered_modes_w
             suggested_replies: Vec::new(),
             author_agent_id: None,
             blocks: Vec::new(),
+            queued: false,
         },
     );
     hub.end_turn(room, Some(turn), TurnEndReason::Replied, None);
@@ -922,6 +923,7 @@ fn sample_chat_message(id: i64, text: &str, at: &str) -> opensecond_api::chat::C
         suggested_replies: Vec::new(),
         author_agent_id: None,
         blocks: Vec::new(),
+        queued: false,
     }
 }
 

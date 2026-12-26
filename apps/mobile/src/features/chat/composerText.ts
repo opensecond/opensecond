@@ -21,6 +21,31 @@ export function sendAction(input: { text: string; files: number; sending: boolea
   return input.working ? "stop" : "none";
 }
 
+/** Dual-control layout for thread composers where Stop stays visible beside Send while busy. */
+export function composerActions(input: { text: string; files: number; sending: boolean; working: boolean; keepStopVisible?: boolean }): {
+  showStop: boolean;
+  showSend: boolean;
+  sendDisabled: boolean;
+  wait: boolean;
+} {
+  const hasContent = input.text.trim() !== "" || input.files > 0;
+  if (input.keepStopVisible && input.working) {
+    return {
+      showStop: true,
+      showSend: hasContent,
+      sendDisabled: input.sending,
+      wait: input.sending,
+    };
+  }
+  const single = sendAction(input);
+  return {
+    showStop: single === "stop",
+    showSend: single === "send" || single === "wait" || single === "none",
+    sendDisabled: single !== "send",
+    wait: single === "wait",
+  };
+}
+
 /** Label reflecting what sending will do while the room is already working. */
 export function busySendHint(working: boolean, mode: BusySendMode): string | undefined {
   if (!working) return undefined;

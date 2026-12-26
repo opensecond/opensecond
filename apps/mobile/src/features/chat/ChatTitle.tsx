@@ -4,7 +4,7 @@ import type { AgentRow } from "@/api";
 import { agentCaption } from "@/features/approvals/model";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { GlassPill, GroupAvatar, TeammateAvatar, Text } from "@/ui";
+import { GlassPill, GroupAvatar, Icon, TeammateAvatar, Text } from "@/ui";
 import type { ChatFace } from "./chatHeader";
 import type { OpenSecondStatus } from "./status";
 
@@ -14,6 +14,8 @@ import type { OpenSecondStatus } from "./status";
  */
 export function ChatTitle({
   name,
+  subtitle = null,
+  showChevron = false,
   status,
   agent,
   face,
@@ -22,6 +24,10 @@ export function ChatTitle({
   onPress,
 }: {
   name: string;
+  /** Optional topic line stacked below the agent's name (used in thread chats). */
+  subtitle?: string | null;
+  /** Show a quiet trailing chevron inside the capsule (used when tapping opens thread info). */
+  showChevron?: boolean;
   status: OpenSecondStatus;
   agent?: AgentRow;
   face: ChatFace;
@@ -33,8 +39,9 @@ export function ChatTitle({
   const { colors, warm } = useTheme();
   const caption = agent ? agentCaption(agent, status.text) : status.text;
   const asleep = agent !== undefined && !agent.enabled;
+  const twoLine = Boolean(subtitle && subtitle.trim().length > 0);
   return (
-    <GlassPill interactive style={{ height: warm.capsule, maxWidth: 260 }}>
+    <GlassPill interactive style={{ height: twoLine ? warm.capsule + 4 : warm.capsule, maxWidth: twoLine ? 268 : 260 }}>
       <Pressable
         testID="chat-title"
         onPress={() => {
@@ -42,20 +49,32 @@ export function ChatTitle({
           onPress();
         }}
         accessibilityRole="button"
-        accessibilityLabel={agent ? `${name}, agent, ${caption}` : `${name}, ${status.text}`}
+        accessibilityLabel={twoLine ? `${name}, ${subtitle}` : agent ? `${name}, agent, ${caption}` : `${name}, ${status.text}`}
         accessibilityHint={hint}
         hitSlop={4}
         style={({ pressed }) => [styles.fill, pressed && styles.pressed]}
       >
-        <View style={styles.row}>
+        <View style={[styles.row, twoLine && styles.rowTwoLine]}>
           {face.kind === "channel" ? (
             <GroupAvatar testID={`chat-header-group-avatar-${face.room}`} faces={face.faces} size={28} showRing={false} />
           ) : (
-            <TeammateAvatar role={face.role} name={name} size={26} state={asleep ? "sleep" : "idle"} />
+            <TeammateAvatar role={face.role} name={name} size={twoLine ? 30 : 26} state={asleep ? "sleep" : "idle"} />
           )}
-          <Text numberOfLines={1} maxFontSizeMultiplier={barTextScale} style={[styles.title, { color: colors.text }]}>
-            {name}
-          </Text>
+          {twoLine ? (
+            <View style={styles.textCol}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={barTextScale} style={[styles.titleTwoLine, { color: colors.text }]}>
+                {name}
+              </Text>
+              <Text numberOfLines={1} maxFontSizeMultiplier={barTextScale} style={[styles.subtitle, { color: colors.textSecondary }]}>
+                {subtitle}
+              </Text>
+            </View>
+          ) : (
+            <Text numberOfLines={1} maxFontSizeMultiplier={barTextScale} style={[styles.title, { color: colors.text }]}>
+              {name}
+            </Text>
+          )}
+          {showChevron ? <Icon name="chevron-down" size={14} color={colors.textTertiary} /> : null}
         </View>
       </Pressable>
     </GlassPill>
@@ -73,5 +92,9 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
   // The frames' capsule: 12 before the face, 18 after the name, 8 between.
   row: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, paddingRight: 18 },
+  rowTwoLine: { gap: 9, paddingLeft: 10, paddingRight: 14 },
+  textCol: { flexShrink: 1, justifyContent: "center" },
   title: { fontSize: 16, lineHeight: 20, fontWeight: "600", letterSpacing: -0.29, flexShrink: 1 },
+  titleTwoLine: { fontSize: 16, lineHeight: 19, fontWeight: "600", letterSpacing: -0.29 },
+  subtitle: { fontSize: 13, lineHeight: 16, fontWeight: "400" },
 });

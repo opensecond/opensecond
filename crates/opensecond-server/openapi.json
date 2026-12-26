@@ -8822,6 +8822,93 @@
         ]
       }
     },
+    "/api/threads/{id}/send-now": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Interrupts the current turn without dropping queued messages and delivers waiting messages\nimmediately in oldest-first order (`POST /api/threads/{id}/send-now`).",
+        "operationId": "send_now",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task/session ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendNowThreadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Waiting messages triggered for immediate delivery (or no-op if already read)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendNowThreadReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied by scope containment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/threads/{id}/reply": {
       "post": {
         "tags": [
@@ -34404,6 +34491,10 @@
               "$ref": "#/components/schemas/MessageBlock"
             },
             "description": "Structured interactive cards attached to this message. Sent only when there are some."
+          },
+          "queued": {
+            "type": "boolean",
+            "description": "Whether this message is queued waiting for the agent to finish its current turn\n(or held unread after a stop). Omitted when false."
           }
         }
       },
@@ -66723,6 +66814,64 @@
           }
         }
       },
+      "SendNowThreadReply": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/send-now`.",
+        "required": [
+          "ok",
+          "threadId",
+          "handle",
+          "status",
+          "activity"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "Always `true`; refusals return [`crate::error::ErrorBody`]."
+          },
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Canonical thread room id."
+          },
+          "handle": {
+            "type": "string",
+            "description": "Canonical thread handle (`thread-<id>`)."
+          },
+          "interrupted": {
+            "type": "boolean",
+            "description": "Whether an active turn was interrupted to deliver waiting messages."
+          },
+          "delivered": {
+            "type": "boolean",
+            "description": "Whether queued message delivery was triggered (false when already read)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ThreadStatus",
+            "description": "Updated canonical thread lifecycle status after dispatch."
+          },
+          "activity": {
+            "$ref": "#/components/schemas/ExecutionActivity",
+            "description": "Updated canonical execution activity after dispatch."
+          }
+        }
+      },
+      "SendNowThreadRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/send-now`.",
+        "properties": {
+          "messageId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Specific queued message id to deliver immediately. When omitted, delivers waiting\nmessages in order."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "SendThreadMessageReply": {
         "type": "object",
         "description": "Response body for `POST /api/threads/{id}/messages`.",
@@ -71566,6 +71715,62 @@
           }
         }
       },
+      "ThreadAnchor": {
+        "type": "object",
+        "description": "The original message that started a thread, kept intact with its attachments and source room.",
+        "required": [
+          "id",
+          "room",
+          "roomName",
+          "mine",
+          "text",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "Source message id in [`Self::room`]."
+          },
+          "room": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Source room or parent thread id."
+          },
+          "roomName": {
+            "type": "string",
+            "description": "Display name of the source room or parent thread."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Whether the owner wrote the source message."
+          },
+          "authorAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Configured agent that authored the source message, when not the owner."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "Full original message text (never truncated to a preview)."
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the source message was sent."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatFile"
+            },
+            "description": "Files attached to the source message (e.g., screenshots)."
+          }
+        }
+      },
       "ThreadAssigneeKind": {
         "type": "string",
         "description": "Accountable assignee kind of a bounded Work Thread (`human` or `agent`).",
@@ -71667,6 +71872,17 @@
                   {
                     "$ref": "#/components/schemas/WorkItemDetail",
                     "description": "Full canonical work-item detail projection (finish line, checks, evidence, relations, audit history)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "anchorMessage": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ThreadAnchor",
+                    "description": "Full original anchor message and attachments that started this thread, when known."
                   },
                   {
                     "type": "null"
@@ -71835,6 +72051,17 @@
               "null"
             ],
             "description": "Short preview of the anchor message."
+          },
+          "anchorMessage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ThreadAnchor",
+                "description": "Full original anchor message and attachments, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "running": {
             "type": "boolean",

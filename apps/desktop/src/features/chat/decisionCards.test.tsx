@@ -236,11 +236,10 @@ describe("RoomAsks and ThreadPane inline decision sync", () => {
       </ThemeProvider>,
     );
 
-    const pill = await screen.findByTestId("thread-status-pill");
-    expect(pill).toHaveTextContent("Needs you");
-    expect(pill).toHaveTextContent("since Nov 5");
+    expect(await screen.findByTestId("inline-decision-card")).toBeInTheDocument();
+    expect(screen.queryByTestId("thread-status-pill")).toBeNull();
     expect(screen.queryByTestId("thread-waiting-callout")).toBeNull();
     expect(screen.queryByText(/Re-checked: still waiting/)).toBeNull();
-    expect(await screen.findByTestId("inline-decision-card")).toBeInTheDocument();
+    expect(screen.getByTestId("thread-composer-input").getAttribute("placeholder")).toMatch(/^Or answer .+ here$/);
   });
 });

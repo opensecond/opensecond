@@ -8,7 +8,7 @@ import type {
   DelegationGroupSummary,
   IncidentReportBlock,
   Issue,
-  SessionStep,
+  QueuedMessage,
   TaskPage,
   ThreadDetail,
 } from "@/api/types.ts";
@@ -25,7 +25,6 @@ import {
   Textarea,
   cn,
   useToast,
-  type IconName,
 } from "@/design-system/index.ts";
 import { copyToClipboard } from "@/features/phase3Data.ts";
 import {
@@ -39,18 +38,16 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { roleForWho } from "./castWho.ts";
 import "./sidebarW1.css";
 import { openRoomSidebarThread, patchRoomPreviewEdits, useRoomPreviewEdits } from "./roomSidebarStore.ts";
-import { canonicalThreadRef, sendToThread, tryThreadRoute } from "./sendToThread.ts";
+import { canonicalThreadRef, isUnsupportedThreadRoute, sendToThread, tryThreadRoute } from "./sendToThread.ts";
 import {
   planStepsToViews,
   threadDetailToTaskPage,
   type ChannelThreadItem,
   type ThreadDecisionView,
   type ThreadMessageView,
-  type ThreadMilestoneView,
   type ThreadPlanStepView,
-  type ThreadToolStepView,
 } from "./threadModel.ts";
-import { formatWaitingSince, hasOpenInlineDecision, isLegacyRecheckMessage } from "../decisionCards.ts";
+import { hasOpenInlineDecision, isLegacyRecheckMessage } from "../decisionCards.ts";
 import { buildOpsMenuDescriptor, formatOpsTime, getOpsReportReceiptBlock, hasIncidentReportBlock } from "../opsBlocks.ts";
 import type { DesktopOpsOutboxEntry } from "../opsOutbox.ts";
 import { collectThreadOutputs, fallbackCloudVmSnapshot, resolveDesktopLiveScreen } from "./threadPaneHelpers.ts";
@@ -66,14 +63,10 @@ const LazyReportToOpsDialog = lazy(() => import("../ReportToOpsDialog.tsx").then
 
 const PANEL_CARD_CLS =
   "flex flex-col gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/40 p-4";
-const FAINT_ICON_CLS = "h-4 w-4 shrink-0 text-[var(--eh-text-faint)]";
 const FAINT_ICON_SM_CLS = "h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]";
 const STEP_ROW_CLS = "flex h-[31px] items-center gap-2.5 text-body";
 const PLAN_FOLD_ROW_CLS = cn(STEP_ROW_CLS, "text-left text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)]");
-const HEADER_STATUS_CLS = "inline-flex shrink-0 items-center gap-[7px] text-list text-[var(--eh-text-faint)]";
 const CAP_MUTED_CLS = "text-caption font-semibold text-[var(--eh-text-muted)]";
-const GREEN_DOT_CLS = "h-[7px] w-[7px] rounded-full bg-[var(--eh-success)]";
-const smIcon = (name: IconName) => <Icon name={name} className="h-3.5 w-3.5" aria-hidden="true" />;
 
 export interface ThreadPaneProps {
   roomId: number;
@@ -279,83 +272,75 @@ function InlinePlanBlock({
   );
 }
 
-/** "Edited invoices.ts" with the file in code, or a command in code with what it found. */
-function ToolStepLabel({ step }: { step: ThreadToolStepView }) {
-  const code = "font-mono text-meta tracking-[-0.02em] text-[var(--eh-text)]";
-  if (step.kind === "edit") {
-    const file = step.label.replace(/^Edited\s+/i, "");
-    return (
-      <span className="truncate">
-        Edited <code className={code}>{file}</code>
-      </span>
-    );
+const TOOL_PREFIX_RE = /^(?:bash|read|write|edit|grep|glob|ls|search|fetch|websearch|webfetch|mcp__[^\s:]+|tool)\s*[:(]/i;
+const PATH_RE = /(?:^|\s)(?:\/(?:home|Users|tmp|var|etc|opt|usr)\/|(?:crates|apps|packages|src)\/[A-Za-z0-9._-]+\/)/;
+
+function resolveThreadLiveLine(input: { doing?: string | null; planStep?: string | null; starting?: boolean }): string {
+  for (const raw of [input.doing, input.planStep]) {
+    const clean = (raw ?? "").replace(/\s+/g, " ").trim();
+    if (!clean) continue;
+    if (TOOL_PREFIX_RE.test(clean) || PATH_RE.test(clean)) continue;
+    return clean;
   }
-  if (step.kind === "command") {
-    return (
-      <span className="truncate">
-        <code className={code}>{step.label}</code>
-        {step.detail && <> · {step.detail}</>}
-      </span>
-    );
-  }
-  return <span className="truncate">{step.label}</span>;
+  return input.starting ? "Starting up" : "Reading your message";
 }
 
-function ToolStepRow({ step }: { step: ThreadToolStepView }) {
-  const icon = step.kind === "edit" ? "edit" : step.kind === "command" ? "terminal" : step.kind === "running" ? "loader" : "chevron-right";
-  const diff =
-    (typeof step.added === "number" && step.added > 0) || (typeof step.removed === "number" && step.removed > 0)
-      ? `+${step.added ?? 0} \u2212${step.removed ?? 0}`
-      : null;
-  return (
-    <div className="flex h-[31px] items-center gap-2.5 text-tab text-[var(--eh-text-muted)]">
-      <Icon
-        name={icon}
-        className={cn(FAINT_ICON_CLS, step.kind === "running" && "animate-spin motion-reduce:animate-none")}
-        aria-hidden="true"
-      />
-      <ToolStepLabel step={step} />
-      <span className="ml-auto flex shrink-0 items-center gap-2 text-meta tabular-nums text-[var(--eh-text-faint)]">
-        {diff && <span>{diff}</span>}
-        {step.passed && <Icon name="check" className="h-3 w-3 text-[var(--eh-success)]" aria-hidden="true" />}
-        {step.durationLabel && <span>{step.durationLabel}</span>}
-      </span>
-    </div>
-  );
+function isLegacyWorkerBriefMessage(msg: { mine: boolean; text: string }, brief?: string | null): boolean {
+  if (msg.mine) return false;
+  const text = (msg.text ?? "").trim();
+  if (!text) return false;
+  if (text.includes("Update this task's state and plan only through the MCP task/plan tools")) return true;
+  if (!/^#\s*T-\d+\s*:/.test(text)) return false;
+  if (text.includes("Do not post directly to chat rooms.")) return true;
+  const flatBrief = (brief ?? "").replace(/\s+/g, " ").trim();
+  if (flatBrief.length >= 24) {
+    const sample = flatBrief.slice(0, Math.min(80, flatBrief.length));
+    if (text.replace(/\s+/g, " ").includes(sample)) return true;
+  }
+  return false;
 }
 
-function MilestoneRow({ milestone }: { milestone: ThreadMilestoneView }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="flex flex-col">
-      <button
-        type="button"
-        data-testid={`thread-milestone-${milestone.id}`}
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="flex h-[31px] w-full items-center gap-2.5 text-left text-tab text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-      >
-        <Icon name={open ? "chevron-down" : "chevron-right"} className={FAINT_ICON_CLS} aria-hidden="true" />
-        <span className="truncate">{milestone.title}</span>
-        {milestone.durationLabel && (
-          <span className="ml-auto shrink-0 text-meta tabular-nums text-[var(--eh-text-faint)]">{milestone.durationLabel}</span>
-        )}
-      </button>
-      {open && (
-        <div className="ml-[26px] flex flex-col">
-          {milestone.steps.map((s) => (
-            <ToolStepRow key={s.id} step={s} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
+function threadStatusPhrase(state: "running" | "waiting" | "done" | "failed" | "stopped" | "ready"): string {
+  switch (state) {
+    case "running":
+      return "is working";
+    case "waiting":
+      return "needs your answer";
+    case "done":
+      return "finished";
+    case "failed":
+      return "is stuck";
+    case "stopped":
+      return "was stopped";
+    case "ready":
+      return "is ready";
+  }
+}
+
+function formatOriginTime(at?: string | null): string | null {
+  if (!at) return null;
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const diffDays = Math.floor((now.getTime() - d.getTime()) / 86_400_000);
+  if (diffDays >= 0 && diffDays < 7) {
+    return `${d.toLocaleDateString([], { weekday: "short" })} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  }
+  return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
 /** Your message in a thread: a warm bubble on the right. */
 function UserBubble({
   message,
   text,
+  files,
+  queued,
+  queuedWorking,
+  queuedAgentName,
+  onSendNow,
   canReport,
   localOpsReport,
   serverUnreachable,
@@ -368,6 +353,11 @@ function UserBubble({
 }: {
   message?: ThreadMessageView;
   text: string;
+  files?: readonly ChatFile[];
+  queued?: boolean;
+  queuedWorking?: boolean;
+  queuedAgentName?: string;
+  onSendNow?: () => void;
   canReport?: boolean;
   localOpsReport?: DesktopOpsOutboxEntry | null;
   serverUnreachable?: boolean;
@@ -379,7 +369,9 @@ function UserBubble({
   onOpenLink: (url: string) => void;
 }) {
   const store = useWorkspaceStoreApi();
+  const client = store.getState().getClient();
   const { pushToast } = useToast();
+  const shownFiles = files ?? message?.files ?? [];
   const receipt = getOpsReportReceiptBlock(message?.blocks);
   const isIncident = hasIncidentReportBlock(message?.blocks);
   const reportable = Boolean(canReport && onReport && message?.messageId && message.messageId > 0 && !isIncident);
@@ -428,8 +420,57 @@ function UserBubble({
           </Suspense>
         </div>
       ) : (
-        <div className="max-w-[420px] rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-chat leading-[1.5] text-[var(--eh-text)]">
-          <Markdown source={text} onOpenLink={onOpenLink} />
+        <div className="flex max-w-[420px] flex-col items-end gap-1.5">
+          {shownFiles.length > 0 && (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {shownFiles.map((f, idx) => {
+                const resolved = client ? client.resolveUrl(f.url) : f.url;
+                if (f.kind === "image") {
+                  return (
+                    <button
+                      key={`${f.url}-${idx}`}
+                      type="button"
+                      onClick={() => onOpenLink(resolved)}
+                      className="overflow-hidden rounded-[12px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]"
+                    >
+                      <img src={resolved} alt={f.name || "Attachment"} className="max-h-[180px] max-w-[260px] object-cover" />
+                    </button>
+                  );
+                }
+                return (
+                  <button
+                    key={`${f.url}-${idx}`}
+                    type="button"
+                    onClick={() => onOpenLink(resolved)}
+                    className="inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-1.5 text-caption text-[var(--eh-text)] hover:border-[var(--eh-border)]"
+                  >
+                    <Icon name="paperclip" className="h-3.5 w-3.5 text-[var(--eh-text-faint)]" aria-hidden="true" />
+                    <span className="max-w-[180px] truncate">{f.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {text.trim() !== "" && (
+            <div className="rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-chat leading-[1.5] text-[var(--eh-text)]">
+              <Markdown source={text} onOpenLink={onOpenLink} />
+            </div>
+          )}
+        </div>
+      )}
+      {queued && (
+        <div data-testid="thread-queued-row" className="flex items-center justify-end gap-2 px-1 text-caption text-[var(--eh-text-faint)]">
+          <span>{queuedWorking ? `Waiting for ${queuedAgentName ?? "assistant"} to finish` : "Not read yet"}</span>
+          {onSendNow && (
+            <button
+              type="button"
+              data-testid="thread-queued-send-now"
+              onClick={onSendNow}
+              className="font-semibold text-[var(--eh-text)] hover:underline"
+            >
+              Send now
+            </button>
+          )}
         </div>
       )}
       {(localOpsReport || receipt) && (
@@ -641,43 +682,19 @@ function ThreadTurn({
   );
 }
 
-function sessionStepsToTools(steps: readonly SessionStep[]): ThreadToolStepView[] {
-  const out: ThreadToolStepView[] = [];
-  for (const s of steps.slice(-12)) {
-    const label = s.summary?.trim() || s.text?.trim() || s.doing?.trim() || s.name?.trim() || s.kind;
-    if (!label) continue;
-    const isCmd = s.kind === "tool" && /bash|cmd|test|run|shell/i.test(s.name ?? label);
-    out.push({
-      id: `ss-${s.seq}`,
-      kind: isCmd ? "command" : s.kind === "tool" ? "edit" : "info",
-      label: label.slice(0, 90),
-    });
-  }
-  return out;
-}
-
 function ThreadDetailsPanel({
   roomId,
   thread,
   fetchedTask,
   issue,
-  onTaskUpdated,
 }: {
   roomId: number;
   thread: ChannelThreadItem;
   fetchedTask: TaskPage | null;
   issue: Issue | undefined;
-  onTaskUpdated?: () => void;
 }) {
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
-  const connectionMode = useWorkspace((s) => s.connectionMode);
-  const { pushToast } = useToast();
-
-  const body = fetchedTask?.body ?? issue?.body ?? "";
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(body);
-  const [saving, setSaving] = useState(false);
 
   const taskId = thread.taskId ?? fetchedTask?.id ?? issue?.id ?? null;
   const project = state?.ui?.hideProjects ? undefined : state?.projects?.find((p) => p.id === (fetchedTask?.pid ?? issue?.pid));
@@ -696,76 +713,9 @@ function ThreadDetailsPanel({
   ];
   const subtasks = (fetchedTask?.subtasks ?? []).filter((s) => s.status !== "canceled");
 
-  const saveBrief = async () => {
-    if (taskId == null || saving) return;
-    setSaving(true);
-    try {
-      const client = connectionMode === "preview" ? null : store.getState().getClient();
-      if (client) {
-        const ref = canonicalThreadRef({ threadRoomId: thread.roomId, taskId, sessionId: thread.sessionId });
-        const body = draft.trim();
-        await tryThreadRoute(ref, client.updateThreadWork && ((r) => client.updateThreadWork(r, { brief: body })), () =>
-          client.applySettings({ taskSet: { id: taskId, body } }),
-        );
-      }
-      setEditing(false);
-      onTaskUpdated?.();
-      pushToast({ title: "Brief updated", tone: "success" });
-    } catch (err) {
-      pushToast({ title: "Could not save brief", description: err instanceof Error ? err.message : "Error", tone: "danger" });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <div data-testid="thread-details-panel" className={PANEL_CARD_CLS}>
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className={CAP_MUTED_CLS}>Brief</span>
-          {taskId != null && !editing && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setDraft(body);
-                setEditing(true);
-              }}
-            >
-              Edit
-            </Button>
-          )}
-        </div>
-        {editing ? (
-          <div className="flex flex-col gap-2">
-            <Textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              rows={4}
-              aria-label="Thread brief"
-              placeholder="What done looks like…"
-            />
-            <div className="flex justify-end gap-1.5">
-              <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                loading={saving}
-                onClick={() => {
-                  saveBrief().catch(() => undefined);
-                }}
-              >
-                Save
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <p className="whitespace-pre-wrap text-caption leading-relaxed text-[var(--eh-text)]">{body.trim() || "No brief yet."}</p>
-        )}
-      </div>
-
-      <dl className="flex flex-col gap-1.5 border-t border-[var(--eh-border-subtle)] pt-3 text-caption">
+      <dl className="flex flex-col gap-1.5 text-caption">
         {metaRows.map(
           ([label, value, mono]) =>
             value && (
@@ -832,7 +782,6 @@ export function ThreadPane({
   expanded,
   onToggleExpand,
   onBack,
-  onCloseSidebar,
   onOpenExternal,
   onRefreshThreads,
   linuxControls,
@@ -857,10 +806,16 @@ export function ThreadPane({
   const [fetchedMsgs, setFetchedMsgs] = useState<ChatMsg[] | null>(null);
   const [delegationGroups, setDelegationGroups] = useState<DelegationGroupSummary[]>([]);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [infoSubPage, setInfoSubPage] = useState<null | "files" | "instructions" | "settings">(null);
+  const [editingBrief, setEditingBrief] = useState(false);
+  const [briefDraft, setBriefDraft] = useState("");
+  const [savingBrief, setSavingBrief] = useState(false);
   const [liveSession, setLiveSession] = useState<LiveSessionState>(() => createInitialSessionState(null, []));
-  const [sseConnected, setSseConnected] = useState(false);
-  const [activeSubPanel, setActiveSubPanel] = useState<"none" | "outputs" | "details">("none");
-  const [planFocusTick, setPlanFocusTick] = useState(0);
+  const [roomLiveDoing, setRoomLiveDoing] = useState<string | null>(null);
+  const [roomLiveActive, setRoomLiveActive] = useState(false);
+  const [roomQueued, setRoomQueued] = useState<QueuedMessage[]>([]);
+  const [roomStopped, setRoomStopped] = useState(false);
   const [liveScreenVm, setLiveScreenVm] = useState<CloudVmSnapshot | null>(null);
   const [liveScreenOpen, setLiveScreenOpen] = useState(false);
   const [reportingState, setReportingState] = useState<{
@@ -878,6 +833,7 @@ export function ThreadPane({
   const [taskReloadTick, setTaskReloadTick] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const planRef = useRef<HTMLDivElement | null>(null);
+  const infoPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const threadIssue = useMemo(
     () => (thread.taskId != null ? state?.issues?.find((i) => i.id === thread.taskId) : undefined),
@@ -895,11 +851,40 @@ export function ThreadPane({
     setFetchedMsgs(null);
     setDelegationGroups([]);
     setAssignOpen(false);
+    setInfoOpen(false);
+    setInfoSubPage(null);
+    setEditingBrief(false);
     setLiveSession(createInitialSessionState(null, []));
-    setSseConnected(false);
-    setActiveSubPanel("none");
+    setRoomLiveDoing(null);
+    setRoomLiveActive(false);
+    setRoomQueued([]);
+    setRoomStopped(false);
     setLiveScreenOpen(false);
   }, [thread.id]);
+
+  useEffect(() => {
+    if (!infoOpen) return undefined;
+    const onPointer = (e: MouseEvent) => {
+      if (infoPopoverRef.current && !infoPopoverRef.current.contains(e.target as Node)) {
+        setInfoOpen(false);
+        setInfoSubPage(null);
+        setEditingBrief(false);
+      }
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setInfoOpen(false);
+        setInfoSubPage(null);
+        setEditingBrief(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [infoOpen]);
 
   // Hydrate canonical ThreadDetail (falling back to getTask + history on older servers).
   useEffect(() => {
@@ -976,7 +961,6 @@ export function ThreadPane({
           sessionId: activeSessionId,
           after: maxSeq,
           signal: ctrl.signal,
-          onConnection: setSseConnected,
           onEvent: (evt) => {
             setLiveSession((prev) => reduceSessionStream(prev, evt));
           },
@@ -986,23 +970,63 @@ export function ThreadPane({
     return () => ctrl.abort();
   }, [accessToken, activeSessionId, activeUrl, connectionMode, store]);
 
+  // Subscribe to thread room SSE for calm live line, incoming messages, queued state, and turn endings.
+  useEffect(() => {
+    const client = store.getState().getClient();
+    if (!client || connectionMode === "preview" || threadRoomId == null || typeof client.followRoomLive !== "function") {
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    client
+      .followRoomLive({
+        room: threadRoomId,
+        signal: ctrl.signal,
+        onLegacyLive: (live) => {
+          if (ctrl.signal.aborted) return;
+          setRoomLiveActive(Boolean(live));
+          setRoomLiveDoing(live?.doing ?? null);
+          if (live) setRoomStopped(false);
+        },
+        onStreamEvent: (evt) => {
+          if (ctrl.signal.aborted) return;
+          if (evt.kind === "snapshot") {
+            setRoomLiveActive(Boolean(evt.payload.live));
+            setRoomLiveDoing(evt.payload.live?.doing ?? null);
+            if (evt.payload.live) setRoomStopped(false);
+          } else if (evt.kind === "chat_message") {
+            const incoming = evt.payload.message;
+            setFetchedMsgs((prev) => {
+              const list = prev ?? [];
+              const idx = list.findIndex((m) => m.id === incoming.id);
+              if (idx >= 0) {
+                const next = [...list];
+                next[idx] = incoming;
+                return next;
+              }
+              return [...list, incoming];
+            });
+            if (!incoming.mine && !incoming.event) setRoomStopped(false);
+          } else if (evt.kind === "queue") {
+            setRoomQueued(evt.payload.queued);
+          } else if (evt.kind === "turn_end") {
+            setRoomLiveActive(false);
+            setRoomLiveDoing(null);
+            const rawReason = (evt.payload as { reason?: unknown }).reason;
+            const reason = typeof rawReason === "string" ? rawReason : "";
+            if (reason === "stopped") setRoomStopped(true);
+            else if (reason === "replied" || reason === "idle") setRoomStopped(false);
+          }
+        },
+      })
+      .catch(() => undefined);
+    return () => ctrl.abort();
+  }, [connectionMode, store, threadRoomId]);
+
   const effectivePlanSteps = useMemo<ThreadPlanStepView[]>(() => {
     if (thread.kind === "discussion") return [];
     if (fetchedTask?.fullPlan?.steps?.length) return planStepsToViews(fetchedTask.fullPlan.steps);
     return thread.planSteps ?? [];
   }, [fetchedTask, thread.kind, thread.planSteps]);
-
-  const planDone = useMemo(
-    () =>
-      effectivePlanSteps.length > 0
-        ? effectivePlanSteps.filter((s) => s.state === "done" || s.state === "skipped").length
-        : (fetchedTask?.plan?.done ?? thread.planDone ?? 0),
-    [effectivePlanSteps, fetchedTask?.plan?.done, thread.planDone],
-  );
-  const planTotal = useMemo(
-    () => (effectivePlanSteps.length > 0 ? effectivePlanSteps.length : (fetchedTask?.plan?.total ?? thread.planTotal ?? 0)),
-    [effectivePlanSteps.length, fetchedTask?.plan?.total, thread.planTotal],
-  );
 
   const outputs = useMemo(() => collectThreadOutputs(fetchedTask, thread), [fetchedTask, thread]);
   const liveScreenTarget = useMemo(() => resolveDesktopLiveScreen(state), [state]);
@@ -1065,16 +1089,11 @@ export function ThreadPane({
   ]);
 
   const decisionDraft = (fetchedTask?.decision ?? threadIssue?.decision)?.draft ?? null;
-  const waitingSinceLabel = useMemo(
-    () => formatWaitingSince((fetchedTask?.decision ?? threadIssue?.decision)?.asked ?? matchingApproval?.createdAt ?? null),
-    [fetchedTask?.decision, matchingApproval?.createdAt, threadIssue?.decision],
-  );
   const effectiveTitle = fetchedTask?.title || threadIssue?.title || thread.title;
   const effectiveGroup = thread.group;
-  const isWorking = effectiveGroup === "working" || Boolean(liveSession.head?.running);
+  const isWorking = effectiveGroup === "working" || Boolean(liveSession.head?.running) || roomLiveActive;
   const isWaiting = effectiveGroup === "waiting" || Boolean(pendingSessionQuestion);
-  const isDiscussion = thread.kind === "discussion" && effectivePlanSteps.length === 0;
-  const showPillBar = !isDiscussion || outputs.totalCount > 0 || liveScreenTarget !== null;
+  const rawBrief = fetchedTask?.body ?? threadIssue?.body ?? fetchedDetail?.work?.brief ?? null;
 
   const messages = useMemo<ThreadMessageView[]>(() => {
     const raw =
@@ -1093,11 +1112,13 @@ export function ThreadPane({
               text: m.text,
               refs: undefined,
               blocks: m.blocks ?? undefined,
+              queued: Boolean(m.queued),
+              files: m.files ?? undefined,
             };
           })
         : (thread.messages ?? []);
-    return raw.filter((m) => !isLegacyRecheckMessage(m));
-  }, [fetchedMsgs, state?.agents, thread.messages, thread.workerName]);
+    return raw.filter((m) => !isLegacyRecheckMessage(m) && !isLegacyWorkerBriefMessage(m, rawBrief));
+  }, [fetchedMsgs, rawBrief, state?.agents, thread.messages, thread.workerName]);
   const hasInlineDecision = useMemo(
     () => hasOpenInlineDecision(messages, thread.taskId ?? fetchedTask?.id ?? threadIssue?.id),
     [fetchedTask?.id, messages, thread.taskId, threadIssue?.id],
@@ -1108,6 +1129,47 @@ export function ThreadPane({
   const effectiveAssigneeAgent = effectiveAssigneeAgentId ? state?.agents?.find((a) => a.id === effectiveAssigneeAgentId) : undefined;
   const assigneeLabel =
     effectiveAssigneeKind === "agent" && effectiveAssigneeAgentId ? (effectiveAssigneeAgent?.name ?? effectiveAssigneeAgentId) : "You";
+  const threadAgentId = fetchedDetail?.assigneeAgentId ?? fetchedDetail?.agentId ?? threadIssue?.agent ?? thread.teammate ?? null;
+  const threadAgent = threadAgentId ? state?.agents?.find((a) => a.id === threadAgentId) : undefined;
+  const threadAgentName =
+    threadAgent?.name ?? (thread.workerName?.trim() || (effectiveAssigneeKind === "agent" ? assigneeLabel : "OpenSecond"));
+  const threadAgentRole = roleForWho(threadAgent?.name ?? threadAgent?.id ?? threadAgentName);
+  const queuedIdsInMessages = useMemo(() => {
+    const ids = new Set<number>();
+    for (const m of messages) {
+      if (m.mine && m.queued && m.messageId != null) ids.add(m.messageId);
+    }
+    return ids;
+  }, [messages]);
+  const extraQueuedItems = useMemo(() => roomQueued.filter((q) => !queuedIdsInMessages.has(q.id)), [roomQueued, queuedIdsInMessages]);
+  const hasAnyQueued = queuedIdsInMessages.size > 0 || extraQueuedItems.length > 0;
+  const currentPlanStep = effectivePlanSteps.find((s) => s.state === "doing")?.title ?? null;
+  const calmLiveLine = resolveThreadLiveLine({
+    doing: roomLiveDoing ?? thread.activeHeadline ?? null,
+    planStep: currentPlanStep,
+    starting: isWorking && !roomLiveDoing && !thread.activeHeadline,
+  });
+  const isDone = effectiveGroup === "resolved" || fetchedDetail?.status === "done";
+  const isStuck = fetchedDetail?.activity === "error";
+  const statusKind: "running" | "waiting" | "done" | "failed" | "stopped" | "ready" = isWorking
+    ? "running"
+    : isWaiting
+      ? "waiting"
+      : isDone
+        ? "done"
+        : isStuck
+          ? "failed"
+          : roomStopped && !hasAnyQueued
+            ? "stopped"
+            : "ready";
+  const anchorMsg = fetchedDetail?.anchorMessage ?? null;
+  const anchorAlreadyShown = useMemo(() => {
+    const first = messages[0];
+    if (!anchorMsg || !first) return false;
+    if (first.messageId === anchorMsg.id) return true;
+    const anchorText = anchorMsg.text.trim();
+    return Boolean(first.mine && anchorText !== "" && first.text.trim() === anchorText);
+  }, [anchorMsg, messages]);
   const effectiveBudgetCap =
     fetchedDetail?.budgetAllocatedCents ?? fetchedDetail?.work?.budgetAllocatedCents ?? thread.budgetAllocatedCents ?? null;
   const effectiveBudgetSpent = fetchedDetail?.budgetSpentCents ?? fetchedDetail?.work?.budgetSpentCents ?? thread.budgetSpentCents ?? 0;
@@ -1198,10 +1260,12 @@ export function ThreadPane({
     }
   };
 
-  const fetchedTools = useMemo(() => sessionStepsToTools(liveSession.steps), [liveSession.steps]);
-  const activeTools = fetchedTools.length > 0 ? fetchedTools : (thread.activeToolSteps ?? []);
   const resolutionDismissed = edits.dismissedResolutionIds.includes(thread.id) || edits.postedResolutionIds.includes(thread.id);
-  const showResolutionBar = isDiscussion && !resolutionDismissed && Boolean(thread.consensusSummary || messages.length >= 2);
+  const showResolutionBar =
+    thread.kind === "discussion" &&
+    effectivePlanSteps.length === 0 &&
+    !resolutionDismissed &&
+    Boolean(thread.consensusSummary || messages.length >= 2);
 
   const appendParentChannelMessage = (text: string) => {
     const now = new Date();
@@ -1254,13 +1318,69 @@ export function ThreadPane({
           if (thread.taskId != null) await client.applySettings({ taskStop: thread.taskId });
           else if (activeSessionId) await client.stopSession(activeSessionId);
         });
-        onRefreshThreads?.();
+        setRoomLiveActive(false);
+        setRoomLiveDoing(null);
+        if (!hasAnyQueued) setRoomStopped(true);
+        await refreshThreadDetail().catch(() => undefined);
       }
       pushToast({ title: "Stopped worker", description: effectiveTitle, tone: "info" });
     } catch (err) {
       toastErr("Could not stop", err);
     } finally {
       setStopping(false);
+    }
+  };
+
+  const handleSendNow = async (messageId?: number) => {
+    try {
+      const client = liveClient();
+      if (!client) return;
+      const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
+      let usedCanonical = false;
+      if (ref && typeof client.sendNowThread === "function") {
+        try {
+          await client.sendNowThread(ref, messageId != null ? { messageId } : {});
+          usedCanonical = true;
+        } catch (err) {
+          if (!isUnsupportedThreadRoute(err)) throw err;
+        }
+      }
+      if (!usedCanonical && messageId != null) {
+        await client.applySettings({ queueRunNow: { room: threadRoomId ?? roomId, message: messageId } });
+      }
+      setRoomStopped(false);
+      if (messageId != null) {
+        setRoomQueued((prev) => prev.filter((q) => q.id !== messageId));
+        setFetchedMsgs((prev) => (prev ? prev.map((m) => (m.id === messageId ? { ...m, queued: false } : m)) : prev));
+      } else {
+        setRoomQueued([]);
+      }
+      await refreshThreadDetail().catch(() => undefined);
+    } catch (err) {
+      toastErr("Could not send now", err);
+    }
+  };
+
+  const handleSaveBrief = async () => {
+    const taskId = thread.taskId ?? fetchedTask?.id ?? threadIssue?.id ?? null;
+    if (taskId == null || savingBrief) return;
+    setSavingBrief(true);
+    try {
+      const client = liveClient();
+      if (client) {
+        const ref = canonicalThreadRef({ threadRoomId, taskId, sessionId: activeSessionId });
+        const body = briefDraft.trim();
+        await tryThreadRoute(ref, client.updateThreadWork && ((r) => client.updateThreadWork(r, { brief: body })), () =>
+          client.applySettings({ taskSet: { id: taskId, body } }),
+        );
+      }
+      setEditingBrief(false);
+      await refreshThreadDetail().catch(() => undefined);
+      pushToast({ title: "Instructions saved", tone: "success" });
+    } catch (err) {
+      toastErr("Could not save instructions", err);
+    } finally {
+      setSavingBrief(false);
     }
   };
 
@@ -1418,12 +1538,32 @@ export function ThreadPane({
         }));
         return;
       }
-      await sendToThread(
+      const result = await sendToThread(
         client,
         { threadRoomId, parentRoomId: roomId, taskId: thread.taskId, sessionId: activeSessionId, isWorking },
         { text, files: filesToSend },
       );
-      onRefreshThreads?.();
+      setRoomStopped(false);
+      if (result.messageId != null || result.queued) {
+        const optimisticId = result.messageId ?? -Date.now();
+        const optimistic: ChatMsg = {
+          id: optimisticId,
+          mine: true,
+          text,
+          time: "just now",
+          at: new Date().toISOString(),
+          ...(filesToSend.length > 0 ? { files: filesToSend } : {}),
+          ...(result.queued ? { queued: true } : {}),
+        };
+        setFetchedMsgs((prev) => {
+          const list = prev ?? [];
+          if (result.messageId != null && list.some((m) => m.id === result.messageId)) {
+            return list.map((m) => (m.id === result.messageId ? { ...m, queued: Boolean(result.queued) } : m));
+          }
+          return [...list, optimistic];
+        });
+      }
+      await refreshThreadDetail().catch(() => undefined);
     } catch (err) {
       setDraft(text);
       setPendingFiles(filesToSend);
@@ -1440,178 +1580,329 @@ export function ThreadPane({
     }
   };
 
-  const workerFirstName = (thread.workerName || "").trim();
-  const placeholder = isWorking
-    ? workerFirstName
-      ? `Steer ${workerFirstName}, or add a note`
-      : "Steer this thread, or add a note"
-    : isWaiting
-      ? "Reply or ask for changes"
-      : "Reply to this thread";
-
-  const firstUserMsg = !isDiscussion ? messages.find((m) => m.mine) : undefined;
-  const workerMsgs = !isDiscussion ? messages.filter((m) => !m.mine) : [];
-  const hasWorkerActivity =
-    !isDiscussion &&
-    (effectivePlanSteps.length > 0 ||
-      (thread.milestones?.length ?? 0) > 0 ||
-      activeTools.length > 0 ||
-      Boolean(thread.activeHeadline) ||
-      Boolean(liveSession.streamingText) ||
-      Boolean(liveSession.thinkingText));
-  const openingDiscussionMsg = isDiscussion ? messages[0] : undefined;
-  const discussionReplies = isDiscussion ? messages.slice(1) : [];
-
-  const pillCls = (active: boolean) =>
-    cn(
-      "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium transition-colors",
-      active
-        ? "border-[var(--eh-border-heavy)] bg-[var(--eh-surface-raised)] text-[var(--eh-text)]"
-        : "border-[var(--eh-border-subtle)] bg-transparent text-[var(--eh-text-muted)] hover:border-[var(--eh-border)] hover:text-[var(--eh-text)]",
-    );
-
+  const placeholder = isWaiting || hasInlineDecision ? `Or answer ${threadAgentName} here` : `Message ${threadAgentName}`;
+  const originTimeLabel = formatOriginTime(anchorMsg?.at ?? fetchedDetail?.createdAt ?? null);
+  const originRoomName = anchorMsg?.roomName || parentRoomName;
+  const originLabel = originTimeLabel ? `${originTimeLabel} · ${originRoomName}` : originRoomName;
+  const filesCount = outputs.totalCount;
+  const hasComposerContent = Boolean(draft.trim() || pendingFiles.length > 0);
   const planBlock = (working: boolean) => (
     <InlinePlanBlock
       key={thread.id}
       steps={effectivePlanSteps}
       isWorking={working}
-      forceOpen={planFocusTick > 0}
+      forceOpen
       summaryNote={thread.planSummaryNote}
       durationLabel={thread.planDurationLabel}
       onOpenExternal={onOpenExternal}
     />
   );
 
-  const pillBtn = (
-    id: string,
-    icon: IconName,
-    label: ReactNode,
-    onClick: () => void,
-    active = false,
-    extraCls?: string,
-    pressed?: boolean,
-    dot?: boolean,
-  ) => (
-    <button type="button" data-testid={id} aria-pressed={pressed} onClick={onClick} className={cn(pillCls(active), extraCls)}>
-      {dot && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-success)]" />}
-      {smIcon(icon)}
-      <span>{label}</span>
-    </button>
-  );
+  const handleOpenOrigin = () => {
+    const targetRoom = anchorMsg?.room ?? roomId;
+    const targetMsgId = anchorMsg?.id;
+    if (expanded) onToggleExpand();
+    if (targetMsgId != null && targetMsgId > 0) {
+      store
+        .getState()
+        .jumpToMessage(targetRoom, targetMsgId)
+        .catch(() => undefined);
+    } else if (targetRoom !== roomId) {
+      store.getState().navigate({ kind: "room", roomId: targetRoom });
+    }
+  };
 
   return (
     <div
       data-testid="thread-detail-view"
       data-thread-pane="true"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
     >
-      {/* Clean single header line: close (or back), title + status, expand to full width, Thread actions menu */}
+      {/* Calm 60px header: agent face + name + topic (one tap opens info popover), expand wide, close */}
       <header
         className={cn(
-          "flex shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)]",
-          w1 ? "h-[60px] pr-[18px] pl-6" : "h-[60px] pr-3 pl-4",
+          "relative z-20 flex h-[60px] shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)]",
+          w1 ? "pr-[18px] pl-5" : "pr-3 pl-4",
         )}
       >
-        <IconButton
-          size="sm"
-          variant="ghost"
-          data-testid={closeTestId}
-          aria-label={w1 ? "Close thread" : "Back to threads"}
-          className="-ml-2"
-          icon={<Icon name={w1 ? "x" : "chevron-left"} className="h-4 w-4" />}
-          onClick={onBack}
-        />
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span data-testid={titleTestId} className="truncate text-header font-semibold tracking-[-0.015em] text-[var(--eh-text)]">
-            {effectiveTitle}
-          </span>
-          {isWorking && (
-            <span className={HEADER_STATUS_CLS}>
-              <span aria-hidden="true" className={GREEN_DOT_CLS} />
-              <span>Working</span>
-            </span>
-          )}
-          {sseConnected && (
-            <span data-testid="thread-sse-live" className="shrink-0 text-micro font-medium text-[var(--eh-success)]">
-              Live
-            </span>
-          )}
-          {isWaiting && (
-            <span
-              data-testid="thread-status-pill"
-              className="text-caption inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border bg-[var(--eh-sun-soft)] px-2.5 whitespace-nowrap"
-              style={{ borderColor: "color-mix(in srgb, var(--eh-sun) 38%, transparent)" }}
-            >
-              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-sun)]" />
-              <span className="font-semibold text-[var(--eh-sun-text)]">Needs you</span>
-              {waitingSinceLabel && <span className="font-medium text-[var(--eh-text-muted)]">· {waitingSinceLabel}</span>}
-            </span>
-          )}
-          {isDiscussion && (
-            <span className="inline-flex min-w-0 items-center gap-1.5 text-list text-[var(--eh-text-faint)]">
-              <span>
-                {thread.repliesCount} {thread.repliesCount === 1 ? "reply" : "replies"}
+        <div ref={infoPopoverRef} className="relative min-w-0 flex-1">
+          <button
+            type="button"
+            data-testid="thread-info-trigger"
+            aria-expanded={infoOpen}
+            onClick={() => {
+              setInfoOpen((open) => {
+                if (open) {
+                  setInfoSubPage(null);
+                  setEditingBrief(false);
+                }
+                return !open;
+              });
+            }}
+            className="flex max-w-full min-w-0 items-center gap-2.5 rounded-[12px] px-2 py-1 text-left transition-colors hover:bg-[var(--eh-hover)]"
+          >
+            <CastTile role={threadAgentRole} size={32} radius={9} />
+            <div className="flex min-w-0 flex-1 flex-col leading-tight">
+              <span className="truncate text-body font-semibold tracking-[-0.015em] text-[var(--eh-text)]">{threadAgentName}</span>
+              <span data-testid={titleTestId} className="truncate text-caption text-[var(--eh-text-muted)]">
+                {effectiveTitle}
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate">in #{parentRoomName}</span>
-            </span>
-          )}
-          {effectiveGroup === "resolved" && !isDiscussion && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-list text-[var(--eh-text-faint)]">Resolved</span>
-          )}
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              data-testid="thread-assignee-chip"
-              aria-expanded={assignOpen}
-              onClick={() => setAssignOpen((open) => !open)}
-              className={cn(
-                "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/60 px-2 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-border)] hover:text-[var(--eh-text)]",
-                assignOpen && "border-[var(--eh-border-heavy)] text-[var(--eh-text)]",
-              )}
+            </div>
+            <Icon name="chevron-down" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+          </button>
+
+          {infoOpen && (
+            <div
+              data-testid="thread-info-popover"
+              className="absolute top-[calc(100%+8px)] left-0 z-40 flex max-h-[min(78vh,640px)] w-[392px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[18px] border border-[var(--eh-border)] bg-[var(--eh-surface)] shadow-xl"
             >
-              {effectiveAssigneeKind === "agent" && effectiveAssigneeAgentId ? (
-                <CastTile role={roleForWho(effectiveAssigneeAgent?.name ?? effectiveAssigneeAgentId)} size={14} radius={4} />
-              ) : (
-                <Icon name="user" className="h-3 w-3" aria-hidden="true" />
-              )}
-              <span className="max-w-[96px] truncate">{assigneeLabel}</span>
-              <Icon name="chevron-down" className="h-3 w-3 opacity-70" aria-hidden="true" />
-            </button>
-            {assignOpen && (
-              <Suspense fallback={null}>
-                <LazyAssignThreadPopover
-                  threadRef={threadAssignRef}
-                  spaceId={threadSpaceId}
-                  assigneeKind={effectiveAssigneeKind}
-                  assigneeAgentId={effectiveAssigneeAgentId}
-                  agents={state?.agents ?? []}
-                  onAssigned={(res) => {
-                    setFetchedDetail((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            assigneeKind: res.assigneeKind,
-                            assigneeAgentId: res.assigneeAgentId ?? null,
-                            fenceToken: res.fenceToken,
-                          }
-                        : prev,
-                    );
-                    onRefreshThreads?.();
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] px-4 py-3">
+                {infoSubPage !== null ? (
+                  <button
+                    type="button"
+                    data-testid="thread-info-back"
+                    onClick={() => {
+                      setEditingBrief(false);
+                      setInfoSubPage(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-list font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
+                  >
+                    <Icon name="chevron-left" className="h-4 w-4" aria-hidden="true" />
+                    <span>Back</span>
+                  </button>
+                ) : (
+                  <span className="truncate text-body font-semibold text-[var(--eh-text)]">{effectiveTitle}</span>
+                )}
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Close thread info"
+                  icon={<Icon name="x" className="h-4 w-4" aria-hidden="true" />}
+                  onClick={() => {
+                    setInfoOpen(false);
+                    setInfoSubPage(null);
+                    setEditingBrief(false);
                   }}
-                  onRefreshThread={refreshThreadDetail}
-                  onClose={() => setAssignOpen(false)}
                 />
-              </Suspense>
-            )}
-          </div>
-          {showBudgetPill && (
-            <span
-              data-testid="thread-budget-pill"
-              className="inline-flex h-6 shrink-0 items-center rounded-full border border-[var(--eh-border-subtle)] px-2 text-micro tabular-nums text-[var(--eh-text-faint)]"
-            >
-              ${(effectiveBudgetSpent / 100).toFixed(2)} / ${(effectiveBudgetCap / 100).toFixed(2)}
-            </span>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                {infoSubPage === null && (
+                  <div className="flex flex-col gap-4">
+                    <div className="flex items-center gap-2 text-caption text-[var(--eh-text-muted)]">
+                      <CastTile role={threadAgentRole} size={20} radius={6} />
+                      <span>{`${threadAgentName} ${threadStatusPhrase(statusKind)}`}</span>
+                    </div>
+
+                    {effectivePlanSteps.length > 0 && <div ref={planRef}>{planBlock(isWorking)}</div>}
+
+                    <div className="flex flex-col border-t border-[var(--eh-border-subtle)] pt-1">
+                      <div className="relative">
+                        <button
+                          type="button"
+                          data-testid="thread-info-row-agent"
+                          onClick={() => setAssignOpen((open) => !open)}
+                          className="flex h-10 w-full items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] text-left text-body text-[var(--eh-text)] hover:opacity-80"
+                        >
+                          <span>Agent</span>
+                          <span className="inline-flex min-w-0 items-center gap-1 text-caption text-[var(--eh-text-muted)]">
+                            <span className="truncate">{assigneeLabel}</span>
+                            <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          </span>
+                        </button>
+                        {assignOpen && (
+                          <Suspense fallback={null}>
+                            <LazyAssignThreadPopover
+                              threadRef={threadAssignRef}
+                              spaceId={threadSpaceId}
+                              assigneeKind={effectiveAssigneeKind}
+                              assigneeAgentId={effectiveAssigneeAgentId}
+                              agents={state?.agents ?? []}
+                              onAssigned={(res) => {
+                                setFetchedDetail((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        assigneeKind: res.assigneeKind,
+                                        assigneeAgentId: res.assigneeAgentId ?? null,
+                                        fenceToken: res.fenceToken,
+                                      }
+                                    : prev,
+                                );
+                                onRefreshThreads?.();
+                              }}
+                              onRefreshThread={refreshThreadDetail}
+                              onClose={() => setAssignOpen(false)}
+                            />
+                          </Suspense>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="thread-info-row-files"
+                        onClick={() => setInfoSubPage("files")}
+                        className="flex h-10 w-full items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] text-left text-body text-[var(--eh-text)] hover:opacity-80"
+                      >
+                        <span>Files</span>
+                        <span className="inline-flex items-center gap-1 text-caption text-[var(--eh-text-muted)]">
+                          <span>{filesCount > 0 ? filesCount : "None"}</span>
+                          <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="thread-info-row-instructions"
+                        onClick={() => setInfoSubPage("instructions")}
+                        className="flex h-10 w-full items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] text-left text-body text-[var(--eh-text)] hover:opacity-80"
+                      >
+                        <span>Full instructions</span>
+                        <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="thread-info-row-settings"
+                        onClick={() => setInfoSubPage("settings")}
+                        className="flex h-10 w-full items-center justify-between gap-2 text-left text-body text-[var(--eh-text)] hover:opacity-80"
+                      >
+                        <span>Model, computer, alerts</span>
+                        <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {infoSubPage === "files" && (
+                  <Suspense fallback={<div className="text-caption text-[var(--eh-text-faint)]">Loading files…</div>}>
+                    <LazyThreadOutputsPanel outputs={outputs} onOpenExternal={onOpenExternal} />
+                  </Suspense>
+                )}
+
+                {infoSubPage === "instructions" && (
+                  <div className="flex flex-col gap-3">
+                    {editingBrief ? (
+                      <>
+                        <Textarea
+                          value={briefDraft}
+                          onChange={(e) => setBriefDraft(e.target.value)}
+                          rows={6}
+                          aria-label="Full instructions"
+                          placeholder="What done looks like…"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <Button size="sm" variant="ghost" onClick={() => setEditingBrief(false)}>
+                            Cancel
+                          </Button>
+                          <Button
+                            size="sm"
+                            loading={savingBrief}
+                            onClick={() => {
+                              handleSaveBrief().catch(() => undefined);
+                            }}
+                          >
+                            Save
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="whitespace-pre-wrap text-caption leading-relaxed text-[var(--eh-text)]">
+                          {rawBrief?.trim() || "No instructions yet."}
+                        </p>
+                        {(thread.taskId ?? fetchedTask?.id ?? threadIssue?.id) != null && (
+                          <div className="flex justify-end">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setBriefDraft(rawBrief ?? "");
+                                setEditingBrief(true);
+                              }}
+                            >
+                              Edit instructions
+                            </Button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {infoSubPage === "settings" && (
+                  <div className="flex flex-col gap-3">
+                    <ThreadDetailsPanel roomId={roomId} thread={thread} fetchedTask={fetchedTask} issue={threadIssue} />
+                    {showBudgetPill && (
+                      <div className="flex items-center justify-between rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-3 py-2 text-caption">
+                        <span className="text-[var(--eh-text-muted)]">Budget</span>
+                        <span className="tabular-nums text-[var(--eh-text)]">
+                          ${(effectiveBudgetSpent / 100).toFixed(2)} / ${(effectiveBudgetCap / 100).toFixed(2)}
+                        </span>
+                      </div>
+                    )}
+                    {liveScreenTarget && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        iconLeft={<Icon name="monitor" className="h-3.5 w-3.5" aria-hidden="true" />}
+                        onClick={() => {
+                          handleOpenLiveScreen().catch(() => undefined);
+                        }}
+                      >
+                        {liveScreenTarget.label}
+                      </Button>
+                    )}
+                    <div className="flex flex-wrap gap-2 border-t border-[var(--eh-border-subtle)] pt-3">
+                      {isWorking ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={stopping}
+                          onClick={() => {
+                            setInfoOpen(false);
+                            handleStop().catch(() => undefined);
+                          }}
+                        >
+                          Stop
+                        </Button>
+                      ) : thread.taskId != null && !isDone ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setInfoOpen(false);
+                            handleStartNow().catch(() => undefined);
+                          }}
+                        >
+                          Start now
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          const resolved = isDone;
+                          patchRoomPreviewEdits(roomId, (prev) => ({
+                            ...prev,
+                            resolvedThreadIds: resolved
+                              ? prev.resolvedThreadIds.filter((id) => id !== thread.id)
+                              : [...prev.resolvedThreadIds, thread.id],
+                            reopenedThreadIds: resolved
+                              ? [...prev.reopenedThreadIds, thread.id]
+                              : prev.reopenedThreadIds.filter((id) => id !== thread.id),
+                          }));
+                          setInfoOpen(false);
+                          pushToast({ title: resolved ? "Thread reopened" : "Thread resolved", tone: "info" });
+                        }}
+                      >
+                        {isDone ? "Reopen thread" : "Mark resolved"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
 
@@ -1625,452 +1916,217 @@ export function ThreadPane({
             icon={<Icon name={expanded ? "minimize" : "maximize"} className="h-4 w-4" />}
             onClick={onToggleExpand}
           />
-          {!w1 && (
-            <DropdownMenu
-              align="end"
-              aria-label="Thread actions"
-              items={[
-                ...(thread.taskId != null
-                  ? [
-                      {
-                        id: "run-on-device",
-                        label: "Run on device…",
-                        icon: smIcon("laptop"),
-                        onSelect: () =>
-                          store.getState().openTaskLauncher({
-                            mode: "run",
-                            taskId: thread.taskId!,
-                            title: effectiveTitle,
-                          }),
-                      },
-                    ]
-                  : []),
-                ...(isWorking
-                  ? [
-                      {
-                        id: "stop-thread",
-                        label: "Stop",
-                        icon: smIcon("square"),
-                        onSelect: () => {
-                          handleStop().catch(() => undefined);
-                        },
-                      },
-                    ]
-                  : thread.taskId != null && effectiveGroup !== "resolved"
-                    ? [
-                        {
-                          id: "start-thread",
-                          label: "Start now",
-                          icon: smIcon("play"),
-                          onSelect: () => {
-                            handleStartNow().catch(() => undefined);
-                          },
-                        },
-                      ]
-                    : []),
-                {
-                  id: "toggle-resolved",
-                  label: effectiveGroup === "resolved" ? "Reopen thread" : "Mark resolved",
-                  icon: smIcon("check-circle"),
-                  onSelect: () => {
-                    const resolved = effectiveGroup === "resolved";
-                    patchRoomPreviewEdits(roomId, (prev) => ({
-                      ...prev,
-                      resolvedThreadIds: resolved
-                        ? prev.resolvedThreadIds.filter((id) => id !== thread.id)
-                        : [...prev.resolvedThreadIds, thread.id],
-                      reopenedThreadIds: resolved
-                        ? [...prev.reopenedThreadIds, thread.id]
-                        : prev.reopenedThreadIds.filter((id) => id !== thread.id),
-                    }));
-                    pushToast({ title: resolved ? "Thread reopened" : "Thread resolved", tone: "info" });
-                  },
-                },
-                { kind: "separator", id: "sep" },
-                {
-                  id: "close-sidebar",
-                  label: "Close thread pane",
-                  icon: smIcon("x"),
-                  onSelect: onCloseSidebar,
-                },
-              ]}
-              trigger={({ toggle, ...aria }) => (
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  data-testid="thread-menu-trigger"
-                  aria-label="Thread actions"
-                  icon={smIcon("more-horizontal")}
-                  onClick={toggle}
-                  {...aria}
-                />
-              )}
-            />
-          )}
+          <IconButton
+            size="sm"
+            variant="ghost"
+            data-testid={closeTestId}
+            aria-label={w1 ? "Close thread" : "Back to threads"}
+            icon={<Icon name="x" className="h-4 w-4" />}
+            onClick={onBack}
+          />
           {w1 && <SunMoonToggle />}
           {linuxControls}
         </div>
       </header>
 
-      {/* Compact second-screen pill strip: Plan, Outputs, Details, and Live Screen when active */}
-      {showPillBar && (
-        <div
-          data-testid="thread-pill-bar"
-          className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--eh-border-subtle)] px-6 py-2"
-        >
-          {effectivePlanSteps.length > 0 &&
-            pillBtn(
-              "thread-pill-plan",
-              "check-circle",
-              <span className="tabular-nums">
-                Plan · {planDone}/{planTotal}
-              </span>,
-              () => {
-                setActiveSubPanel("none");
-                setPlanFocusTick((t) => t + 1);
-                planRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-              },
-              activeSubPanel === "none" && planFocusTick > 0,
-            )}
-          {pillBtn(
-            "thread-pill-outputs",
-            "file-text",
-            outputs.totalCount > 0 ? `Outputs · ${outputs.totalCount}` : "Outputs",
-            () => setActiveSubPanel((cur) => (cur === "outputs" ? "none" : "outputs")),
-            activeSubPanel === "outputs",
-            undefined,
-            activeSubPanel === "outputs",
-          )}
-          {pillBtn(
-            "thread-pill-details",
-            "info",
-            "Details",
-            () => setActiveSubPanel((cur) => (cur === "details" ? "none" : "details")),
-            activeSubPanel === "details",
-            undefined,
-            activeSubPanel === "details",
-          )}
-          {liveScreenTarget &&
-            pillBtn(
-              "thread-pill-live-screen",
-              "monitor",
-              liveScreenTarget.label,
-              () => {
-                handleOpenLiveScreen().catch(() => undefined);
-              },
-              false,
-              "border-[var(--eh-border-heavy)] text-[var(--eh-text)]",
-              undefined,
-              true,
-            )}
-        </div>
-      )}
-
-      {/* Scrollable thread conversation stream */}
+      {/* Scrollable chronological thread conversation stream */}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-4">
-        <div className="flex flex-col gap-[22px]">
-          {activeSubPanel === "outputs" && (
-            <Suspense fallback={<div className="text-caption text-[var(--eh-text-faint)]">Loading outputs…</div>}>
-              <LazyThreadOutputsPanel outputs={outputs} onOpenExternal={onOpenExternal} />
-            </Suspense>
+        <div className={cn("flex flex-col gap-[22px]", expanded && "mx-auto w-full max-w-[720px]")}>
+          <div className="flex flex-col gap-3">
+            <button
+              type="button"
+              data-testid="thread-origin-link"
+              onClick={handleOpenOrigin}
+              className="inline-flex w-fit items-center gap-1 text-caption text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text)]"
+            >
+              <span>{originLabel}</span>
+              <Icon name="chevron-right" className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            {!anchorAlreadyShown && anchorMsg && (anchorMsg.text.trim() !== "" || (anchorMsg.files?.length ?? 0) > 0) && (
+              <div data-testid="thread-origin-message">
+                <UserBubble text={anchorMsg.text} files={anchorMsg.files} onOpenLink={onOpenExternal} />
+              </div>
+            )}
+          </div>
+
+          {messages.map((msg) =>
+            msg.mine ? (
+              <UserBubble
+                key={msg.id}
+                message={msg}
+                text={msg.text}
+                files={msg.files}
+                queued={msg.queued}
+                queuedWorking={isWorking}
+                queuedAgentName={threadAgentName}
+                onSendNow={
+                  msg.messageId != null
+                    ? () => {
+                        handleSendNow(msg.messageId).catch(() => undefined);
+                      }
+                    : undefined
+                }
+                canReport={canReportInThread}
+                localOpsReport={msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null}
+                serverUnreachable={serverUnreachable}
+                onReport={openReportForThreadMessage}
+                onRetryOpsReport={retryThreadOpsReport}
+                onReportAgainFromCard={handleReportAgainFromCard}
+                roomId={threadRoomId ?? roomId}
+                onNavigate={navigateRoute}
+                onOpenLink={onOpenExternal}
+              />
+            ) : (
+              <ThreadTurn
+                key={msg.id}
+                message={msg}
+                teammate={msg.authorAgentId ?? thread.teammate ?? msg.author}
+                roomId={threadRoomId ?? roomId}
+                canReport={canReportInThread}
+                localOpsReport={msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null}
+                serverUnreachable={serverUnreachable}
+                onReport={openReportForThreadMessage}
+                onRetryOpsReport={retryThreadOpsReport}
+                onReportAgainFromCard={handleReportAgainFromCard}
+                onDecisionAnswered={() => {
+                  refreshThreadDetail().catch(() => undefined);
+                }}
+                onNavigate={navigateRoute}
+                onOpenLink={onOpenExternal}
+              />
+            ),
           )}
-          {activeSubPanel === "details" && (
-            <ThreadDetailsPanel
-              roomId={roomId}
-              thread={thread}
-              fetchedTask={fetchedTask}
-              issue={threadIssue}
-              onTaskUpdated={() => {
-                setTaskReloadTick((t) => t + 1);
-                onRefreshThreads?.();
+
+          {extraQueuedItems.map((q) => (
+            <UserBubble
+              key={`queued-${q.id}`}
+              text={q.fullText ?? q.text}
+              queued
+              queuedWorking={isWorking}
+              queuedAgentName={threadAgentName}
+              onSendNow={() => {
+                handleSendNow(q.id).catch(() => undefined);
               }}
+              onOpenLink={onOpenExternal}
             />
+          ))}
+
+          {liveDelegationBlocks.map((block) => (
+            <Suspense key={block.groupId} fallback={null}>
+              <LazyDelegationGroupCard
+                block={block}
+                roomId={roomId}
+                onGroupUpdated={() => {
+                  setTaskReloadTick((t) => t + 1);
+                  onRefreshThreads?.();
+                }}
+              />
+            </Suspense>
+          ))}
+
+          {isWaiting && decision && (!hasInlineDecision || Boolean(matchingApproval)) && (
+            <div
+              data-testid="thread-waiting-callout"
+              className="flex flex-col gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)]/55 p-4"
+            >
+              <div className="flex items-center justify-between gap-2 text-caption">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--eh-warn-text)]">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-warn)]" />
+                  <span>Waiting on you</span>
+                </span>
+                {decision.refLabel && <span className="tabular-nums text-[var(--eh-text-faint)]">{decision.refLabel}</span>}
+              </div>
+              <div className="flex flex-col gap-1">
+                <div className="text-body font-semibold text-[var(--eh-text)]">{decision.question}</div>
+                {decision.context && <p className="text-caption leading-relaxed text-[var(--eh-text-muted)]">{decision.context}</p>}
+              </div>
+              {decisionDraft && (
+                <div className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2">
+                  <div className="flex items-center justify-between text-micro text-[var(--eh-text-faint)]">
+                    <span>Draft message</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        copyToClipboard(decisionDraft)
+                          .then((ok) => ok && pushToast({ title: "Copied draft", tone: "info" }))
+                          .catch(() => undefined);
+                      }}
+                      className="font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <p className="whitespace-pre-wrap text-caption text-[var(--eh-text)]">{decisionDraft}</p>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {decision.options.map((opt, idx) => (
+                  <Button
+                    key={opt}
+                    size="sm"
+                    variant={idx === 0 ? "yes" : "secondary"}
+                    disabled={deciding}
+                    data-testid={`thread-decision-opt-${idx}`}
+                    onClick={() => {
+                      handleDecision(opt, idx).catch(() => undefined);
+                    }}
+                  >
+                    {opt}
+                  </Button>
+                ))}
+                <div className="ml-auto flex items-center">
+                  <Checkbox
+                    data-testid="thread-post-summary-checkbox"
+                    checked={postSummary}
+                    onCheckedChange={setPostSummary}
+                    label={`Post summary to #${parentRoomName}`}
+                  />
+                </div>
+              </div>
+            </div>
           )}
 
-          {isDiscussion ? (
-            <>
-              {openingDiscussionMsg &&
-                (openingDiscussionMsg.mine ? (
-                  <UserBubble
-                    message={openingDiscussionMsg}
-                    text={openingDiscussionMsg.text}
-                    canReport={canReportInThread}
-                    localOpsReport={openingDiscussionMsg.messageId ? (opsOutboxByMessage[openingDiscussionMsg.messageId] ?? null) : null}
-                    serverUnreachable={serverUnreachable}
-                    onReport={openReportForThreadMessage}
-                    onRetryOpsReport={retryThreadOpsReport}
-                    onReportAgainFromCard={handleReportAgainFromCard}
-                    roomId={threadRoomId ?? roomId}
-                    onNavigate={navigateRoute}
-                    onOpenLink={onOpenExternal}
-                  />
-                ) : (
-                  <ThreadTurn
-                    message={openingDiscussionMsg}
-                    roomId={threadRoomId ?? roomId}
-                    canReport={canReportInThread}
-                    localOpsReport={openingDiscussionMsg.messageId ? (opsOutboxByMessage[openingDiscussionMsg.messageId] ?? null) : null}
-                    serverUnreachable={serverUnreachable}
-                    onReport={openReportForThreadMessage}
-                    onRetryOpsReport={retryThreadOpsReport}
-                    onReportAgainFromCard={handleReportAgainFromCard}
-                    onDecisionAnswered={() => {
-                      refreshThreadDetail().catch(() => undefined);
-                    }}
-                    onNavigate={navigateRoute}
-                    onOpenLink={onOpenExternal}
-                  />
-                ))}
+          {isWorking && (
+            <button
+              type="button"
+              data-testid="thread-live-line"
+              onClick={() => setInfoOpen(true)}
+              className="flex w-fit max-w-full items-center gap-2.5 rounded-full py-1 pr-3 pl-0.5 text-left text-caption text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+            >
+              <CastTile role={threadAgentRole} size={24} radius={7} />
+              <span className="truncate">{calmLiveLine}</span>
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--eh-text-faint)]" />
+            </button>
+          )}
 
-              {discussionReplies.length > 0 && (
-                <div className="text-meta text-[var(--eh-text-faint)]">
-                  {thread.repliesCount} {thread.repliesCount === 1 ? "reply" : "replies"}
-                </div>
-              )}
+          {!isWorking && !hasAnyQueued && isDone && (
+            <div data-testid="thread-status-done" className="inline-flex items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
+              <Icon name="check-circle" className="h-4 w-4 text-[var(--eh-success)]" aria-hidden="true" />
+              <span>Finished</span>
+            </div>
+          )}
 
-              {discussionReplies.map((reply) =>
-                reply.mine ? (
-                  <UserBubble
-                    key={reply.id}
-                    message={reply}
-                    text={reply.text}
-                    canReport={canReportInThread}
-                    localOpsReport={reply.messageId ? (opsOutboxByMessage[reply.messageId] ?? null) : null}
-                    serverUnreachable={serverUnreachable}
-                    onReport={openReportForThreadMessage}
-                    onRetryOpsReport={retryThreadOpsReport}
-                    onReportAgainFromCard={handleReportAgainFromCard}
-                    roomId={threadRoomId ?? roomId}
-                    onNavigate={navigateRoute}
-                    onOpenLink={onOpenExternal}
-                  />
-                ) : (
-                  <ThreadTurn
-                    key={reply.id}
-                    message={reply}
-                    roomId={threadRoomId ?? roomId}
-                    canReport={canReportInThread}
-                    localOpsReport={reply.messageId ? (opsOutboxByMessage[reply.messageId] ?? null) : null}
-                    serverUnreachable={serverUnreachable}
-                    onReport={openReportForThreadMessage}
-                    onRetryOpsReport={retryThreadOpsReport}
-                    onReportAgainFromCard={handleReportAgainFromCard}
-                    onDecisionAnswered={() => {
-                      refreshThreadDetail().catch(() => undefined);
-                    }}
-                    onNavigate={navigateRoute}
-                    onOpenLink={onOpenExternal}
-                  />
-                ),
-              )}
-            </>
-          ) : (
-            <>
-              {firstUserMsg && (
-                <UserBubble
-                  message={firstUserMsg}
-                  text={firstUserMsg.text}
-                  canReport={canReportInThread}
-                  localOpsReport={firstUserMsg.messageId ? (opsOutboxByMessage[firstUserMsg.messageId] ?? null) : null}
-                  serverUnreachable={serverUnreachable}
-                  onReport={openReportForThreadMessage}
-                  onRetryOpsReport={retryThreadOpsReport}
-                  onReportAgainFromCard={handleReportAgainFromCard}
-                  roomId={threadRoomId ?? roomId}
-                  onNavigate={navigateRoute}
-                  onOpenLink={onOpenExternal}
-                />
-              )}
+          {!isWorking && !hasAnyQueued && !isDone && isStuck && (
+            <div data-testid="thread-status-stuck" className="inline-flex items-center gap-2 text-caption text-[var(--eh-danger)]">
+              <Icon name="alert-circle" className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{`${threadAgentName} is stuck`}</span>
+              <button
+                type="button"
+                data-testid="thread-status-retry"
+                onClick={() => {
+                  handleStartNow().catch(() => undefined);
+                }}
+                className="font-semibold text-[var(--eh-text)] hover:underline"
+              >
+                Try again
+              </button>
+            </div>
+          )}
 
-              {isWorking && hasWorkerActivity && (
-                <ThreadTurn
-                  message={
-                    workerMsgs[0] ?? {
-                      id: "worker",
-                      mine: false,
-                      author: thread.workerName || "Coding Worker",
-                      place: thread.workerPlace,
-                      time: "",
-                      text: liveSession.streamingText || thread.activeHeadline || "",
-                    }
-                  }
-                  teammate={thread.teammate ?? thread.workerName}
-                  roomId={threadRoomId ?? roomId}
-                  canReport={canReportInThread}
-                  localOpsReport={workerMsgs[0]?.messageId ? (opsOutboxByMessage[workerMsgs[0].messageId] ?? null) : null}
-                  serverUnreachable={serverUnreachable}
-                  onReport={openReportForThreadMessage}
-                  onRetryOpsReport={retryThreadOpsReport}
-                  onReportAgainFromCard={handleReportAgainFromCard}
-                  onDecisionAnswered={() => {
-                    refreshThreadDetail().catch(() => undefined);
-                  }}
-                  onNavigate={navigateRoute}
-                  onOpenLink={onOpenExternal}
-                  action={
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      data-testid="thread-stop-btn"
-                      disabled={stopping}
-                      className="h-8 px-[13px] text-list"
-                      iconLeft={<Icon name="square" weight="fill" className="h-3 w-3" aria-hidden="true" />}
-                      onClick={() => {
-                        handleStop().catch(() => undefined);
-                      }}
-                    >
-                      Stop
-                    </Button>
-                  }
-                >
-                  <div ref={planRef} className="mt-3">
-                    {planBlock(true)}
-                  </div>
-                  {liveSession.thinkingText && (
-                    <div data-testid="thread-live-thinking" className="mt-2 truncate text-caption italic text-[var(--eh-text-faint)]">
-                      {liveSession.thinkingText}
-                    </div>
-                  )}
-                  {workerMsgs[0] && liveSession.streamingText && (
-                    <div data-testid="thread-live-stream" className="mt-2 text-chat leading-[1.55] text-[var(--eh-text)]">
-                      <Markdown source={liveSession.streamingText} onOpenLink={onOpenExternal} />
-                    </div>
-                  )}
-                  {((thread.milestones?.length ?? 0) > 0 || activeTools.length > 0 || (workerMsgs[0] && thread.activeHeadline)) && (
-                    <div className="mt-4 grid">
-                      {(thread.milestones ?? []).map((ms) => (
-                        <MilestoneRow key={ms.id} milestone={ms} />
-                      ))}
-                      {workerMsgs[0] && thread.activeHeadline && (
-                        <div className="flex h-[31px] items-center gap-2.5 text-tab font-medium text-[var(--eh-text)]">
-                          <span aria-hidden="true" className={cn("ml-1 shrink-0", GREEN_DOT_CLS)} />
-                          <span className="truncate">{thread.activeHeadline}</span>
-                        </div>
-                      )}
-                      {activeTools.map((step) => (
-                        <ToolStepRow key={step.id} step={step} />
-                      ))}
-                    </div>
-                  )}
-                </ThreadTurn>
-              )}
-
-              {!isWorking && effectivePlanSteps.length > 0 && <div ref={planRef}>{planBlock(false)}</div>}
-
-              {(isWorking && hasWorkerActivity ? workerMsgs.slice(1) : workerMsgs).map((msg) => (
-                <ThreadTurn
-                  key={msg.id}
-                  message={msg}
-                  teammate={msg.authorAgentId ?? thread.teammate ?? msg.author}
-                  roomId={threadRoomId ?? roomId}
-                  canReport={canReportInThread}
-                  localOpsReport={msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null}
-                  serverUnreachable={serverUnreachable}
-                  onReport={openReportForThreadMessage}
-                  onRetryOpsReport={retryThreadOpsReport}
-                  onReportAgainFromCard={handleReportAgainFromCard}
-                  onDecisionAnswered={() => {
-                    refreshThreadDetail().catch(() => undefined);
-                  }}
-                  onNavigate={navigateRoute}
-                  onOpenLink={onOpenExternal}
-                />
-              ))}
-
-              {liveDelegationBlocks.map((block) => (
-                <Suspense key={block.groupId} fallback={null}>
-                  <LazyDelegationGroupCard
-                    block={block}
-                    roomId={roomId}
-                    onGroupUpdated={() => {
-                      setTaskReloadTick((t) => t + 1);
-                      onRefreshThreads?.();
-                    }}
-                  />
-                </Suspense>
-              ))}
-
-              {messages
-                .filter((m) => m.mine && m.id !== firstUserMsg?.id)
-                .map((msg) => (
-                  <UserBubble
-                    key={msg.id}
-                    message={msg}
-                    text={msg.text}
-                    canReport={canReportInThread}
-                    localOpsReport={msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null}
-                    serverUnreachable={serverUnreachable}
-                    onReport={openReportForThreadMessage}
-                    onRetryOpsReport={retryThreadOpsReport}
-                    onReportAgainFromCard={handleReportAgainFromCard}
-                    roomId={threadRoomId ?? roomId}
-                    onNavigate={navigateRoute}
-                    onOpenLink={onOpenExternal}
-                  />
-                ))}
-
-              {isWaiting && decision && (!hasInlineDecision || Boolean(matchingApproval)) && (
-                <div
-                  data-testid="thread-waiting-callout"
-                  className="flex flex-col gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)]/55 p-4"
-                >
-                  <div className="flex items-center justify-between gap-2 text-caption">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--eh-warn-text)]">
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-warn)]" />
-                      <span>Waiting on you</span>
-                    </span>
-                    {decision.refLabel && <span className="tabular-nums text-[var(--eh-text-faint)]">{decision.refLabel}</span>}
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <div className="text-body font-semibold text-[var(--eh-text)]">{decision.question}</div>
-                    {decision.context && <p className="text-caption leading-relaxed text-[var(--eh-text-muted)]">{decision.context}</p>}
-                  </div>
-                  {decisionDraft && (
-                    <div className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2">
-                      <div className="flex items-center justify-between text-micro text-[var(--eh-text-faint)]">
-                        <span>Draft message</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            copyToClipboard(decisionDraft)
-                              .then((ok) => ok && pushToast({ title: "Copied draft", tone: "info" }))
-                              .catch(() => undefined);
-                          }}
-                          className="font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
-                        >
-                          Copy
-                        </button>
-                      </div>
-                      <p className="whitespace-pre-wrap text-caption text-[var(--eh-text)]">{decisionDraft}</p>
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    {decision.options.map((opt, idx) => (
-                      <Button
-                        key={opt}
-                        size="sm"
-                        variant={idx === 0 ? "yes" : "secondary"}
-                        disabled={deciding}
-                        data-testid={`thread-decision-opt-${idx}`}
-                        onClick={() => {
-                          handleDecision(opt, idx).catch(() => undefined);
-                        }}
-                      >
-                        {opt}
-                      </Button>
-                    ))}
-                    <div className="ml-auto flex items-center">
-                      <Checkbox
-                        data-testid="thread-post-summary-checkbox"
-                        checked={postSummary}
-                        onCheckedChange={setPostSummary}
-                        label={`Post summary to #${parentRoomName}`}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
+          {!isWorking && !hasAnyQueued && !isDone && !isStuck && roomStopped && (
+            <div data-testid="thread-status-stopped" className="text-caption text-[var(--eh-text-faint)]">
+              {`You stopped ${threadAgentName}. Write to carry on.`}
+            </div>
           )}
         </div>
       </div>
@@ -2078,7 +2134,10 @@ export function ThreadPane({
       {showResolutionBar && (
         <div
           data-testid="thread-resolution-bar"
-          className="mx-3 mb-2 flex shrink-0 items-center justify-between gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/65 px-3.5 py-2.5"
+          className={cn(
+            "mx-3 mb-2 flex shrink-0 items-center justify-between gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/65 px-3.5 py-2.5",
+            expanded && "mx-auto w-full max-w-[720px]",
+          )}
         >
           <div className="min-w-0 flex-1">
             <div className="truncate text-list font-semibold text-[var(--eh-text)]">{thread.consensusSummary ?? "Ready to wrap up?"}</div>
@@ -2113,9 +2172,14 @@ export function ThreadPane({
         </div>
       )}
 
-      {/* Single unified composer dispatching via sendToThread() */}
+      {/* Single unified composer dispatching via sendToThread(); Stop stays visible while busy and Send joins once there is text */}
       <div className="shrink-0 px-6 pb-[18px]">
-        <div className="flex flex-col rounded-[20px] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] pt-3.5 pr-3 pb-2.5 pl-[18px] eh-w1-lift transition-colors focus-within:border-[var(--eh-border-heavy)] hover:border-[var(--eh-border-heavy)]">
+        <div
+          className={cn(
+            "flex flex-col rounded-[20px] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] pt-3.5 pr-3 pb-2.5 pl-[18px] eh-w1-lift transition-colors focus-within:border-[var(--eh-border-heavy)] hover:border-[var(--eh-border-heavy)]",
+            expanded && "mx-auto w-full max-w-[720px]",
+          )}
+        >
           {pendingFiles.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {pendingFiles.map((f, idx) => (
@@ -2149,7 +2213,7 @@ export function ThreadPane({
             className="w-full resize-none bg-transparent text-chat leading-[1.5] text-[var(--eh-text)] placeholder:text-[var(--eh-text-faint)] focus:outline-none"
           />
 
-          <div className="mt-2.5 -ml-2 flex items-center gap-0.5">
+          <div className="mt-2.5 -ml-2 flex items-center gap-1">
             <input
               ref={fileInputRef}
               type="file"
@@ -2175,24 +2239,40 @@ export function ThreadPane({
               onClick={() => store.getState().navigate({ kind: "connections" })}
             />
             <span className="flex-1" />
-            {isWorking && <span className="mr-1.5 text-meta text-[var(--eh-text-faint)]">Sent after this step</span>}
-            <button
-              type="button"
-              data-testid="thread-composer-send"
-              aria-label="Send thread message"
-              disabled={sending || (!draft.trim() && pendingFiles.length === 0)}
-              onClick={() => {
-                handleSend().catch(() => undefined);
-              }}
-              className={cn(
-                "ml-1 inline-flex h-[34px] w-[34px] items-center justify-center rounded-full transition-colors",
-                draft.trim() || pendingFiles.length > 0
-                  ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] hover:bg-[var(--eh-cta-hover)]"
-                  : "bg-[var(--eh-pressed)] text-[var(--eh-text-muted)]",
-              )}
-            >
-              <Icon name="arrow-up" className="h-4 w-4" aria-hidden="true" />
-            </button>
+            {isWorking && (
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="thread-stop-btn"
+                disabled={stopping}
+                className="h-[34px] rounded-full px-3 text-list"
+                iconLeft={<Icon name="square" weight="fill" className="h-3 w-3" aria-hidden="true" />}
+                onClick={() => {
+                  handleStop().catch(() => undefined);
+                }}
+              >
+                Stop
+              </Button>
+            )}
+            {(!isWorking || hasComposerContent) && (
+              <button
+                type="button"
+                data-testid="thread-composer-send"
+                aria-label="Send thread message"
+                disabled={sending || !hasComposerContent}
+                onClick={() => {
+                  handleSend().catch(() => undefined);
+                }}
+                className={cn(
+                  "ml-1 inline-flex h-[34px] w-[34px] items-center justify-center rounded-full transition-colors",
+                  hasComposerContent
+                    ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] hover:bg-[var(--eh-cta-hover)]"
+                    : "bg-[var(--eh-pressed)] text-[var(--eh-text-muted)]",
+                )}
+              >
+                <Icon name="arrow-up" className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </div>

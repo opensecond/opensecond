@@ -16,6 +16,14 @@ export interface ThreadSendTarget {
 export interface ThreadSendPayload {
   text: string;
   files: ChatFile[];
+  sendNow?: boolean;
+  clientId?: string;
+}
+
+export interface ThreadSendResult {
+  transport: ThreadSendTransport;
+  messageId?: number;
+  queued?: boolean;
 }
 
 export type ThreadSendTransport = "thread_messages" | "steer_thread" | "talk_room" | "message_task" | "session_send" | "steer_parent";
@@ -28,7 +36,7 @@ export type ResolvedThreadSend =
   | { transport: "steer_parent"; roomId: number };
 
 export interface ThreadSendClient {
-  sendThreadMessage?(id: string | number, request: { text: string; files: ChatFile[] }): Promise<unknown>;
+  sendThreadMessage?(id: string | number, request: ThreadSendPayload): Promise<unknown>;
   steerThread(roomId: number, request: { text: string; files: ChatFile[] }): Promise<unknown>;
   postTalk(body: { room: number; text: string; files: ChatFile[] }): Promise<unknown>;
   messageTask(taskId: number, request: { text: string; files: ChatFile[] }): Promise<unknown>;
@@ -90,12 +98,16 @@ export async function sendToThread(
   client: ThreadSendClient,
   target: ThreadSendTarget,
   payload: ThreadSendPayload,
-): Promise<{ transport: ThreadSendTransport }> {
+): Promise<ThreadSendResult> {
   const ref = canonicalThreadRef(target);
   if (ref && typeof client.sendThreadMessage === "function") {
     try {
-      await client.sendThreadMessage(ref, payload);
-      return { transport: "thread_messages" };
+      const reply = (await client.sendThreadMessage(ref, payload)) as { messageId?: unknown; queued?: unknown } | null | undefined;
+      return {
+        transport: "thread_messages",
+        ...(typeof reply?.messageId === "number" ? { messageId: reply.messageId } : {}),
+        ...(typeof reply?.queued === "boolean" ? { queued: reply.queued } : {}),
+      };
     } catch (err) {
       if (!isUnsupportedThreadRoute(err)) throw err;
     }

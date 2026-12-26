@@ -96,23 +96,27 @@ pub(super) async fn talk(
         return Ok(Json(talk_reply(&said, request.client_id)));
     }
     if route.is_some() {
+        let send_now = request.mode == Some(opensecond_api::talk::BusySendMode::Interrupt);
         let reply = app
             .task_threads()
-            .steer_with_client_id(
+            .steer_with_options(
                 room,
                 request.text,
                 files,
                 quotes,
                 request.client_id.as_deref(),
+                send_now,
             )
             .await?;
         app.sync().publish_room(room, None, false).await;
         return Ok(Json(TalkReply {
             ok: true,
-            started: true,
+            started: !reply.queued,
             id: Some(reply.message),
             client_id: request.client_id,
-            queued: None,
+            queued: reply
+                .queued
+                .then(|| opensecond_api::ids::QueuedId::from(reply.message.get())),
         }));
     }
     let said = app

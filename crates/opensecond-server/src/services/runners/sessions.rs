@@ -362,6 +362,7 @@ impl RunnerService {
         body.insert("title".to_owned(), Value::String(ask.title.clone()));
         body.insert("cwd".to_owned(), Value::String(ask.cwd.clone()));
         body.insert("prompt".to_owned(), Value::String(ask.message.clone()));
+        body.insert("by".to_owned(), Value::String(by::RUNNER.to_owned()));
         body.insert(
             "project".to_owned(),
             ask.project.clone().map_or(Value::Null, Value::String),

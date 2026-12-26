@@ -9,9 +9,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::canonical_threads::{
-    AssignThreadRequest, AssignThreadResponse, CreateThreadRequest, SendThreadMessageReply,
-    SendThreadMessageRequest, ThreadDetail, ThreadListQuery, ThreadListResponse,
-    UpdateThreadRequest, UpdateThreadWorkRequest,
+    AssignThreadRequest, AssignThreadResponse, CreateThreadRequest, SendNowThreadReply,
+    SendNowThreadRequest, SendThreadMessageReply, SendThreadMessageRequest, ThreadDetail,
+    ThreadListQuery, ThreadListResponse, UpdateThreadRequest, UpdateThreadWorkRequest,
 };
 use opensecond_api::error::ErrorBody;
 use opensecond_core::RoomId;
@@ -331,6 +331,52 @@ pub(super) async fn reply(
     body: Result<JsonBody, Invalid>,
 ) -> Response {
     send_message(state, device, headers, path, body).await
+}
+
+/// Interrupts the current turn without dropping queued messages and delivers waiting messages
+/// immediately in oldest-first order (`POST /api/threads/{id}/send-now`).
+#[utoipa::path(
+    post,
+    path = "/api/threads/{id}/send-now",
+    tag = "threads",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "Canonical thread id, handle, or legacy task/session ref")),
+    request_body = SendNowThreadRequest,
+    responses(
+        (status = 200, description = "Waiting messages triggered for immediate delivery (or no-op if already read)", body = SendNowThreadReply),
+        (status = 400, description = "Invalid thread id or request body", body = ErrorBody),
+        (status = 401, description = "No signed-in device", body = ErrorBody),
+        (status = 403, description = "Access denied by scope containment", body = ErrorBody),
+        (status = 404, description = "Thread not found", body = ErrorBody),
+    )
+)]
+pub(super) async fn send_now(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let caller = match parse_caller_scope(&headers) {
+        Ok(scope) => scope,
+        Err(error) => return respond_error(error),
+    };
+    let Ok(Path(id_ref)) = path else {
+        return respond_error(CanonicalThreadError::Refused(
+            "invalid thread id".to_owned(),
+        ));
+    };
+    let req = match body.and_then(|JsonBody(value)| Valid::<SendNowThreadRequest>::check(value)) {
+        Ok(Valid(req)) => req,
+        Err(error) => return error.into_response(),
+    };
+    match Box::pin(app.canonical_threads().send_now(&id_ref, req, caller)).await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(error) => respond_error(error),
+    }
 }
 
 /// Updates a unified Thread's attached Work facet (priority, deadline, goal, status, size, parkedUntil).

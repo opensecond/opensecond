@@ -62,6 +62,7 @@ const TASKS_SHARD_PATHS: &[&str] = &[
     paths::THREADS,
     paths::THREAD,
     paths::THREAD_MESSAGES,
+    paths::THREAD_SEND_NOW,
     paths::THREAD_REPLY,
     paths::THREAD_WORK,
     paths::ISSUES_BOARD,

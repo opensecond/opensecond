@@ -57,7 +57,11 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
   View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
-  Pressable: ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>,
+  Pressable: ({ children, testID, onPress }: { children?: ReactNode; testID?: string; onPress?: () => void }) => (
+    <button type="button" data-testid={testID} onClick={onPress}>
+      {children}
+    </button>
+  ),
 }));
 
 vi.mock("react-native-keyboard-controller", () => ({
@@ -81,7 +85,15 @@ vi.mock("@/theme", () => ({
   EASE_OUT: undefined,
   makeUpwardSettle: () => undefined,
   useTheme: () => ({
-    colors: { surface: "#111111", border: "#222222", accent: "#3366FF" },
+    colors: {
+      surface: "#111111",
+      border: "#222222",
+      accent: "#3366FF",
+      done: "#22AA66",
+      danger: "#DD4444",
+      text: "#FFFFFF",
+      textTertiary: "#888888",
+    },
     spacing: { xs: 4, sm: 8, md: 12, lg: 16 },
   }),
 }));
@@ -121,6 +133,9 @@ vi.mock("./SwipeReplyRow", () => ({
   },
 }));
 vi.mock("./warmChat", () => ({ useWarmChat: () => false }));
+vi.mock("./LivingHairBot", () => ({
+  LivingHairBot: ({ name }: { name: string }) => <div data-testid="living-hair-bot">{name}</div>,
+}));
 vi.mock("./Welcome", () => ({ Welcome: () => <div data-testid="welcome" /> }));
 vi.mock("./WorkingGroup", () => ({
   SETTLE_TOTAL_MS: 680,
@@ -329,25 +344,97 @@ describe("MessageList FlashList wiring", () => {
     expect(captured.scrollViewProps).toMatchObject({ inverted: true, offset: 44 });
   });
 
-  it("renders the full task description once at the top of both empty and non-empty thread chats", () => {
+  it("shows thread origin header and anchor message without raw brief card, and filters legacy worker brief messages", () => {
     const empty = renderList({
       chat: [],
+      isThread: true,
+      threadOrigin: {
+        roomId: 2,
+        roomName: "Product",
+        at: "2026-12-26T10:15:00Z",
+        anchorMessage: {
+          id: 50,
+          room: 2,
+          roomName: "Product",
+          mine: true,
+          text: "Original request text",
+          at: "2026-12-26T10:15:00Z",
+          files: [],
+        },
+      },
       threadBrief: "Full backlog description for the thread.",
     });
     expect(empty.flashList.ListEmptyComponent).toBeDefined();
     expect(empty.flashList.ListFooterComponent).toBeUndefined();
     const emptyHtml = renderToStaticMarkup(empty.flashList.ListEmptyComponent as ReactElement);
-    expect(emptyHtml).toContain('data-testid="thread-brief-card"');
-    expect(emptyHtml).toContain("The full description");
-    expect(emptyHtml).toContain("Full backlog description for the thread.");
+    expect(emptyHtml).not.toContain('data-testid="thread-brief-card"');
+    expect(emptyHtml).toContain('data-testid="thread-origin-header"');
+    expect(emptyHtml).toContain("Product");
+    expect(emptyHtml).toContain('data-testid="thread-origin-message"');
+    expect(emptyHtml).toContain("Original request text");
 
     const populated = renderList({
-      hasEarlier: true,
-      threadBrief: "Full backlog description for the thread.",
+      hasEarlier: false,
+      isThread: true,
+      chat: [
+        msg(10, false, "# T-12: Task\n\nUpdate this task's state and plan only through the MCP task/plan tools."),
+        msg(11, false, "Looking at this now."),
+        msg(12, true, "Can it handle typos?", { queued: true }),
+      ],
+      working: true,
+      threadAgentName: "Sam",
+      threadLiveLine: "Checking search index",
+      threadOrigin: { roomId: 2, roomName: "Product", at: "2026-12-26T10:15:00Z", anchorMessage: null },
+      onSendNow: vi.fn(),
     });
-    expect(populated.flashList.ListFooterComponent).toBeDefined();
-    const footerHtml = renderToStaticMarkup(populated.flashList.ListFooterComponent as ReactElement);
-    expect(footerHtml).toContain('data-testid="thread-brief-card"');
-    expect(footerHtml).toContain("Show earlier messages");
+    const html = populated.html;
+    expect(html).not.toContain("MCP task/plan tools");
+    expect(html).toContain("Looking at this now.");
+    expect(html).toContain('data-testid="thread-live-line"');
+    expect(html).toContain("Checking search index");
+    expect(html).toContain('data-testid="queued-waiting-row"');
+    expect(html).toContain("Waiting for Sam to finish");
+    expect(html).toContain('data-testid="queued-send-now"');
+    expect(html).toContain("Send now");
+
+    const doneView = renderList({
+      isThread: true,
+      working: false,
+      chat: [msg(11, false, "All done.")],
+      threadStatusFooter: { kind: "done", agentName: "Sam" },
+    });
+    expect(doneView.html).toContain('data-testid="thread-status-done"');
+    expect(doneView.html).toContain("Finished");
+
+    const stuckView = renderList({
+      isThread: true,
+      working: false,
+      chat: [msg(11, false, "Hit an error.")],
+      threadStatusFooter: { kind: "stuck", agentName: "Sam" },
+      onRetryStuck: vi.fn(),
+    });
+    expect(stuckView.html).toContain('data-testid="thread-status-stuck"');
+    expect(stuckView.html).toContain("Sam is stuck");
+    expect(stuckView.html).toContain('data-testid="thread-status-retry"');
+
+    const stoppedWithQueue = renderList({
+      isThread: true,
+      working: false,
+      chat: [msg(12, true, "Follow up", { queued: true })],
+      lastOutcome: {
+        kind: "stopped",
+        turn: 1,
+        at: "2026-12-26T12:00:00Z",
+        agentId: "sam",
+        agentName: "Sam",
+        partialText: "",
+        detail: null,
+      },
+      threadStatusFooter: { kind: "stopped", agentName: "Sam" },
+      onSendNow: vi.fn(),
+    });
+    expect(stoppedWithQueue.html).toContain("Not read yet");
+    expect(stoppedWithQueue.html).not.toContain('data-testid="thread-status-stopped"');
+    expect(stoppedWithQueue.html).not.toContain("Stopped by you");
   });
 });

@@ -5866,6 +5866,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/threads/{id}/send-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Interrupts the current turn without dropping queued messages and delivers waiting messages
+         *     immediately in oldest-first order (`POST /api/threads/{id}/send-now`).
+         */
+        post: operations["send_now"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/threads/{id}/work": {
         parameters: {
             query?: never;
@@ -9255,6 +9275,11 @@ export interface components {
              *     aside. Sent only when there are some.
              */
             proposals?: components["schemas"]["TaskProposal"][];
+            /**
+             * @description Whether this message is queued waiting for the agent to finish its current turn
+             *     (or held unread after a stop). Omitted when false.
+             */
+            queued?: boolean;
             /** @description All messages and excerpts this reply quotes, in order. Sent only when non-empty. */
             quotes?: components["schemas"]["Quote"][];
             /** @description What an answer is about. Sent only when there are some. */
@@ -22228,6 +22253,27 @@ export interface components {
             /** @description The room; Main when left out. */
             room?: components["schemas"]["RoomId"];
         };
+        /** @description Response body for `POST /api/threads/{id}/send-now`. */
+        SendNowThreadReply: {
+            /** @description Updated canonical execution activity after dispatch. */
+            activity: components["schemas"]["ExecutionActivity"];
+            /** @description Whether queued message delivery was triggered (false when already read). */
+            delivered?: boolean;
+            /** @description Canonical thread handle (`thread-<id>`). */
+            handle: string;
+            /** @description Whether an active turn was interrupted to deliver waiting messages. */
+            interrupted?: boolean;
+            /** @description Always `true`; refusals return [`crate::error::ErrorBody`]. */
+            ok: boolean;
+            /** @description Updated canonical thread lifecycle status after dispatch. */
+            status: components["schemas"]["ThreadStatus"];
+            /** @description Canonical thread room id. */
+            threadId: components["schemas"]["RoomId"];
+        };
+        /** @description Request body for `POST /api/threads/{id}/send-now`. */
+        SendNowThreadRequest: {
+            messageId?: components["schemas"]["MessageId"] | null;
+        };
         /** @description Response body for `POST /api/threads/{id}/messages`. */
         SendThreadMessageReply: {
             /** @description Updated canonical execution activity after dispatch. */
@@ -23901,6 +23947,24 @@ export interface components {
             /** @description When it last changed, as the app wrote it. */
             updatedAt?: string | null;
         };
+        /** @description The original message that started a thread, kept intact with its attachments and source room. */
+        ThreadAnchor: {
+            /** @description When the source message was sent. */
+            at: components["schemas"]["Timestamp"];
+            authorAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Files attached to the source message (e.g., screenshots). */
+            files?: components["schemas"]["ChatFile"][];
+            /** @description Source message id in [`Self::room`]. */
+            id: components["schemas"]["MessageId"];
+            /** @description Whether the owner wrote the source message. */
+            mine: boolean;
+            /** @description Source room or parent thread id. */
+            room: components["schemas"]["RoomId"];
+            /** @description Display name of the source room or parent thread. */
+            roomName: string;
+            /** @description Full original message text (never truncated to a preview). */
+            text: string;
+        };
         /**
          * @description Accountable assignee kind of a bounded Work Thread (`human` or `agent`).
          * @enum {string}
@@ -23911,6 +23975,7 @@ export interface components {
          *     `PATCH /api/threads/{id}`, and `PATCH /api/threads/{id}/work`.
          */
         ThreadDetail: components["schemas"]["ThreadSummary"] & {
+            anchorMessage?: components["schemas"]["ThreadAnchor"] | null;
             /** @description Approval requests attached to this thread's work. */
             approvals?: components["schemas"]["Approval"][];
             /** @description Artifacts produced by this thread's work. */
@@ -23968,6 +24033,7 @@ export interface components {
         /** @description Metadata carried when viewing a task thread room or task page. */
         ThreadMeta: {
             anchor?: components["schemas"]["MessageId"] | null;
+            anchorMessage?: components["schemas"]["ThreadAnchor"] | null;
             /** @description Short preview of the anchor message. */
             anchorPreview?: string | null;
             /** @description Its parent room or parent task thread. */
@@ -43955,6 +44021,69 @@ export interface operations {
                 };
             };
             /** @description Invalid thread id or empty message without files */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Access denied by scope containment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    send_now: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task/session ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendNowThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description Waiting messages triggered for immediate delivery (or no-op if already read) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendNowThreadReply"];
+                };
+            };
+            /** @description Invalid thread id or request body */
             400: {
                 headers: {
                     [name: string]: unknown;

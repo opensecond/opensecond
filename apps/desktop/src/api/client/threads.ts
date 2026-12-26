@@ -13,6 +13,8 @@ import type {
   Issue,
   NewTaskReply,
   NewTaskRequest,
+  SendNowThreadReply,
+  SendNowThreadRequest,
   SendThreadMessageReply,
   SendThreadMessageRequest,
   SnoozeNudge,
@@ -112,6 +114,10 @@ export function createThreadsEndpoints(t: ApiTransport) {
 
     sendThreadMessage(id: string | number, request: SendThreadMessageRequest): Promise<SendThreadMessageReply> {
       return t.post<SendThreadMessageReply>(`threads/${enc(id)}/messages`, { ...request, files: filesFor(request.files) }, T30);
+    },
+
+    sendNowThread(id: string | number, request: SendNowThreadRequest = {}): Promise<SendNowThreadReply> {
+      return t.post<SendNowThreadReply>(`threads/${enc(id)}/send-now`, request, T30);
     },
 
     updateThreadWork(id: string | number, patch: UpdateThreadWorkRequest): Promise<ThreadDetail> {

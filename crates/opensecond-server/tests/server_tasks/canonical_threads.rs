@@ -663,3 +663,104 @@ pub(crate) async fn thread_reply_route_supports_idempotent_client_id() {
     );
     assert_eq!(msgs.iter().filter(|m| m.text == "retry body").count(), 0);
 }
+
+#[tokio::test]
+pub(crate) async fn thread_send_now_route_covers_documented_statuses() {
+    use opensecond_api::canonical_threads::SendNowThreadReply;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    // 401 without a signed-in device.
+    assert_eq!(
+        app.call(Call::post("/api/threads/1/send-now").json(&json!({})))
+            .await
+            .status,
+        401
+    );
+
+    // 400 on invalid messageId body.
+    assert_eq!(
+        app.call(
+            Call::post("/api/threads/1/send-now")
+                .token(&session)
+                .json(&json!({ "messageId": "bad" }))
+        )
+        .await
+        .status,
+        400
+    );
+
+    // 404 on unknown thread.
+    assert_eq!(
+        app.call(
+            Call::post("/api/threads/999999/send-now")
+                .token(&session)
+                .json(&json!({}))
+        )
+        .await
+        .status,
+        404
+    );
+
+    let chan: ScopeView = app
+        .call(
+            Call::post(paths::CHANNELS)
+                .token(&session)
+                .json(&json!({ "name": "sendnow-channel", "visibility": "private" })),
+        )
+        .await
+        .read_as();
+    let other_space = Database::connect(&app.url)
+        .await
+        .unwrap()
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "OtherSendNowSpace".to_owned(),
+                ..NewSpace::default()
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let chan_other: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "other-sendnow-channel",
+            "visibility": "private",
+            "spaceId": other_space.id.get(),
+        })))
+        .await
+        .read_as();
+    let created: ThreadDetail = app
+        .call(Call::post(paths::THREADS).token(&session).json(&json!({
+            "channelId": chan.room.get(),
+            "title": "Send now test thread",
+        })))
+        .await
+        .read_as();
+    let path = paths::thread_send_now(created.summary.id.get());
+
+    // 403 on cross-space caller scope mismatch.
+    assert_eq!(
+        app.call(
+            Call::post(&path)
+                .token(&session)
+                .header("x-opensecond-scope", &chan_other.room.get().to_string())
+                .json(&json!({}))
+        )
+        .await
+        .status,
+        403
+    );
+
+    // 200 idempotent no-op when nothing is queued.
+    let res = app
+        .call(Call::post(&path).token(&session).json(&json!({})))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let reply: SendNowThreadReply = res.read_as();
+    assert!(reply.ok);
+    assert!(!reply.interrupted);
+    assert!(!reply.delivered);
+}

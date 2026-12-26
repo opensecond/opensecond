@@ -5,11 +5,12 @@ import { ActionSheet, FloatingTopBar, GlassCircle, GlassPill, Icon, Text } from 
 import type { ChatHeaderLeftState, ChatMenuItem } from "./chatHeader";
 import { ThreadsGlyph } from "./ThreadGlyphs";
 
-/** The circle at the right: the room's Threads with their status, or, inside a thread, that thread's own menu. */
+/** The circle at the right: the room's Threads with their status, a thread menu, or an empty spacer to keep the capsule centered. */
 export type ChatTopBarRight =
   | { kind: "threads"; tone: "waiting" | "working" | "idle"; onPress: () => void }
   /** `waiting`: a sun dot, as something behind the menu waits on you. */
-  | { kind: "menu"; waiting: boolean };
+  | { kind: "menu"; waiting: boolean }
+  | { kind: "none" };
 
 const THREADS_LABEL = { waiting: "Threads, one waits on you", working: "Threads, work going on", idle: "Threads" } as const;
 
@@ -37,6 +38,7 @@ export interface ChatTopBarProps {
  * you, blue while one works. Inside a thread the right circle is that thread's own menu.
  */
 export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuOpen, onMenuOpen, onMenu, below }: ChatTopBarProps) {
+  const { warm } = useTheme();
   return (
     <>
       <FloatingTopBar
@@ -49,7 +51,7 @@ export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuO
             <GlassCircle testID="chat-threads" label={THREADS_LABEL[right.tone]} onPress={right.onPress}>
               <ThreadsGlyph tone={right.tone} />
             </GlassCircle>
-          ) : (
+          ) : right.kind === "menu" ? (
             <GlassCircle
               testID="chat-menu"
               icon="ellipsis-horizontal"
@@ -57,6 +59,8 @@ export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuO
               dot={right.waiting}
               onPress={() => onMenuOpen(true)}
             />
+          ) : (
+            <View style={{ width: warm.circle, height: warm.circle }} />
           )
         }
       />

@@ -228,23 +228,30 @@ impl Action for QueueRunNow {
         true
     }
 
-    fn apply(
-        &self,
-        ctx: &ActionContext,
-        body: &Body,
-    ) -> impl Future<Output = Result<(), ActionError>> + Send {
-        let res = parse_queue_target(body, "queueRunNow").map(|target| {
-            if let Some((room, message)) = target
-                && !ctx.app.talk().run_queued_now(room, message)
-            {
-                tracing::debug!(
-                    room = room.get(),
-                    message = message.get(),
-                    "queueRunNow target was no longer queued"
-                );
-            }
-        });
-        std::future::ready(res)
+    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
+        let Some((room, message)) = parse_queue_target(body, "queueRunNow")? else {
+            return Ok(());
+        };
+        if matches!(
+            ctx.app.task_threads().route_for(room).await,
+            Ok(Some(crate::services::task_threads::ThreadRoute::Steer))
+        ) {
+            ctx.app
+                .task_threads()
+                .send_now(room, Some(opensecond_core::MessageId::new(message.get())))
+                .await
+                .map_err(ActionError::failed)?;
+            ctx.app.sync().publish_room(room, None, false).await;
+            return Ok(());
+        }
+        if !ctx.app.talk().run_queued_now(room, message) {
+            tracing::debug!(
+                room = room.get(),
+                message = message.get(),
+                "queueRunNow target was no longer queued"
+            );
+        }
+        Ok(())
     }
 }
 

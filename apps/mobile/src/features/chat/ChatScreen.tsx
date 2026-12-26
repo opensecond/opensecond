@@ -158,8 +158,8 @@ import { quoteExcerptOf, quoteOf } from "./rows";
 import { listedSpaceIssues, listedThreads, threadsTone } from "./roomThreads";
 import { opensecondStatus } from "./status";
 import { ThreadAssigneeSheet } from "./ThreadAssigneeSheet";
-import { ThreadPillBar } from "./ThreadPillBar";
-import { ThreadDecisionInline, ThreadOutputsDetailsSheet, ThreadPlanSheet } from "./ThreadSecondScreenSheets";
+import { resolveThreadLiveLine, threadComposerPlaceholder } from "./threadChatModel";
+import { ThreadDecisionInline, ThreadInfoSheet } from "./ThreadSecondScreenSheets";
 import { buildThreadPillSummary } from "./threadSecondScreen";
 import type { ThreadsContextTab } from "./threadsContext";
 import { TrackIssueSheet, type DuplicateCandidateView } from "./TrackIssueSheet";
@@ -382,14 +382,12 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     },
     [issuesRoom, navigation, room, route.params?.room],
   );
-  const [planSheetOpen, setPlanSheetOpen] = useState(false);
-  const [outputsSheetOpen, setOutputsSheetOpen] = useState(false);
+  const [threadInfoOpen, setThreadInfoOpen] = useState(false);
   const [decisionSheetOpen, setDecisionSheetOpen] = useState(false);
   const [assigneeSheetOpen, setAssigneeSheetOpen] = useState(false);
   const [spinOutOpen, setSpinOutOpen] = useState(false);
   const [spinOutTitle, setSpinOutTitle] = useState("");
-  const openPlanSheet = useCallback(() => setPlanSheetOpen(true), []);
-  const openOutputsSheet = useCallback(() => setOutputsSheetOpen(true), []);
+  const openThreadInfo = useCallback(() => setThreadInfoOpen(true), []);
   const openAssigneeSheet = useCallback(() => setAssigneeSheetOpen(true), []);
   const [nodeDetailsOpen, setNodeDetailsOpen] = useState(false);
   const [branchMsg, setBranchMsg] = useState<ChatMsg | null>(null);
@@ -790,12 +788,67 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       dmAgent,
     ],
   );
+  const threadAgentId = threadDetail?.assigneeAgentId ?? threadDetail?.agentId ?? threadIssue?.agent ?? agent?.id ?? null;
+  const threadAgent = useMemo(
+    () => (threadAgentId ? data?.agents?.find((a) => a.id === threadAgentId) : undefined) ?? agent,
+    [threadAgentId, data?.agents, agent],
+  );
+  const threadAgentName = threadAgent ? visible(threadAgent.name) : emberName(data);
+  const threadAgentRole = useMemo(
+    () => castRoleFor({ id: threadAgent?.id ?? "main", name: threadAgentName }),
+    [threadAgent?.id, threadAgentName],
+  );
+  const threadFace = useMemo(
+    () => ({ kind: "one" as const, role: threadAgentRole, lead: threadAgent?.id === "main" }),
+    [threadAgentRole, threadAgent?.id],
+  );
+  const parentRoomName = useMemo(
+    () => (thread ? (data?.rooms?.find((r) => r.id === thread.parent)?.name ?? "Chat") : ""),
+    [thread, data?.rooms],
+  );
+  const threadAnchorMsg = threadDetail?.anchorMessage ?? thread?.anchorMessage ?? null;
+  const threadOrigin = useMemo(
+    () =>
+      thread
+        ? {
+            roomId: thread.parent,
+            roomName: threadAnchorMsg?.roomName || parentRoomName,
+            at: threadAnchorMsg?.at ?? threadDetail?.createdAt ?? null,
+            anchorMessage: threadAnchorMsg,
+          }
+        : null,
+    [thread, threadAnchorMsg, parentRoomName, threadDetail?.createdAt],
+  );
+  const handleOpenOrigin = useCallback(() => {
+    if (!thread) return;
+    const targetMsgId = threadAnchorMsg?.id ?? thread.anchor;
+    if (targetMsgId != null && targetMsgId > 0) roomSyncStore.getState().requestJumpToMessage(thread.parent, targetMsgId);
+    openRoom(thread.parent);
+  }, [thread, threadAnchorMsg?.id, openRoom]);
+  const currentPlanStep = pillSummary?.plan?.steps?.find((s) => s.state === "doing")?.title ?? null;
+  const threadLiveLine = useMemo(
+    () =>
+      thread
+        ? resolveThreadLiveLine({
+            doing: live?.doing ?? null,
+            planStep: currentPlanStep,
+            starting: working && !live?.doing,
+          })
+        : null,
+    [thread, live?.doing, currentPlanStep, working],
+  );
+  const threadStatusFooter = useMemo(() => {
+    if (!thread || working) return null;
+    if (pillSummary?.state === "done") return { kind: "done" as const, agentName: threadAgentName };
+    if (pillSummary?.state === "failed") return { kind: "stuck" as const, agentName: threadAgentName };
+    if (lastOutcome?.kind === "stopped") return { kind: "stopped" as const, agentName: threadAgentName };
+    return null;
+  }, [thread, working, pillSummary?.state, lastOutcome?.kind, threadAgentName]);
   const onMenu = useCallback(
     (id: ChatMenuItem["id"]) => {
       if (id === "group_info") navigation.navigate("GroupInfo", { room, name });
       else if (id === "agent_info" && dmAgent) navigation.navigate("AgentInfo", { id: dmAgent.id, name: visible(dmAgent.name), room });
-      else if (id === "plan") openPlanSheet();
-      else if (id === "details") openOutputsSheet();
+      else if (id === "plan" || id === "details") openThreadInfo();
       else if (id === "spin_thread") {
         setSpinOutTitle("");
         setSpinOutOpen(true);
@@ -814,8 +867,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       name,
       room,
       dmAgent,
-      openPlanSheet,
-      openOutputsSheet,
+      openThreadInfo,
       ownerId,
       ownerName,
       openAgent,
@@ -973,6 +1025,53 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     talkStore.getState().forget(room);
     settings.mutate({ interrupt: true, room });
   }, [room, settings]);
+  const handleSendNow = useCallback(
+    (messageId: number) => {
+      inBackground(
+        (async () => {
+          try {
+            await api.threads.sendNow(room, { messageId });
+          } catch (err) {
+            if (!isUnsupportedThreadRoute(err)) throw err;
+            await api.settings.apply({ queueRunNow: { room, message: messageId } });
+          }
+          liveStore.getState().clearOutcome(room);
+          await Promise.all([
+            client.invalidateQueries({ queryKey: queryKeys.thread(room) }),
+            client.invalidateQueries({ queryKey: queryKeys.state(room) }),
+          ]);
+          const page = await api.chat.history(room, { after: 0 });
+          chatStore.getState().hold(room, page.chat);
+        })().catch((err: unknown) => {
+          Alert.alert("Couldn't send now", err instanceof Error ? err.message : "Try again.");
+        }),
+        "ChatScreen: sendNow",
+      );
+    },
+    [room, client],
+  );
+  const handleRetryStuck = useCallback(() => {
+    if (!thread) return;
+    inBackground(
+      (async () => {
+        try {
+          await api.threads.update(room, { start: true });
+        } catch (err) {
+          if (!isUnsupportedThreadRoute(err)) throw err;
+          applySettings.mutate({ taskStart: thread.task });
+          return;
+        }
+        await Promise.all([
+          client.invalidateQueries({ queryKey: queryKeys.thread(room) }),
+          client.invalidateQueries({ queryKey: queryKeys.state(room) }),
+          client.invalidateQueries({ queryKey: queryKeys.allThreads }),
+        ]);
+      })().catch((err: unknown) => {
+        Alert.alert("Couldn't retry", err instanceof Error ? err.message : "Try again.");
+      }),
+      "ChatScreen: retryStuck",
+    );
+  }, [thread, room, client, applySettings]);
   const taskStatus = useCallback((id: number) => data?.issues?.find((t) => t.id === id)?.status, [data?.issues]);
   const bars = useBarInsets();
   const seeThrough = useSeeThrough();
@@ -985,7 +1084,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const footGap = safe.bottom > 0 ? Math.max(4, safe.bottom - 10) : 6;
   const [dock, setDock] = useState(0);
   const [connectionPillHeight, setConnectionPillHeight] = useState(40);
-  const [threadPillsHeight, setThreadPillsHeight] = useState(38);
   const [pinnedRoom, setPinnedRoom] = useState(room);
   const [pinnedBarHeight, setPinnedBarHeight] = useState(36);
   const [pinnedSheetOpen, setPinnedSheetOpen] = useState(false);
@@ -998,8 +1096,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     setPinnedSheetOpen(false);
     setContextSheetOpen(false);
     setSettingsOpen(false);
-    setPlanSheetOpen(false);
-    setOutputsSheetOpen(false);
+    setThreadInfoOpen(false);
     setDecisionSheetOpen(false);
     setPinnedBarHeight(36);
     setJumpTarget(null);
@@ -1035,13 +1132,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const keyboardLift = footGap;
   const keyboardOffset = useMemo(() => ({ closed: 0, opened: keyboardLift }), [keyboardLift]);
   const { bottomInset } = computeChatBottomInset({ barsBottom: bars.bottom + footGap, dockHeight: dock });
-  const { teammateContextTop, connectionPillTop, threadPillsTop, pinnedBarTop, barsBottom, topInset } = computeChatTopInset({
+  const { teammateContextTop, connectionPillTop, pinnedBarTop, barsBottom, topInset } = computeChatTopInset({
     barsTop: bars.top + topBar,
     hasTeammateContext: Boolean(activeTeammateContext),
     hasConnectionPill: unreachable,
     connectionPillHeight,
-    hasThreadPills: thread !== null && pillSummary !== null,
-    threadPillsHeight,
+    hasThreadPills: false,
+    threadPillsHeight: 0,
     pinnedCount: pinned.length,
     pinnedBarHeight,
     veilFade: VEIL_FADE,
@@ -1370,6 +1467,17 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onJumpToRoomMessage={handleJumpToRoomMessage}
             onJumpNotFound={handleJumpNotFound}
             threadBrief={threadBrief}
+            isThread={thread !== null}
+            threadAgentName={threadAgentName}
+            threadAgentRole={threadAgentRole}
+            threadOrigin={threadOrigin}
+            onOpenOrigin={handleOpenOrigin}
+            onOpenThreadInfo={openThreadInfo}
+            threadLiveLine={threadLiveLine}
+            threadStatusFooter={threadStatusFooter}
+            onRetryStuck={handleRetryStuck}
+            onSendNow={handleSendNow}
+            threadQueuedItems={thread ? queued : undefined}
           />
         )}
         {/* The floating top bar and its veil over the list (it stacks at 30); the bars pinned under it (a computer
@@ -1379,27 +1487,37 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           onBack={onBack}
           onBackLong={() => navigation.navigate("Rooms")}
           title={
-            <ChatTitle
-              name={name}
-              status={status}
-              agent={agent}
-              face={face}
-              working={working}
-              hint={
-                thread ? "Opens thread outputs and details" : !isDirectDm ? "Opens group info" : dmAgent ? "Opens agent info" : undefined
-              }
-              onPress={
-                thread
-                  ? openOutputsSheet
-                  : !emberLiteActive && !isDirectDm
+            thread ? (
+              <ChatTitle
+                name={threadAgentName}
+                subtitle={name}
+                showChevron
+                status={status}
+                agent={threadAgent}
+                face={threadFace}
+                working={working}
+                hint="Opens thread info"
+                onPress={openThreadInfo}
+              />
+            ) : (
+              <ChatTitle
+                name={name}
+                status={status}
+                agent={agent}
+                face={face}
+                working={working}
+                hint={!isDirectDm ? "Opens group info" : dmAgent ? "Opens agent info" : undefined}
+                onPress={
+                  !emberLiteActive && !isDirectDm
                     ? () => navigation.navigate("GroupInfo", { room, name })
                     : !emberLiteActive && dmAgent
                       ? () => navigation.navigate("AgentInfo", { id: dmAgent.id, name: visible(dmAgent.name), room })
                       : openSettings
-              }
-            />
+                }
+              />
+            )
           }
-          right={thread ? { kind: "menu", waiting: agentWaiting > 0 || taskAsks } : { kind: "threads", tone, onPress: () => openThreads() }}
+          right={thread ? { kind: "none" } : { kind: "threads", tone, onPress: () => openThreads() }}
           menu={menu}
           menuOpen={settingsOpen}
           onMenuOpen={setSettingsOpen}
@@ -1452,18 +1570,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               onServerOnce={() => setTarget.mutate({ serverOnce: true })}
               onChangeTarget={openTarget}
               onHeightChange={setConnectionPillHeight}
-            />
-          </View>
-        ) : null}
-        {thread && pillSummary ? (
-          <View style={{ position: "absolute", zIndex: 31, left: 0, right: 0, top: threadPillsTop }}>
-            <ThreadPillBar
-              summary={pillSummary}
-              onOpenPlan={openPlanSheet}
-              onOpenOutputs={openOutputsSheet}
-              onOpenLiveScreen={openLiveScreen}
-              onOpenAssignee={openAssigneeSheet}
-              onHeightChange={setThreadPillsHeight}
             />
           </View>
         ) : null}
@@ -1529,7 +1635,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
                 onReview={(id) => navigation.navigate("Approval", { id })}
               />
             ) : null}
-            {queued.length > 0 ? (
+            {!thread && queued.length > 0 ? (
               <QueuedTray
                 items={queued}
                 busy={settings.isPending}
@@ -1549,13 +1655,15 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             placeholder={
               emberLiteActive
                 ? "Message Ember Lite…"
-                : issuesRoom
-                  ? "Report or ask anything"
-                  : activeTeammateContext
-                    ? activeTeammateContext.kind === "adjust"
-                      ? `Tell ${noticer} what to adjust…`
-                      : `Tell ${noticer} who you need…`
-                    : prompt
+                : thread
+                  ? threadComposerPlaceholder(threadAgentName, Boolean(inlineAsk || hasInlineDecision || pillSummary?.waitingDecision))
+                  : issuesRoom
+                    ? "Report or ask anything"
+                    : activeTeammateContext
+                      ? activeTeammateContext.kind === "adjust"
+                        ? `Tell ${noticer} what to adjust…`
+                        : `Tell ${noticer} who you need…`
+                      : prompt
             }
             quotes={activeQuotes}
             onRemoveQuote={removeQuote}
@@ -1564,6 +1672,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onDraftAttachmentsChange={setDraftAttachments}
             dictation={data?.voice === true}
             working={emberLiteActive ? liteSending : working}
+            keepStopVisible={thread !== null}
             busySendMode={busySendMode}
             onStop={stop}
             onSend={send}
@@ -1692,25 +1801,28 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         />
         {thread && pillSummary ? (
           <>
-            <ThreadPlanSheet
-              visible={planSheetOpen}
-              onClose={() => setPlanSheetOpen(false)}
-              summary={pillSummary}
-              loading={threadData.isLoading}
-              onAnswer={pillSummary.waitingDecision ? () => setDecisionSheetOpen(true) : undefined}
-            />
-            <ThreadOutputsDetailsSheet
-              visible={outputsSheetOpen}
-              onClose={() => setOutputsSheetOpen(false)}
+            <ThreadInfoSheet
+              visible={threadInfoOpen}
+              onClose={() => setThreadInfoOpen(false)}
               room={room}
               taskId={thread.task}
+              title={name}
+              agentName={threadAgentName}
+              agentRole={threadAgentRole}
               issue={threadIssue}
               fullTask={threadTaskPage}
               data={here ? data : undefined}
               summary={pillSummary}
+              pinnedCount={pinned.length}
+              onOpenAssignee={openAssigneeSheet}
               onOpenFile={openThreadOutputFile}
               onOpenRelatedTask={openRelatedTask}
+              onOpenLiveScreen={openLiveScreen}
+              onOpenNotifications={openRoomNotifications}
+              onOpenPins={() => setPinnedSheetOpen(true)}
+              onOpenNodeDetails={openNodeDetails}
               onRunOnDevice={runOnDevice}
+              onAnswer={pillSummary.waitingDecision ? () => setDecisionSheetOpen(true) : undefined}
             />
             <ThreadAssigneeSheet
               visible={assigneeSheetOpen}

@@ -502,6 +502,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exercises thinking-only skipping alongside full tool trace persistence"
+    )]
     async fn keeps_fills_and_gets_tool_traces_while_skipping_thinking_only_turns() {
         let dir = tempfile::tempdir().unwrap();
         let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
@@ -604,6 +608,7 @@ mod tests {
             author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            queued: false,
         }];
         fill(&traces, &mut lines).await.unwrap();
         assert_eq!(lines[0].trace, Some(full.summary));

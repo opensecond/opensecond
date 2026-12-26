@@ -84,6 +84,8 @@ export interface ThreadMessageView {
   text: string;
   refs?: ThreadMessageRef[];
   blocks?: readonly MessageBlock[];
+  queued?: boolean;
+  files?: readonly ChatFile[];
 }
 
 export interface ChannelThreadItem {

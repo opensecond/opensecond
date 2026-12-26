@@ -9,9 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{SignedDuration, Timestamp};
 use opensecond_api::canonical_threads::{
-    CreateThreadRequest, SendThreadMessageReply, SendThreadMessageRequest, ThreadDetail,
-    ThreadExecutionLease, ThreadListQuery, ThreadListResponse, ThreadSummary, ThreadWorkFacet,
-    UpdateThreadRequest, UpdateThreadWorkRequest,
+    CreateThreadRequest, SendNowThreadReply, SendNowThreadRequest, SendThreadMessageReply,
+    SendThreadMessageRequest, ThreadDetail, ThreadExecutionLease, ThreadListQuery,
+    ThreadListResponse, ThreadSummary, ThreadWorkFacet, UpdateThreadRequest,
+    UpdateThreadWorkRequest,
 };
 use opensecond_api::execution::{
     AttentionSurface as ApiAttentionSurface, ExecutionActivity as ApiExecutionActivity,
@@ -1151,7 +1152,9 @@ impl CanonicalThreadService {
         let (state_sessions, my_sessions) = sessions_res?;
         let all_pending_approvals = approvals_res.unwrap_or_default();
         let live_screen_label = live_screen_res;
-        let anchor_preview = anchor_res?
+        let anchor_msg = anchor_res?;
+        let anchor_preview = anchor_msg
+            .as_ref()
             .map(|m| preview(&m.text, ANCHOR_PREVIEW_CHARS))
             .filter(|s| !s.is_empty());
         let task_page = task_page_res?;
@@ -1304,6 +1307,19 @@ impl CanonicalThreadService {
         let can_report_fut = self.app.state().ops_host().can_report_room(&room);
         let (work_item_detail, can_report) = tokio::join!(work_item_fut, can_report_fut);
         summary.work_item = work_item_detail.as_ref().map(|d| d.summary.clone());
+        let anchor_message = match anchor_msg.as_ref() {
+            Some(msg) => {
+                let parent_id = room.parent.unwrap_or(RoomId::MAIN);
+                let parent_name = rooms_by_id
+                    .get(&parent_id)
+                    .map_or_else(|| "Main".to_owned(), |r| r.name.clone());
+                self.app
+                    .task_threads()
+                    .resolve_anchor_message(msg.id, parent_id, &parent_name)
+                    .await?
+            }
+            None => None,
+        };
 
         Ok(ThreadDetail {
             summary,
@@ -1324,6 +1340,7 @@ impl CanonicalThreadService {
             history: task_page.map_or_default(|p| p.history),
             can_report,
             work_item_detail,
+            anchor_message,
         })
     }
 
@@ -1395,10 +1412,18 @@ impl CanonicalThreadService {
                 .update(tid, task_change, Who::Person, None)
                 .await?;
         }
-        if req.stop.unwrap_or(false)
-            && let Err(error) = self.app.task_threads().interrupt_thread(room.id).await
-        {
-            tracing::warn!(room = %room.id, %error, "could not interrupt thread on stop");
+        if req.stop.unwrap_or(false) {
+            match self.app.task_threads().interrupt_thread(room.id).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    if let Err(error) = self.app.talk().interrupt(room.id).await {
+                        tracing::warn!(room = %room.id, %error, "could not interrupt thread room turn on stop");
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(room = %room.id, %error, "could not interrupt thread on stop");
+                }
+            }
         }
         if req.start.unwrap_or(false)
             && let Some(tid) = room.task
@@ -1794,12 +1819,13 @@ impl CanonicalThreadService {
                     let reply = self
                         .app
                         .task_threads()
-                        .steer_with_client_id(
+                        .steer_with_options(
                             room.id,
                             req.text,
                             files,
                             quotes,
                             req.client_id.as_deref(),
+                            req.send_now,
                         )
                         .await?;
                     self.app.sync().publish_room(room.id, None, false).await;
@@ -1873,6 +1899,66 @@ impl CanonicalThreadService {
                 })
             }
         }
+    }
+
+    /// Stops the current turn without dropping waiting messages and delivers queued messages
+    /// immediately in oldest-first order (`POST /api/threads/{id}/send-now`).
+    ///
+    /// # Errors
+    ///
+    /// [`CanonicalThreadError::NotFound`], [`CanonicalThreadError::Forbidden`],
+    /// [`CanonicalThreadError::Refused`], or [`CanonicalThreadError::Database`].
+    pub async fn send_now(
+        &self,
+        id_ref: &str,
+        req: SendNowThreadRequest,
+        caller_scope: Option<RoomId>,
+    ) -> Result<SendNowThreadReply, CanonicalThreadError> {
+        let ctx = self.load_context().await?;
+        let room = self.resolve_room_only(id_ref, &ctx, caller_scope).await?;
+        let route = self.app.task_threads().route_for(room.id).await?;
+        let (interrupted, delivered) = if matches!(route, Some(ThreadRoute::Steer)) {
+            let res = self
+                .app
+                .task_threads()
+                .send_now(room.id, req.message_id.map(message_from_api))
+                .await?;
+            (res.interrupted, res.delivered)
+        } else if let Some(msg_id) = req.message_id {
+            let ok = self
+                .app
+                .talk()
+                .run_queued_now(room.id, opensecond_core::QueuedId::new(msg_id.get()));
+            (ok, ok)
+        } else {
+            let first = self
+                .app
+                .talk()
+                .queued(room.id)
+                .into_iter()
+                .next()
+                .map(|q| opensecond_core::QueuedId::new(q.id.get()));
+            match first {
+                Some(qid) => {
+                    let ok = self.app.talk().run_queued_now(room.id, qid);
+                    (ok, ok)
+                }
+                None => (false, false),
+            }
+        };
+        self.app.sync().publish_room(room.id, None, false).await;
+        Box::pin(self.app.sync().publish_thread(room.id, false)).await;
+        let updated_detail =
+            Box::pin(self.detail(&room.id.get().to_string(), caller_scope)).await?;
+        Ok(SendNowThreadReply {
+            ok: true,
+            thread_id: room_to_api(room.id),
+            handle: format!("thread-{}", room.id.get()),
+            interrupted,
+            delivered,
+            status: updated_detail.summary.status,
+            activity: updated_detail.summary.activity,
+        })
     }
 
     async fn send_standalone_session_message(

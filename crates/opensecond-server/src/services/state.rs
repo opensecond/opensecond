@@ -998,6 +998,10 @@ impl StateService {
                     THREADS_KEPT,
                 ),
         );
+        self.sections
+            .task_threads
+            .apply_queued_flags(room, chat)
+            .await?;
         let thread = thread_res?;
         let (task_threads, rollups) = threads_rollups_res?;
         Ok((thread, task_threads, rollups))

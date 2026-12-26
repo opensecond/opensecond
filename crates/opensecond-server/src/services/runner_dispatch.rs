@@ -627,6 +627,17 @@ impl RunnerTaskDispatcher {
             .await
             .map_err(|e| e.to_string())?
             .filter(|n| !n.trim().is_empty());
+        if next.is_some()
+            && let Ok(Some(thread_room)) = self.inner.db.rooms().of_task(id).await
+            && let Err(error) = self
+                .inner
+                .db
+                .settings()
+                .remove(&crate::services::task_threads::queued_key(thread_room.id))
+                .await
+        {
+            tracing::debug!(%error, task = id.get(), "failed clearing threadQueued on worker launch");
+        }
         let brief = build_runner_brief(task, next.as_deref());
         let mut meta = Map::new();
         meta.insert(session_meta::TASK.to_owned(), json!(id.get()));
@@ -989,7 +1000,10 @@ fn build_runner_brief(task: &Task, follow_up: Option<&str>) -> String {
         out.push_str("\n\n");
     }
     out.push_str(
-        "Update this task's state and plan only through the MCP task/plan tools \
+        "Begin with a short 1-2 sentence opening reply in the thread via `thread_reply` \
+         summarizing what you will do (or why you opened the thread if agent-initiated). Never \
+         repeat this brief verbatim.\n\n\
+         Update this task's state and plan only through the MCP task/plan tools \
          (`plan_set`, `plan_step`, `thread_update`, `thread_ask`, `task_note`, `task_done`). \
          Do not post directly to chat rooms.",
     );
@@ -1031,6 +1045,16 @@ impl TaskWorkers for RunnerTaskDispatcher {
                     .reply(&session_id, &next, &[])
                     .await
                     .map_err(|e| e.to_string())?;
+                if let Ok(Some(thread_room)) = this.inner.db.rooms().of_task(task).await
+                    && let Err(error) = this
+                        .inner
+                        .db
+                        .settings()
+                        .remove(&crate::services::task_threads::queued_key(thread_room.id))
+                        .await
+                {
+                    tracing::debug!(%error, task = task.get(), "failed clearing threadQueued on worker resume");
+                }
                 return Ok(());
             }
             this.dispatch(task, false).await

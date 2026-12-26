@@ -153,6 +153,10 @@ pub struct Quote {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire DTO carrying independent boolean message flags"
+)]
 pub struct ChatMessage {
     /// Its id: it keeps it whatever happens around it.
     pub id: MessageId,
@@ -208,6 +212,10 @@ pub struct ChatMessage {
     /// Structured interactive cards attached to this message. Sent only when there are some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<MessageBlock>,
+    /// Whether this message is queued waiting for the agent to finish its current turn
+    /// (or held unread after a stop). Omitted when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub queued: bool,
 }
 
 /// Extensible structured card attached to a [`ChatMessage`].
@@ -906,6 +914,7 @@ mod tests {
             author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            queued: false,
         }
     }
 
