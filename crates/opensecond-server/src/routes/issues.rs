@@ -1,23 +1,28 @@
 //! HTTP routes for the Space `# issues` tracker:
+//! - `GET /api/issues/board`
 //! - `POST /api/issues/channel`
 //! - `POST /api/issues/check-duplicate`
 //! - `POST /api/issues/track`
 //! - `POST /api/issues/resolve-duplicate`
 
 use axum::Json;
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::issues::{
     CheckDuplicateRequest, CheckDuplicateResponse, EnsureIssuesChannelRequest,
     EnsureIssuesChannelResponse, ResolveDuplicateRequest, TrackIssueReply, TrackIssueRequest,
 };
+use opensecond_api::work_items::{IssuesBoardQuery, IssuesBoardResponse};
 
 use crate::app::AppState;
 use crate::error::ApiError;
-use crate::extract::{Invalid, JsonBody, SignedIn, Valid};
+use crate::extract::{Invalid, JsonBody, SignedIn, Valid, Viewer};
+use crate::services::canonical_threads::CALLER_SCOPE_HEADER;
 use crate::services::issues::IssuesError;
+use crate::services::work_items::WorkItemServiceError;
 
 fn respond_error(error: IssuesError) -> Response {
     match error {
@@ -172,5 +177,108 @@ pub(super) async fn resolve_duplicate(
     match app.issues().resolve_duplicate(req).await {
         Ok(reply) => Json(reply).into_response(),
         Err(error) => respond_error(error),
+    }
+}
+
+fn respond_board_error(error: WorkItemServiceError) -> Response {
+    match error {
+        WorkItemServiceError::NotFound(msg) => {
+            (StatusCode::NOT_FOUND, Json(ErrorBody::new(msg))).into_response()
+        }
+        WorkItemServiceError::Forbidden { message, code } => (
+            StatusCode::FORBIDDEN,
+            Json(ErrorBody::with_code(message, code)),
+        )
+            .into_response(),
+        WorkItemServiceError::Invalid(msg) => {
+            (StatusCode::BAD_REQUEST, Json(ErrorBody::new(msg))).into_response()
+        }
+        WorkItemServiceError::Conflict { message, code } => (
+            StatusCode::CONFLICT,
+            Json(ErrorBody::with_code(message, code)),
+        )
+            .into_response(),
+        WorkItemServiceError::Database(db) => {
+            tracing::error!(error = %db, "issues board route failed");
+            ApiError::Internal.into_response()
+        }
+    }
+}
+
+fn parse_caller_scope(
+    headers: &HeaderMap,
+) -> Result<Option<opensecond_core::RoomId>, Box<Response>> {
+    let Some(raw) = headers.get(CALLER_SCOPE_HEADER) else {
+        return Ok(None);
+    };
+    let text = raw.to_str().map_err(|_| {
+        Box::new(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorBody::new("invalid scope header")),
+            )
+                .into_response(),
+        )
+    })?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let parsed = trimmed
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| {
+            Box::new(
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(ErrorBody::new("invalid scope header")),
+                )
+                    .into_response(),
+            )
+        })?;
+    Ok(Some(opensecond_core::RoomId::new(parsed)))
+}
+
+/// Returns the Space issues board grouped by canonical lifecycle stage (`to do`, `working`,
+/// `in review`, `done`, plus optional `backlog`), excluding subtasks, findings, personal todos,
+/// and session tasks.
+#[utoipa::path(
+    get,
+    path = "/api/issues/board",
+    tag = "tasks",
+    security(("bearer" = [])),
+    params(IssuesBoardQuery),
+    responses(
+        (status = 200, description = "Grouped issues board projection", body = IssuesBoardResponse),
+        (status = 400, description = "Invalid query parameter or scope header", body = ErrorBody),
+        (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
+        (status = 403, description = "Cross-Space access denied or execution token refused", body = ErrorBody),
+    )
+)]
+pub(super) async fn board(
+    State(app): State<AppState>,
+    viewer: Result<Viewer, ApiError>,
+    headers: HeaderMap,
+    query: Result<Query<IssuesBoardQuery>, QueryRejection>,
+) -> Response {
+    let caller = match super::work_items::resolve_board_caller(&app, &headers, viewer).await {
+        Ok(c) => c,
+        Err(resp) => return *resp,
+    };
+    let caller_scope = match parse_caller_scope(&headers) {
+        Ok(scope) => scope,
+        Err(resp) => return *resp,
+    };
+    let Ok(Query(query)) = query else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorBody::new("invalid query parameters")),
+        )
+            .into_response();
+    };
+    match app.work_items().board(&query, &caller, caller_scope).await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(error) => respond_board_error(error),
     }
 }

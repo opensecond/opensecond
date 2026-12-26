@@ -576,6 +576,18 @@ impl AppState {
         crate::services::canonical_threads::CanonicalThreadService::new(self.clone())
     }
 
+    /// Backing transactional store for the canonical work-item lifecycle.
+    #[must_use]
+    pub fn work_items_store(&self) -> &opensecond_db::WorkItemStore {
+        &self.inner.threads.work_items
+    }
+
+    /// Canonical work-item lifecycle HTTP/MCP service (`/api/issues/board`, `/api/threads/{id}/work/*`).
+    #[must_use]
+    pub fn work_items(&self) -> crate::services::work_items::WorkItemService {
+        crate::services::work_items::WorkItemService::new(self.clone())
+    }
+
     /// Space `# issues` tracker service (constructed on demand over existing stores).
     #[must_use]
     pub fn issues(&self) -> crate::services::issues::IssuesService {

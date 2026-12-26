@@ -47,6 +47,7 @@ mod tasks;
 mod thread_ops;
 mod threads;
 mod wake;
+mod work_items;
 
 /// Refuses cross-Space / bounded-thread Guests and removed/revoked members before running a
 /// cross-room or host-mutating MCP tool (defense in depth alongside `GUEST_STRIPPED_TOOLS`).
@@ -103,6 +104,10 @@ pub(crate) fn room_tools() -> ToolSet {
         tool(thread_ops::ThreadList),
         tool(thread_ops::ThreadPropose),
         tool(thread_ops::ThreadAssign),
+        tool(work_items::ThreadLinkPr),
+        tool(work_items::ThreadAddCheck),
+        tool(work_items::ThreadLinkRelation),
+        tool(work_items::ThreadAssignHelper),
         tool(delegation::ThreadDelegate),
         tool(secret_links::SecretLink),
         tool(threads::Threads),
@@ -202,11 +207,12 @@ pub(crate) fn family_tools() -> ToolSet {
 
 /// The room tools the runners' sessions get with the runner sessions' token: the task in full
 /// and its plan.
-const RUNNER_ROOM_TOOLS: [&str; 12] = [
+const RUNNER_ROOM_TOOLS: [&str; 13] = [
     "thread_reply",
     "thread_ask",
     "thread_update",
     "thread_read",
+    "thread_link_pr",
     "task",
     "plan_set",
     "plan_step",
@@ -753,9 +759,9 @@ mod tests {
         let tools = room_tools();
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
-        assert_eq!(eager.len(), 58, "unexpected eager count: {eager:?}");
+        assert_eq!(eager.len(), 62, "unexpected eager count: {eager:?}");
         assert_eq!(lazy.len(), 18, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 76);
+        assert_eq!(tools.iter().count(), 80);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();
@@ -801,6 +807,10 @@ mod tests {
             "thread_list",
             "thread_propose",
             "thread_assign",
+            "thread_link_pr",
+            "thread_add_check",
+            "thread_link_relation",
+            "thread_assign_helper",
             "thread_delegate",
             "projects",
             "project_set",

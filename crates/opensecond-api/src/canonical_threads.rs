@@ -285,6 +285,9 @@ pub struct ThreadSummary {
     /// Optional active execution lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<ThreadExecutionLease>,
+    /// Canonical work-item lifecycle summary projection, when backed by `thread_work`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_item: Option<crate::work_items::WorkItemSummary>,
 }
 
 /// Full canonical detail returned by `GET /api/threads/{id}`, `POST /api/threads`,
@@ -329,6 +332,9 @@ pub struct ThreadDetail {
     /// Whether messages in this thread can be reported to `#ops`.
     #[serde(default)]
     pub can_report: bool,
+    /// Full canonical work-item detail projection (finish line, checks, evidence, relations, audit history).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_item_detail: Option<crate::work_items::WorkItemDetail>,
 }
 
 /// Query parameters for `GET /api/threads`.

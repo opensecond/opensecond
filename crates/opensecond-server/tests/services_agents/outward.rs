@@ -72,7 +72,7 @@ async fn the_owners_request_naming_it_covers_a_merge_and_their_ok_ends_with_the_
     );
     app.state
         .tasks()
-        .update(study, TaskChange::status(Status::Done), Who::Worker, None)
+        .update(study, TaskChange::status(Status::Done), Who::Person, None)
         .await
         .unwrap();
     guard.outward_ended(study).await.unwrap();
@@ -304,7 +304,7 @@ async fn a_tapped_card_whose_words_name_the_push_covers_it_until_the_job_ends() 
     // The OK ends with the job: closed and reopened, it asks again.
     app.state
         .tasks()
-        .update(site, TaskChange::status(Status::Done), Who::Worker, None)
+        .update(site, TaskChange::status(Status::Done), Who::Person, None)
         .await
         .unwrap();
     guard.outward_ended(site).await.unwrap();

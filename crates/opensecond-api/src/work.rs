@@ -9,6 +9,7 @@ use crate::tasks::{Artifact, AskKind};
 use crate::time::{Day, Timestamp};
 
 open_enum! {
+    @schema_name = "WorkRowKind",
     /// What a row of work in flight is.
     pub enum WorkKind {
         /// A task.

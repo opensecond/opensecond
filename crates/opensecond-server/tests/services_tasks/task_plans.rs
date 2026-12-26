@@ -1202,11 +1202,26 @@ pub(crate) async fn task_done_and_archive_clear_doing_steps_and_roll_up_parents(
     )
     .await;
     assert_ne!(set_done.is_error, Some(true), "{set_done:?}");
+    let done_room = app.state.tasks().scope_of(done_id).await.unwrap();
+    app.state
+        .work_items_store()
+        .upsert_assignment(
+            opensecond_db::UpsertAssignmentInput {
+                thread_id: done_room,
+                principal_kind: opensecond_core::work_item::PrincipalKind::Agent,
+                agent_id: Some(opensecond_core::agents::AgentId::MAIN),
+                role: opensecond_core::work_item::AssignmentRole::Lead,
+                assigned_by: Some("owner".to_owned()),
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
     let done_call = as_worker(
         &app,
         done_id,
         "task_done",
-        json!({ "summary": "Release shipped." }),
+        json!({ "summary": "Release shipped.", "manualClose": true }),
     )
     .await;
     assert_ne!(done_call.is_error, Some(true), "{done_call:?}");

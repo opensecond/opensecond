@@ -122,5 +122,6 @@ pub mod uploads;
 pub mod voice;
 pub mod waitlist;
 pub mod wake;
+pub mod work_items;
 pub mod workers_view;
 pub mod workspace_transfer;

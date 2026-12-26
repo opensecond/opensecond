@@ -18,6 +18,31 @@ use opensecond_db::LineKind;
 use super::{TaskError, TaskService};
 use crate::convert::timestamp_to_api;
 
+/// Outcome returned by [`TaskService::done_with_actor`].
+#[derive(Clone, Debug)]
+pub enum TaskDoneOutcome {
+    /// Item passed `DoD` or authorized 0-check manual close and moved to `Done`.
+    Closed {
+        /// Updated task view.
+        issue: api::tasks::Issue,
+        /// Whether completion was verified or manual.
+        closure_kind: opensecond_core::work_item::ClosureKind,
+    },
+    /// Required checks or children remain unmet; item landed in `in_review`.
+    DemotedToInReview {
+        /// Updated task view.
+        issue: api::tasks::Issue,
+        /// Whether the item was already in `in_review`.
+        already_in_review: bool,
+        /// Pending required check ids.
+        pending_check_ids: Vec<i64>,
+        /// Failed required check ids.
+        failed_check_ids: Vec<i64>,
+        /// Open required child thread ids.
+        open_child_ids: Vec<i64>,
+    },
+}
+
 /// An ask, as the assistant or a worker puts it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AskInput {
@@ -793,8 +818,11 @@ impl TaskService {
         Ok(true)
     }
 
+    /// Outcome of a guarded completion request routed through `WorkItemStore::resolve_done`.
+    ///
     /// A worker's or the assistant's task is finished and needs nothing from the person: the
-    /// summary goes to its history and it is done.
+    /// summary goes to its history and `DoD` decides whether it closes (`Done`) or demotes to
+    /// `in_review`.
     ///
     /// # Errors
     ///
@@ -805,23 +833,117 @@ impl TaskService {
         summary: &str,
         by: Who,
     ) -> Result<api::tasks::Issue, TaskError> {
-        self.note(id, by, summary, true).await?;
-        self.update(id, TaskChange::status(Status::Done), by, None)
-            .await?;
-        self.mirror_done_to_thread(id, summary).await;
-        let issue = self
-            .issue(id)
+        let (actor, manual_close) = if by == Who::Person {
+            (
+                opensecond_core::work_item::WorkActor::human_owner("owner"),
+                true,
+            )
+        } else {
+            (
+                opensecond_core::work_item::WorkActor::agent(
+                    opensecond_core::agents::AgentId::MAIN.as_str(),
+                    false,
+                ),
+                false,
+            )
+        };
+        match self
+            .done_with_actor(id, summary, by, actor, manual_close)
             .await?
-            .ok_or_else(|| TaskError::from(TaskRefusal::NoTask(id)))?;
-        self.emit_task_live_snapshot(id).await;
-        self.emit_plugin_task_event(
-            id,
-            opensecond_plugin_sdk::TaskLifecycleKind::Done,
-            None,
-            Some(summary.to_owned()),
-        )
-        .await;
-        Ok(issue)
+        {
+            TaskDoneOutcome::Closed { issue, .. }
+            | TaskDoneOutcome::DemotedToInReview { issue, .. } => Ok(issue),
+        }
+    }
+
+    /// Runs a guarded completion request for `actor` (`manual_close` is honored only when zero
+    /// required checks/children exist and `actor` is verified from `work_item_assignments` as the
+    /// lead or is the human owner).
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError`].
+    pub async fn done_with_actor(
+        &self,
+        id: TaskId,
+        summary: &str,
+        by: Who,
+        actor: opensecond_core::work_item::WorkActor,
+        manual_close: bool,
+    ) -> Result<TaskDoneOutcome, TaskError> {
+        let trimmed = summary.trim();
+        if !trimmed.is_empty() {
+            self.note(id, by, summary, true).await?;
+        }
+        let room_id = self.scope_of(id).await?;
+        let now = self.now();
+        let resolution = self
+            .work_items
+            .resolve_done(
+                opensecond_db::ResolveDoneInput {
+                    thread_id: room_id,
+                    actor: opensecond_core::work_item::WorkActor {
+                        // Never trust a caller-supplied `is_lead` flag.
+                        is_lead: false,
+                        ..actor
+                    },
+                    manual_close,
+                    reason: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+                    idempotency_key: None,
+                },
+                now,
+            )
+            .await
+            .map_err(|e| TaskError::refused(e.to_string()))?;
+
+        match resolution {
+            opensecond_db::ResolveDoneOutcome::Closed { closure_kind, .. } => {
+                // Reconcile plan_steps idempotently now that `work_status`/`status` is already `Done`.
+                let _ = self
+                    .tasks
+                    .update(id, TaskChange::status(Status::Done), by, None, now)
+                    .await?;
+                if !trimmed.is_empty() {
+                    self.mirror_done_to_thread(id, summary).await;
+                }
+                let issue = self
+                    .issue(id)
+                    .await?
+                    .ok_or_else(|| TaskError::from(TaskRefusal::NoTask(id)))?;
+                self.emit_task_live_snapshot(id).await;
+                self.emit_plugin_task_event(
+                    id,
+                    opensecond_plugin_sdk::TaskLifecycleKind::Done,
+                    None,
+                    Some(summary.to_owned()),
+                )
+                .await;
+                Ok(TaskDoneOutcome::Closed {
+                    issue,
+                    closure_kind,
+                })
+            }
+            opensecond_db::ResolveDoneOutcome::DemotedToInReview {
+                already_in_review,
+                pending_check_ids,
+                failed_check_ids,
+                open_child_ids,
+                ..
+            } => {
+                let issue = self
+                    .issue(id)
+                    .await?
+                    .ok_or_else(|| TaskError::from(TaskRefusal::NoTask(id)))?;
+                self.emit_task_live_snapshot(id).await;
+                Ok(TaskDoneOutcome::DemotedToInReview {
+                    issue,
+                    already_in_review,
+                    pending_check_ids,
+                    failed_check_ids,
+                    open_child_ids,
+                })
+            }
+        }
     }
 
     async fn mirror_done_to_thread(&self, id: TaskId, summary: &str) {

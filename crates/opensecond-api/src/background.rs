@@ -9,6 +9,7 @@ use crate::open_enum::open_enum;
 use crate::time::Timestamp;
 
 open_enum! {
+    @schema_name = "BackgroundWorkStatus",
     /// Where a piece of background work stands: running, or the tools' own word once it ended.
     pub enum WorkStatus {
         /// Still running.

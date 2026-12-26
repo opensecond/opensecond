@@ -8716,6 +8716,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Unmet required checks or shipped item cannot revert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8977,6 +8987,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Unmet required checks or shipped item cannot revert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9067,6 +9087,1021 @@
           },
           "409": {
             "description": "Assignment would create a delegation cycle (`delegation_cycle`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/stage": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Transitions a work item's canonical lifecycle stage.",
+        "operationId": "stage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitionWorkStageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated work item detail and audit event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransitionWorkStageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space, guest, or non-lead access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Illegal transition, unmet checks, or manual close required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/accept": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Records verified human-owner acceptance (`verified_human` evidence + `owner_accepted` check).",
+        "operationId": "accept",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptWorkItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded human acceptance and updated work item detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptWorkItemResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Human device session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Execution tokens and cross-Space callers are forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/checks": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Adds a Definition-of-Done check row to a work item.",
+        "operationId": "add_check",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddWorkCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created check and updated work item detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkCheckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or check payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space, guest, or non-lead access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/checks/{check_id}": {
+      "delete": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Removes a Definition-of-Done check row (required checks require the human owner).",
+        "operationId": "delete_check",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "check_id",
+            "in": "path",
+            "description": "Check row identifier",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated work item detail after check removal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread or check id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or lead authorization required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item or check not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Updates a Definition-of-Done check row (waivers and `owner_accepted` require the human owner).",
+        "operationId": "update_check",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "check_id",
+            "in": "path",
+            "description": "Check row identifier",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated check and work item detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkCheckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameter or missing waive reason",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or lead authorization required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item or check not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check cannot be satisfied without verified evidence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/assignments": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Inserts or replaces a role assignment on a work item.",
+        "operationId": "upsert_assignment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertWorkAssignmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created or updated assignment and work item detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkAssignmentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or assignment payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space, disabled agent, or non-lead access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item or target agent not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/assignments/{assignment_id}": {
+      "delete": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Removes a non-lead role assignment from a work item.",
+        "operationId": "remove_assignment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignment_id",
+            "in": "path",
+            "description": "Assignment row identifier",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated work item detail after assignment removal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread or assignment id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space, guest, or non-lead access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item or assignment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot remove current lead without replacement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/relations": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Adds a directed relation edge between same-Space work items.",
+        "operationId": "add_relation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical source thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddWorkRelationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created relation and updated source work item detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkRelationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id, self-link, or request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space, guest, or non-lead access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source or target work item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Relation cycle detected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/relations/{relation_id}": {
+      "delete": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Removes a directed relation edge touching the thread.",
+        "operationId": "remove_relation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "relation_id",
+            "in": "path",
+            "description": "Relation row identifier",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated work item detail after relation removal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread or relation id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space, guest, or non-lead access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item or relation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/revert-before-ship": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Reverts an unshipped `done` work item back to `in_review`, preserving `firstDoneAt`.",
+        "operationId": "revert_before_ship",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertBeforeShipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reverted work item detail and audit event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevertBeforeShipResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space, guest, or non-lead access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Item is not done or has already shipped in a build/deploy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/threads/{id}/work/evidence/link-pr": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Binds a pull request as an unverified claim plus pending `pr_merged` and `ci_green` checks.",
+        "operationId": "link_pr",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkPrEvidenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Placeholder PR binding and pending checks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkPrEvidenceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thread id or repo/number payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid device session or execution token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space, guest, or unassigned agent denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item thread not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -9500,6 +10535,94 @@
           },
           "401": {
             "description": "Not the program key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/issues/board": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Returns the Space issues board grouped by canonical lifecycle stage (`to do`, `working`,\n`in review`, `done`, plus optional `backlog`), excluding subtasks, findings, personal todos,\nand session tasks.",
+        "operationId": "board",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "query",
+            "description": "Space identifier (defaults to the personal Space `1`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "includeBacklog",
+            "in": "query",
+            "description": "Whether to populate `columns.backlog` (defaults to `false`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "doneWindowDays",
+            "in": "query",
+            "description": "Number of trailing days shown in `columns.done` (defaults to `14`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Grouped issues board projection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuesBoardResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter or scope header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-Space access denied or execution token refused",
             "content": {
               "application/json": {
                 "schema": {
@@ -26601,6 +27724,53 @@
   },
   "components": {
     "schemas": {
+      "AcceptWorkItemRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/work/accept`.",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional acceptance note."
+          }
+        }
+      },
+      "AcceptWorkItemResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/work/accept`.",
+        "required": [
+          "evidence",
+          "check",
+          "workItem"
+        ],
+        "properties": {
+          "evidence": {
+            "$ref": "#/components/schemas/WorkEvidenceView",
+            "description": "Recorded `verified_human` approval evidence."
+          },
+          "check": {
+            "$ref": "#/components/schemas/ProofCheckView",
+            "description": "Satisfied `owner_accepted` check row."
+          },
+          "workItem": {
+            "$ref": "#/components/schemas/WorkItemDetail",
+            "description": "Updated work-item detail projection."
+          },
+          "event": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkEventView",
+                "description": "Appended `owner_accepted` audit event."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AccessMode": {
         "type": "string",
         "description": "One of: supervised, auto-edits, auto, full. A newer server may send another word; clients keep it as it is.",
@@ -27157,6 +28327,16 @@
           }
         }
       },
+      "ActorKind": {
+        "type": "string",
+        "description": "Kind of actor performing a work-item action.",
+        "enum": [
+          "human",
+          "agent",
+          "plugin",
+          "system"
+        ]
+      },
       "ActorKindDto": {
         "oneOf": [
           {
@@ -27330,6 +28510,63 @@
               "$ref": "#/components/schemas/AddGroupMemberItem"
             },
             "description": "Batch of members to add in one call."
+          }
+        }
+      },
+      "AddWorkCheckRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/work/checks`.",
+        "required": [
+          "kind",
+          "label"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CheckKind",
+            "description": "Check kind."
+          },
+          "label": {
+            "type": "string",
+            "description": "Short human-readable label."
+          },
+          "targetRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional target reference (for example `github:owner/repo#42`)."
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this check gates `done` (defaults to `true`)."
+          }
+        }
+      },
+      "AddWorkRelationRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/work/relations`.",
+        "required": [
+          "toThreadId",
+          "kind"
+        ],
+        "properties": {
+          "toThreadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Target work item thread room identifier."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RelationKind",
+            "description": "Relation semantics."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional handoff or context note."
           }
         }
       },
@@ -30471,6 +31708,16 @@
           }
         }
       },
+      "AssignmentRole": {
+        "type": "string",
+        "description": "Role held by an assigned principal on a work item.",
+        "enum": [
+          "lead",
+          "contributor",
+          "reviewer",
+          "approver"
+        ]
+      },
       "AssistantAccount": {
         "type": "object",
         "description": "The account the assistant runs on, and the person's choice.",
@@ -30800,7 +32047,7 @@
             "description": "Its kind, as the tools name it (an agent, a shell command); shown as it is."
           },
           "status": {
-            "$ref": "#/components/schemas/WorkStatus",
+            "$ref": "#/components/schemas/BackgroundWorkStatus",
             "description": "`running` while it runs; the tools' own word once it ended."
           },
           "startedAt": {
@@ -30844,6 +32091,13 @@
             ]
           }
         }
+      },
+      "BackgroundWorkStatus": {
+        "type": "string",
+        "description": "One of: running. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "running"
+        ]
       },
       "Battery": {
         "type": "object",
@@ -32060,6 +33314,48 @@
           "hard_brake"
         ]
       },
+      "BuildEvidenceMeta": {
+        "type": "object",
+        "description": "Build or deployment provenance embedded in a [`WorkEvidenceView`].",
+        "required": [
+          "platform",
+          "buildNumber",
+          "commitSha",
+          "publishedAt"
+        ],
+        "properties": {
+          "platform": {
+            "type": "string",
+            "description": "Platform (`ios`, `mac`, or `server`)."
+          },
+          "buildNumber": {
+            "type": "string",
+            "description": "Build number or identifier."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional marketing version."
+          },
+          "commitSha": {
+            "type": "string",
+            "description": "Built commit SHA."
+          },
+          "releaseTag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional release tag."
+          },
+          "publishedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Build publication timestamp."
+          }
+        }
+      },
       "BuildPlatform": {
         "type": "string",
         "description": "A platform builds are reported for.",
@@ -33180,6 +34476,28 @@
           }
         }
       },
+      "CheckKind": {
+        "type": "string",
+        "description": "Kind of Definition-of-Done check gating completion.",
+        "enum": [
+          "children_done",
+          "pr_merged",
+          "ci_green",
+          "owner_accepted",
+          "artifact_attached",
+          "custom"
+        ]
+      },
+      "CheckStatus": {
+        "type": "string",
+        "description": "Evaluation state of a single Definition-of-Done check.",
+        "enum": [
+          "pending",
+          "passed",
+          "failed",
+          "waived"
+        ]
+      },
       "Checkin": {
         "type": "object",
         "description": "A check-in the assistant scheduled: at `at` it is woken with `why`, in the room that asked.",
@@ -33831,6 +35149,52 @@
           }
         }
       },
+      "CiSuiteEvidenceMeta": {
+        "type": "object",
+        "description": "Aggregated CI suite counts embedded in a [`WorkEvidenceView`].",
+        "required": [
+          "repo",
+          "headSha",
+          "passedCount",
+          "failedCount",
+          "pendingCount",
+          "totalCount"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "Repository slug (`owner/repo`)."
+          },
+          "headSha": {
+            "type": "string",
+            "description": "Commit SHA evaluated."
+          },
+          "passedCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Passed check runs.",
+            "minimum": 0
+          },
+          "failedCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failed check runs.",
+            "minimum": 0
+          },
+          "pendingCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Pending check runs.",
+            "minimum": 0
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total check runs.",
+            "minimum": 0
+          }
+        }
+      },
       "ClaudeAccount": {
         "type": "object",
         "description": "One Claude account.",
@@ -34097,6 +35461,14 @@
             "description": "Notices emitted while closing the session."
           }
         }
+      },
+      "ClosureKind": {
+        "type": "string",
+        "description": "How a completed work item reached `done`.",
+        "enum": [
+          "verified",
+          "manual"
+        ]
       },
       "CloudVmActionResponse": {
         "type": "object",
@@ -40467,6 +41839,42 @@
             "description": "The room the news is about: a room's name, or a number (a project's id, its room;\nelse a room's id)."
           }
         }
+      },
+      "EvidenceKind": {
+        "type": "string",
+        "description": "Type of proof or provenance record attached to a work item.",
+        "enum": [
+          "pr",
+          "ci_suite",
+          "commit",
+          "in_build",
+          "deployed",
+          "approval",
+          "artifact"
+        ]
+      },
+      "EvidenceState": {
+        "type": "string",
+        "description": "Observed state of an evidence record.",
+        "enum": [
+          "open",
+          "pending",
+          "passed",
+          "failed",
+          "merged",
+          "closed",
+          "reverted"
+        ]
+      },
+      "EvidenceTrustLevel": {
+        "type": "string",
+        "description": "Trust provenance attached to an evidence record.",
+        "enum": [
+          "verified_external",
+          "verified_human",
+          "kernel_observed",
+          "unverified_claim"
+        ]
       },
       "Execution": {
         "type": "object",
@@ -46981,6 +48389,139 @@
           }
         }
       },
+      "IssuesBoardColumns": {
+        "type": "object",
+        "description": "Board columns returned by `GET /api/issues/board`.",
+        "required": [
+          "backlog",
+          "todo",
+          "working",
+          "inReview",
+          "done"
+        ],
+        "properties": {
+          "backlog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItemSummary"
+            },
+            "description": "Untriaged intake column (empty unless `includeBacklog=true`)."
+          },
+          "todo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItemSummary"
+            },
+            "description": "`To do` column."
+          },
+          "working": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItemSummary"
+            },
+            "description": "`Working` column."
+          },
+          "inReview": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItemSummary"
+            },
+            "description": "`In review` column."
+          },
+          "done": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItemSummary"
+            },
+            "description": "Recent `Done` column bounded by `doneWindowDays`."
+          }
+        }
+      },
+      "IssuesBoardQuery": {
+        "type": "object",
+        "description": "Query parameters for `GET /api/issues/board`.",
+        "properties": {
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Space identifier (defaults to the personal Space `1`)."
+          },
+          "includeBacklog": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to populate `columns.backlog` (defaults to `false`)."
+          },
+          "doneWindowDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Number of trailing days shown in `columns.done` (defaults to `14`).",
+            "minimum": 0
+          }
+        }
+      },
+      "IssuesBoardResponse": {
+        "type": "object",
+        "description": "Response body for `GET /api/issues/board`.",
+        "required": [
+          "spaceId",
+          "doneWindowDays",
+          "needsYou",
+          "columns",
+          "canceledCount",
+          "olderDoneCount",
+          "syncSeq"
+        ],
+        "properties": {
+          "spaceId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requested Space identifier."
+          },
+          "doneWindowDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Effective recency window applied to the `Done` column.",
+            "minimum": 0
+          },
+          "needsYou": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItemSummary"
+            },
+            "description": "Active items pinned to the attention banner."
+          },
+          "columns": {
+            "$ref": "#/components/schemas/IssuesBoardColumns",
+            "description": "Stage columns for top-level `work_kind == \"issue\"` items."
+          },
+          "canceledCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of top-level issues in `canceled`.",
+            "minimum": 0
+          },
+          "olderDoneCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Count of top-level issues in `done` older than `doneWindowDays`.",
+            "minimum": 0
+          },
+          "syncSeq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Current monotonic `sync_changes` sequence watermark.",
+            "minimum": 0
+          }
+        }
+      },
       "JisrCapabilitiesView": {
         "type": "object",
         "description": "Capability flags advertised by an underlying `opensecond-connector-core` connector manifest.",
@@ -49521,6 +51062,61 @@
           "ticket",
           "chat"
         ]
+      },
+      "LinkPrEvidenceRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/work/evidence/link-pr`.",
+        "required": [
+          "repo",
+          "number"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "Repository slug (`owner/repo`)."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pull request number.",
+            "minimum": 0
+          },
+          "externalUri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional canonical PR URI."
+          }
+        }
+      },
+      "LinkPrEvidenceResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/work/evidence/link-pr`.",
+        "required": [
+          "evidence",
+          "prMergedCheck",
+          "ciGreenCheck",
+          "workItem"
+        ],
+        "properties": {
+          "evidence": {
+            "$ref": "#/components/schemas/WorkEvidenceView",
+            "description": "Unverified placeholder (or pre-existing verified) PR evidence row."
+          },
+          "prMergedCheck": {
+            "$ref": "#/components/schemas/ProofCheckView",
+            "description": "Pending (or pre-existing) `pr_merged` check."
+          },
+          "ciGreenCheck": {
+            "$ref": "#/components/schemas/ProofCheckView",
+            "description": "Pending (or pre-existing) `ci_green` check."
+          },
+          "workItem": {
+            "$ref": "#/components/schemas/WorkItemDetail",
+            "description": "Updated work-item detail projection."
+          }
+        }
       },
       "LinkStatementRequest": {
         "type": "object",
@@ -53370,6 +54966,22 @@
             "description": "Agents not yet in this group that may be added with 1 tap."
           }
         }
+      },
+      "MergeState": {
+        "type": "string",
+        "description": "Pull request merge state reported in PR evidence metadata.",
+        "enum": [
+          "draft",
+          "open",
+          "checks_running",
+          "checks_failed",
+          "approved",
+          "auto_merge_enabled",
+          "in_merge_queue",
+          "merged",
+          "closed",
+          "reverted"
+        ]
       },
       "MessageBlock": {
         "anyOf": [
@@ -58983,6 +60595,70 @@
           }
         }
       },
+      "PrEvidenceMeta": {
+        "type": "object",
+        "description": "Pull request metadata embedded in a [`WorkEvidenceView`].",
+        "required": [
+          "repo",
+          "number",
+          "mergeState",
+          "confirmedBy"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "Repository slug (`owner/repo`)."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pull request number.",
+            "minimum": 0
+          },
+          "headSha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Latest observed head commit SHA."
+          },
+          "mergeCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Merge commit SHA once merged."
+          },
+          "mergeState": {
+            "$ref": "#/components/schemas/MergeState",
+            "description": "Current merge state."
+          },
+          "mergeQueuePosition": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Position inside the merge queue, only when reported by the host.",
+            "minimum": 0
+          },
+          "mergedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when merged."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmedBy": {
+            "type": "string",
+            "description": "Provider or source confirming this state."
+          }
+        }
+      },
       "Preset": {
         "type": "object",
         "description": "A preset, with its colours in both appearances.",
@@ -59296,6 +60972,159 @@
           "archived",
           "done"
         ]
+      },
+      "ProofCheckView": {
+        "type": "object",
+        "description": "Serialized Definition-of-Done check row.",
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "required",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Row identifier."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CheckKind",
+            "description": "Check kind."
+          },
+          "label": {
+            "type": "string",
+            "description": "Human-readable label."
+          },
+          "targetRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional target reference (`github:owner/repo#42`)."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether this check gates `done`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus",
+            "description": "Current evaluation status."
+          },
+          "satisfiedByEvidenceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Linked evidence row id, if any."
+          },
+          "satisfiedBy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkPrincipal",
+                "description": "Actor that satisfied or waived this check, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "satisfiedAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when satisfied or waived."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiveReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mandatory reason when waived."
+          },
+          "evidence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkEvidenceView",
+                "description": "Hydrated evidence view linked to this check, when available."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ProofSummary": {
+        "type": "object",
+        "description": "Rollup summary of required checks and required children.",
+        "required": [
+          "requiredTotal",
+          "requiredPassed",
+          "requiredFailed",
+          "requiredWaived",
+          "childrenRequiredTotal",
+          "childrenDone",
+          "childrenCanceled"
+        ],
+        "properties": {
+          "requiredTotal": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total required checks.",
+            "minimum": 0
+          },
+          "requiredPassed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Passed required checks.",
+            "minimum": 0
+          },
+          "requiredFailed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failed required checks.",
+            "minimum": 0
+          },
+          "requiredWaived": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Waived required checks.",
+            "minimum": 0
+          },
+          "childrenRequiredTotal": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total required children.",
+            "minimum": 0
+          },
+          "childrenDone": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Required children in `done`.",
+            "minimum": 0
+          },
+          "childrenCanceled": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Required children in `canceled`.",
+            "minimum": 0
+          },
+          "nextMissingProof": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deterministic description of the next missing proof, if any."
+          }
+        }
       },
       "ProposalId": {
         "type": "integer",
@@ -61516,6 +63345,17 @@
           }
         }
       },
+      "RelationKind": {
+        "type": "string",
+        "description": "Semantics of a directed edge between two work items.",
+        "enum": [
+          "blocks",
+          "depends_on",
+          "regression_of",
+          "duplicates",
+          "relates_to"
+        ]
+      },
       "RenameTask": {
         "type": "object",
         "description": "`PATCH /api/tasks/{id}`'s body: each field given changes.",
@@ -61882,6 +63722,58 @@
           "action": {
             "$ref": "#/components/schemas/DuplicateResolutionAction",
             "description": "Chosen resolution (`merge` or `create_new`)."
+          }
+        }
+      },
+      "RevertBeforeShipRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/work/revert-before-ship`.",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional revert reason."
+          },
+          "revertedPrUri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional PR evidence URI to mark `reverted` and fail its matching `pr_merged` check."
+          }
+        }
+      },
+      "RevertBeforeShipResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/work/revert-before-ship`.",
+        "required": [
+          "workItem"
+        ],
+        "properties": {
+          "workItem": {
+            "$ref": "#/components/schemas/WorkItemDetail",
+            "description": "Updated work-item detail projection now in `in_review`."
+          },
+          "event": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkEventView",
+                "description": "Appended `reverted_before_ship` audit event."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revertedEvidenceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Evidence row marked `reverted`, when matched."
           }
         }
       },
@@ -69769,6 +71661,17 @@
               "canReport": {
                 "type": "boolean",
                 "description": "Whether messages in this thread can be reported to `#ops`."
+              },
+              "workItemDetail": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkItemDetail",
+                    "description": "Full canonical work-item detail projection (finish line, checks, evidence, relations, audit history)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -70349,6 +72252,17 @@
                 "type": "null"
               }
             ]
+          },
+          "workItem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkItemSummary",
+                "description": "Canonical work-item lifecycle summary projection, when backed by `thread_work`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -70384,6 +72298,13 @@
                 "type": "null"
               }
             ]
+          },
+          "changeKind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional work-item mutation category (`status`, `evidence`, `check`, `assignment`, `relation`, `build`)."
           }
         }
       },
@@ -71296,6 +73217,54 @@
           "includeMachineKey": {
             "type": "boolean",
             "description": "Whether the export bound to this ticket includes `machine.key`."
+          }
+        }
+      },
+      "TransitionWorkStageRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/work/stage`.",
+        "required": [
+          "stage"
+        ],
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/WorkStatus",
+            "description": "Target canonical lifecycle stage."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional reason recorded in the audit event."
+          },
+          "manualClose": {
+            "type": "boolean",
+            "description": "Explicit opt-in for 0-check manual close by lead or human owner."
+          }
+        }
+      },
+      "TransitionWorkStageResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/work/stage`.",
+        "required": [
+          "workItem"
+        ],
+        "properties": {
+          "workItem": {
+            "$ref": "#/components/schemas/WorkItemDetail",
+            "description": "Updated work-item detail projection."
+          },
+          "event": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkEventView",
+                "description": "Audit event appended for the transition, when created."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -72386,6 +74355,37 @@
           }
         }
       },
+      "UpdateWorkCheckRequest": {
+        "type": "object",
+        "description": "Request body for `PATCH /api/threads/{id}/work/checks/{check_id}`.",
+        "properties": {
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CheckStatus",
+                "description": "Optional new check status."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Optional updated `required` flag (human owner only)."
+          },
+          "waiveReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mandatory non-blank reason when setting `status = \"waived\"`."
+          }
+        }
+      },
       "UploadChunkConflict": {
         "type": "object",
         "description": "`409 Conflict` body returned when a chunk's `offset` does not match the server's stored offset.",
@@ -72487,6 +74487,35 @@
           "file": {
             "$ref": "#/components/schemas/ChatFile",
             "description": "The file as stored: its name as given, its `url` (`/uploads/<stored name>`), its kind\nfrom the extension, and its `path` on the server, all four always written."
+          }
+        }
+      },
+      "UpsertWorkAssignmentRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/work/assignments`.",
+        "required": [
+          "principalKind",
+          "role"
+        ],
+        "properties": {
+          "principalKind": {
+            "$ref": "#/components/schemas/ActorKind",
+            "description": "Principal kind (`human` or `agent`)."
+          },
+          "agentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Agent identifier (required for `agent`, omitted for `human`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssignmentRole",
+            "description": "Role held on the work item."
           }
         }
       },
@@ -74468,17 +76497,695 @@
           }
         }
       },
+      "WorkAssignment": {
+        "type": "object",
+        "description": "Role assignment view for a work item.",
+        "required": [
+          "id",
+          "principalKind",
+          "displayName",
+          "role",
+          "assignedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Row identifier."
+          },
+          "principalKind": {
+            "$ref": "#/components/schemas/ActorKind",
+            "description": "Principal kind (`human` or `agent`)."
+          },
+          "agentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Agent identifier when `principalKind == \"agent\"`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "role": {
+            "$ref": "#/components/schemas/AssignmentRole",
+            "description": "Assigned role."
+          },
+          "assignedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Assignment timestamp."
+          }
+        }
+      },
+      "WorkAssignmentResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/work/assignments`.",
+        "required": [
+          "assignment",
+          "workItem"
+        ],
+        "properties": {
+          "assignment": {
+            "$ref": "#/components/schemas/WorkAssignment",
+            "description": "Created or updated role assignment."
+          },
+          "workItem": {
+            "$ref": "#/components/schemas/WorkItemDetail",
+            "description": "Updated work-item detail projection."
+          }
+        }
+      },
+      "WorkCheckResponse": {
+        "type": "object",
+        "description": "Response body for check create and update routes.",
+        "required": [
+          "check",
+          "workItem"
+        ],
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/ProofCheckView",
+            "description": "Created or updated check row."
+          },
+          "workItem": {
+            "$ref": "#/components/schemas/WorkItemDetail",
+            "description": "Updated work-item detail projection."
+          }
+        }
+      },
+      "WorkEventKind": {
+        "type": "string",
+        "description": "Kind of immutable audit event recorded in `work_item_events`.",
+        "enum": [
+          "created",
+          "status_changed",
+          "manual_close",
+          "reverted_before_ship",
+          "regression_linked",
+          "assignee_changed",
+          "check_updated",
+          "check_waived",
+          "owner_accepted",
+          "evidence_recorded"
+        ]
+      },
+      "WorkEventView": {
+        "type": "object",
+        "description": "Immutable audit event view.",
+        "required": [
+          "id",
+          "kind",
+          "actor",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Event row identifier."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WorkEventKind",
+            "description": "Event kind."
+          },
+          "fromStatus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkStatus",
+                "description": "Prior stage, if applicable."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "toStatus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkStatus",
+                "description": "Resulting stage, if applicable."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actor": {
+            "$ref": "#/components/schemas/WorkPrincipal",
+            "description": "Actor performing the event."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional reason text."
+          },
+          "evidenceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional linked evidence row identifier."
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Event timestamp."
+          }
+        }
+      },
+      "WorkEvidenceView": {
+        "type": "object",
+        "description": "Serialized evidence row attached to a work item.",
+        "required": [
+          "id",
+          "kind",
+          "externalUri",
+          "state",
+          "trustLevel",
+          "sourcePlugin",
+          "observedAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Row identifier."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EvidenceKind",
+            "description": "Evidence kind."
+          },
+          "externalUri": {
+            "type": "string",
+            "description": "Canonical URI identifying the proof object."
+          },
+          "externalId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional external reference key (`github:owner/repo#42`)."
+          },
+          "commitSha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional commit SHA."
+          },
+          "state": {
+            "$ref": "#/components/schemas/EvidenceState",
+            "description": "Observed state."
+          },
+          "trustLevel": {
+            "$ref": "#/components/schemas/EvidenceTrustLevel",
+            "description": "Trust provenance stamped by the server or connector."
+          },
+          "sourcePlugin": {
+            "type": "string",
+            "description": "Source plugin or subsystem identifier."
+          },
+          "observedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Observation timestamp."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Last update timestamp."
+          },
+          "pr": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PrEvidenceMeta",
+                "description": "Structured PR metadata, when `kind == \"pr\"`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ci": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CiSuiteEvidenceMeta",
+                "description": "Structured CI counts, when `kind == \"ci_suite\"`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "build": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BuildEvidenceMeta",
+                "description": "Structured build metadata, when `kind` is `in_build` or `deployed`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "WorkId": {
         "type": "string",
         "description": "A row of work in flight (`working` in the state): a task's or a thread's."
       },
+      "WorkItemChildView": {
+        "type": "object",
+        "description": "Finish-line child projection inside [`WorkItemDetail`].",
+        "required": [
+          "threadId",
+          "key",
+          "title",
+          "stage",
+          "childRequired"
+        ],
+        "properties": {
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Child thread room identifier."
+          },
+          "key": {
+            "type": "string",
+            "description": "Display key."
+          },
+          "title": {
+            "type": "string",
+            "description": "Child title."
+          },
+          "stage": {
+            "$ref": "#/components/schemas/WorkStatus",
+            "description": "Child lifecycle stage."
+          },
+          "childRequired": {
+            "type": "boolean",
+            "description": "Whether this child gates its parent's completion."
+          },
+          "lead": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkAssignment",
+                "description": "Lead assignment for this child."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanSummary",
+                "description": "Plan step summary for this child, when plans exist."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handoffNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional handoff note from a sibling dependency edge."
+          },
+          "dependsOnChildIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomId"
+            },
+            "description": "Direct sibling thread identifiers this child depends on."
+          },
+          "proofChecks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProofCheckView"
+            },
+            "description": "Checks attached to this child."
+          }
+        }
+      },
+      "WorkItemDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WorkItemSummary",
+            "description": "Summary projection flattened at the top level."
+          },
+          {
+            "type": "object",
+            "required": [
+              "children",
+              "proofChecks",
+              "evidence",
+              "regressionLinks",
+              "statusHistory"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorkItemChildView"
+                },
+                "description": "Direct child deliverables topologically sorted by dependency edges."
+              },
+              "proofChecks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProofCheckView"
+                },
+                "description": "All checks attached to this item."
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorkEvidenceView"
+                },
+                "description": "All evidence records attached to this item."
+              },
+              "regressionLinks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorkRelationRef"
+                },
+                "description": "All regression relations touching this item."
+              },
+              "statusHistory": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorkEventView"
+                },
+                "description": "Immutable chronological status and audit history."
+              }
+            }
+          }
+        ],
+        "description": "Full finish-line payload attached as `ThreadDetail.workItemDetail`."
+      },
+      "WorkItemSummary": {
+        "type": "object",
+        "description": "Compact projection attached as `ThreadSummary.workItem`.",
+        "required": [
+          "threadId",
+          "key",
+          "workKind",
+          "stage",
+          "childRequired",
+          "needsYou",
+          "needsDecision",
+          "blocked",
+          "buildTrackingEnabled",
+          "regressionFound",
+          "proofSummary",
+          "statusLine"
+        ],
+        "properties": {
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Backing thread room identifier."
+          },
+          "key": {
+            "type": "string",
+            "description": "Display key."
+          },
+          "workKind": {
+            "$ref": "#/components/schemas/WorkKind",
+            "description": "Work-item classification."
+          },
+          "stage": {
+            "$ref": "#/components/schemas/WorkStatus",
+            "description": "Canonical lifecycle stage."
+          },
+          "childRequired": {
+            "type": "boolean",
+            "description": "Whether this item gates its parent when nested."
+          },
+          "closureKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClosureKind",
+                "description": "Closure classification when `stage == \"done\"`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "firstDoneAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Immutable timestamp when the item first reached `done`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needsYou": {
+            "type": "boolean",
+            "description": "Derived attention flag."
+          },
+          "needsDecision": {
+            "type": "boolean",
+            "description": "Derived decision flag (for example all required children canceled)."
+          },
+          "needsDecisionReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional machine-readable reason when `needsDecision` is true."
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "Derived blocked flag."
+          },
+          "blockedReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional deterministic reason when `blocked` is true."
+          },
+          "blockedSince": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp when the block began, if known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "buildTrackingEnabled": {
+            "type": "boolean",
+            "description": "Whether release-build provenance tracking is enabled for this item."
+          },
+          "buildLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional derived build label."
+          },
+          "shippedLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional derived shipped label."
+          },
+          "regressionFound": {
+            "type": "boolean",
+            "description": "Derived flag set when at least one `regression_of` item targets this item."
+          },
+          "regressions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkRelationRef"
+            },
+            "description": "Incoming regression items targeting this item."
+          },
+          "regressionOf": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkRelationRef",
+                "description": "Target item this item regressed from, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lead": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkAssignment",
+                "description": "Single lead assignment."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "helpers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkAssignment"
+            },
+            "description": "Helper assignments (`contributor`, `reviewer`, `approver`)."
+          },
+          "proofSummary": {
+            "$ref": "#/components/schemas/ProofSummary",
+            "description": "Rollup proof summary counts."
+          },
+          "startsAfter": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkRelationRef"
+            },
+            "description": "Related items this item starts after."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkRelationRef"
+            },
+            "description": "Related items blocked by this item."
+          },
+          "latestStatusEvent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkEventView",
+                "description": "Latest status-changing audit event, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statusLine": {
+            "type": "string",
+            "description": "Deterministic single-line status summary composed on the server."
+          }
+        }
+      },
       "WorkKind": {
         "type": "string",
-        "description": "One of: task, thread. A newer server may send another word; clients keep it as it is.",
-        "examples": [
-          "task",
-          "thread"
+        "description": "Classification separating top-level board issues from internal work items.",
+        "enum": [
+          "issue",
+          "subtask",
+          "personal_todo",
+          "finding",
+          "session_task"
         ]
+      },
+      "WorkPrincipal": {
+        "type": "object",
+        "description": "Principal identity displayed on checks and audit events.",
+        "required": [
+          "kind",
+          "displayName"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ActorKind",
+            "description": "Principal kind."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional identifier (`agent_id`, device label, plugin id)."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Human-readable display name."
+          }
+        }
+      },
+      "WorkRelationRef": {
+        "type": "object",
+        "description": "Enriched reference to a related work item.",
+        "required": [
+          "id",
+          "kind",
+          "threadId",
+          "key",
+          "title",
+          "stage",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Relation row identifier."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RelationKind",
+            "description": "Relation kind."
+          },
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Related thread room identifier."
+          },
+          "key": {
+            "type": "string",
+            "description": "Display key (for example `T-42`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Related item title."
+          },
+          "stage": {
+            "$ref": "#/components/schemas/WorkStatus",
+            "description": "Related item lifecycle stage."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional handoff or context note."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Creation timestamp."
+          }
+        }
+      },
+      "WorkRelationResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/work/relations`.",
+        "required": [
+          "relation",
+          "workItem"
+        ],
+        "properties": {
+          "relation": {
+            "$ref": "#/components/schemas/WorkRelationRef",
+            "description": "Created or updated relation reference."
+          },
+          "workItem": {
+            "$ref": "#/components/schemas/WorkItemDetail",
+            "description": "Updated work-item detail projection."
+          }
+        }
       },
       "WorkRow": {
         "allOf": [
@@ -74549,7 +77256,7 @@
                 "description": "Its id."
               },
               "kind": {
-                "$ref": "#/components/schemas/WorkKind",
+                "$ref": "#/components/schemas/WorkRowKind",
                 "description": "A task's or a thread's."
               },
               "task": {
@@ -74709,6 +77416,14 @@
         ],
         "description": "One piece of work in flight: a task (worked, or waiting on the person) or a thread with no\ntask. A row that waits on the person adds `Waiting`'s fields; `paused` is sent only when\ntrue."
       },
+      "WorkRowKind": {
+        "type": "string",
+        "description": "One of: task, thread. A newer server may send another word; clients keep it as it is.",
+        "examples": [
+          "task",
+          "thread"
+        ]
+      },
       "WorkStage": {
         "type": "string",
         "description": "One of: done, working, needs_you, not_started. A newer server may send another word; clients keep it as it is.",
@@ -74736,9 +77451,14 @@
       },
       "WorkStatus": {
         "type": "string",
-        "description": "One of: running. A newer server may send another word; clients keep it as it is.",
-        "examples": [
-          "running"
+        "description": "Canonical 6-state lifecycle stage of a work item.",
+        "enum": [
+          "backlog",
+          "todo",
+          "working",
+          "in_review",
+          "done",
+          "canceled"
         ]
       },
       "WorkerProfileDto": {

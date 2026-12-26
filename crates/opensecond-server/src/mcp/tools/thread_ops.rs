@@ -1039,6 +1039,10 @@ pub(crate) struct ThreadUpdateArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(length(max = 20_000))]
     summary: Option<String>,
+    /// Explicit opt-in for 0-check manual close by the assigned lead agent.
+    #[serde(default, alias = "manualClose")]
+    #[garde(skip)]
+    manual_close: bool,
     /// Stop the active worker or linked coding-runner session on this Thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(skip)]
@@ -1241,9 +1245,8 @@ impl Tool for ThreadUpdate {
                 parent_id.map_or(Value::Null, Value::from),
             );
         }
-        let finishing_with_summary = matches!(a.status, Some(StatusArg::Done))
-            && a.summary.as_deref().is_some_and(|s| !s.trim().is_empty());
-        if finishing_with_summary {
+        let finishing_done = matches!(a.status, Some(StatusArg::Done));
+        if finishing_done {
             update_map.remove("status");
         }
         let has_field_changes = update_map.keys().any(|k| !matches!(k.as_str(), "id"))
@@ -1260,19 +1263,40 @@ impl Tool for ThreadUpdate {
                 notes.push(text.to_owned());
             }
         }
-        if finishing_with_summary && let Some(summary) = a.summary.as_deref().map(str::trim) {
-            ctx.app.tasks().done(task_id, summary, who_of(ctx)).await?;
+        if finishing_done {
+            let summary = a.summary.as_deref().map_or_default(str::trim);
+            let actor = super::work_items::mcp_work_actor(ctx);
+            let outcome = ctx
+                .app
+                .tasks()
+                .done_with_actor(task_id, summary, who_of(ctx), actor, a.manual_close)
+                .await?;
+            let closed = matches!(
+                outcome,
+                crate::services::tasks::TaskDoneOutcome::Closed { .. }
+            );
+            if closed && (ctx.worker.is_some() || ctx.runner) {
+                ctx.app
+                    .guard()
+                    .outward_ended(task_id)
+                    .await
+                    .map_err(ToolError::failed)?;
+            }
             notes.push(format!("thread-{room_id} finished."));
+            return super::work_items::format_done_outcome(ctx, room_id, outcome, notes.join(" "))
+                .await;
         }
-        if (ctx.worker.is_some() || ctx.runner)
-            && matches!(a.status, Some(StatusArg::Done | StatusArg::Canceled))
-        {
+        if (ctx.worker.is_some() || ctx.runner) && matches!(a.status, Some(StatusArg::Canceled)) {
             ctx.app
                 .guard()
                 .outward_ended(task_id)
                 .await
                 .map_err(ToolError::failed)?;
         }
+        ctx.app
+            .work_items()
+            .cascade_publish_after_task(room_id, "status")
+            .await;
         if notes.is_empty() {
             Ok(ToolOutput::text(format!("Updated thread-{room_id}.")))
         } else {

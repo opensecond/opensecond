@@ -82,3 +82,4 @@ mod task_threads_openapi;
 mod task_views;
 mod tasks;
 mod threads;
+mod work_items_openapi;

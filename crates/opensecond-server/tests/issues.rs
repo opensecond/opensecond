@@ -568,7 +568,11 @@ async fn working_issues_require_live_active_run_in_state_history_and_issues_bloc
                         space: Some(SpaceId::PERSONAL),
                         ..NewTask::default()
                     },
-                    Who::Assistant,
+                    if st == Status::Done {
+                        Who::Person
+                    } else {
+                        Who::Assistant
+                    },
                 )
                 .await
                 .unwrap();
@@ -583,7 +587,11 @@ async fn working_issues_require_live_active_run_in_state_history_and_issues_bloc
                         runner: runner.map(Some),
                         ..TaskChange::default()
                     },
-                    Who::Assistant,
+                    if st == Status::Done {
+                        Who::Person
+                    } else {
+                        Who::Assistant
+                    },
                     None,
                 )
                 .await

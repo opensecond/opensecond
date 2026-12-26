@@ -428,7 +428,8 @@ impl ConnectionHost for KernelConnectionHost {
     fn create_alert_task(&self, spec: AlertTaskSpec) -> BoxFuture<'_, Result<TaskId, String>> {
         Box::pin(async move {
             let app = self.app().ok_or("app unavailable")?;
-            app.tasks()
+            let made = app
+                .tasks()
                 .create(
                     NewTask {
                         title: spec.title,
@@ -440,8 +441,20 @@ impl ConnectionHost for KernelConnectionHost {
                     Who::Assistant,
                 )
                 .await
-                .map(|made| made.id)
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            if let Ok(room_id) = app.tasks().scope_of(made.id).await
+                && let Err(err) = app
+                    .work_items_store()
+                    .set_work_kind(
+                        room_id,
+                        opensecond_core::work_item::WorkKind::SessionTask,
+                        app.clock().now(),
+                    )
+                    .await
+            {
+                tracing::warn!(%err, %room_id, "failed to tag alert thread as session_task");
+            }
+            Ok(made.id)
         })
     }
 
@@ -452,17 +465,72 @@ impl ConnectionHost for KernelConnectionHost {
     ) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
             let app = self.app().ok_or("app unavailable")?;
+            if update.done {
+                let room_id = app.tasks().scope_of(id).await.map_err(|e| e.to_string())?;
+                if let Some(item) = app
+                    .work_items_store()
+                    .get(room_id)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    && item.work_kind == opensecond_core::work_item::WorkKind::Issue
+                {
+                    return Err("connection alert cannot auto-close an issue".to_owned());
+                }
+                let now = app.clock().now();
+                let _ = app
+                    .work_items_store()
+                    .record_evidence(
+                        opensecond_db::RecordEvidenceInput {
+                            thread_id: room_id,
+                            kind: opensecond_core::work_item::EvidenceKind::Artifact,
+                            external_uri: format!("opensecond://connections/alert/{}", id.get()),
+                            external_id: Some(format!("connection_alert:{}", id.get())),
+                            commit_sha: None,
+                            state: opensecond_core::work_item::EvidenceState::Passed,
+                            trust_level:
+                                opensecond_core::work_item::EvidenceTrustLevel::KernelObserved,
+                            source_plugin: "connections".to_owned(),
+                            payload_json: serde_json::json!({ "resolved": true }),
+                            observed_at: now,
+                            idempotency_key: Some(format!("connection_alert:done:{}", id.get())),
+                            auto_advance: true,
+                        },
+                        now,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let _ = app
+                    .work_items_store()
+                    .transition_stage(
+                        opensecond_db::TransitionStageInput {
+                            thread_id: room_id,
+                            to: opensecond_core::work_item::WorkStatus::Done,
+                            actor: opensecond_core::work_item::WorkActor::human_owner(
+                                "connections",
+                            ),
+                            reason: Some("Connection recovered".to_owned()),
+                            manual_close: true,
+                            idempotency_key: None,
+                        },
+                        now,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
             let change = TaskChange {
                 action: update.action,
                 parked_until: update.parked_until,
                 status: update.done.then_some(Status::Done),
                 ..TaskChange::default()
             };
-            app.tasks()
-                .update(id, change, Who::Assistant, None)
-                .await
-                .map(drop)
-                .map_err(|e| e.to_string())
+            if !change.is_empty() {
+                app.tasks()
+                    .update(id, change, Who::Person, None)
+                    .await
+                    .map(drop)
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
         })
     }
 

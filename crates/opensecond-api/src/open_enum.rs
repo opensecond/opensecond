@@ -16,6 +16,39 @@ macro_rules! open_enum {
             $( $(#[$vmeta:meta])* $variant:ident = $wire:expr, )+
         }
     ) => {
+        $crate::open_enum::open_enum! {
+            @impl
+            schema_name = stringify!($name),
+            $(#[$meta])*
+            $vis enum $name {
+                $( $(#[$vmeta])* $variant = $wire, )+
+            }
+        }
+    };
+    (
+        @schema_name = $schema_name:expr,
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $( $(#[$vmeta:meta])* $variant:ident = $wire:expr, )+
+        }
+    ) => {
+        $crate::open_enum::open_enum! {
+            @impl
+            schema_name = $schema_name,
+            $(#[$meta])*
+            $vis enum $name {
+                $( $(#[$vmeta])* $variant = $wire, )+
+            }
+        }
+    };
+    (
+        @impl
+        schema_name = $schema_name:expr,
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $( $(#[$vmeta:meta])* $variant:ident = $wire:expr, )+
+        }
+    ) => {
         $(#[$meta])*
         ///
         /// A word this contract doesn't know reads as `Other`, kept as sent. Build values from text
@@ -106,7 +139,11 @@ macro_rules! open_enum {
         }
 
         #[cfg(feature = "openapi")]
-        impl ::utoipa::ToSchema for $name {}
+        impl ::utoipa::ToSchema for $name {
+            fn name() -> ::std::borrow::Cow<'static, str> {
+                ::std::borrow::Cow::Borrowed($schema_name)
+            }
+        }
     };
 }
 

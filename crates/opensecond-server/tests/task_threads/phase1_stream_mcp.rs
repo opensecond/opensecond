@@ -569,7 +569,13 @@ async fn thread_mcp_contract_mirrors_checkpoints_asks_and_anchors_to_channel() {
     )
     .await;
     assert_ne!(done.is_error, Some(true), "{done:?}");
-    assert!(text(&done).contains("finished"), "{}", text(&done));
+    let done_val: Value = serde_json::from_str(text(&done)).unwrap();
+    assert_eq!(done_val["status"], "in_review", "{done_val}");
+    assert_eq!(
+        done_val["openChildIds"].as_array().map(Vec::len),
+        Some(1),
+        "{done_val}"
+    );
 
     // thread_propose queues a proposal card on the room turn.
     let proposed = room_rpc(

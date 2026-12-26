@@ -338,7 +338,7 @@ async fn a_task_s_activity_starts_moves_along_waits_and_ends() {
 
     app.state
         .tasks()
-        .done(task, "Shipped.", Who::Assistant)
+        .done(task, "Shipped.", Who::Person)
         .await
         .unwrap();
     live.task_changed(task).await;
@@ -432,7 +432,7 @@ async fn a_phone_is_started_three_at_most_and_none_once_signed_out() {
     // One of them ends: there is room for the fourth at its next change.
     app.state
         .tasks()
-        .done(tasks[0], "Done.", Who::Assistant)
+        .done(tasks[0], "Done.", Who::Person)
         .await
         .unwrap();
     live.task_changed(tasks[0]).await;

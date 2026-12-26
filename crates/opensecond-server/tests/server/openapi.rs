@@ -479,6 +479,18 @@ fn the_document_lists_the_slice_s_routes() {
         ("POST", "/api/issues/check-duplicate"),
         ("POST", "/api/issues/track"),
         ("POST", "/api/issues/resolve-duplicate"),
+        ("GET", paths::ISSUES_BOARD),
+        ("POST", paths::THREAD_WORK_STAGE),
+        ("POST", paths::THREAD_WORK_ACCEPT),
+        ("POST", paths::THREAD_WORK_CHECKS),
+        ("PATCH", paths::THREAD_WORK_CHECK),
+        ("DELETE", paths::THREAD_WORK_CHECK),
+        ("POST", paths::THREAD_WORK_ASSIGNMENTS),
+        ("DELETE", paths::THREAD_WORK_ASSIGNMENT),
+        ("POST", paths::THREAD_WORK_RELATIONS),
+        ("DELETE", paths::THREAD_WORK_RELATION),
+        ("POST", paths::THREAD_WORK_REVERT_BEFORE_SHIP),
+        ("POST", paths::THREAD_WORK_LINK_PR),
     ]
     .into_iter()
     .map(|(method, path)| (method.to_owned(), path.to_owned()))

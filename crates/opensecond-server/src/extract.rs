@@ -259,10 +259,6 @@ pub(crate) fn reject_execution_token(
 /// Paired device session extractor that fails closed against MCP execution tokens (`403`) and
 /// requires a real signed-in device session (`401`) in BOTH `Enforce` and `Report` auth modes.
 #[derive(Clone, Copy, Debug)]
-#[expect(
-    dead_code,
-    reason = "device id retained on extractor for per-device scoping"
-)]
 pub(crate) struct DeviceSessionOnly(pub(crate) DeviceId);
 
 impl FromRequestParts<AppState> for DeviceSessionOnly {

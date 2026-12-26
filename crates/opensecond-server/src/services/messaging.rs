@@ -1268,13 +1268,57 @@ pub mod hooks {
 
         fn done(&self, task: TaskId) -> BoxFuture<'_, Result<(), HookError>> {
             Box::pin(async move {
+                let tid = task_id(task);
+                let room_id = self.tasks.scope_of(tid).await.map_err(failed)?;
+                let wi = self.tasks.work_items();
+                if let Some(item) = wi.get(room_id).await.map_err(failed)?
+                    && item.work_kind == opensecond_core::work_item::WorkKind::Issue
+                {
+                    return Err(failed("messaging hook cannot auto-close an issue"));
+                }
+                let now = self.clock.now();
+                let _ = wi
+                    .record_evidence(
+                        opensecond_db::RecordEvidenceInput {
+                            thread_id: room_id,
+                            kind: opensecond_core::work_item::EvidenceKind::Artifact,
+                            external_uri: format!("opensecond://messaging/hook/{}", tid.get()),
+                            external_id: Some(format!("messaging_hook:{}", tid.get())),
+                            commit_sha: None,
+                            state: opensecond_core::work_item::EvidenceState::Passed,
+                            trust_level:
+                                opensecond_core::work_item::EvidenceTrustLevel::KernelObserved,
+                            source_plugin: "messaging".to_owned(),
+                            payload_json: serde_json::json!({ "resolved": true }),
+                            observed_at: now,
+                            idempotency_key: Some(format!("messaging_hook:done:{}", tid.get())),
+                            auto_advance: true,
+                        },
+                        now,
+                    )
+                    .await
+                    .map_err(failed)?;
+                let _ = wi
+                    .transition_stage(
+                        opensecond_db::TransitionStageInput {
+                            thread_id: room_id,
+                            to: opensecond_core::work_item::WorkStatus::Done,
+                            actor: opensecond_core::work_item::WorkActor::human_owner("kernel"),
+                            reason: Some("Completed by messaging hook".to_owned()),
+                            manual_close: true,
+                            idempotency_key: None,
+                        },
+                        now,
+                    )
+                    .await
+                    .map_err(failed)?;
                 self.tasks
                     .update(
-                        task_id(task),
+                        tid,
                         opensecond_core::task::TaskChange::status(
                             opensecond_core::task::Status::Done,
                         ),
-                        opensecond_core::task::Who::Assistant,
+                        opensecond_core::task::Who::Person,
                         None,
                     )
                     .await

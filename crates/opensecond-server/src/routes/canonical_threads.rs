@@ -228,6 +228,7 @@ pub(super) async fn detail(
         (status = 401, description = "No signed-in device", body = ErrorBody),
         (status = 403, description = "Access denied by scope containment", body = ErrorBody),
         (status = 404, description = "Thread not found", body = ErrorBody),
+        (status = 409, description = "Unmet required checks or shipped item cannot revert", body = ErrorBody),
     )
 )]
 pub(super) async fn update(
@@ -346,6 +347,7 @@ pub(super) async fn reply(
         (status = 401, description = "No signed-in device", body = ErrorBody),
         (status = 403, description = "Access denied by scope containment", body = ErrorBody),
         (status = 404, description = "Thread not found", body = ErrorBody),
+        (status = 409, description = "Unmet required checks or shipped item cannot revert", body = ErrorBody),
     )
 )]
 pub(super) async fn update_work(
