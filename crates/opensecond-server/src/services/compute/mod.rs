@@ -861,7 +861,7 @@ impl ComputeService {
     }
 
     /// Returns `(space_id, permitted_account_ids)` for server-local Claude accounts granted to
-    /// `room_id`'s Space via [`Self::effective_grants_for_space`].
+    /// `room_id`'s Space via `Self::effective_grants_for_space`.
     ///
     /// # Errors
     ///

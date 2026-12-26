@@ -699,6 +699,21 @@ async fn runner_turn_uses_room_prompt_for_and_real_space_and_guest_identity() {
         )
         .await
         .unwrap();
+    db.compute()
+        .set_space_config(
+            custom_space.id,
+            None,
+            &BTreeMap::new(),
+            &[opensecond_core::compute::SpaceComputeGrant {
+                space_id: custom_space.id.get(),
+                device: "workstation".to_owned(),
+                instance_id: "a1".to_owned(),
+            }],
+            true,
+            now,
+        )
+        .await
+        .unwrap();
     db.rooms()
         .update_owner_fields(
             room,
