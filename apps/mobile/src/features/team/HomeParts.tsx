@@ -2,12 +2,12 @@ import type { ComponentRef, RefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import type { SpaceView } from "@/api";
 import { shortAgo } from "@/features/chat/rooms";
-import { ChannelIcon } from "@/features/notifications/ChannelIcon";
 import { minTap, useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 import { FaceRing } from "./FaceRing";
+import { GroupRing } from "./GroupRing";
 import { rowAttention, splitHighlight, type HomeRow } from "./model";
-import type { TeammateRingSummary } from "./rings";
+import type { GroupRingSummary, TeammateRingSummary } from "./rings";
 
 function HighlightedText({ text, query, highlightColor }: { text: string; query?: string; highlightColor: string }) {
   const parts = splitHighlight(text, query ?? "");
@@ -181,13 +181,15 @@ export function SpaceChipsRow({
 }
 
 /**
- * A row of the Chats list: a teammate's face ring (or a channel's icon), its name with optional Space disambiguation tag,
- * timestamp, preview/search snippet, and waiting dot or unread count badge.
+ * A row of the Chats list: a teammate's face ring or a group's face cluster ring, its name with optional Space
+ * disambiguation tag, timestamp, preview/search snippet, and waiting dot or unread count badge.
+ * Both agent and group rows share one outer container and text body so every vertical edge aligns.
  */
 export function HomeRowView({
   row,
   draftPreview,
   ring,
+  groupRing,
   spaceTag,
   query,
   matchedSnippet,
@@ -198,6 +200,7 @@ export function HomeRowView({
   row: HomeRow;
   draftPreview?: string | null;
   ring?: TeammateRingSummary | null;
+  groupRing?: GroupRingSummary | null;
   spaceTag?: string | null;
   query?: string;
   matchedSnippet?: string | null;
@@ -273,9 +276,9 @@ export function HomeRowView({
     </View>
   );
 
-  if (row.role !== null) {
-    return (
-      <View style={styles.row}>
+  return (
+    <View testID={`home-row-container-${row.room}`} style={styles.row}>
+      {row.role !== null ? (
         <FaceRing
           role={row.role}
           name={row.name}
@@ -285,30 +288,27 @@ export function HomeRowView({
           asleep={row.state === "sleep"}
           onPress={onRingPress ?? onPress}
         />
-        <Pressable
-          testID={`home-row-${row.room}`}
-          onPress={onPress}
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          style={({ pressed }) => [styles.rowBody, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
-        >
-          {textContent}
-        </Pressable>
-      </View>
-    );
-  }
-
-  return (
-    <Pressable
-      testID={`home-row-${row.room}`}
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
-    >
-      <ChannelIcon room={row.room} name={row.name} icon={row.icon} working={row.state === "working"} size={50} />
-      {textContent}
-    </Pressable>
+      ) : (
+        <GroupRing
+          room={row.room}
+          name={row.name}
+          faces={row.groupFaces ?? []}
+          memberNames={row.groupMemberNames}
+          spaceTag={spaceTag}
+          ring={groupRing}
+          onPress={onRingPress ?? onPress}
+        />
+      )}
+      <Pressable
+        testID={`home-row-${row.room}`}
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        style={({ pressed }) => [styles.rowBody, { backgroundColor: pressed ? colors.surfaceL3 : "transparent" }]}
+      >
+        {textContent}
+      </Pressable>
+    </View>
   );
 }
 

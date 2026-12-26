@@ -166,6 +166,9 @@ vi.mock("@/ui", () => ({
   },
   floatingTopInset: (top: number) => top + 64,
   GlassPill: box("div"),
+  GroupAvatar: ({ testID, faces, showRing }: { testID?: string; faces: readonly { id: string }[]; showRing?: boolean }) => (
+    <b data-testid={testID} data-group-faces={faces.map((f) => f.id).join(",")} data-show-ring={String(showRing)} />
+  ),
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   TeammateAvatar: ({ role, state, name }: { role: string; state?: string; name: string }) => (
     <b data-role={role} data-state={state} data-name={name} />
@@ -175,7 +178,6 @@ vi.mock("@/ui", () => ({
 }));
 
 const { ChatTopBar } = await import("./ChatTopBar");
-vi.mock("@/features/notifications/ChannelIcon", () => ({ ChannelIcon: ({ room }: { room: number }) => <b data-channel={room} /> }));
 
 const { ChatTitle } = await import("./ChatTitle");
 const { LivePlanDock } = await import("./LivePlanDock");
@@ -260,7 +262,7 @@ describe("the room's floating top bar", () => {
     expect(onMenuOpen).toHaveBeenCalledWith(true);
   });
 
-  it("keeps a working room's title capsule calm with no working dot, and draws a channel with its own icon", () => {
+  it("keeps a working room's title capsule calm with no working dot, and draws a channel with unringed GroupAvatar", () => {
     const working = renderToStaticMarkup(
       <ChatTitle
         name="Billing PR"
@@ -275,11 +277,32 @@ describe("the room's floating top bar", () => {
       <ChatTitle
         name="Northstar"
         status={{ text: "Ready", tone: "secondary" }}
-        face={{ kind: "channel", room: 7, icon: null }}
+        face={{
+          kind: "channel",
+          room: 7,
+          faces: [
+            { id: "theo", name: "Theo", role: "coder", lookKey: "coder:A2", isLead: true },
+            { id: "elena", name: "Elena", role: "scout", lookKey: "scout:C5", isLead: false },
+          ],
+          icon: null,
+        }}
         onPress={noop}
       />,
     );
-    expect(channel).toContain('data-channel="7"');
+    expect(channel).toContain('data-testid="chat-header-group-avatar-7"');
+    expect(channel).toContain('data-group-faces="theo,elena"');
+    expect(channel).toContain('data-show-ring="false"');
+
+    const emptyChannel = renderToStaticMarkup(
+      <ChatTitle
+        name="book-club"
+        status={{ text: "Ready", tone: "secondary" }}
+        face={{ kind: "channel", room: 8, faces: [], icon: null }}
+        onPress={noop}
+      />,
+    );
+    expect(emptyChannel).toContain('data-group-faces=""');
+    expect(emptyChannel).toContain('data-show-ring="false"');
   });
 });
 

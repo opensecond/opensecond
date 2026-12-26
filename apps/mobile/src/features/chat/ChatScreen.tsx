@@ -714,8 +714,24 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         agent: agent ?? null,
         thread: thread !== null,
         icon: roomNotifPrefs.icon ?? (issuesRoom ? ISSUES_CHANNEL_DEFAULT_ICON : null),
+        members: current?.agents,
+        leadAgentId: current?.leadAgentId,
+        agents: data?.agents,
+        assistantName: assistant,
       }),
-    [room, current?.name, name, agent, thread, roomNotifPrefs.icon, issuesRoom],
+    [
+      room,
+      current?.name,
+      current?.agents,
+      current?.leadAgentId,
+      name,
+      agent,
+      thread,
+      roomNotifPrefs.icon,
+      issuesRoom,
+      data?.agents,
+      assistant,
+    ],
   );
   // Who the room belongs to, to configure: its own agent, or your assistant in the main room; a channel has its roster.
   const ownerId = agent?.id ?? (room === mainRoom ? "main" : null);

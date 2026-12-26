@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { StoryIssue, TeammateRingSummary } from "./rings";
-import { openTeammateStory, stepStory, storyConfirmationText } from "./storyModel";
+import type { GroupRingSummary, StoryIssue, TeammateRingSummary } from "./rings";
+import { openGroupStory, openTeammateStory, stepStory, storyConfirmationText } from "./storyModel";
 
 const makeIssue = (taskId: number, state: StoryIssue["state"], teammateId: string): StoryIssue => ({
   taskId,
@@ -62,6 +62,46 @@ describe("story navigation model", () => {
 
     // Closes once nobody else waits on owner.
     expect(stepStory(s2, 1, ordered)).toBeNull();
+  });
+
+  it("opens only non-empty group stories and closes after the last issue in the group", () => {
+    const emptyGroup: GroupRingSummary = {
+      room: 23,
+      name: "book-club",
+      isIssues: false,
+      issues: [],
+      needsCount: 0,
+      movingCount: 0,
+      pausedCount: 0,
+      waitingCount: 0,
+      signature: "",
+      spokenLabel: "book-club, no open issues",
+    };
+    const activeGroup: GroupRingSummary = {
+      room: 20,
+      name: "product-launch",
+      isIssues: false,
+      issues: [makeIssue(11, "needs", "maya"), makeIssue(12, "moving", "theo")],
+      needsCount: 1,
+      movingCount: 1,
+      pausedCount: 0,
+      waitingCount: 0,
+      signature: "11:needs|12:moving",
+      spokenLabel: "product-launch, 1 needs you, 1 working",
+    };
+    const groups = new Map([
+      [23, emptyGroup],
+      [20, activeGroup],
+    ]);
+    const otherTeammates = [summary("elena", [makeIssue(99, "needs", "elena")])];
+
+    expect(openGroupStory(23, groups)).toBeNull();
+    const s0 = openGroupStory(20, groups)!;
+    expect(s0).toMatchObject({ teammateId: "group:20", index: 0 });
+    expect(stepStory(s0, -1, otherTeammates)!.index).toBe(0);
+    const s1 = stepStory(s0, 1, otherTeammates)!;
+    expect(s1).toMatchObject({ teammateId: "group:20", index: 1 });
+    expect(stepStory(s1, 1, otherTeammates)).toBeNull();
   });
 
   it("formats calm confirmation lines", () => {

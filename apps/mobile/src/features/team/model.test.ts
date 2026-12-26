@@ -311,4 +311,54 @@ describe("chats bottom bar counts, disambiguation, and live search", () => {
       { text: " world", match: false },
     ]);
   });
+
+  it("keeps groupFaces ordered Lead-first + join order across new messages, Space filters, and search", () => {
+    const members = [
+      { agent: "theo", name: "Theo", mode: "active", lanePolicy: "per_channel", role: "member", joinedAt: "2026-12-01T10:00:00Z" },
+      { agent: "elena", name: "Elena", mode: "active", lanePolicy: "per_channel", role: "member", joinedAt: "2026-12-01T11:00:00Z" },
+      {
+        agent: "sam",
+        name: "Sam",
+        mode: "active",
+        lanePolicy: "per_channel",
+        role: "member",
+        isLead: true,
+        joinedAt: "2026-12-04T09:00:00Z",
+      },
+    ];
+    const before = {
+      rooms: [
+        room(1, { project: null, name: "Main" }),
+        room(20, { name: "product-launch", space: 1, last: "First line", lastAt: "2026-12-25T09:00:00Z", agents: members }),
+      ],
+      agents: [],
+    } as unknown as OpenSecondState;
+
+    const after = {
+      rooms: [
+        room(1, { project: null, name: "Main" }),
+        room(20, {
+          name: "product-launch",
+          space: 1,
+          unread: 4,
+          working: ["elena"],
+          last: "Elena just replied!",
+          lastAt: "2026-12-25T12:00:00Z",
+          agents: members,
+        }),
+      ],
+      agents: [],
+    } as unknown as OpenSecondState;
+
+    const rowsBefore = homeRows(before, new Set(), null);
+    const rowsAfter = homeRows(after, new Set(), null);
+    expect(rowsBefore.find((r) => r.room === 20)!.groupFaces!.map((f) => f.id)).toEqual(["sam", "theo", "elena"]);
+    expect(rowsAfter.find((r) => r.room === 20)!.groupFaces).toEqual(rowsBefore.find((r) => r.room === 20)!.groupFaces);
+
+    const filtered = buildChatList({ allRows: rowsAfter, space: 1, query: "", mainRoomId: 1 });
+    expect(filtered.entries[0]!.row.groupFaces!.map((f) => f.id)).toEqual(["sam", "theo", "elena"]);
+
+    const searched = buildChatList({ allRows: rowsAfter, space: 1, query: "replied", mainRoomId: 1 });
+    expect(searched.entries[0]!.row.groupFaces!.map((f) => f.id)).toEqual(["sam", "theo", "elena"]);
+  });
 });

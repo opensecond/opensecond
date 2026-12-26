@@ -8,6 +8,7 @@ import { ISSUES_CHANNEL_DEFAULT_ICON, isIssuesChannel, issuesChannelSummary } fr
 import { needsRows, needsSummary } from "@/features/needsYou/model";
 import type { CastRole } from "@/theme/warm";
 import { castRoleFor, type CastState } from "@/ui/cast";
+import { orderGroupMembers, selectGroupFaces, type GroupAvatarFace } from "@/ui/groupAvatarModel";
 
 /**
  * The home list: your teammates first (your own assistant, the lead, then each agent), then the channels you share
@@ -39,6 +40,10 @@ export interface HomeRow {
   agentId?: string | null;
   /** True for the Space's canonical `# issues` tracker channel. */
   isIssues?: boolean;
+  /** Up to 4 ordered agent faces shown inside a group avatar ring. */
+  groupFaces?: readonly GroupAvatarFace[];
+  /** Full ordered list of member display names for group avatar accessibility labels. */
+  groupMemberNames?: readonly string[];
 }
 
 /** What Home has to show: your team, or why not (still reaching it, slow connection, no internet, no computer linked, or yours out of reach). */
@@ -216,6 +221,7 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
   const mainId = mainRoomOf(all, agents);
   const needs = roomNeedsTo(byRoom, total, mainId);
   const split = splitAgentRooms(all, agents);
+  const leadName = assistantName(state);
 
   const row = (room: RoomRow, role: CastRole | null, agent?: AgentRow): HomeRow => {
     const brake = agent?.budget?.brake === "hard_brake";
@@ -225,6 +231,15 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
     const issueSum = isIssues ? issuesChannelSummary(state.issues, gone, issueSpace) : null;
     const waiting = isIssues ? issueSum!.needsCount : Math.max(needs.get(room.id) ?? 0, escalated ? 1 : 0);
     const kind = role ? "teammate" : "channel";
+    const orderedGroup =
+      role === null
+        ? orderGroupMembers({
+            members: room.agents,
+            leadAgentId: room.leadAgentId,
+            agents,
+            assistantName: leadName,
+          })
+        : null;
     const descendants = agent?.workSummary?.descendants ?? 0;
     const basePreview = isIssues ? issueSum!.preview : roomPreview(room);
     const preview =
@@ -257,6 +272,12 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
       space: room.space ?? null,
       agentId: role === "lead" ? "main" : (agent?.id ?? null),
       isIssues,
+      ...(orderedGroup
+        ? {
+            groupFaces: selectGroupFaces(orderedGroup),
+            groupMemberNames: orderedGroup.map((m) => m.name),
+          }
+        : {}),
     };
   };
 

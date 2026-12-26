@@ -54,6 +54,22 @@ export { TextField, type TextFieldProps } from "./TextField";
 export { Toggle } from "./Toggle";
 export { usePullRefresh } from "./usePullRefresh";
 export { CastFace, TeammateAvatar, type FaceInk, type TeammateAvatarProps } from "./TeammateAvatar";
+export { GroupAvatar, type GroupAvatarProps, type GroupAvatarRingSegment, type GroupAvatarRingState } from "./GroupAvatar";
+export {
+  GROUP_FACE_LAYOUTS,
+  GROUP_FACE_SAFE_DIAMETER,
+  GROUP_RING_BOX,
+  MAX_GROUP_FACES,
+  groupAvatarAccessibilityLabel,
+  groupFaceSlots,
+  orderGroupMembers,
+  resolveGroupFaces,
+  selectGroupFaces,
+  type GroupAvatarFace,
+  type GroupFaceRatio,
+  type GroupFaceSlot,
+  type GroupMembersInput,
+} from "./groupAvatarModel";
 export {
   CAST_MIDDLE,
   CAST_STYLES,

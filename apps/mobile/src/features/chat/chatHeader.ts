@@ -1,6 +1,7 @@
-import type { RoomNotificationIcon, RoomRow, ThreadMeta } from "@/api";
+import type { AgentRow, RoomNotificationIcon, RoomRow, ScopeAgent, ThreadMeta } from "@/api";
 import type { CastRole } from "@/theme/warm";
 import { castRoleFor } from "@/ui/cast";
+import { resolveGroupFaces, type GroupAvatarFace } from "@/ui/groupAvatarModel";
 import type { IconName } from "@/ui/Icon";
 
 export type ChatHeaderLeftState =
@@ -45,14 +46,15 @@ export function chatHeaderLeftState(thread: ThreadMeta | null, unreadOtherRooms:
   };
 }
 
-/** What the title capsule shows: your lead in the main room, an agent's own face in its room, a channel's own icon in a channel. */
+/** What the title capsule shows: your lead in the main room, an agent's own face in its room, or a channel's group faces. */
 export type ChatFace =
-  { kind: "one"; role: CastRole; lead: boolean } | { kind: "channel"; room: number; icon: RoomNotificationIcon | null };
+  | { kind: "one"; role: CastRole; lead: boolean }
+  | { kind: "channel"; room: number; faces: readonly GroupAvatarFace[]; icon: RoomNotificationIcon | null };
 
 /**
  * Which face the room's title capsule draws, the same one the home list draws for that row: the lead for your own
  * assistant, the agent's cast member in its room, one face for a task thread (it is one piece of work), and a channel's
- * own icon.
+ * ordered group faces (up to 4, or `#` when empty).
  */
 export function chatFace(input: {
   main: boolean;
@@ -62,11 +64,29 @@ export function chatFace(input: {
   thread?: boolean;
   /** The channel's icon as you set it. */
   icon?: RoomNotificationIcon | null;
+  /** The channel's roster members in stored order (omit or empty for `#`). */
+  members?: readonly ScopeAgent[] | null;
+  /** The channel's designated lead agent id. */
+  leadAgentId?: string | null;
+  /** Configured agents for display-name resolution. */
+  agents?: readonly Pick<AgentRow, "id" | "name">[] | null;
+  /** Owner's assistant display name when `"main"` is a member. */
+  assistantName?: string | null;
 }): ChatFace {
   if (input.agent) return { kind: "one", role: castRoleFor({ id: input.agent.id, name: input.agent.name }), lead: false };
   if (input.main && !input.thread) return { kind: "one", role: "lead", lead: true };
   if (input.thread) return { kind: "one", role: castRoleFor({ id: input.room, name: input.name }), lead: false };
-  return { kind: "channel", room: input.room, icon: input.icon ?? null };
+  return {
+    kind: "channel",
+    room: input.room,
+    faces: resolveGroupFaces({
+      members: input.members,
+      leadAgentId: input.leadAgentId,
+      agents: input.agents,
+      assistantName: input.assistantName,
+    }),
+    icon: input.icon ?? null,
+  };
 }
 
 /** One row of the conversation's settings, the sheet its title capsule opens (inside a thread, its ••• circle). */

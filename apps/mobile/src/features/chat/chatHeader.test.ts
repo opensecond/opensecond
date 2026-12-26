@@ -62,11 +62,29 @@ describe("chatFace", () => {
     expect(thread.kind).toBe("one");
   });
 
-  it("draws a channel with its own icon, whichever bots are in it", () => {
+  it("draws a channel with ordered group faces (or empty for # fallback)", () => {
     const channel = { main: false, room: 9, name: "Northstar launch" };
     const icon = { kind: "geometry" as const, shape: "hex", color: "#5B74A8" };
-    expect(chatFace({ ...channel, icon })).toEqual({ kind: "channel", room: 9, icon });
-    expect(chatFace(channel)).toEqual({ kind: "channel", room: 9, icon: null });
+    const members = [
+      { agent: "theo", name: "Theo", mode: "active", lanePolicy: "per_channel", role: "member", joinedAt: "2026-12-01T10:00:00Z" },
+      {
+        agent: "elena",
+        name: "Elena",
+        mode: "active",
+        lanePolicy: "per_channel",
+        role: "member",
+        isLead: true,
+        joinedAt: "2026-12-02T10:00:00Z",
+      },
+    ];
+    const withMembers = chatFace({ ...channel, icon, members });
+    expect(withMembers.kind).toBe("channel");
+    if (withMembers.kind === "channel") {
+      expect(withMembers.room).toBe(9);
+      expect(withMembers.icon).toEqual(icon);
+      expect(withMembers.faces.map((f) => f.id)).toEqual(["elena", "theo"]);
+    }
+    expect(chatFace(channel)).toEqual({ kind: "channel", room: 9, faces: [], icon: null });
   });
 });
 

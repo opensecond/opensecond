@@ -26,6 +26,7 @@ vi.mock("react-native", () => ({
   View: box("div"),
   Pressable: box("div"),
   ScrollView: box("div"),
+  Text: box("span"),
   TextInput: ({ testID, placeholder }: Props) => <input data-testid={testID} placeholder={placeholder as string} />,
 }));
 
@@ -46,6 +47,11 @@ vi.mock("@/theme", () => ({
       sunFill: "#FFF6E4",
       sunLine: "rgba(224, 148, 30, 0.42)",
       waitingInk: "#1B1712",
+      okDot: "#3BA56E",
+      ringNeeds: "#FFB84D",
+      ringMoving: "#3BA56E",
+      ringUpNext: "rgba(40, 28, 12, 0.20)",
+      ringTrack: "#E7E1D7",
       chipBg: "#F4F0E9",
       chipSelectedBg: "#FFE9C2",
       chipSelectedInk: "#8A5200",
@@ -55,11 +61,29 @@ vi.mock("@/theme", () => ({
   }),
 }));
 
-vi.mock("@/ui", () => ({
-  Icon: ({ name }: { name: string }) => <i data-icon={name} />,
-  TeammateAvatar: ({ role, state }: { role: string; state: string }) => <b data-role={role} data-state={state} />,
+vi.mock("@/ui/Text", () => ({
   Text: box("span"),
 }));
+
+vi.mock("@/ui/TeammateAvatar", () => ({
+  TeammateAvatar: ({ role, state, name, frame }: { role: string; state: string; name?: string; frame?: string }) => (
+    <b data-role={role} data-state={state} data-name={name} data-frame={frame} />
+  ),
+}));
+
+vi.mock("@/ui", async () => {
+  const actual = await vi.importActual<typeof import("@/ui/groupAvatarModel")>("@/ui/groupAvatarModel");
+  const { GroupAvatar } = await vi.importActual<typeof import("@/ui/GroupAvatar")>("@/ui/GroupAvatar");
+  return {
+    ...actual,
+    GroupAvatar,
+    Icon: ({ name }: { name: string }) => <i data-icon={name} />,
+    TeammateAvatar: ({ role, state, name, frame }: { role: string; state: string; name?: string; frame?: string }) => (
+      <b data-role={role} data-state={state} data-name={name} data-frame={frame} />
+    ),
+    Text: box("span"),
+  };
+});
 
 vi.mock("react-native-reanimated", () => ({
   default: { View: box("div") },
@@ -74,12 +98,6 @@ vi.mock("react-native-svg", () => ({
   default: ({ children, testID }: Props) => <svg data-testid={testID}>{children}</svg>,
   Circle: ({ cx, cy, r, stroke }: { cx?: number; cy?: number; r?: number; stroke?: string }) => (
     <circle cx={cx} cy={cy} r={r} stroke={stroke} />
-  ),
-}));
-
-vi.mock("@/features/notifications/ChannelIcon", () => ({
-  ChannelIcon: ({ room, icon, working }: { room: number; icon: { kind: string } | null; working: boolean }) => (
-    <b data-channel={room} data-icon-kind={icon?.kind} data-working={working} />
   ),
 }));
 
@@ -154,14 +172,116 @@ describe("Chats UI parts", () => {
     expect(searched).toContain("#8A5200");
   });
 
-  it("draws a channel with its own icon, never a bot's face", () => {
-    const icon = { kind: "badge" as const, glyph: "🚀", color: "#E0501E" };
-    const channel = row({ kind: "channel", room: 7, name: "Team Updates", role: null, icon, state: "working" });
-    const html = renderToStaticMarkup(<HomeRowView row={channel} onPress={() => undefined} />);
-    expect(html).toContain('data-channel="7"');
-    expect(html).toContain('data-icon-kind="badge"');
-    expect(html).toContain('data-working="true"');
-    expect(html).not.toContain("data-role=");
+  it("draws a group row with GroupRing, agent faces, issue ring segments, and # fallback for 0 agents", () => {
+    const channel = row({
+      kind: "channel",
+      room: 7,
+      name: "product-launch",
+      role: null,
+      groupFaces: [
+        { id: "theo", name: "Theo", role: "coder", lookKey: "coder:A2", isLead: true },
+        { id: "elena", name: "Elena", role: "scout", lookKey: "scout:C5", isLead: false },
+        { id: "sam", name: "Sam", role: "everyday", lookKey: "everyday:B3", isLead: false },
+      ],
+      groupMemberNames: ["Theo", "Elena", "Sam"],
+    });
+    const groupRing = {
+      room: 7,
+      name: "product-launch",
+      isIssues: false,
+      needsCount: 1,
+      movingCount: 1,
+      pausedCount: 0,
+      waitingCount: 1,
+      signature: "1:needs|2:moving|3:waiting",
+      spokenLabel: "product-launch, 1 needs you, 1 working, 1 up next",
+      issues: [
+        {
+          taskId: 1,
+          key: "OS-1",
+          title: "One",
+          body: "",
+          state: "needs" as const,
+          teammateId: "theo",
+          teammateName: "Theo",
+          role: "coder" as const,
+          threadRoom: null,
+          chatRoom: 7,
+          decision: null,
+          options: [],
+        },
+        {
+          taskId: 2,
+          key: "OS-2",
+          title: "Two",
+          body: "",
+          state: "moving" as const,
+          teammateId: "elena",
+          teammateName: "Elena",
+          role: "scout" as const,
+          threadRoom: null,
+          chatRoom: 7,
+          decision: null,
+          options: [],
+        },
+        {
+          taskId: 3,
+          key: "OS-3",
+          title: "Three",
+          body: "",
+          state: "waiting" as const,
+          teammateId: "sam",
+          teammateName: "Sam",
+          role: "everyday" as const,
+          threadRoom: null,
+          chatRoom: 7,
+          decision: null,
+          options: [],
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <HomeRowView row={channel} groupRing={groupRing} query="launch" matchedSnippet="Ready for launch" onPress={() => undefined} />,
+    );
+    expect(html).toContain('data-testid="home-row-ring-7"');
+    expect(html).toContain('data-testid="group-avatar-7"');
+    expect((html.match(/data-frame="native"/g) ?? []).length).toBe(3);
+    expect(html).toContain('stroke="#FFB84D"');
+    expect(html).toContain('stroke="#3BA56E"');
+    expect(html).toContain('stroke="rgba(40, 28, 12, 0.20)"');
+    expect(html).toContain('aria-label="product-launch, group with Theo, Elena and Sam, 1 needs you, 1 working, 1 up next"');
+
+    const empty = renderToStaticMarkup(
+      <HomeRowView
+        row={row({ kind: "channel", room: 8, name: "book-club", role: null, groupFaces: [], groupMemberNames: [] })}
+        onPress={() => undefined}
+      />,
+    );
+    expect(empty).toContain('data-testid="group-avatar-8-hash"');
+    expect(empty).toContain(">#<");
+    expect(empty).toContain('stroke="#E7E1D7"');
+  });
+
+  it("shares identical row container and body padding across agent and group rows (no 4 pt discrepancy)", () => {
+    const extractStyle = (html: string, testID: string): Record<string, unknown> => {
+      const escaped = testID.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = new RegExp(`data-testid="${escaped}"[^>]*data-style="([^"]+)"`).exec(html);
+      expect(match, `style for ${testID}`).not.toBeNull();
+      const parsed = JSON.parse(match![1]!.replace(/&quot;/g, '"')) as Record<string, unknown> | Record<string, unknown>[];
+      return Array.isArray(parsed) ? Object.assign({}, ...parsed) : parsed;
+    };
+
+    const agentHtml = renderToStaticMarkup(
+      <HomeRowView row={row({ room: 1, kind: "teammate", role: "coder" })} onPress={() => undefined} />,
+    );
+    const groupHtml = renderToStaticMarkup(
+      <HomeRowView row={row({ room: 2, kind: "channel", role: null, groupFaces: [] })} onPress={() => undefined} />,
+    );
+
+    expect(extractStyle(agentHtml, "home-row-container-1")).toEqual(extractStyle(groupHtml, "home-row-container-2"));
+    expect(extractStyle(agentHtml, "home-row-1")).toEqual(extractStyle(groupHtml, "home-row-2"));
+    expect(extractStyle(agentHtml, "home-row-1").paddingHorizontal).toBe(4);
+    expect(extractStyle(groupHtml, "home-row-2").paddingHorizontal).toBe(4);
   });
 
   it("renders Space filter chips with counts and trailing + New Space chip", () => {

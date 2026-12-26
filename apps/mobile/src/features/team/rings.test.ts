@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentRow, Issue, OpenSecondState, RoomRow } from "@/api";
 import {
   MAX_RING_SEGMENTS,
+  buildGroupRings,
   buildTeammateRings,
   compressRingStates,
   resolveIssueAgentId,
@@ -242,5 +243,78 @@ describe("teammate issue rings", () => {
     expect(byId.get(202)?.body).toBe("New York is done.");
     expect(byId.get(203)?.body).toBe("");
     expect(byId.get(204)?.body).toBe("Bring the sample cards on Monday.");
+  });
+});
+
+describe("group issue rings", () => {
+  it("attributes open issues to host groups via channelId, threadRoom, and pid, and aggregates Space issues on # issues", () => {
+    const state = {
+      rooms: [
+        room(1, { name: "Main", space: 1 }),
+        room(10, { name: "Maya", space: 1 }),
+        room(20, { name: "product-launch", space: 1, project: 5 }),
+        room(21, { name: "issues", space: 1 }),
+        room(22, { name: "issues", space: 2 }),
+        room(23, { name: "book-club", space: 1 }),
+        room(40, { name: "Push fix", parent: 20, task: 302 }),
+      ],
+      agents: [agent("maya", 10, "Maya")],
+      issues: [
+        issue(301, {
+          key: "OS-301",
+          title: "Release decision",
+          status: "waiting",
+          spaceId: 1,
+          channelId: 20,
+          assigneeAgentId: "maya",
+        } as Partial<Issue>),
+        issue(302, {
+          key: "OS-302",
+          title: "Push fix",
+          status: "working",
+          spaceId: 1,
+          threadRoom: 40,
+          live: liveRun("pc", "r-302"),
+        } as Partial<Issue>),
+        issue(303, {
+          key: "OS-303",
+          title: "Smoke check",
+          status: "todo",
+          spaceId: 1,
+          pid: 5,
+        } as Partial<Issue>),
+        issue(304, { key: "OS-304", title: "Already done", status: "done", spaceId: 1, channelId: 20 } as Partial<Issue>),
+        issue(305, { key: "OS-305", title: "Canceled item", status: "canceled", spaceId: 1, channelId: 20 } as Partial<Issue>),
+        issue(306, { key: "OS-306", title: "Archived item", section: "archived", spaceId: 1, channelId: 20 } as Partial<Issue>),
+        issue(307, { key: "OS-307", title: "Finding", kind: "finding", status: "waiting", spaceId: 1, channelId: 20 } as Partial<Issue>),
+        issue(308, { key: "OS-308", title: "Space 2 issue", status: "todo", spaceId: 2 } as Partial<Issue>),
+      ],
+      approvals: [],
+    } as unknown as OpenSecondState;
+
+    const groups = buildGroupRings(state, new Set(), null);
+    const launch = groups.get(20)!;
+    expect(launch).toMatchObject({
+      room: 20,
+      name: "product-launch",
+      isIssues: false,
+      needsCount: 1,
+      movingCount: 1,
+      pausedCount: 0,
+      waitingCount: 1,
+      spokenLabel: "product-launch, 1 needs you, 1 working, 1 up next",
+    });
+    expect(launch.issues.map((i) => i.state)).toEqual(["needs", "moving", "waiting"]);
+
+    const space1Issues = groups.get(21)!;
+    expect(space1Issues.isIssues).toBe(true);
+    expect(space1Issues.issues.map((i) => i.taskId)).toEqual([301, 302, 303]);
+
+    const space2Issues = groups.get(22)!;
+    expect(space2Issues.issues.map((i) => i.taskId)).toEqual([308]);
+
+    const empty = groups.get(23)!;
+    expect(empty.issues).toEqual([]);
+    expect(empty.spokenLabel).toBe("book-club, no open issues");
   });
 });
