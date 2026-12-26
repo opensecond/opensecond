@@ -16,6 +16,9 @@ export type Author = typeof OWNER | typeof ASSISTANT;
 /** The request header that tells the server which room is on screen (GET /api/state). */
 export const LOOKING_HEADER = "X-OpenSecond-Looking";
 
+/** The request header carrying the caller's Space/room scope for canonical thread and work-item routes. */
+export const CALLER_SCOPE_HEADER = "x-opensecond-scope";
+
 /** The request header carrying a lite account sign-in token on POST /api/talk. */
 export const LITE_TOKEN_HEADER = "X-Ember-Lite-Token";
 

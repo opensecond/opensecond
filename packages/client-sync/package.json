@@ -18,7 +18,8 @@
     "./bootstrap": "./src/bootstrap.ts",
     "./prefetchPolicy": "./src/prefetchPolicy.ts",
     "./sseGapTracker": "./src/sseGapTracker.ts",
-    "./syncTypes": "./src/syncTypes.ts"
+    "./syncTypes": "./src/syncTypes.ts",
+    "./workItemSelectors": "./src/workItemSelectors.ts"
   },
   "engines": {
     "node": "^22.18.0"

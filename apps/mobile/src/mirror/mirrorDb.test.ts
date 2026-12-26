@@ -126,7 +126,15 @@ describe("mirrorDb (real node:sqlite)", () => {
       "idx_outbox_pending",
       "idx_room_members_agent",
       "idx_rooms_space_activity",
+      "idx_threads_board_stage",
       "idx_threads_needs_updated",
+      "idx_wia_agent_role",
+      "idx_wia_single_lead",
+      "idx_wic_thread_status",
+      "idx_wie_commit_sha",
+      "idx_wie_thread_kind",
+      "idx_wiev_thread_time",
+      "idx_wir_thread_kind",
     ]);
 
     // room_members.mode CHECK constraint rejects invalid values.
@@ -186,27 +194,28 @@ describe("mirrorDb (real node:sqlite)", () => {
       payload: { text: "queued offline" },
     });
 
-    // Re-open with incompatible schema version 2.
-    const v2 = createMirrorDb(adapter, { targetVersion: 2 });
-    expect(v2.migration.upgraded).toBe(true);
-    expect(v2.migration.rebootstrapRequired).toBe(true);
-    expect(v2.migration.previousVersions).toEqual([1]);
+    // Re-open with an incompatible newer schema version.
+    const nextVersion = MIRROR_SCHEMA_VERSION + 1;
+    const upgraded = createMirrorDb(adapter, { targetVersion: nextVersion });
+    expect(upgraded.migration.upgraded).toBe(true);
+    expect(upgraded.migration.rebootstrapRequired).toBe(true);
+    expect(upgraded.migration.previousVersions).toEqual([MIRROR_SCHEMA_VERSION]);
 
-    expect(v2.getSyncMeta(sid)?.lastSeq).toBe(0);
-    expect(v2.getSyncMeta(sid)?.schemaVersion).toBe(2);
-    expect(v2.getSyncMeta(sid)?.etag).toBeNull();
-    expect(v2.listSpaces(sid)).toEqual([]);
-    expect(v2.listRooms(sid)).toEqual([]);
-    expect(v2.listAgents(sid)).toEqual([]);
-    expect(v2.listRoomMembers(sid, 10)).toEqual([]);
-    expect(v2.listMessages(sid, 10)).toEqual([]);
+    expect(upgraded.getSyncMeta(sid)?.lastSeq).toBe(0);
+    expect(upgraded.getSyncMeta(sid)?.schemaVersion).toBe(nextVersion);
+    expect(upgraded.getSyncMeta(sid)?.etag).toBeNull();
+    expect(upgraded.listSpaces(sid)).toEqual([]);
+    expect(upgraded.listRooms(sid)).toEqual([]);
+    expect(upgraded.listAgents(sid)).toEqual([]);
+    expect(upgraded.listRoomMembers(sid, 10)).toEqual([]);
+    expect(upgraded.listMessages(sid, 10)).toEqual([]);
 
     // Drafts and pending outbox are 100% preserved.
-    const keptDraft = v2.getDraft(sid, 10);
+    const keptDraft = upgraded.getDraft(sid, 10);
     expect(keptDraft?.text).toBe("Unsent draft survives upgrade");
     expect(keptDraft?.quotes).toHaveLength(1);
     expect(keptDraft?.attachments).toHaveLength(1);
-    expect(v2.listOutbox(sid).map((o) => o.clientId)).toEqual(["pending-msg-1"]);
+    expect(upgraded.listOutbox(sid).map((o) => o.clientId)).toEqual(["pending-msg-1"]);
 
     adapter.closeSync();
   });
@@ -251,6 +260,73 @@ describe("mirrorDb (real node:sqlite)", () => {
           updatedAt: "2026-12-24T10:00:00Z",
         },
       ]);
+      db.saveWorkItemDetail(sid, {
+        threadId: 99,
+        key: "OS-99",
+        workKind: "issue",
+        stage: "working",
+        childRequired: true,
+        needsYou: false,
+        needsDecision: false,
+        blocked: false,
+        buildTrackingEnabled: false,
+        regressionFound: false,
+        lead: {
+          id: 1,
+          principalKind: "agent",
+          agentId: "lead-agent",
+          displayName: "Lead",
+          role: "lead",
+          assignedAt: "2026-12-24T10:00:00Z",
+        },
+        helpers: [],
+        proofSummary: {
+          requiredTotal: 1,
+          requiredPassed: 0,
+          requiredFailed: 0,
+          requiredWaived: 0,
+          childrenRequiredTotal: 0,
+          childrenDone: 0,
+          childrenCanceled: 0,
+        },
+        startsAfter: [
+          {
+            id: 1,
+            kind: "depends_on",
+            threadId: 50,
+            key: "OS-50",
+            title: "Upstream",
+            stage: "todo",
+            createdAt: "2026-12-24T10:00:00Z",
+          },
+        ],
+        blocks: [],
+        regressions: [],
+        statusLine: "Working",
+        children: [],
+        proofChecks: [{ id: 1, kind: "custom", label: "Check", required: true, status: "pending" }],
+        evidence: [
+          {
+            id: 1,
+            kind: "artifact",
+            externalUri: "https://example.com/artifact",
+            state: "passed",
+            trustLevel: "kernel_observed",
+            sourcePlugin: "core",
+            observedAt: "2026-12-24T10:00:00Z",
+            updatedAt: "2026-12-24T10:00:00Z",
+          },
+        ],
+        regressionLinks: [],
+        statusHistory: [
+          {
+            id: 1,
+            kind: "created",
+            actor: { kind: "system", displayName: "System" },
+            at: "2026-12-24T10:00:00Z",
+          },
+        ],
+      });
       db.upsertEntity(sid, { kind: ENTITY_KINDS.FACTS, entityKey: "f1", payload: { sid } });
       db.upsertDraft(sid, 10, { text: `draft-${sid}`, quotes: [], attachments: [] });
       db.enqueueOutbox(sid, { clientId: `out-${sid}`, kind: "seen", roomId: 10, payload: { roomId: 10 } });
@@ -276,7 +352,7 @@ describe("mirrorDb (real node:sqlite)", () => {
       const countA = adapter.getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table} WHERE server_id = ?`, [serverA]);
       const countB = adapter.getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table} WHERE server_id = ?`, [serverB]);
       expect(Number(countA?.c)).toBe(0);
-      expect(Number(countB?.c)).toBe(1);
+      expect(Number(countB?.c)).toBe(table === "entities_cache" ? 2 : 1);
     }
 
     adapter.closeSync();

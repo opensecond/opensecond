@@ -1,4 +1,5 @@
 import type {
+  ActorKind,
   Agent,
   AgentAvailabilityStatus,
   AgentBrainView,
@@ -7,14 +8,23 @@ import type {
   AgentPrincipalKind,
   AgentRow,
   Approval,
+  AssignmentRole,
   ChatFile,
   ChatMsg,
   ChatQuote,
+  CheckKind,
+  CheckStatus,
+  ClosureKind,
+  EvidenceKind,
+  EvidenceState,
+  EvidenceTrustLevel,
   GroupInfoResponse,
   GroupMemberView,
   NotificationMode,
   OpenSecondState,
   PinnedMessage,
+  ProofCheckView,
+  RelationKind,
   RoomContextUsage,
   RoomNotificationPage,
   RoomNotificationPrefs,
@@ -24,6 +34,15 @@ import type {
   SpaceView,
   ThreadMeta,
   ThreadSummary,
+  WorkAssignment,
+  WorkEventKind,
+  WorkEventView,
+  WorkEvidenceView,
+  WorkItemDetail,
+  WorkItemSummary,
+  WorkKind,
+  WorkRelationRef,
+  WorkStatus,
 } from "@opensecond/api-types";
 import { safeMirrorJson } from "./serverId";
 
@@ -149,12 +168,101 @@ export interface MirrorThreadRecord {
   urgencyTier: string | null;
   assigneeAgentId: string | null;
   needsYou: boolean;
+  workStage: WorkStatus | null;
+  workKind: WorkKind | null;
+  closureKind: ClosureKind | null;
+  firstDoneAt: string | null;
+  needsDecision: boolean;
+  blocked: boolean;
+  shippedLabel: string | null;
+  regressionFound: boolean;
+  leadKind: ActorKind | null;
+  leadAgentId: string | null;
   summary: ThreadSummary;
   detailJson: string | null;
   etag: string | null;
   detailFetchedAt: string | null;
   updatedAt: string;
   deletedAt: string | null;
+}
+
+export type WorkItemRelationDirection = "outgoing" | "incoming";
+
+export interface MirrorWorkItemAssignmentRecord {
+  serverId: string;
+  threadId: number;
+  id: number;
+  principalKind: ActorKind;
+  agentId: string | null;
+  displayName: string;
+  role: AssignmentRole;
+  assignedAt: string;
+  data: WorkAssignment;
+  updatedAt: string;
+}
+
+export interface MirrorWorkItemCheckRecord {
+  serverId: string;
+  threadId: number;
+  id: number;
+  kind: CheckKind;
+  label: string;
+  targetRef: string | null;
+  required: boolean;
+  status: CheckStatus;
+  satisfiedByEvidenceId: number | null;
+  satisfiedAt: string | null;
+  waiveReason: string | null;
+  data: ProofCheckView;
+  updatedAt: string;
+}
+
+export interface MirrorWorkItemEvidenceRecord {
+  serverId: string;
+  threadId: number;
+  id: number;
+  kind: EvidenceKind;
+  externalUri: string;
+  externalId: string | null;
+  commitSha: string | null;
+  state: EvidenceState;
+  trustLevel: EvidenceTrustLevel;
+  sourcePlugin: string;
+  observedAt: string;
+  updatedAt: string;
+  data: WorkEvidenceView;
+}
+
+export interface MirrorWorkItemRelationRecord {
+  serverId: string;
+  threadId: number;
+  id: number;
+  direction: WorkItemRelationDirection;
+  kind: RelationKind;
+  relatedThreadId: number;
+  relatedKey: string;
+  relatedTitle: string;
+  relatedStage: WorkStatus;
+  note: string | null;
+  createdAt: string;
+  data: WorkRelationRef;
+  updatedAt: string;
+}
+
+export interface MirrorWorkItemEventRecord {
+  serverId: string;
+  threadId: number;
+  id: number;
+  kind: WorkEventKind;
+  fromStatus: WorkStatus | null;
+  toStatus: WorkStatus | null;
+  actorKind: ActorKind;
+  actorId: string | null;
+  reason: string | null;
+  evidenceId: number | null;
+  at: string;
+  data: WorkEventView;
+  updatedAt: string;
 }
 
 export interface MirrorEntityCacheRecord<T = unknown> {
@@ -239,6 +347,7 @@ export const ENTITY_KINDS = {
   AGENT_SUMMARY: "agent_summary",
   GROUP_SUMMARY: "group_summary",
   PINNED_COUNT: "pinned_count",
+  WORK_ITEM_DETAIL: "work_item_detail",
 } as const;
 
 export function normalizeAgentMode(raw: string | null | undefined): AgentMode {
@@ -601,8 +710,11 @@ export function serializeThread(thread: ThreadSummary, nowIso: string) {
   const phaseKind = thread.phase?.kind ?? null;
   const urgency = (thread as { urgencyTier?: string | null }).urgencyTier ?? null;
   const taskId = thread.work?.taskId ?? null;
-  const needsYou =
+  const wi = thread.workItem ?? null;
+  const legacyNeedsYou =
     thread.surface === "needs_you" || urgency === "high" || urgency === "urgent" || phaseKind === "waiting" || thread.status === "waiting";
+  const needsYou = wi ? wi.needsYou : legacyNeedsYou;
+  const assigneeAgentId = wi ? (wi.lead?.agentId ?? null) : (thread.assigneeAgentId ?? thread.work?.assigneeAgentId ?? null);
   return {
     id: thread.id,
     room_id: thread.id,
@@ -613,11 +725,198 @@ export function serializeThread(thread: ThreadSummary, nowIso: string) {
     status: thread.status,
     phase: phaseKind,
     urgency_tier: urgency,
-    assignee_agent_id: thread.assigneeAgentId ?? thread.work?.assigneeAgentId ?? null,
+    assignee_agent_id: assigneeAgentId,
     needs_you: needsYou ? 1 : 0,
+    work_stage: wi?.stage ?? null,
+    work_kind: wi?.workKind ?? null,
+    closure_kind: wi?.closureKind ?? null,
+    first_done_at: wi?.firstDoneAt ?? null,
+    needs_decision: wi?.needsDecision ? 1 : 0,
+    blocked: wi?.blocked ? 1 : 0,
+    shipped_label: wi?.shippedLabel ?? null,
+    regression_found: wi?.regressionFound ? 1 : 0,
+    lead_kind: wi?.lead?.principalKind ?? null,
+    lead_agent_id: wi?.lead?.agentId ?? null,
     summary_json: safeMirrorJson(thread),
     updated_at: thread.lastAt ?? thread.updatedAt ?? thread.createdAt ?? nowIso,
   };
+}
+
+export function serializeWorkItemAssignment(threadId: number, assignment: WorkAssignment, nowIso: string) {
+  return {
+    thread_id: threadId,
+    id: assignment.id,
+    principal_kind: assignment.principalKind,
+    agent_id: assignment.agentId ?? null,
+    display_name: assignment.displayName,
+    role: assignment.role,
+    assigned_at: assignment.assignedAt || nowIso,
+    data_json: safeMirrorJson(assignment),
+    updated_at: nowIso,
+  };
+}
+
+export function serializeWorkItemCheck(threadId: number, check: ProofCheckView, nowIso: string) {
+  return {
+    thread_id: threadId,
+    id: check.id,
+    kind: check.kind,
+    label: check.label,
+    target_ref: check.targetRef ?? null,
+    required: check.required ? 1 : 0,
+    status: check.status,
+    satisfied_by_evidence_id: check.satisfiedByEvidenceId ?? null,
+    satisfied_at: check.satisfiedAt ?? null,
+    waive_reason: check.waiveReason ?? null,
+    data_json: safeMirrorJson(check),
+    updated_at: nowIso,
+  };
+}
+
+export function serializeWorkItemEvidence(threadId: number, evidence: WorkEvidenceView, nowIso: string) {
+  return {
+    thread_id: threadId,
+    id: evidence.id,
+    kind: evidence.kind,
+    external_uri: evidence.externalUri,
+    external_id: evidence.externalId ?? null,
+    commit_sha: evidence.commitSha ?? null,
+    state: evidence.state,
+    trust_level: evidence.trustLevel,
+    source_plugin: evidence.sourcePlugin,
+    observed_at: evidence.observedAt || nowIso,
+    updated_at: evidence.updatedAt || nowIso,
+    data_json: safeMirrorJson(evidence),
+  };
+}
+
+export function serializeWorkItemRelation(
+  threadId: number,
+  direction: WorkItemRelationDirection,
+  relation: WorkRelationRef,
+  nowIso: string,
+) {
+  return {
+    thread_id: threadId,
+    id: relation.id,
+    direction,
+    kind: relation.kind,
+    related_thread_id: relation.threadId,
+    related_key: relation.key,
+    related_title: relation.title,
+    related_stage: relation.stage,
+    note: relation.note ?? null,
+    created_at: relation.createdAt || nowIso,
+    data_json: safeMirrorJson(relation),
+    updated_at: nowIso,
+  };
+}
+
+export function serializeWorkItemEvent(threadId: number, event: WorkEventView, nowIso: string) {
+  return {
+    thread_id: threadId,
+    id: event.id,
+    kind: event.kind,
+    from_status: event.fromStatus ?? null,
+    to_status: event.toStatus ?? null,
+    actor_kind: event.actor.kind,
+    actor_id: event.actor.id ?? null,
+    reason: event.reason ?? null,
+    evidence_id: event.evidenceId ?? null,
+    at: event.at || nowIso,
+    data_json: safeMirrorJson(event),
+    updated_at: nowIso,
+  };
+}
+
+export interface DirectedWorkRelationEntry {
+  direction: WorkItemRelationDirection;
+  relation: WorkRelationRef;
+}
+
+export function extractWorkItemSummaryRelations(summary: WorkItemSummary): DirectedWorkRelationEntry[] {
+  const byId = new Map<number, DirectedWorkRelationEntry>();
+  const add = (direction: WorkItemRelationDirection, relation: WorkRelationRef | null | undefined) => {
+    if (!relation || byId.has(relation.id)) return;
+    byId.set(relation.id, { direction, relation });
+  };
+  for (const rel of summary.startsAfter ?? []) {
+    add(rel.kind === "depends_on" ? "outgoing" : "incoming", rel);
+  }
+  for (const rel of summary.blocks ?? []) {
+    add(rel.kind === "blocks" ? "outgoing" : "incoming", rel);
+  }
+  for (const rel of summary.regressions ?? []) {
+    add("incoming", rel);
+  }
+  add("outgoing", summary.regressionOf);
+  return [...byId.values()];
+}
+
+export function extractWorkItemDetailRelations(detail: WorkItemDetail): DirectedWorkRelationEntry[] {
+  const byId = new Map<number, DirectedWorkRelationEntry>();
+  for (const entry of extractWorkItemSummaryRelations(detail)) {
+    byId.set(entry.relation.id, entry);
+  }
+  for (const rel of detail.regressionLinks ?? []) {
+    if (byId.has(rel.id)) continue;
+    const direction: WorkItemRelationDirection = detail.regressionOf?.id === rel.id ? "outgoing" : "incoming";
+    byId.set(rel.id, { direction, relation: rel });
+  }
+  return [...byId.values()];
+}
+
+export function isWorkItemDetail(value: unknown): value is WorkItemDetail {
+  if (typeof value !== "object" || value === null) return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.threadId === "number" &&
+    typeof obj.stage === "string" &&
+    typeof obj.workKind === "string" &&
+    Array.isArray(obj.children) &&
+    Array.isArray(obj.proofChecks) &&
+    Array.isArray(obj.evidence) &&
+    Array.isArray(obj.regressionLinks) &&
+    Array.isArray(obj.statusHistory)
+  );
+}
+
+export function extractWorkItemDetailFromThreadDetail(detail: unknown): WorkItemDetail | null {
+  if (typeof detail !== "object" || detail === null || !("workItemDetail" in detail)) return null;
+  const candidate = (detail as { workItemDetail?: unknown }).workItemDetail;
+  return isWorkItemDetail(candidate) ? candidate : null;
+}
+
+export function extractWorkItemSummaryFromDetail(detail: WorkItemDetail): WorkItemSummary {
+  const summary: WorkItemSummary = {
+    threadId: detail.threadId,
+    key: detail.key,
+    workKind: detail.workKind,
+    stage: detail.stage,
+    childRequired: detail.childRequired,
+    needsYou: detail.needsYou,
+    needsDecision: detail.needsDecision,
+    blocked: detail.blocked,
+    buildTrackingEnabled: detail.buildTrackingEnabled,
+    regressionFound: detail.regressionFound,
+    proofSummary: detail.proofSummary,
+    statusLine: detail.statusLine,
+  };
+  if (detail.closureKind !== undefined) summary.closureKind = detail.closureKind;
+  if (detail.firstDoneAt !== undefined) summary.firstDoneAt = detail.firstDoneAt;
+  if (detail.needsDecisionReason !== undefined) summary.needsDecisionReason = detail.needsDecisionReason;
+  if (detail.blockedReason !== undefined) summary.blockedReason = detail.blockedReason;
+  if (detail.blockedSince !== undefined) summary.blockedSince = detail.blockedSince;
+  if (detail.buildLabel !== undefined) summary.buildLabel = detail.buildLabel;
+  if (detail.shippedLabel !== undefined) summary.shippedLabel = detail.shippedLabel;
+  if (detail.regressions !== undefined) summary.regressions = detail.regressions;
+  if (detail.regressionOf !== undefined) summary.regressionOf = detail.regressionOf;
+  if (detail.lead !== undefined) summary.lead = detail.lead;
+  if (detail.helpers !== undefined) summary.helpers = detail.helpers;
+  if (detail.startsAfter !== undefined) summary.startsAfter = detail.startsAfter;
+  if (detail.blocks !== undefined) summary.blocks = detail.blocks;
+  if (detail.latestStatusEvent !== undefined) summary.latestStatusEvent = detail.latestStatusEvent;
+  return summary;
 }
 
 export function toAgentRow(record: MirrorAgentRecord): AgentRow {
