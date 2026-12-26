@@ -102,6 +102,27 @@ describe("opening a room on the root stack", () => {
     expect(backToTabs?.routes.map((r) => r.name)).toEqual(["Tabs"]);
   });
 
+  it("keeps fromTab on the underlying main chat when pushing a thread, and clears it when switching rooms via Rooms", () => {
+    const withThread = router.getStateForAction(
+      stack("Tabs", { name: "Chat", params: { room: 1, fromTab: true } }),
+      StackActions.push("Chat", { room: 40 }),
+      options,
+    );
+    expect(withThread?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat", "Chat"]);
+    expect(withThread?.routes[1]?.params).toEqual({ room: 1, fromTab: true });
+    expect(withThread?.routes[2]?.params).toEqual({ room: 40 });
+    expect(withThread?.routes[2]?.params).not.toHaveProperty("fromTab");
+
+    const switched = router.getStateForAction(
+      stack("Tabs", { name: "Chat", params: { room: 1, fromTab: true } }, "Rooms"),
+      StackActions.popTo(...chatTarget({ room: 7 })),
+      options,
+    );
+    expect(switched?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
+    expect(switched?.routes[1]?.params).toEqual({ room: 7 });
+    expect(switched?.routes[1]?.params).not.toHaveProperty("fromTab");
+  });
+
   it("is what navigate from Rooms got wrong: it pushes another Chat over the sheet", () => {
     const pushed = router.getStateForAction(stack("Tabs", "Rooms"), CommonActions.navigate(...chatTarget({ room: 7 })), options);
     expect(pushed?.routes.map((r) => r.name)).toEqual(["Tabs", "Rooms", "Chat"]);

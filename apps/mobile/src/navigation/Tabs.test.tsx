@@ -170,7 +170,7 @@ describe("Tabs bottom bar main-agent navigation", () => {
 
     expect(world.bumpRevealNewest).not.toHaveBeenCalled();
     expect(world.navigate).toHaveBeenCalledOnce();
-    expect(world.navigate).toHaveBeenCalledWith("Chat", { room: 1 });
+    expect(world.navigate).toHaveBeenCalledWith("Chat", { room: 1, fromTab: true });
     expect(world.navigate.mock.calls[0]?.[1]).not.toHaveProperty("autoFocus");
   });
 
@@ -183,7 +183,7 @@ describe("Tabs bottom bar main-agent navigation", () => {
     expect(world.bumpRevealNewest).toHaveBeenCalledOnce();
     expect(world.bumpRevealNewest).toHaveBeenCalledWith(42);
     expect(world.navigate).toHaveBeenCalledOnce();
-    expect(world.navigate).toHaveBeenCalledWith("Chat", { room: 42 });
+    expect(world.navigate).toHaveBeenCalledWith("Chat", { room: 42, fromTab: true });
     expect(world.navigate.mock.calls[0]?.[1]).not.toHaveProperty("autoFocus");
   });
 });

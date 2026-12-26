@@ -75,6 +75,20 @@ export const CHAT_SCREEN_OPTIONS: NativeStackNavigationOptions = {
   scrollEdgeEffects: { top: "hidden", bottom: "hidden" },
 };
 
+/**
+ * Tab-style transition when opening the main agent from the floating bottom bar: a crisp cross-fade (no horizontal
+ * slide-from-right push or slide-to-right pop) while keeping left-edge swipe-back and Chat chrome intact.
+ */
+export const CHAT_TAB_SCREEN_OPTIONS: NativeStackNavigationOptions = {
+  ...CHAT_SCREEN_OPTIONS,
+  animation: "fade",
+  animationDuration: 150,
+};
+
+export function chatScreenOptions({ route }: { route: { params?: RootStackParamList["Chat"] } }): NativeStackNavigationOptions {
+  return route.params?.fromTab ? CHAT_TAB_SCREEN_OPTIONS : CHAT_SCREEN_OPTIONS;
+}
+
 export const MORE_SCREEN_OPTIONS: NativeStackNavigationOptions = {
   title: "Profile",
   headerShown: false,
@@ -192,7 +206,7 @@ export function RootStack() {
       ) : (
         <>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
-          <Stack.Screen name="Chat" component={ChatScreen} options={CHAT_SCREEN_OPTIONS} />
+          <Stack.Screen name="Chat" component={ChatScreen} options={chatScreenOptions} />
           <Stack.Screen name="More" component={MoreScreen} options={MORE_SCREEN_OPTIONS} />
           <Stack.Screen name="Threads" component={ThreadsScreen} options={THREADS_SCREEN_OPTIONS} />
           <Stack.Screen name="GroupInfo" component={GroupInfoScreen} options={{ headerShown: false, title: "Group info" }} />

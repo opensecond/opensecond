@@ -14,6 +14,8 @@ interface Options {
   headerShown?: boolean;
   gestureEnabled?: boolean;
   fullScreenGestureEnabled?: boolean;
+  animation?: string;
+  animationDuration?: number;
   scrollEdgeEffects?: { top?: string; bottom?: string };
 }
 interface ScreenProps {
@@ -77,18 +79,20 @@ const { getStateFromPath } = (await import(pathToFileURL(corePath).href)) as Pic
 const {
   BROWSER_SCREEN_OPTIONS,
   CHAT_SCREEN_OPTIONS,
+  CHAT_TAB_SCREEN_OPTIONS,
   FILE_SCREEN_OPTIONS,
   LIVE_SCREEN_OPTIONS,
   MORE_SCREEN_OPTIONS,
   THREADS_SCREEN_OPTIONS,
   WAITING_SCREEN_OPTIONS,
   RootStack,
+  chatScreenOptions,
   linking,
 } = await import("./RootStack");
 renderToStaticMarkup(<RootStack />);
 
-const optionsOf = (screen: ScreenProps): Options =>
-  typeof screen.options === "function" ? screen.options({ route: { params: { role: "server", name: "a.pdf" } } }) : (screen.options ?? {});
+const optionsOf = (screen: ScreenProps, params: Record<string, unknown> = { role: "server", name: "a.pdf" }): Options =>
+  typeof screen.options === "function" ? screen.options({ route: { params } }) : (screen.options ?? {});
 const modals = [...screens.values()].filter((s) => ["modal", "fullScreenModal"].includes(optionsOf(s).presentation ?? ""));
 const floats = (s: ScreenProps) => source(files.get(s.component.screen)!).includes("<FloatingTopBar");
 
@@ -130,6 +134,35 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
       fullScreenGestureEnabled: false,
       scrollEdgeEffects: { top: "hidden", bottom: "hidden" },
     });
+  });
+
+  it("uses a crisp tab-style cross-fade when opening main chat from the bottom bar", () => {
+    const chat = screens.get("Chat");
+    expect(chat).toBeDefined();
+    const opts = optionsOf(chat!, { room: 1, fromTab: true });
+    expect(opts).toEqual(CHAT_TAB_SCREEN_OPTIONS);
+    expect(opts).toEqual({
+      headerShown: false,
+      gestureEnabled: true,
+      fullScreenGestureEnabled: false,
+      animation: "fade",
+      animationDuration: 150,
+      scrollEdgeEffects: { top: "hidden", bottom: "hidden" },
+    });
+  });
+
+  it("preserves the default stack push transition for regular chats opened outside the bottom bar", () => {
+    const chat = screens.get("Chat");
+    expect(chat).toBeDefined();
+    for (const opts of [
+      optionsOf(chat!, { room: 7 }),
+      optionsOf(chat!, { room: 7, fromTab: false }),
+      chatScreenOptions({ route: { params: undefined } }),
+    ]) {
+      expect(opts).toEqual(CHAT_SCREEN_OPTIONS);
+      expect(opts.animation).toBeUndefined();
+      expect(opts.animationDuration).toBeUndefined();
+    }
   });
 
   it.each([
