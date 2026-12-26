@@ -123,6 +123,11 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const edits = useRoomPreviewEdits(roomId);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerNode, setContainerNode] = useState<HTMLDivElement | null>(null);
+  const setContainerRef = useCallback((node: HTMLDivElement | null) => {
+    containerRef.current = node;
+    setContainerNode(node);
+  }, []);
   const [containerWidth, setContainerWidth] = useState(1280);
   const [dragging, setDragging] = useState(false);
   const [creatingThread, setCreatingThread] = useState(false);
@@ -175,7 +180,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
     );
 
   useEffect(() => {
-    const node = containerRef.current;
+    const node = containerNode;
     if (!node || typeof ResizeObserver === "undefined") return undefined;
     const measure = () => {
       if (node.clientWidth > 0) setContainerWidth(node.clientWidth);
@@ -184,7 +189,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
     const ro = new ResizeObserver(measure);
     ro.observe(node);
     return () => ro.disconnect();
-  }, []);
+  }, [containerNode]);
 
   // Hydrate room threads via canonical `/api/threads`, falling back cleanly on older servers.
   useEffect(() => {
@@ -335,6 +340,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
 
   const resizer = (showGrip = false) => (
     <div
+      key="resizer"
       role="separator"
       tabIndex={0}
       data-testid="room-right-sidebar-resizer"
@@ -380,8 +386,8 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   if (w1 && activeThread) {
     // Version 1 ("the same chat, one level in"): thread opens beside the main chat and can expand wide.
     return (
-      <div ref={containerRef} data-layout="w1" className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", expanded && "hidden")}>
+      <div ref={setContainerRef} data-layout="w1" className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div key="w1-chat-col" className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", expanded && "hidden")}>
           {header}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
         </div>
@@ -406,9 +412,9 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   if (w1) {
     // W1.3 / W1.5: one header across the chat and the sidebar; the sidebar under it has no tab bar of its own.
     return (
-      <div data-layout="w1" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div ref={setContainerRef} data-layout="w1" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {header}
-        <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div key="w1-body" className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
           {resizer()}
           <aside
@@ -448,7 +454,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   }
 
   return (
-    <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div ref={setContainerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", expanded && isThreadMode && "hidden")}>{children}</div>
 
       {/* Subtle draggable seam grip */}
