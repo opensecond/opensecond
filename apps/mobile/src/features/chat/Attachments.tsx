@@ -5,7 +5,7 @@ import type { ChatFile } from "@/api";
 import { readText } from "@/features/files/fileOut";
 import { isReport, reportTitle, stem } from "@/features/files/files";
 import { ServerImage } from "@/features/files/ServerImage";
-import { resolveImageAspectRatio } from "@/features/files/serverImageLoader";
+import { CHAT_THUMB_WIDTH_GRID, CHAT_THUMB_WIDTH_SINGLE, resolveImageAspectRatio } from "@/features/files/serverImageLoader";
 import { queryKeys } from "@/state/query";
 import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
@@ -65,7 +65,7 @@ function Picture({ file, single }: { file: ShownFile; single: boolean }) {
     <Pressable onPress={open} accessibilityRole="imagebutton" accessibilityLabel={`Picture ${file.name}`}>
       <ServerImage
         path={file.url}
-        thumbWidth={Math.round(frame.width * 2)}
+        thumbWidth={single ? CHAT_THUMB_WIDTH_SINGLE : CHAT_THUMB_WIDTH_GRID}
         width={file.width}
         height={file.height}
         thumbhash={file.thumbhash}

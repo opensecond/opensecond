@@ -1,18 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { useCallback, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { isServerPath } from "@/api";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
-import { api } from "@/services";
+import { activeServerId, api, mediaCache } from "@/services";
 import { queryKeys } from "@/state/query";
 import { monoFont, useTheme } from "@/theme";
 import { Button, EmptyState, ErrorState, Icon, Loading, Screen, Text } from "@/ui";
 import { openOutside, readText, share } from "./fileOut";
 import { reportTitle, viewerKind } from "./files";
 import { ReportView } from "./ReportView";
+import { createVideoCacheLoader, type VideoPlaybackSource } from "./videoCache";
 import { VIEWER_BACKDROP, ZoomableImage } from "./ZoomableImage";
+
+const videoCacheLoader =
+  typeof activeServerId === "function" && mediaCache !== undefined && typeof api?.http?.send === "function"
+    ? createVideoCacheLoader({
+        getServerId: () => activeServerId(),
+        mediaCache,
+        fetchResponse: (path, signal) => api.http.send(path, { timeoutMs: 120_000, signal }),
+        fallbackSource: (path) => api.files.source(path),
+      })
+    : null;
 
 /** A server file full screen: a picture, a video, a report; anything else opens in its own app or leaves by Share. */
 export function FileScreen({ route, navigation }: RootScreenProps<"File">) {
@@ -86,9 +97,42 @@ export function FileScreen({ route, navigation }: RootScreenProps<"File">) {
   );
 }
 
-/** A video from OpenSecond's server, loaded with this device's session, playing with the system's controls. */
+/** A video from OpenSecond's server, playing from persistent `mediaCache` when available or caching via authenticated transport. */
 export function Video({ path }: { path: string }) {
-  const player = useVideoPlayer(api.files.source(path), (p) => p.play());
+  const serverPath = isServerPath(path);
+  const syncSource: VideoPlaybackSource | null = useMemo(
+    () => (!serverPath ? { uri: path } : videoCacheLoader ? videoCacheLoader.getCachedSourceSync(path) : api.files.source(path)),
+    [serverPath, path],
+  );
+  const [resolved, setResolved] = useState<{ path: string; source: VideoPlaybackSource } | null>(null);
+  const activeSource = syncSource ?? (resolved?.path === path ? resolved.source : null);
+
+  useEffect(() => {
+    if (syncSource !== null || videoCacheLoader === null || !serverPath) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    videoCacheLoader
+      .resolveSource(path, controller.signal)
+      .then((source) => {
+        if (!cancelled) setResolved({ path, source });
+      })
+      .catch(() => {
+        if (!cancelled) setResolved({ path, source: api.files.source(path) });
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [syncSource, serverPath, path]);
+
+  if (activeSource === null) {
+    return <Loading label="Loading video" />;
+  }
+  return <VideoPlayerView key={activeSource.uri} source={activeSource} />;
+}
+
+function VideoPlayerView({ source }: { source: VideoPlaybackSource }) {
+  const player = useVideoPlayer(source, (p) => p.play());
   return <VideoView player={player} style={styles.fill} contentFit="contain" nativeControls fullscreenOptions={{ enable: true }} />;
 }
 

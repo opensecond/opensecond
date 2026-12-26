@@ -80,6 +80,11 @@ export function createMediaStore(ctx: MirrorStoreContext) {
     ctx.adapter.runSync("DELETE FROM media_cache WHERE server_id = ? AND media_key = ?", [sid, mediaKey]);
   }
 
+  function clearMediaEntries(serverId: string): void {
+    const sid = assertServerId(serverId);
+    ctx.adapter.runSync("DELETE FROM media_cache WHERE server_id = ?", [sid]);
+  }
+
   function getMediaTotalBytes(serverId: string): number {
     const sid = assertServerId(serverId);
     const row = ctx.adapter.getFirstSync<{ total: number | null }>(
@@ -121,6 +126,7 @@ export function createMediaStore(ctx: MirrorStoreContext) {
     touchMediaEntry,
     upsertMediaEntry,
     deleteMediaEntry,
+    clearMediaEntries,
     getMediaTotalBytes,
     listMediaEntries,
     evictMediaLru,

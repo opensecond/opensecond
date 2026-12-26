@@ -165,11 +165,13 @@ vi.mock("react-native-reanimated", () => {
 });
 
 vi.mock("@/services", () => ({
+  activeServerId: () => null,
   api: {
     files: {
       source: (path: string) => ({ uri: `https://example.com${path}`, headers: { Authorization: "Bearer tok" } }),
     },
   },
+  mediaCache: undefined,
   mobileTransport: {
     getRouteKind: () => null,
     isRelayPrimary: () => false,

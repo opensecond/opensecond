@@ -480,4 +480,22 @@ describe("@opensecond/client-sync", () => {
 
     adapter.closeSync();
   });
+
+  it("clears media_cache entries per server without affecting other servers or rooms", () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const db = createMirrorDb(adapter);
+
+    db.upsertRooms("s-a", [{ id: 1, name: "Alpha", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }]);
+    db.upsertMediaEntry("s-a", { mediaKey: "/uploads/1.png", localPath: "media/a/1.png", mimeType: "image/png", byteSize: 100 });
+    db.upsertMediaEntry("s-a", { mediaKey: "/uploads/2.png", localPath: "media/a/2.png", mimeType: "image/png", byteSize: 200 });
+    db.upsertMediaEntry("s-b", { mediaKey: "/uploads/1.png", localPath: "media/b/1.png", mimeType: "image/png", byteSize: 300 });
+
+    db.clearMediaEntries("s-a");
+    expect(db.listMediaEntries("s-a")).toEqual([]);
+    expect(db.getMediaTotalBytes("s-a")).toBe(0);
+    expect(db.listRooms("s-a")).toHaveLength(1);
+    expect(db.getMediaTotalBytes("s-b")).toBe(300);
+
+    adapter.closeSync();
+  });
 });

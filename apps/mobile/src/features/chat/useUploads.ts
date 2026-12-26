@@ -5,8 +5,9 @@ import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useReducer, useRef, useState } from "react";
 import { createVideoThumbnail, Image, Video } from "react-native-compressor";
+import { isServerPath } from "@/api";
 import { inBackground } from "@/log";
-import { api } from "@/services";
+import { activeServerId, api, mediaCache } from "@/services";
 import { compressPhotoForUpload, shouldCompressPhoto } from "./mediaCompress";
 import {
   capture,
@@ -90,6 +91,19 @@ export function useUploads() {
         // The file itself is the body, sent from disk as it's read, never whole in memory.
         upload: (uri, name, onProgress) => api.files.upload(uri, name, onProgress),
         removed: (id) => removed.current.has(id),
+        onUploaded: async ({ localUri, file, mimeType }) => {
+          try {
+            const sid = activeServerId();
+            if (!sid || !isServerPath(file.url)) return;
+            await mediaCache.putFromLocalFile(sid, file.url, localUri, {
+              contentType: mimeType,
+              width: file.width ?? null,
+              height: file.height ?? null,
+            });
+          } catch {
+            // Cache seeding is best-effort and must never fail a send.
+          }
+        },
       },
       dispatch,
     );

@@ -17,6 +17,7 @@ import type {
 import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
+import { CHAT_THUMB_WIDTH_SINGLE } from "@/features/files/serverImageLoader";
 import { useTheme, type CastRole } from "@/theme";
 import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
 import { buildMarkdownCacheKey, getCachedBlocks, type Block } from "@/ui/markdownParse";
@@ -97,7 +98,15 @@ function PinBadge() {
 const EMPTY_BLOCKS: readonly Block[] = [];
 
 function inlineImage(url: string, alt: string): ReactNode {
-  return <ServerImage path={url} thumbWidth={480} style={styles.inlineImage} resizeMode="contain" accessibilityLabel={alt || "Picture"} />;
+  return (
+    <ServerImage
+      path={url}
+      thumbWidth={CHAT_THUMB_WIDTH_SINGLE}
+      style={styles.inlineImage}
+      resizeMode="contain"
+      accessibilityLabel={alt || "Picture"}
+    />
+  );
 }
 
 function BubbleQuotesStrip({

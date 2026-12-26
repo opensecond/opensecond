@@ -2,6 +2,13 @@ import { resolveImageAspectRatio, thumbHashToDataUri } from "./thumbHash";
 
 export { resolveImageAspectRatio };
 
+/** Canonical WebP thumbnail width for single chat photos and idle prefetch (2x of 240pt). */
+export const CHAT_THUMB_WIDTH_SINGLE = 480;
+/** Canonical WebP thumbnail width for multi-photo chat grids (2x of 120pt). */
+export const CHAT_THUMB_WIDTH_GRID = 240;
+/** Default thumbnail widths checked (highest quality first) for progressive fullscreen placeholders. */
+export const FULLSCREEN_FALLBACK_THUMB_WIDTHS: readonly number[] = [CHAT_THUMB_WIDTH_SINGLE, CHAT_THUMB_WIDTH_GRID];
+
 /** Resolves a ThumbHash string into a cached blurred PNG data URI placeholder for frame-0 rendering. */
 export function resolveThumbHashPlaceholder(thumbhash?: string | null): string | null {
   return thumbHashToDataUri(thumbhash);
@@ -37,8 +44,10 @@ export interface ServerImageDiskCacheMetadata {
 }
 
 export interface ServerImageDiskCache {
+  getSync?(key: string): string | null;
   get(key: string): Promise<string | null>;
   put(key: string, bytes: Uint8Array, contentType: string | null, metadata?: ServerImageDiskCacheMetadata): Promise<string>;
+  invalidate?(key: string): Promise<void>;
 }
 
 export interface ServerImageLoaderOptions {
@@ -102,17 +111,79 @@ export function createServerImageLoader(options: ServerImageLoaderOptions) {
     }
   };
 
+  function getCachedUri(requestPath: string, originalPath?: string): string | null {
+    const memHit = memory.get(requestPath);
+    if (memHit) return memHit;
+    if (originalPath && originalPath !== requestPath) {
+      const origMemHit = memory.get(originalPath);
+      if (origMemHit) {
+        remember(requestPath, origMemHit);
+        return origMemHit;
+      }
+    }
+    const diskHit = options.diskCache?.getSync?.(requestPath) ?? null;
+    if (diskHit) {
+      remember(requestPath, diskHit);
+      return diskHit;
+    }
+    if (originalPath && originalPath !== requestPath) {
+      const origDiskHit = options.diskCache?.getSync?.(originalPath) ?? null;
+      if (origDiskHit) {
+        remember(originalPath, origDiskHit);
+        remember(requestPath, origDiskHit);
+        return origDiskHit;
+      }
+    }
+    return null;
+  }
+
+  function getFallbackCachedUri(path: string, candidateWidths: readonly number[] = FULLSCREEN_FALLBACK_THUMB_WIDTHS): string | null {
+    for (const width of candidateWidths) {
+      for (const fmt of ["webp", null] as const) {
+        const candidate = withThumbWidth(path, width, fmt);
+        if (candidate === path) continue;
+        const hit = memory.get(candidate) ?? options.diskCache?.getSync?.(candidate) ?? null;
+        if (hit) {
+          remember(candidate, hit);
+          return hit;
+        }
+      }
+    }
+    return null;
+  }
+
+  async function invalidate(requestPath: string, originalPath?: string): Promise<void> {
+    const badUri = memory.get(requestPath) ?? options.diskCache?.getSync?.(requestPath) ?? null;
+    memory.delete(requestPath);
+    inFlight.delete(requestPath);
+    const tasks: Promise<void>[] = [];
+    if (options.diskCache?.invalidate) {
+      tasks.push(options.diskCache.invalidate(requestPath));
+    }
+    if (originalPath && originalPath !== requestPath) {
+      const origUri = memory.get(originalPath) ?? options.diskCache?.getSync?.(originalPath) ?? null;
+      if (origUri !== null && (badUri === null || origUri === badUri)) {
+        memory.delete(originalPath);
+        inFlight.delete(originalPath);
+        if (options.diskCache?.invalidate) {
+          tasks.push(options.diskCache.invalidate(originalPath));
+        }
+      }
+    }
+    await Promise.allSettled(tasks);
+  }
+
   return {
-    getCachedUri(requestPath: string): string | null {
-      return memory.get(requestPath) ?? null;
-    },
+    getCachedUri,
+    getFallbackCachedUri,
+    invalidate,
 
     async load(
       path: string,
       loadOptions?: { thumbWidth?: number; thumbFormat?: "webp" | "jpeg" | null; signal?: AbortSignal },
     ): Promise<string> {
       const requestPath = withThumbWidth(path, loadOptions?.thumbWidth, loadOptions?.thumbFormat);
-      const cached = memory.get(requestPath);
+      const cached = getCachedUri(requestPath, path);
       if (cached) return cached;
 
       const existing = inFlight.get(requestPath);
@@ -124,6 +195,14 @@ export function createServerImageLoader(options: ServerImageLoaderOptions) {
           if (fromDisk) {
             remember(requestPath, fromDisk);
             return fromDisk;
+          }
+          if (path !== requestPath) {
+            const fullFromDisk = await options.diskCache.get(path).catch(() => null);
+            if (fullFromDisk) {
+              remember(path, fullFromDisk);
+              remember(requestPath, fullFromDisk);
+              return fullFromDisk;
+            }
           }
         }
 

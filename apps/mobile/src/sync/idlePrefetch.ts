@@ -7,6 +7,7 @@ import {
   selectPrefetchRoomIds,
 } from "@opensecond/client-sync/prefetchPolicy";
 import type { Agent, AgentInfoResponse, ChatPage, GroupInfoResponse, OpenSecondApi } from "@/api";
+import { CHAT_THUMB_WIDTH_SINGLE } from "@/features/files/serverImageLoader";
 import { ENTITY_KINDS, type MirrorDb, type MirrorRoomRecord, type MirrorThreadRecord } from "@/mirror";
 
 export { extractInlineImagePaths, isRoomCacheFresh, selectPrefetchRoomIds };
@@ -89,7 +90,7 @@ export function createIdlePrefetcher(options: IdlePrefetchOptions) {
     topRoomsCount = 5,
     maxPrefetchRooms = 48,
     targetMessagesPerRoom = 50,
-    thumbWidth = 400,
+    thumbWidth = CHAT_THUMB_WIDTH_SINGLE,
     prefetchCooldownMs = 60_000,
     onDataUpdated,
     now = () => Date.now(),
