@@ -1,13 +1,15 @@
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
+import Svg, { Path } from "react-native-svg";
 import { useTheme } from "@/theme";
 import { ActionSheet, FloatingTopBar, GlassCircle, GlassPill, Icon, Text } from "@/ui";
 import type { ChatHeaderLeftState, ChatMenuItem } from "./chatHeader";
 import { ThreadsGlyph } from "./ThreadGlyphs";
 
-/** The circle at the right: the room's Threads with their status, a thread menu, or an empty spacer to keep the capsule centered. */
+/** The circle at the right: the room's Threads with their status, the `# issues` Board/Chat toggle, a thread menu, or an empty spacer to keep the capsule centered. */
 export type ChatTopBarRight =
   | { kind: "threads"; tone: "waiting" | "working" | "idle"; onPress: () => void }
+  | { kind: "issuesToggle"; mode: "board" | "chat"; onPress: () => void }
   /** `waiting`: a sun dot, as something behind the menu waits on you. */
   | { kind: "menu"; waiting: boolean }
   | { kind: "none" };
@@ -38,7 +40,7 @@ export interface ChatTopBarProps {
  * you, blue while one works. Inside a thread the right circle is that thread's own menu.
  */
 export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuOpen, onMenuOpen, onMenu, below }: ChatTopBarProps) {
-  const { warm } = useTheme();
+  const { colors, warm } = useTheme();
   return (
     <>
       <FloatingTopBar
@@ -50,6 +52,14 @@ export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuO
           right.kind === "threads" ? (
             <GlassCircle testID="chat-threads" label={THREADS_LABEL[right.tone]} onPress={right.onPress}>
               <ThreadsGlyph tone={right.tone} />
+            </GlassCircle>
+          ) : right.kind === "issuesToggle" ? (
+            <GlassCircle
+              testID="issues-view-toggle"
+              label={right.mode === "board" ? "Open issues chat" : "Open issues board"}
+              onPress={right.onPress}
+            >
+              {right.mode === "board" ? <Icon name="chatbubble-outline" size={20} color={colors.text} /> : <BoardToggleGlyph />}
             </GlassCircle>
           ) : right.kind === "menu" ? (
             <GlassCircle
@@ -76,6 +86,24 @@ export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuO
         }))}
       />
     </>
+  );
+}
+
+function BoardToggleGlyph() {
+  const { colors } = useTheme();
+  return (
+    <Svg
+      width={20}
+      height={20}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={colors.text}
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <Path d="M5 5h3.5v14H5zM10.3 5h3.5v9h-3.5zM15.5 5H19v11h-3.5z" />
+    </Svg>
   );
 }
 

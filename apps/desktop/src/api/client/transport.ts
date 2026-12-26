@@ -172,13 +172,20 @@ export class ApiTransport {
       query: o?.query,
       signal: o?.signal,
       timeoutMs: o?.timeoutMs,
+      ...(o?.headers ? { headers: o.headers } : {}),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
   }
 
   get<T>(path: string, query?: QueryParams, options?: RequestOpts): Promise<T> {
     const o = normOpts(options);
-    return this.jsonRequest<T>(path, { method: "GET", query, signal: o?.signal, timeoutMs: o?.timeoutMs });
+    return this.jsonRequest<T>(path, {
+      method: "GET",
+      query,
+      signal: o?.signal,
+      timeoutMs: o?.timeoutMs,
+      ...(o?.headers ? { headers: o.headers } : {}),
+    });
   }
 
   post<T>(path: string, body?: unknown, options?: RequestOpts): Promise<T> {
@@ -195,7 +202,13 @@ export class ApiTransport {
 
   del<T>(path: string, query?: QueryParams, options?: RequestOpts): Promise<T> {
     const o = normOpts(options);
-    return this.jsonRequest<T>(path, { method: "DELETE", query, signal: o?.signal, timeoutMs: o?.timeoutMs });
+    return this.jsonRequest<T>(path, {
+      method: "DELETE",
+      query,
+      signal: o?.signal,
+      timeoutMs: o?.timeoutMs,
+      ...(o?.headers ? { headers: o.headers } : {}),
+    });
   }
 
   async fetchBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {

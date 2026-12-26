@@ -144,6 +144,8 @@ import { hasOpenInlineDecision } from "./decisionCards";
 import { computeChatBottomInset } from "./composerSurface";
 import { IssueQuickChips } from "./IssueQuickChips";
 import { ISSUES_CHANNEL_DEFAULT_ICON, isIssuesChannel, issueQuickChips } from "./issuesChannel";
+import { IssuesBoardView } from "@/features/issues/IssuesBoardView";
+import { submitBoardIssueReport } from "@/features/issues/reportBoardIssue";
 import { MessageList } from "./MessageList";
 import { NeedsYouInline } from "./NeedsYouInline";
 import { NodeDetailsSheet } from "./NodeDetailsSheet";
@@ -268,6 +270,27 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   useSeen(room, roomUnread, latest, chat !== undefined);
   const spaces = useSpaces(!emberLiteActive);
   const issuesRoom = isIssuesChannel(current);
+  const routeIssuesView = route.params?.issuesView;
+  const [issuesViewOverride, setIssuesViewOverride] = useState<{
+    room: number;
+    param: "board" | "chat" | undefined;
+    view: "board" | "chat";
+  } | null>(null);
+  const issuesView: "board" | "chat" =
+    issuesViewOverride && issuesViewOverride.room === room && issuesViewOverride.param === routeIssuesView
+      ? issuesViewOverride.view
+      : (routeIssuesView ?? "board");
+  const setIssuesView = useCallback(
+    (next: "board" | "chat" | ((cur: "board" | "chat") => "board" | "chat")) => {
+      setIssuesViewOverride((prev) => {
+        const cur = prev && prev.room === room && prev.param === routeIssuesView ? prev.view : (routeIssuesView ?? "board");
+        const resolved = typeof next === "function" ? next(cur) : next;
+        return { room, param: routeIssuesView, view: resolved };
+      });
+    },
+    [room, routeIssuesView],
+  );
+  const issuesBoardActive = issuesRoom && issuesView === "board" && !emberLiteActive;
   const gone = useActions(selectActionGone);
   useRoomOpenRefresh(room, focused, current, chat);
   const revealNewestSeq = useRoomSync((s) => s.revealNewestSeq[room] ?? 0);
@@ -977,6 +1000,28 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const applySettings = useApplySettings();
   const send = useCallback(
     (words: string, files: ChatFile[]) => {
+      if (issuesBoardActive) {
+        const clean = words.trim();
+        if (!clean) return;
+        draftStore.getState().clearDraft(activeServerKey, room);
+        inBackground(
+          submitBoardIssueReport({
+            text: clean,
+            spaceId: current?.space ?? undefined,
+            channelId: room,
+            trackIssue: (req) => api.issues.track(req),
+            onSuccessRefresh: () => {
+              client.invalidateQueries({ queryKey: queryKeys.allIssuesBoards }).catch(() => undefined);
+              client.invalidateQueries({ queryKey: queryKeys.allStates }).catch(() => undefined);
+            },
+            restoreDraft: (draft) => setText(draft),
+            promptDuplicate: (title, message, buttons) => Alert.alert(title, message, buttons),
+            showError: (title, message) => Alert.alert(title, message),
+          }),
+          "ChatScreen: report issue from board",
+        );
+        return;
+      }
       if (emberLiteActive) {
         inBackground(liteStore.getState().send(words), "ChatScreen: send lite");
         draftStore.getState().clearDraft(activeServerKey, room);
@@ -1004,7 +1049,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       );
       draftStore.getState().clearDraft(activeServerKey, room);
     },
-    [activeServerKey, emberLiteActive, room, activeQuotes, thread],
+    [activeServerKey, client, current?.space, emberLiteActive, issuesBoardActive, room, activeQuotes, thread, setText],
   );
   const explain = useCallback(
     (m: ChatMsg) => {
@@ -1395,6 +1440,17 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onOpenAccount={() => navigation.navigate("Account")}
             onStarter={setText}
           />
+        ) : issuesBoardActive ? (
+          <IssuesBoardView
+            roomId={room}
+            spaceId={current?.space ?? null}
+            topInset={topInset}
+            bottomInset={bottomInset}
+            onOpenIssue={(threadId, key, title) =>
+              navigation.navigate("IssueDetail", { threadId, key, title, spaceId: current?.space ?? null, hostRoomId: room })
+            }
+            onOpenOlderIssues={() => navigation.navigate("OlderIssues", { spaceId: current?.space ?? null, hostRoomId: room })}
+          />
         ) : (
           <MessageList
             room={room}
@@ -1517,7 +1573,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               />
             )
           }
-          right={thread ? { kind: "none" } : { kind: "threads", tone, onPress: () => openThreads() }}
+          right={
+            thread
+              ? { kind: "none" }
+              : issuesRoom
+                ? { kind: "issuesToggle", mode: issuesView, onPress: () => setIssuesView((v) => (v === "board" ? "chat" : "board")) }
+                : { kind: "threads", tone, onPress: () => openThreads() }
+          }
           menu={menu}
           menuOpen={settingsOpen}
           onMenuOpen={setSettingsOpen}
@@ -1645,7 +1707,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               />
             ) : null}
           </View>
-          {issuesRoom && !emberLiteActive && chat !== undefined && quickChips.length > 0 ? (
+          {issuesRoom && !issuesBoardActive && !emberLiteActive && chat !== undefined && quickChips.length > 0 ? (
             <IssueQuickChips chips={quickChips} onPick={(chip) => send(chip, [])} />
           ) : null}
           <Composer
@@ -1657,13 +1719,15 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
                 ? "Message Ember Lite…"
                 : thread
                   ? threadComposerPlaceholder(threadAgentName, Boolean(inlineAsk || hasInlineDecision || pillSummary?.waitingDecision))
-                  : issuesRoom
-                    ? "Report or ask anything"
-                    : activeTeammateContext
-                      ? activeTeammateContext.kind === "adjust"
-                        ? `Tell ${noticer} what to adjust…`
-                        : `Tell ${noticer} who you need…`
-                      : prompt
+                  : issuesBoardActive
+                    ? "Report something"
+                    : issuesRoom
+                      ? "Report or ask anything"
+                      : activeTeammateContext
+                        ? activeTeammateContext.kind === "adjust"
+                          ? `Tell ${noticer} what to adjust…`
+                          : `Tell ${noticer} who you need…`
+                        : prompt
             }
             quotes={activeQuotes}
             onRemoveQuote={removeQuote}

@@ -12,6 +12,7 @@ import { createSessionsEndpoints, type SessionsEndpoints } from "./client/sessio
 import { createSettingsEndpoints, type SettingsEndpoints } from "./client/settings.ts";
 import { createStateEndpoints, type StateEndpoints } from "./client/state.ts";
 import { createThreadsEndpoints, type ThreadsEndpoints } from "./client/threads.ts";
+import { createWorkItemsEndpoints, type WorkItemsEndpoints } from "./client/workItems.ts";
 import { createWorkspaceEndpoints, type WorkspaceEndpoints } from "./client/workspace.ts";
 import type { ApiClientBase, ApiClientConfig } from "./client/types.ts";
 import type { AnchorThread } from "./types.ts";
@@ -38,6 +39,7 @@ export type OpenSecondApiClient = ApiClientBase &
   ChatEndpoints &
   SettingsEndpoints &
   ThreadsEndpoints &
+  WorkItemsEndpoints &
   SessionsEndpoints &
   ProvidersEndpoints &
   AgentsEndpoints &
@@ -58,6 +60,7 @@ class OpenSecondApiClientImpl {
       createChatEndpoints(transport),
       createSettingsEndpoints(transport),
       createThreadsEndpoints(transport),
+      createWorkItemsEndpoints(transport),
       createSessionsEndpoints(transport),
       createProvidersEndpoints(transport),
       createAgentsEndpoints(transport),

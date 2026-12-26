@@ -1,7 +1,125 @@
-import { cn } from "@/design-system/index.ts";
-import { CastTile, type TeammateRole } from "@/design-system/index.ts";
+import { CastTile, cn, type TeammateRole } from "@/design-system/index.ts";
 import { ringArcPaths, type RingIssueState, type TeammateRingSummary } from "./ringsModel.ts";
 import "./rings.css";
+
+export interface DesktopGroupFace {
+  id: string;
+  name: string;
+  role: TeammateRole;
+}
+
+const GROUP_FACE_SLOTS: Readonly<Record<1 | 2 | 3 | 4, readonly { left: number; top: number; size: number }[]>> = {
+  1: [{ left: 0.1379, top: 0.1379, size: 0.7241 }],
+  2: [
+    { left: 0.0665, top: 0.2596, size: 0.4981 },
+    { left: 0.4354, top: 0.2596, size: 0.4981 },
+  ],
+  3: [
+    { left: 0.2842, top: 0.0761, size: 0.4317 },
+    { left: 0.1204, top: 0.4382, size: 0.4317 },
+    { left: 0.448, top: 0.4382, size: 0.4317 },
+  ],
+  4: [
+    { left: 0.1625, top: 0.1484, size: 0.3819 },
+    { left: 0.4556, top: 0.1484, size: 0.3819 },
+    { left: 0.1625, top: 0.4915, size: 0.3819 },
+    { left: 0.4556, top: 0.4915, size: 0.3819 },
+  ],
+};
+
+/**
+ * Circular group avatar showing up to 4 teammate faces (or `#` when empty) inside the same segmented
+ * issue ring geometry as iPhone's `GroupAvatar.tsx` (48px ringed in sidebar, 28px unringed in header).
+ */
+export function DesktopGroupAvatar({
+  faces,
+  states = [],
+  size = 48,
+  showRing = true,
+  className,
+  "data-testid": testId,
+}: {
+  faces: readonly DesktopGroupFace[];
+  states?: readonly RingIssueState[];
+  size?: number;
+  showRing?: boolean;
+  className?: string;
+  "data-testid"?: string;
+}) {
+  const shown = faces.slice(0, 4);
+  const count = shown.length as 0 | 1 | 2 | 3 | 4;
+  const radius = 27;
+  const circumference = 2 * Math.PI * radius;
+  const ordered = [...states].slice(0, 12);
+  const n = ordered.length;
+  const gap = n > 1 ? Math.min(radius * 0.27, (circumference / n) * 0.35) : 0;
+  const stageScale = showRing ? 1 : 58 / 46;
+  const stageSize = size * stageScale;
+  const offset = (size - stageSize) / 2;
+  const strokeColor = (st: RingIssueState) =>
+    st === "needs" ? "var(--eh-ring-needs)" : st === "moving" ? "var(--eh-success)" : "var(--eh-text-faint)";
+
+  return (
+    <span
+      data-testid={testId}
+      aria-hidden="true"
+      style={{ width: size, height: size }}
+      className={cn("relative inline-block shrink-0", className)}
+    >
+      {showRing && (
+        <svg viewBox="0 0 58 58" className="pointer-events-none absolute inset-0 h-full w-full -rotate-90 overflow-visible">
+          {n === 0 ? (
+            <circle cx={29} cy={29} r={radius} fill="none" stroke="var(--eh-border)" strokeWidth={3} />
+          ) : (
+            ordered.map((st, idx) => (
+              <circle
+                key={`${st}-${idx}`}
+                cx={29}
+                cy={29}
+                r={radius}
+                fill="none"
+                stroke={strokeColor(st)}
+                strokeWidth={3}
+                strokeLinecap="round"
+                strokeDasharray={n > 1 ? `${circumference / n - gap} ${circumference}` : undefined}
+                strokeDashoffset={n > 1 ? -((idx * circumference) / n + gap / 2) : undefined}
+                opacity={st === "waiting" || st === "paused" ? 0.38 : 1}
+              />
+            ))
+          )}
+        </svg>
+      )}
+      {count === 0 ? (
+        <span
+          className="absolute inset-0 grid place-items-center font-semibold text-[var(--eh-text-faint)]"
+          style={{ fontSize: Math.round(stageSize * 0.38) }}
+        >
+          #
+        </span>
+      ) : (
+        GROUP_FACE_SLOTS[count].map((slot, idx) => {
+          const face = shown[idx]!;
+          const faceSize = stageSize * slot.size;
+          return (
+            <span
+              key={face.id}
+              style={{
+                position: "absolute",
+                left: offset + stageSize * slot.left,
+                top: offset + stageSize * slot.top,
+                width: faceSize,
+                height: faceSize,
+              }}
+              className="overflow-hidden rounded-full"
+            >
+              <CastTile role={face.role} size={Math.max(10, Math.round(faceSize))} radius={999} />
+            </span>
+          );
+        })
+      )}
+    </span>
+  );
+}
 
 /** Concentric Sky emblem representing `# issues` (matches desktop prototype TDGZESJv1Y). */
 export function IssueEmblem({ size = 22, className }: { size?: number; className?: string }) {

@@ -19,7 +19,8 @@
     "./prefetchPolicy": "./src/prefetchPolicy.ts",
     "./sseGapTracker": "./src/sseGapTracker.ts",
     "./syncTypes": "./src/syncTypes.ts",
-    "./workItemSelectors": "./src/workItemSelectors.ts"
+    "./workItemSelectors": "./src/workItemSelectors.ts",
+    "./workItemPresentation": "./src/workItemPresentation.ts"
   },
   "engines": {
     "node": "^22.18.0"

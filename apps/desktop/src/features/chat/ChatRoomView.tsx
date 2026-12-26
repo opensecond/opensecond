@@ -20,6 +20,7 @@ import { Composer, classifyAttachmentKind } from "./Composer.tsx";
 import { BranchTaskDialog } from "./BranchTaskDialog.tsx";
 import { GreetingStrip } from "./GreetingStrip.tsx";
 import { isIssuesChannel, linkedIssueIdOf } from "@/features/issues/issuesChannel.ts";
+import { useIssuesRoomView } from "@/features/issues/issuesBoardStore.ts";
 import type { TrackDuplicateView } from "@/features/issues/TrackIssueDialog.tsx";
 import { useWorkspaceSpaces } from "@/features/shell/spaces.ts";
 import { ROOM_ISLAND_CLEARANCE, RoomIsland } from "./RoomIsland.tsx";
@@ -37,6 +38,7 @@ const LazyRoomRightSidebarSplit = lazy(() => import("./sidebar/RoomRightSidebar.
 const LazyReportToOpsDialog = lazy(() => import("./ReportToOpsDialog.tsx").then((m) => ({ default: m.ReportToOpsDialog })));
 const LazyTrackIssueDialog = lazy(() => import("@/features/issues/TrackIssueDialog.tsx").then((m) => ({ default: m.TrackIssueDialog })));
 const LazyIssueQuickChips = lazy(() => import("@/features/issues/IssueQuickChips.tsx").then((m) => ({ default: m.IssueQuickChips })));
+const LazyIssuesBoardView = lazy(() => import("@/features/issues/IssuesBoardView.tsx").then((m) => ({ default: m.IssuesBoardView })));
 
 const EMPTY_MESSAGES: readonly ChatMsg[] = [];
 /** The browser preview's Home & Reno, where `?demo=1` shows the multi-teammate chat (W4.3). */
@@ -147,6 +149,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
 
   const room = state?.rooms?.find((r) => r.id === roomId) ?? state?.rooms?.[0];
   const issuesRoom = isIssuesChannel(room);
+  const issuesView = useIssuesRoomView(roomId);
   const agent = roomAgent(roomId, state?.rooms ?? [], state?.agents);
   const isDirectDm = isDirectDmRoom(room, state?.agents);
   const roomName =
@@ -427,276 +430,288 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
 
   const body = (
     <ReportSplitPane onOpenExternal={onOpenExternal}>
-      {dockTask(
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <div
-            onDragOver={handleDragOver}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={handleDrop}
-            className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
-          >
-            {dragOver && (
-              <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-[16px] border-2 border-dashed border-[var(--eh-text)] bg-[var(--eh-surface-popover)]/95 text-[var(--eh-text)]">
-                <Icon name="upload" className="h-6 w-6 text-[var(--eh-text)]" />
-                <span className="text-body font-semibold">Drop files to attach to {roomName}</span>
-              </div>
-            )}
+      {issuesRoom && issuesView === "board" ? (
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center bg-[var(--eh-bg)] text-body text-[var(--eh-text-faint)]">
+              Loading board…
+            </div>
+          }
+        >
+          <LazyIssuesBoardView roomId={roomId} />
+        </Suspense>
+      ) : (
+        dockTask(
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={handleDrop}
+              className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
+            >
+              {dragOver && (
+                <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-[16px] border-2 border-dashed border-[var(--eh-text)] bg-[var(--eh-surface-popover)]/95 text-[var(--eh-text)]">
+                  <Icon name="upload" className="h-6 w-6 text-[var(--eh-text)]" />
+                  <span className="text-body font-semibold">Drop files to attach to {roomName}</span>
+                </div>
+              )}
 
-            {!stripOpen && <RoomIsland roomId={roomId} roomName={roomName} />}
+              {!stripOpen && <RoomIsland roomId={roomId} roomName={roomName} />}
 
-            <GreetingStrip roomId={roomId} />
+              <GreetingStrip roomId={roomId} />
 
-            {isEmptyRoom ? (
-              <AskHome
-                roomId={roomId}
-                roomName={roomName}
-                onPrefill={prefillComposer}
-                onFocusComposer={() => composerInputRef.current?.focus()}
-                composer={
-                  <>
-                    <RoomAsks roomId={roomId} onPrefill={prefillComposer} />
-                    {issuesRoom && (
-                      <Suspense fallback={null}>
-                        <LazyIssueQuickChips
-                          agents={state?.agents}
-                          onSelect={(prompt) => {
-                            store
-                              .getState()
-                              .sendPrompt(roomId, prompt)
-                              .catch((err) => {
-                                pushToast({
-                                  title: "Could not send",
-                                  description: err instanceof Error ? err.message : "Error",
-                                  tone: "danger",
-                                });
-                              });
-                          }}
-                        />
-                      </Suspense>
-                    )}
-
-                    {composer}
-                  </>
-                }
-              />
-            ) : (
-              <>
-                <MessageList
+              {isEmptyRoom ? (
+                <AskHome
                   roomId={roomId}
                   roomName={roomName}
-                  authorLabel={authorLabel}
-                  authorRole={authorRole}
-                  authorTitle={authorTitle}
-                  isDirectDm={isDirectDm}
-                  messages={messages}
-                  pinnedIds={pinnedIds}
-                  liveTurn={liveTurn}
-                  liveTurns={liveTurns}
-                  handedOffId={handedOffId}
-                  failedSends={failedSends}
-                  hasEarlier={hasEarlier}
-                  loadingEarlier={loadingEarlier}
-                  jumpRequest={jumpRequest}
-                  onClearJumpRequest={() => store.getState().clearJumpRequest()}
-                  onLoadEarlier={() => store.getState().loadEarlier(roomId)}
-                  onReply={(target) => store.getState().addReplyTarget(roomId, target)}
-                  onJumpToMessage={(messageId) => {
-                    store
-                      .getState()
-                      .jumpToMessage(roomId, messageId)
-                      .catch(() => undefined);
-                  }}
-                  onPinToggle={async (messageId, currentlyPinned) => {
-                    if (currentlyPinned) {
-                      await store.getState().unpinMessage(roomId, messageId);
-                    } else {
-                      await store.getState().pinMessage(roomId, messageId);
-                    }
-                  }}
-                  onRetryFailed={(localId) => {
-                    store
-                      .getState()
-                      .retryFailedSend(roomId, localId)
-                      .catch((err) => {
-                        pushToast({ title: "Retry failed", description: err instanceof Error ? err.message : "Error", tone: "danger" });
-                      });
-                  }}
-                  onDismissFailed={(localId) => store.getState().dismissFailedSend(roomId, localId)}
-                  onOpenReport={(title, url) => {
-                    store
-                      .getState()
-                      .openReport(title, url)
-                      .catch(() => undefined);
-                  }}
-                  onOpenTrace={(messageId) => {
-                    store
-                      .getState()
-                      .openTrace(messageId)
-                      .catch(() => undefined);
-                  }}
-                  onBranchAsTask={(msg) => setBranchingMessage(msg)}
-                  canReport={Boolean(room?.canReport)}
-                  opsOutboxByMessage={opsOutboxByMessage}
-                  serverUnreachable={connectionMode === "offline"}
-                  onReportToOps={(msg, opts) =>
-                    setReportingState({
-                      message: msg,
-                      localEntry: opts?.localEntry ?? null,
-                      previousReportId: opts?.previousReportId ?? null,
-                    })
+                  onPrefill={prefillComposer}
+                  onFocusComposer={() => composerInputRef.current?.focus()}
+                  composer={
+                    <>
+                      <RoomAsks roomId={roomId} onPrefill={prefillComposer} />
+                      {issuesRoom && (
+                        <Suspense fallback={null}>
+                          <LazyIssueQuickChips
+                            agents={state?.agents}
+                            onSelect={(prompt) => {
+                              store
+                                .getState()
+                                .sendPrompt(roomId, prompt)
+                                .catch((err) => {
+                                  pushToast({
+                                    title: "Could not send",
+                                    description: err instanceof Error ? err.message : "Error",
+                                    tone: "danger",
+                                  });
+                                });
+                            }}
+                          />
+                        </Suspense>
+                      )}
+
+                      {composer}
+                    </>
                   }
-                  onRetryOpsReport={(msgId) => store.getState().retryOpsReport(msgId)}
-                  onReportAgainFromCard={(block: IncidentReportBlock) =>
-                    setReportingState({
-                      message: {
-                        id: block.source.messageId,
-                        mine: block.source.authorKind === "owner",
-                        text: block.source.excerpt,
-                        time: formatOpsTime(block.source.messageAt),
-                        at: block.source.messageAt,
-                      },
-                      previousReportId: block.reportId,
-                    })
-                  }
-                  onTrackAsIssue={handleTrackAsIssue}
-                  onExplainSimply={(prompt) => {
-                    store
-                      .getState()
-                      .sendPrompt(roomId, prompt)
-                      .catch((err) => {
-                        pushToast({
-                          title: "Could not send explanation request",
-                          description: err instanceof Error ? err.message : "Error",
-                          tone: "danger",
-                        });
-                      });
-                  }}
-                  onQuickReply={(messageId, text) => {
-                    store.getState().dropQuickReplies(roomId, messageId);
-                    store
-                      .getState()
-                      .sendPrompt(roomId, text)
-                      .catch((err) => {
-                        pushToast({ title: "Could not send", description: err instanceof Error ? err.message : "Error", tone: "danger" });
-                      });
-                  }}
-                  onNavigate={(target) => store.getState().navigate(target)}
-                  onOpenExternal={onOpenExternal}
-                  onOpenThread={(t) => openRoomSidebarThread(roomId, t.task > 0 ? `task:${t.task}` : `room:${t.room}`)}
-                  onConnectHut={() => store.getState().navigate({ kind: "connect" })}
-                  connectionMode={connectionMode}
-                  isMac={isMac}
-                  topClearance={hasIsland ? ROOM_ISLAND_CLEARANCE : undefined}
-                  lastOutcome={lastOutcome}
-                  onDismissOutcome={() => store.getState().liveState.clearOutcome(roomId)}
-                  onRetryOutcome={() => {
-                    const lastUser = [...messages].reverse().find((m) => m.mine && !m.event && m.text.trim());
-                    store.getState().liveState.clearOutcome(roomId);
-                    if (lastUser) {
+                />
+              ) : (
+                <>
+                  <MessageList
+                    roomId={roomId}
+                    roomName={roomName}
+                    authorLabel={authorLabel}
+                    authorRole={authorRole}
+                    authorTitle={authorTitle}
+                    isDirectDm={isDirectDm}
+                    messages={messages}
+                    pinnedIds={pinnedIds}
+                    liveTurn={liveTurn}
+                    liveTurns={liveTurns}
+                    handedOffId={handedOffId}
+                    failedSends={failedSends}
+                    hasEarlier={hasEarlier}
+                    loadingEarlier={loadingEarlier}
+                    jumpRequest={jumpRequest}
+                    onClearJumpRequest={() => store.getState().clearJumpRequest()}
+                    onLoadEarlier={() => store.getState().loadEarlier(roomId)}
+                    onReply={(target) => store.getState().addReplyTarget(roomId, target)}
+                    onJumpToMessage={(messageId) => {
                       store
                         .getState()
-                        .sendPrompt(roomId, lastUser.text)
+                        .jumpToMessage(roomId, messageId)
+                        .catch(() => undefined);
+                    }}
+                    onPinToggle={async (messageId, currentlyPinned) => {
+                      if (currentlyPinned) {
+                        await store.getState().unpinMessage(roomId, messageId);
+                      } else {
+                        await store.getState().pinMessage(roomId, messageId);
+                      }
+                    }}
+                    onRetryFailed={(localId) => {
+                      store
+                        .getState()
+                        .retryFailedSend(roomId, localId)
                         .catch((err) => {
                           pushToast({ title: "Retry failed", description: err instanceof Error ? err.message : "Error", tone: "danger" });
                         });
+                    }}
+                    onDismissFailed={(localId) => store.getState().dismissFailedSend(roomId, localId)}
+                    onOpenReport={(title, url) => {
+                      store
+                        .getState()
+                        .openReport(title, url)
+                        .catch(() => undefined);
+                    }}
+                    onOpenTrace={(messageId) => {
+                      store
+                        .getState()
+                        .openTrace(messageId)
+                        .catch(() => undefined);
+                    }}
+                    onBranchAsTask={(msg) => setBranchingMessage(msg)}
+                    canReport={Boolean(room?.canReport)}
+                    opsOutboxByMessage={opsOutboxByMessage}
+                    serverUnreachable={connectionMode === "offline"}
+                    onReportToOps={(msg, opts) =>
+                      setReportingState({
+                        message: msg,
+                        localEntry: opts?.localEntry ?? null,
+                        previousReportId: opts?.previousReportId ?? null,
+                      })
                     }
-                  }}
-                />
-
-                <QueuedMessagesTray
-                  queued={queued}
-                  onRunNow={(id) => store.getState().runQueuedNow(roomId, id)}
-                  onCancel={(id) => store.getState().cancelQueued(roomId, id)}
-                  onEdit={(id, text) => store.getState().editQueued(roomId, id, text)}
-                />
-
-                <RoomAsks roomId={roomId} onPrefill={prefillComposer} />
-
-                {multiAgentDemo && (
-                  <Suspense fallback={null}>
-                    <LazyMultiAgentDock roomName={roomName} />
-                  </Suspense>
-                )}
-
-                {issuesRoom && (
-                  <Suspense fallback={null}>
-                    <LazyIssueQuickChips
-                      agents={state?.agents}
-                      onSelect={(prompt) => {
+                    onRetryOpsReport={(msgId) => store.getState().retryOpsReport(msgId)}
+                    onReportAgainFromCard={(block: IncidentReportBlock) =>
+                      setReportingState({
+                        message: {
+                          id: block.source.messageId,
+                          mine: block.source.authorKind === "owner",
+                          text: block.source.excerpt,
+                          time: formatOpsTime(block.source.messageAt),
+                          at: block.source.messageAt,
+                        },
+                        previousReportId: block.reportId,
+                      })
+                    }
+                    onTrackAsIssue={handleTrackAsIssue}
+                    onExplainSimply={(prompt) => {
+                      store
+                        .getState()
+                        .sendPrompt(roomId, prompt)
+                        .catch((err) => {
+                          pushToast({
+                            title: "Could not send explanation request",
+                            description: err instanceof Error ? err.message : "Error",
+                            tone: "danger",
+                          });
+                        });
+                    }}
+                    onQuickReply={(messageId, text) => {
+                      store.getState().dropQuickReplies(roomId, messageId);
+                      store
+                        .getState()
+                        .sendPrompt(roomId, text)
+                        .catch((err) => {
+                          pushToast({ title: "Could not send", description: err instanceof Error ? err.message : "Error", tone: "danger" });
+                        });
+                    }}
+                    onNavigate={(target) => store.getState().navigate(target)}
+                    onOpenExternal={onOpenExternal}
+                    onOpenThread={(t) => openRoomSidebarThread(roomId, t.task > 0 ? `task:${t.task}` : `room:${t.room}`)}
+                    onConnectHut={() => store.getState().navigate({ kind: "connect" })}
+                    connectionMode={connectionMode}
+                    isMac={isMac}
+                    topClearance={hasIsland ? ROOM_ISLAND_CLEARANCE : undefined}
+                    lastOutcome={lastOutcome}
+                    onDismissOutcome={() => store.getState().liveState.clearOutcome(roomId)}
+                    onRetryOutcome={() => {
+                      const lastUser = [...messages].reverse().find((m) => m.mine && !m.event && m.text.trim());
+                      store.getState().liveState.clearOutcome(roomId);
+                      if (lastUser) {
                         store
                           .getState()
-                          .sendPrompt(roomId, prompt)
+                          .sendPrompt(roomId, lastUser.text)
                           .catch((err) => {
-                            pushToast({
-                              title: "Could not send",
-                              description: err instanceof Error ? err.message : "Error",
-                              tone: "danger",
-                            });
+                            pushToast({ title: "Retry failed", description: err instanceof Error ? err.message : "Error", tone: "danger" });
                           });
-                      }}
-                    />
-                  </Suspense>
-                )}
+                      }
+                    }}
+                  />
 
-                {composer}
-              </>
-            )}
+                  <QueuedMessagesTray
+                    queued={queued}
+                    onRunNow={(id) => store.getState().runQueuedNow(roomId, id)}
+                    onCancel={(id) => store.getState().cancelQueued(roomId, id)}
+                    onEdit={(id, text) => store.getState().editQueued(roomId, id, text)}
+                  />
 
-            <TraceDrawer />
+                  <RoomAsks roomId={roomId} onPrefill={prefillComposer} />
 
-            <BranchTaskDialog message={branchingMessage} onClose={() => setBranchingMessage(null)} />
-            <div aria-live="polite" className="sr-only">
-              {reviewAnnouncement}
+                  {multiAgentDemo && (
+                    <Suspense fallback={null}>
+                      <LazyMultiAgentDock roomName={roomName} />
+                    </Suspense>
+                  )}
+
+                  {issuesRoom && (
+                    <Suspense fallback={null}>
+                      <LazyIssueQuickChips
+                        agents={state?.agents}
+                        onSelect={(prompt) => {
+                          store
+                            .getState()
+                            .sendPrompt(roomId, prompt)
+                            .catch((err) => {
+                              pushToast({
+                                title: "Could not send",
+                                description: err instanceof Error ? err.message : "Error",
+                                tone: "danger",
+                              });
+                            });
+                        }}
+                      />
+                    </Suspense>
+                  )}
+
+                  {composer}
+                </>
+              )}
+
+              <TraceDrawer />
+
+              <BranchTaskDialog message={branchingMessage} onClose={() => setBranchingMessage(null)} />
+              <div aria-live="polite" className="sr-only">
+                {reviewAnnouncement}
+              </div>
+              {reportingState && (
+                <Suspense fallback={null}>
+                  <LazyReportToOpsDialog
+                    message={reportingState.message}
+                    roomId={roomId}
+                    roomName={roomName}
+                    spaceName={spaces.find((s) => s.id === room?.space)?.name}
+                    localEntry={reportingState.localEntry ?? null}
+                    previousReportId={reportingState.previousReportId ?? null}
+                    onClose={() => setReportingState(null)}
+                  />
+                </Suspense>
+              )}
+              {trackDup && (
+                <Suspense fallback={null}>
+                  <LazyTrackIssueDialog
+                    message={trackDup.message}
+                    duplicate={trackDup.duplicate}
+                    anchorRect={trackDup.anchorRect}
+                    busy={trackBusy}
+                    onSameThing={() => {
+                      resolveTrackDuplicate("merge").catch(() => undefined);
+                    }}
+                    onIsNew={() => {
+                      resolveTrackDuplicate("new").catch(() => undefined);
+                    }}
+                    onClose={() => setTrackDup(null)}
+                  />
+                </Suspense>
+              )}
             </div>
-            {reportingState && (
-              <Suspense fallback={null}>
-                <LazyReportToOpsDialog
-                  message={reportingState.message}
-                  roomId={roomId}
-                  roomName={roomName}
-                  spaceName={spaces.find((s) => s.id === room?.space)?.name}
-                  localEntry={reportingState.localEntry ?? null}
-                  previousReportId={reportingState.previousReportId ?? null}
-                  onClose={() => setReportingState(null)}
-                />
-              </Suspense>
+            {hasRightRailPlugin && focusShown && (
+              <PluginSlot
+                slot="chat.rightRail"
+                context={{
+                  roomId,
+                  forceExpanded: true,
+                  openCreate: focusCreateRequested,
+                  onClose: closeFocus,
+                }}
+                // Docked task beside the chat: Focus peeks over the chat's right edge instead of squeezing it.
+                className={
+                  split != null
+                    ? "absolute top-0 right-0 bottom-0 z-30 flex min-h-0 overflow-hidden shadow-[var(--eh-shadow-lg)]"
+                    : "flex h-full min-h-0 shrink-0 overflow-hidden"
+                }
+              />
             )}
-            {trackDup && (
-              <Suspense fallback={null}>
-                <LazyTrackIssueDialog
-                  message={trackDup.message}
-                  duplicate={trackDup.duplicate}
-                  anchorRect={trackDup.anchorRect}
-                  busy={trackBusy}
-                  onSameThing={() => {
-                    resolveTrackDuplicate("merge").catch(() => undefined);
-                  }}
-                  onIsNew={() => {
-                    resolveTrackDuplicate("new").catch(() => undefined);
-                  }}
-                  onClose={() => setTrackDup(null)}
-                />
-              </Suspense>
-            )}
-          </div>
-          {hasRightRailPlugin && focusShown && (
-            <PluginSlot
-              slot="chat.rightRail"
-              context={{
-                roomId,
-                forceExpanded: true,
-                openCreate: focusCreateRequested,
-                onClose: closeFocus,
-              }}
-              // Docked task beside the chat: Focus peeks over the chat's right edge instead of squeezing it.
-              className={
-                split != null
-                  ? "absolute top-0 right-0 bottom-0 z-30 flex min-h-0 overflow-hidden shadow-[var(--eh-shadow-lg)]"
-                  : "flex h-full min-h-0 shrink-0 overflow-hidden"
-              }
-            />
-          )}
-        </div>,
+          </div>,
+        )
       )}
     </ReportSplitPane>
   );

@@ -211,6 +211,9 @@ importers:
       '@opensecond/client-api':
         specifier: workspace:*
         version: link:../../packages/client-api
+      '@opensecond/client-sync':
+        specifier: workspace:*
+        version: link:../../packages/client-sync
       '@opensecond/connect':
         specifier: workspace:*
         version: link:../../packages/connect

@@ -48,6 +48,8 @@ import { useShellCounts } from "./useShellCounts.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 import { useWorkspaceSpaces } from "./spaces.ts";
 import { isIssuesChannel, issuesChannelSummary } from "@/features/issues/issuesChannel.ts";
+import { DesktopGroupAvatar, type DesktopGroupFace } from "@/features/issues/IssueIcons.tsx";
+import { useIssuesBoardStore, useIssuesRoomView } from "@/features/issues/issuesBoardStore.ts";
 
 export interface WorkspaceHeaderProps {
   isMac: boolean;
@@ -172,11 +174,27 @@ export function WorkspaceHeader({
   // With a thread open (W1.2) the thread pane carries the Morning / Evening switch, and the header stays short.
   const threadOpen = useRoomSidebarThreadOpen(activeRoom) && roomSidebarOpen;
   const roomMessages = useWorkspace((s) => s.roomMessages[activeRoom]);
+  const activeUrl = useWorkspace((s) => s.activeUrl);
   const isIssuesRoom = isIssuesChannel(room);
-  const issuesBadge = useMemo(
-    () => (isIssuesRoom ? issuesChannelSummary(state?.issues, activeSpaceId, sharedSpaces.length > 0) : null),
-    [activeSpaceId, isIssuesRoom, sharedSpaces.length, state?.issues],
-  );
+  const issuesView = useIssuesRoomView(activeRoom);
+  const boardCounts = useIssuesBoardStore((s) => s.boardCountsBySpace[`${activeUrl}:${activeSpaceId}`]);
+  const issuesBadge = useMemo(() => {
+    if (!isIssuesRoom) return null;
+    if (boardCounts) {
+      return {
+        openCount: boardCounts.openCount,
+        needsCount: boardCounts.needsCount,
+        preview: "",
+      };
+    }
+    return issuesChannelSummary(state?.issues, activeSpaceId, sharedSpaces.length > 0);
+  }, [activeSpaceId, boardCounts, isIssuesRoom, sharedSpaces.length, state?.issues]);
+  const issuesFaces = useMemo<DesktopGroupFace[]>(() => {
+    if (!isIssuesRoom) return [];
+    const enabled = (state?.agents ?? []).filter((a) => a.enabled);
+    const ordered = [...enabled].sort((a, b) => Number(b.id === MAIN_AGENT_ID) - Number(a.id === MAIN_AGENT_ID));
+    return ordered.slice(0, 4).map((a) => ({ id: a.id, name: a.name, role: castRoleFor(a) }));
+  }, [isIssuesRoom, state?.agents]);
   const threads = useMemo(() => {
     if (issuesBadge) {
       return { count: issuesBadge.needsCount > 0 ? issuesBadge.needsCount : issuesBadge.openCount, waiting: issuesBadge.needsCount > 0 };
@@ -293,7 +311,7 @@ export function WorkspaceHeader({
   // Pages that draw their own header (W3–W8: Work, Tasks, Tools, Settings, Apps) skip this bar; Linux keeps it for its window buttons.
   if (!isLinuxElectron && OWN_HEADER_ROUTES.has(route.kind)) return null;
 
-  const subtitle = isRoom ? (isDirectDm ? null : teammatesLine(teammates.length)) : routeSubtitle(route.kind, needsCount);
+  const subtitle = isRoom ? (isDirectDm || isIssuesRoom ? null : teammatesLine(teammates.length)) : routeSubtitle(route.kind, needsCount);
 
   const title = <h2 className="truncate text-header font-semibold tracking-[-0.015em] text-[var(--eh-text)]">{titleText}</h2>;
 
@@ -318,6 +336,8 @@ export function WorkspaceHeader({
           />
         )}
 
+        {isRoom && isIssuesRoom && <DesktopGroupAvatar faces={issuesFaces} size={28} showRing={false} data-testid="issues-header-avatar" />}
+
         {isRoom ? (
           <DropdownMenu
             align="start"
@@ -340,6 +360,12 @@ export function WorkspaceHeader({
           title
         )}
 
+        {isRoom && isIssuesRoom && issuesBadge && issuesBadge.needsCount > 0 && (
+          <em data-testid="issues-header-needs-count" className="text-row font-medium not-italic text-[var(--eh-ring-needs)]">
+            {issuesBadge.needsCount} need{issuesBadge.needsCount === 1 ? "s" : ""} you
+          </em>
+        )}
+
         {subtitle && (
           <>
             <span aria-hidden="true" className="text-row text-[var(--eh-text-faint)]">
@@ -351,7 +377,7 @@ export function WorkspaceHeader({
           </>
         )}
 
-        {isRoom && stackFaces.length > 0 && !threadOpen && (
+        {isRoom && !isIssuesRoom && stackFaces.length > 0 && !threadOpen && (
           <AgentRosterPopover
             roomId={activeRoom}
             onShowRoutines={() => openRoomSidebarTab(activeRoom, activeRoom === mainRoomId ? "context" : "team")}
@@ -410,7 +436,41 @@ export function WorkspaceHeader({
       <span className="flex-1" />
 
       <div data-testid="workspace-header-actions" className="eh-no-drag flex shrink-0 items-center gap-3.5">
-        {isRoom && (
+        {isRoom && isIssuesRoom ? (
+          <>
+            <div
+              role="tablist"
+              aria-label="Issues view"
+              className="flex h-9 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-[3px]"
+            >
+              <HeaderTab
+                testId="issues-view-board"
+                on={issuesView === "board"}
+                onClick={() => useIssuesBoardStore.getState().setIssuesRoomView(activeRoom, "board")}
+              >
+                Board
+              </HeaderTab>
+              <HeaderTab
+                testId="issues-view-chat"
+                on={issuesView === "chat"}
+                onClick={() => useIssuesBoardStore.getState().setIssuesRoomView(activeRoom, "chat")}
+              >
+                Chat
+              </HeaderTab>
+            </div>
+            {issuesView === "board" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="issues-report-button"
+                onClick={() => useIssuesBoardStore.getState().setReportDialogOpen(true)}
+                className="h-9 rounded-full px-3.5 text-tab"
+              >
+                Report something
+              </Button>
+            )}
+          </>
+        ) : isRoom ? (
           <div
             role="tablist"
             aria-label="Threads and context"
@@ -427,7 +487,7 @@ export function WorkspaceHeader({
               Context
             </HeaderTab>
           </div>
-        )}
+        ) : null}
 
         {/* Morning or Evening: the one control the calm header keeps for the whole app. */}
         {!(isRoom && threadOpen) && <SunMoonToggle />}

@@ -1831,4 +1831,24 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     h.engine.dispose();
     h.adapter.closeSync();
   });
+
+  it("invalidates issuesBoard and workItemDetail queries on thread_updated SSE events", () => {
+    const h = buildHarness(() => Promise.resolve(jsonRes(404, { error: "not found" })));
+    const sid = "srv-work-item";
+    h.engine.hydrateSync(sid, 1);
+    const spy = vi.spyOn(h.queryClient, "invalidateQueries");
+
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "thread_updated",
+      seq: 1,
+      threadId: 419,
+      deleted: false,
+    });
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.allIssuesBoards });
+    expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.workItemDetail(419) });
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
 });

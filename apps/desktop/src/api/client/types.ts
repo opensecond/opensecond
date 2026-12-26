@@ -95,7 +95,7 @@ const providerPath = (device: string, id: string) => `/api/providers/${enc(devic
 const T30 = { timeoutMs: 30_000 };
 const T60 = { timeoutMs: 60_000 };
 const T120 = { timeoutMs: 120_000 };
-type RequestOpts = AbortSignal | { query?: QueryParams; signal?: AbortSignal; timeoutMs?: number };
+type RequestOpts = AbortSignal | { query?: QueryParams; signal?: AbortSignal; timeoutMs?: number; headers?: Record<string, string> };
 const normOpts = (o?: RequestOpts) => (o instanceof AbortSignal ? { signal: o } : o);
 
 export { enc, filesFor, normOpts, providerPath, T30, T60, T120 };

@@ -893,6 +893,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
             mirror.saveThreadDetail(serverId, event.threadId, event.thread, null, ts);
           }
         }
+        queryClient.invalidateQueries({ queryKey: queryKeys.allIssuesBoards }).catch(() => undefined);
+        queryClient.invalidateQueries({ queryKey: queryKeys.workItemDetail(event.threadId) }).catch(() => undefined);
         break;
       }
       case "approval_updated": {
