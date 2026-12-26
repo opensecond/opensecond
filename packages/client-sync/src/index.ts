@@ -12,9 +12,14 @@ export {
 export {
   deserializeMessage,
   ENTITY_KINDS,
+  extractWorkItemDetailFromThreadDetail,
+  extractWorkItemDetailRelations,
+  extractWorkItemSummaryFromDetail,
+  extractWorkItemSummaryRelations,
   groupMemberToScopeAgent,
   isAgentInfoResponse,
   isFullAgent,
+  isWorkItemDetail,
   normalizeAgentMode,
   normalizeChatFile,
   normalizePrincipalKind,
@@ -31,7 +36,13 @@ export {
   serializeRoomMember,
   serializeSpace,
   serializeThread,
+  serializeWorkItemAssignment,
+  serializeWorkItemCheck,
+  serializeWorkItemEvent,
+  serializeWorkItemEvidence,
+  serializeWorkItemRelation,
   toAgentRow,
+  type DirectedWorkRelationEntry,
   type HydratedMirrorState,
   type MirrorAgentRecord,
   type MirrorChatMsg,
@@ -44,8 +55,14 @@ export {
   type MirrorSpaceRecord,
   type MirrorSyncMeta,
   type MirrorThreadRecord,
+  type MirrorWorkItemAssignmentRecord,
+  type MirrorWorkItemCheckRecord,
+  type MirrorWorkItemEventRecord,
+  type MirrorWorkItemEvidenceRecord,
+  type MirrorWorkItemRelationRecord,
   type OutboxStatus,
   type RoomPatchResponse,
+  type WorkItemRelationDirection,
 } from "./mappers";
 export {
   createMirrorDb,
@@ -58,6 +75,7 @@ export {
   type SyncEnvelopeInput,
   type SyncEnvelopeRoomMemberInput,
   type SyncEnvelopeTombstone,
+  type WorkItemListFilter,
 } from "./mirrorDb";
 export {
   DEFAULT_METADATA_FRESH_TTL_MS,
@@ -105,4 +123,37 @@ export {
 } from "./sseGapTracker";
 export { buildFts5Query, extractSearchTokens, hasSearchPunctuation } from "./stores/search";
 export { DEFAULT_BULK_WRITE_CHUNK_SIZE } from "./stores/context";
-export { extractRoomId, parseSseSeq, type GroupBriefConflict, type SyncEnvelope, type SyncSseEvent } from "./syncTypes";
+export {
+  extractRoomId,
+  parseSseSeq,
+  type GroupBriefConflict,
+  type SyncEnvelope,
+  type SyncSseEvent,
+  type WorkItemChangeKind,
+} from "./syncTypes";
+export {
+  ALL_REQUIRED_CHILDREN_CANCELED_REASON,
+  DEFAULT_DONE_WINDOW_DAYS,
+  extractWorkItemSummary,
+  findWorkItems,
+  finishLineStageRank,
+  formatNextMissingProof,
+  isTopLevelBoardIssue,
+  listOlderDoneWorkItems,
+  projectFinishLine,
+  projectIssuesBoard,
+  selectDodProgress,
+  selectRealDoneState,
+  selectWorkItemAssignees,
+  type CompletionTickKind,
+  type DerivedDodProgress,
+  type DerivedDoneState,
+  type DerivedWorkItemAssignees,
+  type ProjectedFinishLine,
+  type ProjectedFinishLineChild,
+  type ProjectedIssuesBoard,
+  type ProjectIssuesBoardOptions,
+  type ThreadLike,
+  type WorkItemSearchHit,
+  type WorkItemSearchQuery,
+} from "./workItemSelectors";
