@@ -320,7 +320,7 @@ impl Tool for RunnerDone {
 
     async fn call(&self, ctx: &ToolContext, a: RunnerDoneArgs) -> Result<ToolOutput, ToolError> {
         let task = task_of(ctx, a.task.as_ref(), true).await?;
-        let room_id = ctx.app.tasks().scope_of(task).await?;
+        let room_id = super::work_items::authorize_task_mutation(ctx, self.name(), task).await?;
         let actor = super::work_items::mcp_work_actor(ctx);
         let outcome = ctx
             .app

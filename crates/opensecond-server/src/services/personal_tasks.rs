@@ -188,12 +188,17 @@ impl PersonalTasks {
     ) -> Result<(), WalkTaskError> {
         let room_id = self.tasks.scope_of(id).await.map_err(walk_error)?;
         let wi = self.tasks.work_items();
-        if let Some(item) = wi.get(room_id).await.map_err(walk_error)?
-            && item.work_kind == opensecond_core::work_item::WorkKind::Issue
-        {
+        let item = wi.get(room_id).await.map_err(walk_error)?;
+        if !matches!(
+            item.as_ref().map(|i| i.work_kind),
+            Some(
+                opensecond_core::work_item::WorkKind::PersonalTodo
+                    | opensecond_core::work_item::WorkKind::SessionTask
+            )
+        ) {
             return Err(walk_error(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                "health walk cannot auto-close an issue",
+                "health walk may only auto-close personal_todo or session_task work items",
             )));
         }
         self.tasks
@@ -276,7 +281,7 @@ impl WalkTasks for PersonalTasks {
         evidence: String,
         done_at: Timestamp,
     ) -> BoxFuture<'_, Result<(), WalkTaskError>> {
-        Box::pin(async move { self.finish(TaskId::new(task), &evidence, done_at).await })
+        Box::pin(async move { Box::pin(self.finish(TaskId::new(task), &evidence, done_at)).await })
     }
 
     fn log(
@@ -299,7 +304,7 @@ impl WalkTasks for PersonalTasks {
                 .create(new, Who::Assistant)
                 .await
                 .map_err(walk_error)?;
-            self.finish(made.id, &evidence, done_at).await?;
+            Box::pin(self.finish(made.id, &evidence, done_at)).await?;
             Ok(made.id.get())
         })
     }

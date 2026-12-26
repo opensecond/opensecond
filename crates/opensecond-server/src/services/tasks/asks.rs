@@ -839,13 +839,7 @@ impl TaskService {
                 true,
             )
         } else {
-            (
-                opensecond_core::work_item::WorkActor::agent(
-                    opensecond_core::agents::AgentId::MAIN.as_str(),
-                    false,
-                ),
-                false,
-            )
+            (opensecond_core::work_item::WorkActor::system(), false)
         };
         match self
             .done_with_actor(id, summary, by, actor, manual_close)

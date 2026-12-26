@@ -824,12 +824,15 @@ impl Tool for TaskUpdate {
         reason = "maps task update arguments through placement and DoD-guarded completion"
     )]
     async fn call(&self, ctx: &ToolContext, a: TaskUpdateArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let tasks = ctx.app.tasks();
         let id = TaskId::new(a.id);
         let mut change = a.change(tasks.zone())?;
         if tasks.issue(id).await?.is_none() {
             return Err(ToolError::refused(format!("No task {}", id.key())));
         }
+        let room_id = super::work_items::authorize_task_mutation(ctx, self.name(), id).await?;
+        let actor = super::work_items::mcp_work_actor(ctx);
         tasks
             .place_change(
                 &mut change,
@@ -871,12 +874,12 @@ impl Tool for TaskUpdate {
             .map_err(|error| ToolError::refused(error.to_string()))?;
         let hand = change.action.clone().flatten();
         if change.status == Some(Status::Done) {
-            let room_id = tasks.scope_of(id).await?;
-            let actor = super::work_items::mcp_work_actor(ctx);
             let mut non_status = change;
             non_status.status = None;
             if !non_status.is_empty() {
-                let _ = tasks.update(id, non_status, Who::Assistant, None).await?;
+                let _ = tasks
+                    .update_with_actor(id, non_status, Who::Assistant, None, Some(actor.clone()))
+                    .await?;
             }
             let outcome = tasks
                 .done_with_actor(id, "", Who::Assistant, actor, false)
@@ -890,7 +893,9 @@ impl Tool for TaskUpdate {
             )
             .await;
         }
-        let task = tasks.update(id, change, Who::Assistant, None).await?;
+        let task = tasks
+            .update_with_actor(id, change, Who::Assistant, None, Some(actor))
+            .await?;
         tasks.worked_on(&[id]);
         let kept = match &gated {
             Some(wait) => keep_gate(ctx, id, wait, hand).await?,
@@ -1435,7 +1440,7 @@ impl Tool for TaskDone {
 
     async fn call(&self, ctx: &ToolContext, a: TaskDoneArgs) -> Result<ToolOutput, ToolError> {
         let task_id = TaskId::new(a.id);
-        let room_id = ctx.app.tasks().scope_of(task_id).await?;
+        let room_id = super::work_items::authorize_task_mutation(ctx, self.name(), task_id).await?;
         let actor = super::work_items::mcp_work_actor(ctx);
         let outcome = ctx
             .app

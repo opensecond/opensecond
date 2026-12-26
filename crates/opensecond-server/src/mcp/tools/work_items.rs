@@ -28,6 +28,59 @@ pub(super) fn mcp_work_actor(ctx: &ToolContext) -> WorkActor {
     WorkActor::agent(agent_id, false)
 }
 
+/// Authorizes an MCP task mutation (`task_done`, `task_update`, `RunnerDone`) against guest
+/// status, room membership, `bound_thread_id`, and caller Space containment.
+pub(super) async fn authorize_task_mutation(
+    ctx: &ToolContext,
+    tool_name: &str,
+    task_id: opensecond_core::task::TaskId,
+) -> Result<RoomId, ToolError> {
+    ensure_not_guest_or_revoked(ctx, tool_name).await?;
+    let room_id = ctx.app.tasks().scope_of(task_id).await?;
+    if let Some(identity) = ctx.identity.as_ref() {
+        if identity.is_guest() {
+            return Err(ToolError::refused(format!(
+                "cross-space guests cannot call `{tool_name}`"
+            )));
+        }
+        if let Some(bound_thread_id) = identity.thread_id
+            && bound_thread_id != room_id
+        {
+            return Err(ToolError::refused(format!(
+                "execution token is bound to thread-{}, cannot mutate thread-{}",
+                bound_thread_id.get(),
+                room_id.get()
+            )));
+        }
+        let task_space = match ctx
+            .app
+            .work_items_store()
+            .get(room_id)
+            .await
+            .map_err(ToolError::failed)?
+            .map(|item| item.space_id)
+        {
+            Some(space) => Some(space),
+            None => ctx
+                .app
+                .agent_turns()
+                .scopes()
+                .snapshot()
+                .await
+                .map_err(ToolError::failed)?
+                .metas
+                .get(&room_id)
+                .map(|m| m.space),
+        };
+        if task_space != Some(identity.space_id) {
+            return Err(ToolError::refused(
+                "cannot mutate tasks across Space boundaries",
+            ));
+        }
+    }
+    Ok(room_id)
+}
+
 async fn mcp_work_caller(ctx: &ToolContext) -> Result<WorkItemCaller, ToolError> {
     ensure_not_guest_or_revoked(ctx, "work_item").await?;
     if let Some(ref identity) = ctx.identity {

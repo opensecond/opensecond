@@ -8,6 +8,7 @@
 #![expect(
     clippy::too_many_lines,
     clippy::unwrap_used,
+    clippy::similar_names,
     reason = "end-to-end work-item lifecycle integration tests assert full wire flows"
 )]
 
@@ -52,7 +53,7 @@ use opensecond_core::agents::{Agent, AgentId, PrincipalKind as AgentPrincipalKin
 use opensecond_core::execution::{
     EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
 };
-use opensecond_core::scope::Visibility;
+use opensecond_core::scope::{AgentMode, LanePolicy, RosterEntry, ScopeRole, Visibility};
 use opensecond_core::task::{Landed, Owner, TaskChange, Who};
 use opensecond_core::work_item::{
     AssignmentRole, EvidenceKind, EvidenceState, EvidenceTrustLevel, PrincipalKind, WorkActor,
@@ -85,13 +86,19 @@ fn bearer(call: Call, token: &str) -> Call {
     call.header("authorization", &format!("Bearer {token}"))
 }
 
-fn issue_agent_token(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test helper constructs arbitrary policy/runtime execution tokens concisely"
+)]
+async fn issue_fresh_agent_token(
     app: &TestApp,
     agent_id: &str,
     space: SpaceId,
     scope: RoomId,
     thread_id: Option<RoomId>,
     fence: u64,
+    policy: ExecutionPolicy,
+    runtime_kind: RuntimeKind,
     is_guest: bool,
 ) -> String {
     let aid = AgentId::parse(agent_id).unwrap();
@@ -112,8 +119,57 @@ fn issue_agent_token(
         thread_id,
         run_id: None,
         session_id: None,
-        runtime_kind: RuntimeKind::ChatTurn,
-        policy: ExecutionPolicy::Interactive,
+        runtime_kind,
+        policy,
+        lane,
+        fence_token: fence,
+        delegation: None,
+        is_guest,
+    };
+    app.state
+        .execution_tokens()
+        .issue(identity, EndpointKind::Room, None, None, None)
+        .await
+        .unwrap()
+        .as_str()
+        .to_owned()
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test helper constructs arbitrary policy/runtime execution tokens concisely"
+)]
+fn issue_agent_token_with_policy(
+    app: &TestApp,
+    agent_id: &str,
+    space: SpaceId,
+    scope: RoomId,
+    thread_id: Option<RoomId>,
+    fence: u64,
+    policy: ExecutionPolicy,
+    runtime_kind: RuntimeKind,
+    is_guest: bool,
+) -> String {
+    let aid = AgentId::parse(agent_id).unwrap();
+    let lane = match thread_id {
+        Some(tid) => ExecutionLaneKey::ThreadWork {
+            thread_id: tid,
+            agent_id: aid.clone(),
+        },
+        None => ExecutionLaneKey::Channel {
+            scope_id: scope,
+            agent_id: aid.clone(),
+        },
+    };
+    let identity = ExecutionIdentity {
+        actor_agent_id: aid,
+        space_id: space,
+        scope_id: scope,
+        thread_id,
+        run_id: None,
+        session_id: None,
+        runtime_kind,
+        policy,
         lane,
         fence_token: fence,
         delegation: None,
@@ -125,6 +181,28 @@ fn issue_agent_token(
         .unwrap()
         .as_str()
         .to_owned()
+}
+
+fn issue_agent_token(
+    app: &TestApp,
+    agent_id: &str,
+    space: SpaceId,
+    scope: RoomId,
+    thread_id: Option<RoomId>,
+    fence: u64,
+    is_guest: bool,
+) -> String {
+    issue_agent_token_with_policy(
+        app,
+        agent_id,
+        space,
+        scope,
+        thread_id,
+        fence,
+        ExecutionPolicy::Interactive,
+        RuntimeKind::ChatTurn,
+        is_guest,
+    )
 }
 
 async fn call_mcp_as(app: &TestApp, _room: RoomId, token: &str, tool: &str, args: Value) -> Value {
@@ -604,6 +682,34 @@ async fn zero_check_manual_close_requires_lead_or_owner_and_records_manual_closu
     )
     .await
     .unwrap();
+    wi.upsert_assignment(
+        UpsertAssignmentInput {
+            thread_id: tid,
+            principal_kind: PrincipalKind::Agent,
+            agent_id: Some(peer.id.clone()),
+            role: AssignmentRole::Contributor,
+            assigned_by: Some("owner".to_owned()),
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    db.scopes()
+        .put_agent(
+            tid,
+            &RosterEntry {
+                agent: peer.id.clone(),
+                mode: AgentMode::Mention,
+                lane_policy: LanePolicy::PerChannel,
+                role: ScopeRole::Member,
+                added_by: Some("owner".to_owned()),
+                added_at: now,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
+            },
+        )
+        .await
+        .unwrap();
     let fence = db.tasks().fence_token_of(tid).await.unwrap().unwrap();
     let lead_tok = issue_agent_token(
         &app,
@@ -633,6 +739,10 @@ async fn zero_check_manual_close_requires_lead_or_owner_and_records_manual_closu
         )
         .await;
     assert_eq!(peer_attempt.status, 403, "{}", peer_attempt.text);
+    assert_eq!(
+        serde_json::from_str::<Value>(&peer_attempt.text).unwrap()["code"],
+        "lead_or_owner_required"
+    );
 
     // Assigned lead without `manualClose: true` is refused (409).
     let no_manual = app
@@ -949,4 +1059,1268 @@ async fn space_isolation_anti_idor_legacy_guards_and_sync_sse_cascade() {
     let orig_wi = orig_detail.work_item_detail.unwrap();
     assert_eq!(orig_wi.summary.stage, WorkStatus::Done);
     assert!(orig_wi.summary.regression_found);
+}
+
+#[tokio::test]
+async fn execution_gate_and_http_work_routes_enforce_policy_membership_and_guest_rules() {
+    let app = TestApp::new().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let wi = db.work_items();
+    let now = app.clock_now();
+
+    let lead = make_agent(
+        "gate-lead",
+        "Gate Lead",
+        SpaceId::PERSONAL,
+        AgentPrincipalKind::InternalSpecialist,
+    );
+    let helper = make_agent(
+        "gate-helper",
+        "Gate Helper",
+        SpaceId::PERSONAL,
+        AgentPrincipalKind::InternalSpecialist,
+    );
+    let coder = make_agent(
+        "gate-coder",
+        "Gate Coder",
+        SpaceId::PERSONAL,
+        AgentPrincipalKind::InternalSpecialist,
+    );
+    let guest = make_agent(
+        "gate-guest",
+        "Gate Guest",
+        SpaceId::PERSONAL,
+        AgentPrincipalKind::InternalSpecialist,
+    );
+    let outsider = make_agent(
+        "gate-outsider",
+        "Gate Outsider",
+        SpaceId::PERSONAL,
+        AgentPrincipalKind::InternalSpecialist,
+    );
+    for a in [&lead, &helper, &coder, &guest, &outsider] {
+        db.agents().create(a, now).await.unwrap();
+    }
+
+    let (_, room1) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Primary item".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let t1 = room1.unwrap().id;
+    let t1_ref = format!("thread-{}", t1.get());
+
+    let (_, room2) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Related item".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let t2 = room2.unwrap().id;
+    let t2_ref = format!("thread-{}", t2.get());
+
+    wi.upsert_assignment(
+        UpsertAssignmentInput {
+            thread_id: t1,
+            principal_kind: PrincipalKind::Agent,
+            agent_id: Some(lead.id.clone()),
+            role: AssignmentRole::Lead,
+            assigned_by: Some("owner".to_owned()),
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    wi.upsert_assignment(
+        UpsertAssignmentInput {
+            thread_id: t1,
+            principal_kind: PrincipalKind::Agent,
+            agent_id: Some(coder.id.clone()),
+            role: AssignmentRole::Contributor,
+            assigned_by: Some("owner".to_owned()),
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    db.scopes()
+        .put_agent(
+            t1,
+            &RosterEntry {
+                agent: coder.id.clone(),
+                mode: AgentMode::Mention,
+                lane_policy: LanePolicy::PerChannel,
+                role: ScopeRole::Member,
+                added_by: Some("owner".to_owned()),
+                added_at: now,
+                share_past_messages: true,
+                history_cutoff_message_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    db.scopes()
+        .put_agent(
+            t1,
+            &RosterEntry {
+                agent: guest.id.clone(),
+                mode: AgentMode::Mention,
+                lane_policy: LanePolicy::PerChannel,
+                role: ScopeRole::ThreadGuest,
+                added_by: Some("owner".to_owned()),
+                added_at: now,
+                share_past_messages: false,
+                history_cutoff_message_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let fence = db.tasks().fence_token_of(t1).await.unwrap().unwrap();
+
+    // 1. Configured Interactive/ChatTurn lead succeeds on all 4 new MCP work-item tools.
+    let lead_tok = issue_agent_token(
+        &app,
+        "gate-lead",
+        SpaceId::PERSONAL,
+        t1,
+        Some(t1),
+        fence,
+        false,
+    );
+    for (tool, args) in [
+        (
+            "thread_link_pr",
+            json!({ "thread": t1_ref, "repo": "example/app", "number": 10 }),
+        ),
+        (
+            "thread_add_check",
+            json!({ "thread": t1_ref, "kind": "custom", "label": "Docs updated", "required": true }),
+        ),
+        (
+            "thread_link_relation",
+            json!({ "thread": t1_ref, "toThread": t2_ref, "kind": "relates_to" }),
+        ),
+        (
+            "thread_assign_helper",
+            json!({
+                "thread": t1_ref,
+                "principalKind": "agent",
+                "agentId": "gate-helper",
+                "role": "reviewer"
+            }),
+        ),
+    ] {
+        let rpc = call_mcp_as(&app, t1, &lead_tok, tool, args).await;
+        assert_ne!(rpc["result"]["isError"], json!(true), "{tool}: {rpc}");
+    }
+
+    // 2. CodingRunner allows board + link-pr, denies stage/checks/assignments/relations/revert.
+    let coder_tok = issue_agent_token_with_policy(
+        &app,
+        "gate-coder",
+        SpaceId::PERSONAL,
+        t1,
+        Some(t1),
+        fence,
+        ExecutionPolicy::Coding,
+        RuntimeKind::CodingRunner,
+        false,
+    );
+    assert_eq!(
+        app.call(bearer(
+            Call::get(paths::ISSUES_BOARD).query("spaceId=1"),
+            &coder_tok
+        ))
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        app.call(
+            bearer(Call::post(&paths::thread_work_link_pr(&t1_ref)), &coder_tok)
+                .json(&json!({ "repo": "example/app", "number": 11 }))
+        )
+        .await
+        .status,
+        200
+    );
+    for call in [
+        Call::post(&paths::thread_work_stage(&t1_ref)).json(&json!({ "stage": "working" })),
+        Call::post(&paths::thread_work_checks(&t1_ref))
+            .json(&json!({ "kind": "custom", "label": "No" })),
+        Call::post(&paths::thread_work_assignments(&t1_ref)).json(&json!({
+            "principalKind": "agent", "agentId": "gate-helper", "role": "reviewer"
+        })),
+        Call::post(&paths::thread_work_relations(&t1_ref))
+            .json(&json!({ "toThreadId": t2.get(), "kind": "relates_to" })),
+        Call::post(&paths::thread_work_revert_before_ship(&t1_ref))
+            .json(&json!({ "reason": "No" })),
+    ] {
+        let res = app.call(bearer(call, &coder_tok)).await;
+        assert_eq!(res.status, 403, "{}", res.text);
+        assert_eq!(
+            serde_json::from_str::<Value>(&res.text).unwrap()["code"],
+            "tool_denied"
+        );
+    }
+
+    // 3. ExecutionPolicy::Direct is rejected on every HTTP work route.
+    let direct_tok = issue_fresh_agent_token(
+        &app,
+        "gate-lead",
+        SpaceId::PERSONAL,
+        t1,
+        Some(t1),
+        fence,
+        ExecutionPolicy::Direct,
+        RuntimeKind::ChatTurn,
+        false,
+    )
+    .await;
+    for call in [
+        Call::get(paths::ISSUES_BOARD).query("spaceId=1"),
+        Call::post(&paths::thread_work_stage(&t1_ref)).json(&json!({ "stage": "working" })),
+        Call::post(&paths::thread_work_checks(&t1_ref))
+            .json(&json!({ "kind": "custom", "label": "No" })),
+        Call::post(&paths::thread_work_assignments(&t1_ref)).json(&json!({
+            "principalKind": "agent", "agentId": "gate-helper", "role": "reviewer"
+        })),
+        Call::post(&paths::thread_work_relations(&t1_ref))
+            .json(&json!({ "toThreadId": t2.get(), "kind": "relates_to" })),
+        Call::post(&paths::thread_work_revert_before_ship(&t1_ref))
+            .json(&json!({ "reason": "No" })),
+        Call::post(&paths::thread_work_link_pr(&t1_ref))
+            .json(&json!({ "repo": "example/app", "number": 12 })),
+    ] {
+        let res = app.call(bearer(call, &direct_tok)).await;
+        assert_eq!(res.status, 403, "{}", res.text);
+        assert_eq!(
+            serde_json::from_str::<Value>(&res.text).unwrap()["code"],
+            "tool_denied"
+        );
+    }
+
+    // 4. Guest tokens (explicit is_guest AND stale is_guest=false with live ThreadGuest role)
+    // and revoked/non-member tokens are rejected on HTTP work routes and MCP tools.
+    let guest_tok = issue_fresh_agent_token(
+        &app,
+        "gate-guest",
+        SpaceId::PERSONAL,
+        t1,
+        Some(t1),
+        fence,
+        ExecutionPolicy::Interactive,
+        RuntimeKind::ChatTurn,
+        true,
+    )
+    .await;
+    let stale_guest_tok = issue_fresh_agent_token(
+        &app,
+        "gate-guest",
+        SpaceId::PERSONAL,
+        t1,
+        Some(t1),
+        fence,
+        ExecutionPolicy::Interactive,
+        RuntimeKind::ChatTurn,
+        false,
+    )
+    .await;
+    let outsider_tok = issue_agent_token(
+        &app,
+        "gate-outsider",
+        SpaceId::PERSONAL,
+        t1,
+        Some(t1),
+        fence,
+        false,
+    );
+    for tok in [&guest_tok, &stale_guest_tok] {
+        for call in [
+            Call::get(paths::ISSUES_BOARD).query("spaceId=1"),
+            Call::post(&paths::thread_work_link_pr(&t1_ref))
+                .json(&json!({ "repo": "example/app", "number": 13 })),
+            Call::post(&paths::thread_work_checks(&t1_ref))
+                .json(&json!({ "kind": "custom", "label": "No" })),
+        ] {
+            assert_eq!(app.call(bearer(call, tok)).await.status, 403);
+        }
+        for (tool, args) in [
+            (
+                "thread_link_pr",
+                json!({ "thread": t1_ref, "repo": "example/app", "number": 14 }),
+            ),
+            (
+                "thread_add_check",
+                json!({ "thread": t1_ref, "kind": "custom", "label": "No" }),
+            ),
+            (
+                "thread_link_relation",
+                json!({ "thread": t1_ref, "toThread": t2_ref, "kind": "relates_to" }),
+            ),
+            (
+                "thread_assign_helper",
+                json!({
+                    "thread": t1_ref,
+                    "principalKind": "agent",
+                    "agentId": "gate-helper",
+                    "role": "reviewer"
+                }),
+            ),
+        ] {
+            let rpc = call_mcp_as(&app, t1, tok, tool, args).await;
+            assert_eq!(rpc["result"]["isError"], json!(true), "{tool}: {rpc}");
+        }
+    }
+    let revoked_res = app
+        .call(
+            bearer(
+                Call::post(&paths::thread_work_link_pr(&t1_ref)),
+                &outsider_tok,
+            )
+            .json(&json!({ "repo": "example/app", "number": 15 })),
+        )
+        .await;
+    assert_eq!(revoked_res.status, 403, "{}", revoked_res.text);
+    assert_eq!(
+        serde_json::from_str::<Value>(&revoked_res.text).unwrap()["code"],
+        "membership_revoked"
+    );
+}
+
+#[tokio::test]
+async fn shipped_done_blocks_reopen_cancel_and_preserves_done_on_archive() {
+    let app = TestApp::new().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let wi = db.work_items();
+    let now = app.clock_now();
+    let session = app.sign_in().await;
+
+    let (task, room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Shipped release".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let tid = room.unwrap().id;
+    let tref = format!("thread-{}", tid.get());
+
+    wi.transition_stage(
+        TransitionStageInput {
+            thread_id: tid,
+            to: CoreWorkStatus::Done,
+            actor: WorkActor::human_owner("owner"),
+            reason: None,
+            manual_close: true,
+            idempotency_key: None,
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: tid,
+            kind: EvidenceKind::InBuild,
+            external_uri: "ci://build/100".to_owned(),
+            external_id: Some("build:100".to_owned()),
+            commit_sha: Some("deadbeef".to_owned()),
+            state: EvidenceState::Passed,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "ci".to_owned(),
+            payload_json: json!({
+                "platform": "server",
+                "buildNumber": "100",
+                "version": "1.0.0",
+                "commitSha": "deadbeef"
+            }),
+            observed_at: now,
+            idempotency_key: Some("ev-build-100".to_owned()),
+            auto_advance: false,
+        },
+        now,
+    )
+    .await
+    .unwrap();
+
+    // PATCH /api/threads/{id} active -> 409 cannot_revert_shipped_item.
+    let reopen_res = app
+        .call(
+            Call::patch(&paths::thread(&tref))
+                .token(&session)
+                .json(&json!({ "status": "active" })),
+        )
+        .await;
+    assert_eq!(reopen_res.status, 409, "{}", reopen_res.text);
+    assert_eq!(
+        serde_json::from_str::<Value>(&reopen_res.text).unwrap()["code"],
+        "cannot_revert_shipped_item"
+    );
+    assert_eq!(
+        wi.get(tid).await.unwrap().unwrap().stage,
+        CoreWorkStatus::Done
+    );
+
+    // PATCH /api/threads/{id}/work taskStatus -> todo / canceled both 409 cannot_revert_shipped_item.
+    for next in ["todo", "canceled"] {
+        let res = app
+            .call(
+                Call::patch(&paths::thread_work(&tref))
+                    .token(&session)
+                    .json(&json!({ "taskStatus": next })),
+            )
+            .await;
+        assert_eq!(res.status, 409, "{next}: {}", res.text);
+        assert_eq!(
+            serde_json::from_str::<Value>(&res.text).unwrap()["code"],
+            "cannot_revert_shipped_item"
+        );
+        assert_eq!(
+            wi.get(tid).await.unwrap().unwrap().stage,
+            CoreWorkStatus::Done
+        );
+    }
+
+    // MCP task_update & thread_update cannot reopen or cancel Done items.
+    let main_tok = issue_agent_token(
+        &app,
+        AgentId::MAIN.as_str(),
+        SpaceId::PERSONAL,
+        RoomId::MAIN,
+        None,
+        1,
+        false,
+    );
+    for status in ["todo", "canceled"] {
+        let tu = call_mcp_as(
+            &app,
+            tid,
+            &main_tok,
+            "task_update",
+            json!({ "id": task.id.get(), "status": status }),
+        )
+        .await;
+        assert_eq!(
+            tu["result"]["isError"],
+            json!(true),
+            "task_update {status}: {tu}"
+        );
+        let th = call_mcp_as(
+            &app,
+            tid,
+            &main_tok,
+            "thread_update",
+            json!({ "thread": tref, "status": status }),
+        )
+        .await;
+        assert_eq!(
+            th["result"]["isError"],
+            json!(true),
+            "thread_update {status}: {th}"
+        );
+    }
+    assert_eq!(
+        wi.get(tid).await.unwrap().unwrap().stage,
+        CoreWorkStatus::Done
+    );
+
+    // Archiving via PATCH /api/threads/{id} preserves work_status = done.
+    let archive1 = app
+        .call(
+            Call::patch(&paths::thread(&tref))
+                .token(&session)
+                .json(&json!({ "status": "archived" })),
+        )
+        .await;
+    assert_eq!(archive1.status, 200, "{}", archive1.text);
+    assert!(db.rooms().get(tid).await.unwrap().unwrap().is_archived());
+    assert_eq!(
+        wi.get(tid).await.unwrap().unwrap().stage,
+        CoreWorkStatus::Done
+    );
+
+    // Archiving via PATCH /api/threads/{id}/work also preserves work_status = done.
+    let archive2 = app
+        .call(
+            Call::patch(&paths::thread_work(&tref))
+                .token(&session)
+                .json(&json!({ "status": "archived" })),
+        )
+        .await;
+    assert_eq!(archive2.status, 200, "{}", archive2.text);
+    assert!(db.rooms().get(tid).await.unwrap().unwrap().is_archived());
+    assert_eq!(
+        wi.get(tid).await.unwrap().unwrap().stage,
+        CoreWorkStatus::Done
+    );
+
+    // Direct TaskService::update refuses unshipped Done -> Todo on an Issue, allows PersonalTodo.
+    let (unshipped_issue, unshipped_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Unshipped issue".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let unshipped_tid = unshipped_room.unwrap().id;
+    wi.transition_stage(
+        TransitionStageInput {
+            thread_id: unshipped_tid,
+            to: CoreWorkStatus::Done,
+            actor: WorkActor::human_owner("owner"),
+            reason: None,
+            manual_close: true,
+            idempotency_key: None,
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(
+        app.state
+            .tasks()
+            .update(
+                unshipped_issue.id,
+                TaskChange::status(opensecond_core::task::Status::Todo),
+                Who::Person,
+                None,
+            )
+            .await
+            .is_err()
+    );
+
+    let (personal, personal_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Personal errand".to_owned(),
+                owner: Some(Owner::Person),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let personal_tid = personal_room.unwrap().id;
+    wi.transition_stage(
+        TransitionStageInput {
+            thread_id: personal_tid,
+            to: CoreWorkStatus::Done,
+            actor: WorkActor::human_owner("owner"),
+            reason: None,
+            manual_close: true,
+            idempotency_key: None,
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(
+        app.state
+            .tasks()
+            .update(
+                personal.id,
+                TaskChange::status(opensecond_core::task::Status::Todo),
+                Who::Person,
+                None,
+            )
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn mcp_task_done_task_update_and_runner_done_enforce_space_bound_thread_and_actor() {
+    let app = TestApp::new().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let wi = db.work_items();
+    let now = app.clock_now();
+
+    let space2 = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Space Two".to_owned(),
+                ..NewSpace::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let scope2 = db
+        .scopes()
+        .create_channel(
+            NewChannel {
+                space: space2.id,
+                name: "space2-main".to_owned(),
+                visibility: Visibility::Public,
+                agents: Vec::new(),
+                by: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+    let (t1_task, t1_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Space1 A".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let t1 = t1_room.unwrap().id;
+
+    let (t2_task, t2_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Space1 B".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let t2 = t2_room.unwrap().id;
+
+    let (s2_task, s2_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Space2 Task".to_owned(),
+                space: Some(space2.id),
+                room: Some(scope2.id),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let _s2_tid = s2_room.unwrap().id;
+
+    // 1. Space-1 room token cannot call task_done or task_update on Space-2 task.
+    let space1_tok = issue_agent_token(
+        &app,
+        AgentId::MAIN.as_str(),
+        SpaceId::PERSONAL,
+        RoomId::MAIN,
+        None,
+        1,
+        false,
+    );
+    let cross_done = call_mcp_as(
+        &app,
+        RoomId::MAIN,
+        &space1_tok,
+        "task_done",
+        json!({ "id": s2_task.id.get(), "summary": "Cross-space close" }),
+    )
+    .await;
+    assert_eq!(cross_done["result"]["isError"], json!(true), "{cross_done}");
+    let cross_upd = call_mcp_as(
+        &app,
+        RoomId::MAIN,
+        &space1_tok,
+        "task_update",
+        json!({ "id": s2_task.id.get(), "title": "Tampered" }),
+    )
+    .await;
+    assert_eq!(cross_upd["result"]["isError"], json!(true), "{cross_upd}");
+    assert_eq!(
+        db.tasks().get(s2_task.id).await.unwrap().unwrap().title,
+        "Space2 Task"
+    );
+
+    // 2. Thread-bound token (bound to t1) cannot mutate t2 via task_done or task_update.
+    let fence1 = db.tasks().fence_token_of(t1).await.unwrap().unwrap();
+    let bound_tok = issue_agent_token(
+        &app,
+        AgentId::MAIN.as_str(),
+        SpaceId::PERSONAL,
+        t1,
+        Some(t1),
+        fence1,
+        false,
+    );
+    let bound_done = call_mcp_as(
+        &app,
+        t1,
+        &bound_tok,
+        "task_done",
+        json!({ "id": t2_task.id.get(), "summary": "Wrong thread" }),
+    )
+    .await;
+    assert_eq!(bound_done["result"]["isError"], json!(true), "{bound_done}");
+    let bound_upd = call_mcp_as(
+        &app,
+        t1,
+        &bound_tok,
+        "task_update",
+        json!({ "id": t2_task.id.get(), "title": "Wrong thread" }),
+    )
+    .await;
+    assert_eq!(bound_upd["result"]["isError"], json!(true), "{bound_upd}");
+    assert_eq!(
+        db.tasks().get(t2_task.id).await.unwrap().unwrap().title,
+        "Space1 B"
+    );
+
+    // 3. RunnerDone refuses cross-Space and mismatched bound_thread_id targets.
+    let runner_s1 = app
+        .state
+        .execution_tokens()
+        .issue(
+            ExecutionIdentity {
+                actor_agent_id: AgentId::MAIN,
+                space_id: SpaceId::PERSONAL,
+                scope_id: RoomId::MAIN,
+                thread_id: None,
+                run_id: None,
+                session_id: None,
+                runtime_kind: RuntimeKind::CodingRunner,
+                policy: ExecutionPolicy::Coding,
+                lane: ExecutionLaneKey::Channel {
+                    scope_id: RoomId::MAIN,
+                    agent_id: AgentId::MAIN,
+                },
+                fence_token: 1,
+                delegation: None,
+                is_guest: false,
+            },
+            EndpointKind::Runner,
+            None,
+            Some("box".to_owned()),
+            None,
+        )
+        .await
+        .unwrap();
+    let runner_cross = app
+        .call(
+            bearer(Call::post(paths::MCP_RUNNER), runner_s1.as_str()).json(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "task_done", "arguments": { "task": s2_task.id.get(), "summary": "x" } }
+            })),
+        )
+        .await;
+    assert_eq!(runner_cross.status, 200, "{}", runner_cross.text);
+    let rc_json: Value = serde_json::from_str(&runner_cross.text).unwrap();
+    assert_eq!(rc_json["result"]["isError"], json!(true), "{rc_json}");
+
+    let runner_bound = app
+        .state
+        .execution_tokens()
+        .issue(
+            ExecutionIdentity {
+                actor_agent_id: AgentId::MAIN,
+                space_id: SpaceId::PERSONAL,
+                scope_id: t1,
+                thread_id: Some(t1),
+                run_id: None,
+                session_id: None,
+                runtime_kind: RuntimeKind::CodingRunner,
+                policy: ExecutionPolicy::Coding,
+                lane: ExecutionLaneKey::ThreadWork {
+                    thread_id: t1,
+                    agent_id: AgentId::MAIN,
+                },
+                fence_token: fence1,
+                delegation: None,
+                is_guest: false,
+            },
+            EndpointKind::Runner,
+            None,
+            Some("box".to_owned()),
+            None,
+        )
+        .await
+        .unwrap();
+    let runner_wrong_thread = app
+        .call(
+            bearer(Call::post(paths::MCP_RUNNER), runner_bound.as_str())
+                .header("x-opensecond-thread", &t1.get().to_string())
+                .json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": { "name": "task_done", "arguments": { "task": t2_task.id.get(), "summary": "x" } }
+                })),
+        )
+        .await;
+    assert_eq!(
+        runner_wrong_thread.status, 200,
+        "{}",
+        runner_wrong_thread.text
+    );
+    let rwt_json: Value = serde_json::from_str(&runner_wrong_thread.text).unwrap();
+    assert_eq!(rwt_json["result"]["isError"], json!(true), "{rwt_json}");
+
+    // 4. Direct TaskService::update(..., Status::Done, Who::Assistant, None) records System actor
+    // (never hardcoded `agent:main`).
+    wi.add_check(
+        opensecond_db::NewWorkCheck {
+            thread_id: t1,
+            kind: opensecond_core::work_item::CheckKind::OwnerAccepted,
+            label: "Needs owner".to_owned(),
+            target_ref: None,
+            required: true,
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    app.state
+        .tasks()
+        .update(
+            t1_task.id,
+            TaskChange::status(opensecond_core::task::Status::Done),
+            Who::Assistant,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        wi.get(t1).await.unwrap().unwrap().stage,
+        CoreWorkStatus::InReview
+    );
+    let events = wi.list_events(t1).await.unwrap();
+    let demote = events
+        .iter()
+        .rfind(|e| e.to_status == Some(CoreWorkStatus::InReview))
+        .expect("expected in_review transition event");
+    assert_eq!(
+        demote.actor_kind,
+        opensecond_core::work_item::ActorKind::System
+    );
+    assert_ne!(demote.actor_id.as_deref(), Some(AgentId::MAIN.as_str()));
+
+    // 5. Guest token calling task_done / task_update is refused.
+    let guest_tok = issue_agent_token(
+        &app,
+        AgentId::MAIN.as_str(),
+        SpaceId::PERSONAL,
+        RoomId::MAIN,
+        None,
+        1,
+        true,
+    );
+    for (tool, args) in [
+        (
+            "task_done",
+            json!({ "id": t2_task.id.get(), "summary": "guest" }),
+        ),
+        (
+            "task_update",
+            json!({ "id": t2_task.id.get(), "title": "guest" }),
+        ),
+    ] {
+        let rpc = call_mcp_as(&app, RoomId::MAIN, &guest_tok, tool, args).await;
+        assert_eq!(rpc["result"]["isError"], json!(true), "{tool}: {rpc}");
+    }
+    let _ = t2;
+}
+
+#[tokio::test]
+async fn legacy_kernel_auto_done_enforces_strict_work_kind_allowlists() {
+    use opensecond_server::services::connections::{AlertTaskUpdate, KernelConnectionHost};
+    use opensecond_server::services::health_data::WalkTasks;
+    use opensecond_server::services::messaging::hooks::{ServerTasks, Tasks as _};
+    use opensecond_server::services::personal_tasks::PersonalTasks;
+
+    let app = TestApp::new().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let wi = db.work_items();
+    let now = app.clock_now();
+
+    let (issue_t, issue_r) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Issue".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let issue_tid = issue_r.unwrap().id;
+    let (sub_t, sub_r) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Subtask".to_owned(),
+                parent: Some(issue_t.id),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let _ = sub_r.unwrap().id;
+    let (finding_t, finding_r) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Finding".to_owned(),
+                parent: Some(issue_t.id),
+                finding: true,
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let _ = finding_r.unwrap().id;
+    let (personal_t, personal_r) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Personal".to_owned(),
+                owner: Some(Owner::Person),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let _ = personal_r.unwrap().id;
+    let (session_t, session_r) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Session".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let session_tid = session_r.unwrap().id;
+    wi.set_work_kind(session_tid, WorkKind::SessionTask, now)
+        .await
+        .unwrap();
+
+    // 1. Connection alert auto-done allows SessionTask ONLY.
+    for blocked in [issue_t.id, sub_t.id, finding_t.id, personal_t.id] {
+        assert!(
+            Box::pin(KernelConnectionHost::update_alert_task_for_app(
+                &app.state,
+                blocked,
+                AlertTaskUpdate {
+                    done: true,
+                    action: None,
+                    parked_until: None,
+                },
+            ))
+            .await
+            .is_err(),
+            "connection alert should reject task {}",
+            blocked.get()
+        );
+    }
+    assert!(
+        Box::pin(KernelConnectionHost::update_alert_task_for_app(
+            &app.state,
+            session_t.id,
+            AlertTaskUpdate {
+                done: true,
+                action: None,
+                parked_until: None,
+            },
+        ))
+        .await
+        .is_ok()
+    );
+    assert_eq!(
+        wi.get(session_tid).await.unwrap().unwrap().stage,
+        CoreWorkStatus::Done
+    );
+
+    // 2. Messaging hook auto-done allows PersonalTodo | SessionTask ONLY.
+    let msg_tasks = ServerTasks::new(
+        app.state.tasks().clone(),
+        db.rooms(),
+        db.events(),
+        app.state.push().clone(),
+        std::sync::Arc::clone(&app.clock) as std::sync::Arc<dyn opensecond_core::Clock>,
+    );
+    for blocked in [issue_t.id, sub_t.id, finding_t.id] {
+        assert!(
+            msg_tasks.done(blocked.get()).await.is_err(),
+            "messaging hook should reject task {}",
+            blocked.get()
+        );
+    }
+    assert!(msg_tasks.done(personal_t.id.get()).await.is_ok());
+    let (session2_t, session2_r) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Session 2".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    wi.set_work_kind(session2_r.unwrap().id, WorkKind::SessionTask, now)
+        .await
+        .unwrap();
+    assert!(msg_tasks.done(session2_t.id.get()).await.is_ok());
+
+    // 3. Health walk auto-done allows PersonalTodo | SessionTask ONLY.
+    let walk = PersonalTasks::new(app.state.tasks().clone());
+    for blocked in [issue_t.id, sub_t.id, finding_t.id] {
+        assert!(
+            walk.close(blocked.get(), "walk proof".to_owned(), now)
+                .await
+                .is_err(),
+            "health walk should reject task {}",
+            blocked.get()
+        );
+    }
+    let (personal2_t, _) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Personal 2".to_owned(),
+                owner: Some(Owner::Person),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let (session3_t, session3_r) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Session 3".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    wi.set_work_kind(session3_r.unwrap().id, WorkKind::SessionTask, now)
+        .await
+        .unwrap();
+    assert!(
+        walk.close(personal2_t.id.get(), "walk proof".to_owned(), now)
+            .await
+            .is_ok()
+    );
+    assert!(
+        walk.close(session3_t.id.get(), "walk proof".to_owned(), now)
+            .await
+            .is_ok()
+    );
+    assert_ne!(
+        wi.get(issue_tid).await.unwrap().unwrap().stage,
+        CoreWorkStatus::Done
+    );
+}
+
+#[tokio::test]
+async fn batch_summaries_for_threads_and_remove_relation_assign_sse_cascades() {
+    use std::collections::BTreeSet;
+
+    let app = TestApp::new().await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    let session = app.sign_in().await;
+
+    let agent = make_agent(
+        "cascade-bot",
+        "Cascade Bot",
+        SpaceId::PERSONAL,
+        AgentPrincipalKind::InternalSpecialist,
+    );
+    db.agents().create(&agent, now).await.unwrap();
+
+    let (parent_a_task, parent_a_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Parent A".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let parent_a = parent_a_room.unwrap().id;
+    let (_, child_a_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Child A".to_owned(),
+                parent: Some(parent_a_task.id),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let child_a = child_a_room.unwrap().id;
+    let child_a_ref = format!("thread-{}", child_a.get());
+
+    let (parent_b_task, parent_b_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Parent B".to_owned(),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let parent_b = parent_b_room.unwrap().id;
+    let (_, child_b_room) = db
+        .tasks()
+        .create_with_thread(
+            NewTask {
+                title: "Child B".to_owned(),
+                parent: Some(parent_b_task.id),
+                owner: Some(Owner::Assistant),
+                ..NewTask::default()
+            },
+            Who::Person,
+            now,
+        )
+        .await
+        .unwrap();
+    let child_b = child_b_room.unwrap().id;
+
+    let add_rel = app
+        .call(
+            Call::post(&paths::thread_work_relations(&child_a_ref))
+                .token(&session)
+                .json(&json!({ "toThreadId": child_b.get(), "kind": "depends_on" })),
+        )
+        .await;
+    assert_eq!(add_rel.status, 200, "{}", add_rel.text);
+    let rel_id = serde_json::from_str::<Value>(&add_rel.text).unwrap()["relation"]["id"]
+        .as_i64()
+        .unwrap();
+
+    // Batch summaries_for_threads returns empty on empty input and deduplicates cleanly.
+    assert!(
+        app.state
+            .work_items()
+            .summaries_for_threads(&[])
+            .await
+            .is_empty()
+    );
+    let batch = app
+        .state
+        .work_items()
+        .summaries_for_threads(&[child_a, child_b, child_a])
+        .await;
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[&child_a].starts_after.len(), 1);
+    assert_eq!(batch[&child_b].blocks.len(), 1);
+
+    // Deleting a relation cascades SSE `thread_updated` (changeKind = "relation") to both
+    // endpoints AND both parents.
+    let mut rx = app.state.sync().subscribe();
+    let del_rel = app
+        .call(Call::delete(&paths::thread_work_relation(&child_a_ref, rel_id)).token(&session))
+        .await;
+    assert_eq!(del_rel.status, 200, "{}", del_rel.text);
+    let mut relation_targets = BTreeSet::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let SyncLiveEvent::ThreadUpdated { payload, .. } = ev
+            && payload.change_kind.as_deref() == Some("relation")
+        {
+            relation_targets.insert(payload.thread_id.get());
+        }
+    }
+    let expected_rel: BTreeSet<i64> = [child_a, child_b, parent_a, parent_b]
+        .into_iter()
+        .map(RoomId::get)
+        .collect();
+    assert_eq!(relation_targets, expected_rel);
+
+    // Assigning a thread cascades SSE `thread_updated` (changeKind = "assignment") to child and parent.
+    let assign_res = app
+        .call(
+            Call::post(&paths::thread_assign(&child_a_ref))
+                .token(&session)
+                .json(&json!({ "assigneeKind": "agent", "assigneeAgentId": "cascade-bot" })),
+        )
+        .await;
+    assert_eq!(assign_res.status, 200, "{}", assign_res.text);
+    let mut assign_targets = BTreeSet::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let SyncLiveEvent::ThreadUpdated { payload, .. } = ev
+            && payload.change_kind.as_deref() == Some("assignment")
+        {
+            assign_targets.insert(payload.thread_id.get());
+        }
+    }
+    let expected_assign: BTreeSet<i64> = [child_a, parent_a].into_iter().map(RoomId::get).collect();
+    assert_eq!(assign_targets, expected_assign);
 }

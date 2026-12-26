@@ -1271,10 +1271,17 @@ pub mod hooks {
                 let tid = task_id(task);
                 let room_id = self.tasks.scope_of(tid).await.map_err(failed)?;
                 let wi = self.tasks.work_items();
-                if let Some(item) = wi.get(room_id).await.map_err(failed)?
-                    && item.work_kind == opensecond_core::work_item::WorkKind::Issue
-                {
-                    return Err(failed("messaging hook cannot auto-close an issue"));
+                let item = wi.get(room_id).await.map_err(failed)?;
+                if !matches!(
+                    item.as_ref().map(|i| i.work_kind),
+                    Some(
+                        opensecond_core::work_item::WorkKind::PersonalTodo
+                            | opensecond_core::work_item::WorkKind::SessionTask
+                    )
+                ) {
+                    return Err(failed(
+                        "messaging hook may only auto-close personal_todo or session_task work items",
+                    ));
                 }
                 let now = self.clock.now();
                 let _ = wi

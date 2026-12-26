@@ -101,17 +101,30 @@ fn parse_caller_scope(headers: &HeaderMap) -> Result<Option<RoomId>, Box<Respons
 async fn resolve_agent_from_headers(
     app: &AppState,
     headers: &HeaderMap,
+    requested_tool: &str,
 ) -> Result<Option<WorkItemCaller>, Box<Response>> {
     let Some(token) = super::mcp::bearer(headers) else {
         return Ok(None);
     };
-    let Some(registered) = app.execution_tokens().resolve_any(token) else {
+    let Some(mut registered) = app.execution_tokens().resolve_any(token) else {
         return Ok(None);
     };
     if let Err(err) = app
         .execution_gate()
-        .check_request(&registered, "", None)
+        .check_request(&registered, requested_tool, None)
         .await
+    {
+        return Err(Box::new(gate_error_response(&err)));
+    }
+    let live_is_guest = super::mcp::verify_mcp_membership(app, &registered.grant.identity).await?;
+    let was_guest = registered.grant.identity.is_guest;
+    registered.grant.identity.is_guest |= live_is_guest;
+    if live_is_guest
+        && !was_guest
+        && let Err(err) = app
+            .execution_gate()
+            .check_request(&registered, requested_tool, None)
+            .await
     {
         return Err(Box::new(gate_error_response(&err)));
     }
@@ -129,7 +142,7 @@ pub(super) async fn resolve_board_caller(
     headers: &HeaderMap,
     viewer: Result<Viewer, ApiError>,
 ) -> Result<WorkItemCaller, Box<Response>> {
-    if let Some(agent) = resolve_agent_from_headers(app, headers).await? {
+    if let Some(agent) = resolve_agent_from_headers(app, headers, "thread_read").await? {
         return Ok(agent);
     }
     let Viewer(device_id) = viewer.map_err(|err| Box::new(err.into_response()))?;
@@ -140,8 +153,9 @@ async fn resolve_acting_caller(
     app: &AppState,
     headers: &HeaderMap,
     device: Result<SignedIn, ApiError>,
+    requested_tool: &str,
 ) -> Result<WorkItemCaller, Box<Response>> {
-    if let Some(agent) = resolve_agent_from_headers(app, headers).await? {
+    if let Some(agent) = resolve_agent_from_headers(app, headers, requested_tool).await? {
         return Ok(agent);
     }
     let device_id = SignedIn::acting(device).map_err(|err| Box::new(err.into_response()))?;
@@ -174,7 +188,7 @@ pub(super) async fn stage(
     path: Result<Path<String>, PathRejection>,
     body: Result<JsonBody, Invalid>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_update").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -274,7 +288,7 @@ pub(super) async fn add_check(
     path: Result<Path<String>, PathRejection>,
     body: Result<JsonBody, Invalid>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_add_check").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -328,7 +342,7 @@ pub(super) async fn update_check(
     path: Result<Path<(String, i64)>, PathRejection>,
     body: Result<JsonBody, Invalid>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_add_check").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -379,7 +393,7 @@ pub(super) async fn delete_check(
     headers: HeaderMap,
     path: Result<Path<(String, i64)>, PathRejection>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_add_check").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -425,7 +439,7 @@ pub(super) async fn upsert_assignment(
     path: Result<Path<String>, PathRejection>,
     body: Result<JsonBody, Invalid>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_assign_helper").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -478,7 +492,7 @@ pub(super) async fn remove_assignment(
     headers: HeaderMap,
     path: Result<Path<(String, i64)>, PathRejection>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_assign_helper").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -525,7 +539,7 @@ pub(super) async fn add_relation(
     path: Result<Path<String>, PathRejection>,
     body: Result<JsonBody, Invalid>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_link_relation").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -576,7 +590,7 @@ pub(super) async fn remove_relation(
     headers: HeaderMap,
     path: Result<Path<(String, i64)>, PathRejection>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_link_relation").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -623,7 +637,7 @@ pub(super) async fn revert_before_ship(
     path: Result<Path<String>, PathRejection>,
     body: Result<JsonBody, Invalid>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_update").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };
@@ -674,7 +688,7 @@ pub(super) async fn link_pr(
     path: Result<Path<String>, PathRejection>,
     body: Result<JsonBody, Invalid>,
 ) -> Response {
-    let caller = match resolve_acting_caller(&app, &headers, device).await {
+    let caller = match resolve_acting_caller(&app, &headers, device, "thread_link_pr").await {
         Ok(c) => c,
         Err(resp) => return *resp,
     };

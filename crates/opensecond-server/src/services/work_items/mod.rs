@@ -9,7 +9,7 @@
 
 mod project;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use jiff::SignedDuration;
 use opensecond_api::work_items::{
@@ -257,17 +257,50 @@ impl WorkItemService {
         Ok(project_board(store, &data, done_window_days, sync_seq, &names).await)
     }
 
+    /// Hydrates compact [`WorkItemSummary`] projections for `thread_ids` in a batch, loading
+    /// [`NameBook`] once and sharing one relation target cache across all rows.
+    pub async fn summaries_for_threads(
+        &self,
+        thread_ids: &[RoomId],
+    ) -> HashMap<RoomId, WorkItemSummary> {
+        if thread_ids.is_empty() {
+            return HashMap::new();
+        }
+        let store = self.app.work_items_store();
+        let names = NameBook::load(&self.app).await;
+        let mut seen = BTreeSet::new();
+        let mut snapshots = Vec::with_capacity(thread_ids.len());
+        let mut item_cache = HashMap::new();
+        for &thread_id in thread_ids {
+            if !seen.insert(thread_id) {
+                continue;
+            }
+            if let Ok(Some(snap)) = store.get_snapshot(thread_id, false).await {
+                item_cache.insert(
+                    snap.item.thread_id,
+                    Some((
+                        snap.item.key.clone(),
+                        snap.item.title.clone(),
+                        snap.item.stage,
+                    )),
+                );
+                snapshots.push(snap);
+            }
+        }
+        let mut out = HashMap::with_capacity(snapshots.len());
+        for snap in &snapshots {
+            let tid = snap.item.thread_id;
+            let (summary, _) = project_summary(store, snap, &names, None, &mut item_cache).await;
+            out.insert(tid, summary);
+        }
+        out
+    }
+
     /// Hydrates a compact [`WorkItemSummary`] for `thread_id`, returning `None` when absent.
     pub async fn summary_for_thread(&self, thread_id: RoomId) -> Option<WorkItemSummary> {
-        let store = self.app.work_items_store();
-        let snap = store.get_snapshot(thread_id, false).await.ok().flatten()?;
-        let names = NameBook::load(&self.app).await;
-        let mut cache = std::collections::HashMap::new();
-        Some(
-            project_summary(store, &snap, &names, None, &mut cache)
-                .await
-                .0,
-        )
+        self.summaries_for_threads(&[thread_id])
+            .await
+            .remove(&thread_id)
     }
 
     /// Hydrates a full [`WorkItemDetail`] for `thread_id`, returning `None` when absent.
@@ -437,7 +470,7 @@ impl WorkItemService {
         self.cascade_publish(&publish_ids, "check").await;
 
         let names = NameBook::load(&self.app).await;
-        let check = map_check(&stored, &names, &std::collections::HashMap::new());
+        let check = map_check(&stored, &names, &HashMap::new());
         let work_item = self.require_detail(thread_id, &names).await?;
         Ok(WorkCheckResponse { check, work_item })
     }
@@ -501,7 +534,7 @@ impl WorkItemService {
             .iter()
             .find(|c| c.id == updated.id)
             .cloned()
-            .unwrap_or_else(|| map_check(&updated, &names, &std::collections::HashMap::new()));
+            .unwrap_or_else(|| map_check(&updated, &names, &HashMap::new()));
         Ok(WorkCheckResponse { check, work_item })
     }
 
@@ -852,6 +885,12 @@ impl WorkItemService {
         } else {
             target.from_thread_id
         };
+        let other_parent = self
+            .app
+            .work_items_store()
+            .get(other_id)
+            .await?
+            .and_then(|item| item.parent_thread_id);
         let now = self.app.clock().now();
         self.app
             .work_items_store()
@@ -860,6 +899,9 @@ impl WorkItemService {
 
         let mut publish_ids = vec![thread_id, other_id];
         if let Some(pid) = parent_id {
+            publish_ids.push(pid);
+        }
+        if let Some(pid) = other_parent {
             publish_ids.push(pid);
         }
         self.cascade_publish(&publish_ids, "relation").await;

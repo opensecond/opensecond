@@ -739,13 +739,19 @@ impl CanonicalThreadService {
             .map_or(DEFAULT_LIMIT, |n| usize::try_from(n).unwrap_or(MAX_LIMIT))
             .clamp(1, MAX_LIMIT);
         rows.truncate(limit);
+        let work_thread_ids: Vec<RoomId> = rows
+            .iter()
+            .filter(|row| row.work.is_some())
+            .map(|row| room_from_api(row.id))
+            .collect();
+        let mut work_summaries = self
+            .app
+            .work_items()
+            .summaries_for_threads(&work_thread_ids)
+            .await;
         for row in &mut rows {
             if row.work.is_some() {
-                row.work_item = self
-                    .app
-                    .work_items()
-                    .summary_for_thread(room_from_api(row.id))
-                    .await;
+                row.work_item = work_summaries.remove(&room_from_api(row.id));
             }
         }
         Ok(ThreadListResponse {
@@ -1541,6 +1547,27 @@ impl CanonicalThreadService {
                 )));
             }
         };
+        let is_done = if let Some(tid) = room.task {
+            self.app
+                .work_items_store()
+                .get(room.id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|item| item.stage == opensecond_core::work_item::WorkStatus::Done)
+                || self.app.tasks().status_of(tid).await? == Some(Status::Done)
+        } else {
+            false
+        };
+        match status {
+            "done" if room.task.is_some() => {
+                self.guard_human_done_transition(room.id).await?;
+            }
+            "needs_you" | "active" if is_done => {
+                self.guard_reopen_from_done(room.id).await?;
+            }
+            _ => {}
+        }
         self.app
             .rooms()
             .set_archived_state(room.id, archived_at)
@@ -1551,14 +1578,11 @@ impl CanonicalThreadService {
                 if let Err(error) = self.app.task_threads().interrupt_thread(room.id).await {
                     tracing::warn!(room = %room.id, %error, "could not interrupt thread on archive");
                 }
-                if room.task.is_some() {
+                if room.task.is_some() && !is_done {
                     task_change.status = Some(Status::Canceled);
                 }
             }
             "done" => {
-                if room.task.is_some() {
-                    self.guard_human_done_transition(room.id).await?;
-                }
                 task_change.status = Some(Status::Done);
                 task_change.parked_until = Some(None);
             }
@@ -1585,15 +1609,12 @@ impl CanonicalThreadService {
             }
             "active" => {
                 task_change.parked_until = Some(None);
-                if let Some(tid) = room.task
+                if !is_done
+                    && let Some(tid) = room.task
                     && let Some(current) = self.app.tasks().status_of(tid).await?
-                    && matches!(current, Status::Done | Status::Canceled | Status::Waiting)
+                    && matches!(current, Status::Canceled | Status::Waiting)
                 {
-                    if current == Status::Done {
-                        self.guard_reopen_from_done(room.id).await?;
-                    } else {
-                        task_change.status = Some(Status::Todo);
-                    }
+                    task_change.status = Some(Status::Todo);
                 }
             }
             _ => {}
@@ -1634,6 +1655,8 @@ impl CanonicalThreadService {
                 .ok_or_else(|| CanonicalThreadError::Refused("unknown task status".to_owned()))?;
             if parsed == Status::Done {
                 self.guard_human_done_transition(room.id).await?;
+            } else {
+                self.guard_reopen_from_done(room.id).await?;
             }
             change.status = Some(parsed);
         } else if let Some(status) = req.status.as_ref() {
@@ -1659,6 +1682,14 @@ impl CanonicalThreadService {
         status: &str,
         change: &mut TaskChange,
     ) -> Result<(), CanonicalThreadError> {
+        let is_done = self
+            .app
+            .work_items_store()
+            .get(room_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|item| item.stage == opensecond_core::work_item::WorkStatus::Done);
         match status {
             "archived" => {
                 self.app
@@ -1669,7 +1700,9 @@ impl CanonicalThreadService {
                 if let Err(error) = self.app.task_threads().interrupt_thread(room_id).await {
                     tracing::warn!(room = %room_id, %error, "could not interrupt thread on archive");
                 }
-                change.status = Some(Status::Canceled);
+                if !is_done {
+                    change.status = Some(Status::Canceled);
+                }
             }
             "done" => {
                 self.guard_human_done_transition(room_id).await?;
@@ -1677,6 +1710,9 @@ impl CanonicalThreadService {
                 change.parked_until = Some(None);
             }
             "needs_you" => {
+                if is_done {
+                    self.guard_reopen_from_done(room_id).await?;
+                }
                 change.status = Some(Status::Waiting);
                 if change.action.is_none() {
                     change.action = Some(Some("Needs your reply".to_owned()));
@@ -1688,15 +1724,13 @@ impl CanonicalThreadService {
                 }
             }
             "active" => {
-                self.app.rooms().store().set_archived(room_id, None).await?;
-                change.parked_until = Some(None);
-                if let Ok(Some(item)) = self.app.work_items_store().get(room_id).await
-                    && item.stage == opensecond_core::work_item::WorkStatus::Done
-                {
+                if is_done {
                     self.guard_reopen_from_done(room_id).await?;
                 } else {
                     change.status = Some(Status::Todo);
                 }
+                self.app.rooms().store().set_archived(room_id, None).await?;
+                change.parked_until = Some(None);
             }
             other => {
                 return Err(CanonicalThreadError::Refused(format!(
@@ -1949,7 +1983,12 @@ impl CanonicalThreadService {
             previous_agent_id.as_ref(),
             new_fence,
         );
-        Box::pin(self.app.sync().publish_thread(room.id, false)).await;
+        Box::pin(
+            self.app
+                .work_items()
+                .cascade_publish_after_task(room.id, "assignment"),
+        )
+        .await;
         Ok(AssignThreadResponse {
             thread_id: room_to_api(room.id),
             assignee_kind,
