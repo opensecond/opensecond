@@ -250,6 +250,11 @@ describe("ThreadPane pills, lazy panels, and live SSE streaming", () => {
       ],
       earlier: false,
     });
+    let onStreamEvent: ((evt: { kind: string; payload: unknown }) => void) | null = null;
+    const followRoomLive = vi.fn((opts: { onStreamEvent?: (evt: { kind: string; payload: unknown }) => void }) => {
+      onStreamEvent = opts.onStreamEvent ?? null;
+      return Promise.resolve();
+    });
     store.setState({
       connectionMode: "live",
       getClient: () =>
@@ -258,7 +263,7 @@ describe("ThreadPane pills, lazy panels, and live SSE streaming", () => {
           sendThreadMessage,
           sendNowThread,
           listThreadDelegations: vi.fn().mockResolvedValue({ threadId: 140, groups: [] }),
-          followRoomLive: vi.fn().mockResolvedValue(undefined),
+          followRoomLive,
           resolveUrl: (path: string) => path,
         }) as unknown as OpenSecondApiClient,
     });
@@ -289,9 +294,20 @@ describe("ThreadPane pills, lazy panels, and live SSE streaming", () => {
     expect(stream.indexOf("Checking vendor pricing first.")).toBeLessThan(stream.indexOf("Keep it under $250."));
     expect(stream.indexOf("Keep it under $250.")).toBeLessThan(stream.indexOf("Will keep budget in mind."));
 
-    // Inline queued row wires Send now to sendNowThread.
+    // Inline queued row wires Send now to sendNowThread, and clears when SSE chat_message reports queued: false.
     fireEvent.click(screen.getByTestId("thread-queued-send-now"));
     await waitFor(() => expect(sendNowThread).toHaveBeenCalledWith("140", { messageId: 3 }));
+    expect(screen.getByTestId("thread-queued-row")).toBeInTheDocument();
+    await waitFor(() => expect(onStreamEvent).not.toBeNull());
+    act(() => {
+      onStreamEvent?.({
+        kind: "chat_message",
+        payload: {
+          message: { id: 3, mine: true, text: "Keep it under $250.", time: "10:02", at: "2026-12-26T10:02:00Z", queued: false },
+        },
+      });
+    });
+    await waitFor(() => expect(screen.queryByTestId("thread-queued-row")).not.toBeInTheDocument());
 
     // Typing a message refreshes thread detail so open decisions close.
     const callsBeforeSend = getThread.mock.calls.length;

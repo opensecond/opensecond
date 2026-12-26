@@ -63,10 +63,156 @@ const LazyReportToOpsDialog = lazy(() => import("../ReportToOpsDialog.tsx").then
 
 const PANEL_CARD_CLS =
   "flex flex-col gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/40 p-4";
-const FAINT_ICON_SM_CLS = "h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]";
+const T_MUTED = "text-[var(--eh-text-muted)]";
+const T_FAINT = "text-[var(--eh-text-faint)]";
+const T_INK = "text-[var(--eh-text)]";
+const B_SUBTLE = "border-[var(--eh-border-subtle)]";
+const B_DEF = "border-[var(--eh-border)]";
+const BG_RAISED = "bg-[var(--eh-surface-raised)]";
+const BG_MAIN = "bg-[var(--eh-bg)]";
+const HOVER_INK = "hover:text-[var(--eh-text)]";
+const TC = "transition-colors";
+const R_MD = "rounded-[var(--eh-radius-md)]";
+const R_CARD = "rounded-[var(--eh-radius-card)]";
+const FAINT_ICON_SM_CLS = `h-3.5 w-3.5 ${T_FAINT}`;
 const STEP_ROW_CLS = "flex h-[31px] items-center gap-2.5 text-body";
-const PLAN_FOLD_ROW_CLS = cn(STEP_ROW_CLS, "text-left text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text-muted)]");
-const CAP_MUTED_CLS = "text-caption font-semibold text-[var(--eh-text-muted)]";
+const PLAN_FOLD_ROW_CLS = cn(STEP_ROW_CLS, `text-left ${T_FAINT} ${TC} hover:text-[var(--eh-text-muted)]`);
+const CAP_MUTED_CLS = `text-caption font-semibold ${T_MUTED}`;
+const INFO_ROW_CLS = `flex h-10 w-full items-center justify-between gap-2 text-left text-body ${T_INK} hover:opacity-80`;
+const INFO_ROW_BORDER_CLS = `${INFO_ROW_CLS} border-b ${B_SUBTLE}`;
+const STATUS_TEXT = {
+  running: "is working",
+  waiting: "needs your answer",
+  done: "finished",
+  failed: "is stuck",
+  stopped: "was stopped",
+  ready: "is ready",
+} as const;
+const run = (p: Promise<unknown>) => {
+  p.catch(() => undefined);
+};
+
+function InfoNavRow({
+  testId,
+  label,
+  value,
+  border = true,
+  onClick,
+}: {
+  testId: string;
+  label: string;
+  value?: ReactNode;
+  border?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" data-testid={testId} onClick={onClick} className={border ? INFO_ROW_BORDER_CLS : INFO_ROW_CLS}>
+      <span>{label}</span>
+      <span className={cn("inline-flex min-w-0 items-center gap-1 text-caption", T_MUTED)}>
+        {value !== undefined && <span className="truncate">{value}</span>}
+        <Icon name="chevron-right" className="h-3.5 w-3.5" />
+      </span>
+    </button>
+  );
+}
+
+function useThreadOpsChrome(args: {
+  message?: ThreadMessageView;
+  canReport?: boolean;
+  localOpsReport?: DesktopOpsOutboxEntry | null;
+  serverUnreachable?: boolean;
+  align: "start" | "end";
+  onReport?: (msg: ThreadMessageView, opts?: { localEntry?: DesktopOpsOutboxEntry | null; previousReportId?: number | null }) => void;
+  onRetryOpsReport?: (messageId: number) => void;
+}) {
+  const store = useWorkspaceStoreApi();
+  const { pushToast } = useToast();
+  const { message, canReport, localOpsReport, serverUnreachable, align, onReport, onRetryOpsReport } = args;
+  const receipt = getOpsReportReceiptBlock(message?.blocks);
+  const isIncident = hasIncidentReportBlock(message?.blocks);
+  const opsDesc =
+    canReport && onReport && message?.messageId && message.messageId > 0 && !isIncident
+      ? buildOpsMenuDescriptor(receipt, localOpsReport)
+      : null;
+  const opsMenuItems =
+    opsDesc && message
+      ? [
+          {
+            id: "report-ops",
+            label: opsDesc.label,
+            subtitle: opsDesc.subtitle,
+            disabled: opsDesc.disabled,
+            icon: <Icon name="bug" className="h-3.5 w-3.5" />,
+            onSelect: () => {
+              if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
+                run(
+                  store
+                    .getState()
+                    .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
+                    .then((found) => {
+                      if (!found) pushToast({ title: "The message was deleted", tone: "info" });
+                    }),
+                );
+              } else if (opsDesc.kind === "report_again" && receipt) {
+                onReport?.(message, { previousReportId: receipt.reportId });
+              } else {
+                onReport?.(message, { localEntry: localOpsReport });
+              }
+            },
+          },
+        ]
+      : null;
+  const receiptPill =
+    (localOpsReport || receipt) && message ? (
+      <Suspense fallback={null}>
+        <LazyOpsReportReceiptPill
+          receipt={receipt}
+          localEntry={localOpsReport}
+          serverUnreachable={serverUnreachable}
+          align={align}
+          onOpenReview={() => onReport?.(message, { localEntry: localOpsReport })}
+          onRetryLocal={() => message.messageId && onRetryOpsReport?.(message.messageId)}
+        />
+      </Suspense>
+    ) : null;
+  const moreMenu =
+    opsMenuItems && message ? (
+      <div
+        className={cn(
+          align === "start" && "mt-0.5",
+          "flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100",
+        )}
+      >
+        <DropdownMenu
+          align={align}
+          aria-label="Message actions"
+          items={opsMenuItems}
+          trigger={({ toggle, "aria-expanded": expanded, "aria-haspopup": haspopup }) => (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              data-testid={`thread-more-btn-${message.messageId}`}
+              aria-label="More actions"
+              tooltip="More"
+              aria-expanded={expanded}
+              aria-haspopup={haspopup}
+              icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
+              onClick={toggle}
+            />
+          )}
+        />
+      </div>
+    ) : null;
+  const wrap = (body: ReactNode) =>
+    opsMenuItems ? (
+      <ContextMenu items={() => opsMenuItems} aria-label="Message actions">
+        {body}
+      </ContextMenu>
+    ) : (
+      body
+    );
+  return { isIncident, receiptPill, moreMenu, wrap };
+}
 
 export interface ThreadPaneProps {
   roomId: number;
@@ -95,38 +241,10 @@ function TurnAvatar({ name, isLead, size = 34 }: { name: string; isLead?: boolea
   return <CastTile role={roleForWho(isLead ? "lead" : name)} size={size} radius={Math.round(size * 0.29)} />;
 }
 
-/** The plan's thin progress bar, in ink. */
-function PlanBar({ pct, widthPx }: { pct: number; widthPx: number }) {
-  return (
-    <span className="block h-[3px] shrink-0 overflow-hidden rounded-full bg-[var(--eh-border)]" style={{ width: widthPx }}>
-      <span className="block h-full rounded-full bg-[var(--eh-text)] transition-[width] duration-300" style={{ width: `${pct}%` }} />
-    </span>
-  );
-}
-
-/** The plan inside a thread. Its folds start fresh per thread: key it by thread id, since resetting them in an effect undoes an early click. */
-function InlinePlanBlock({
-  steps,
-  isWorking,
-  forceOpen,
-  summaryNote,
-  durationLabel,
-  onOpenExternal,
-}: {
-  steps: readonly ThreadPlanStepView[];
-  isWorking: boolean;
-  forceOpen?: boolean;
-  summaryNote?: string | null;
-  durationLabel?: string | null;
-  onOpenExternal: (url: string) => void;
-}) {
-  const [planOpen, setPlanOpen] = useState(isWorking || Boolean(forceOpen));
+/** The plan inside a thread info popover. Its folds start fresh per thread when keyed by thread id. */
+function InlinePlanBlock({ steps, onOpenExternal }: { steps: readonly ThreadPlanStepView[]; onOpenExternal: (url: string) => void }) {
   const [showEarlierDone, setShowEarlierDone] = useState(false);
   const [showUpcoming, setShowUpcoming] = useState(false);
-
-  useEffect(() => {
-    if (forceOpen) setPlanOpen(true);
-  }, [forceOpen]);
 
   if (steps.length === 0) return null;
 
@@ -134,41 +252,8 @@ function InlinePlanBlock({
   const activeStep = steps.find((s) => s.state === "doing") ?? null;
   const upcomingSteps = steps.filter((s) => s.state === "todo" || s.state === "blocked");
   const doneCount = doneSteps.length;
-  const displayedStepCount = doneCount;
   const totalCount = steps.length;
-  const progressPct = totalCount > 0 ? Math.min(100, Math.round((doneCount / totalCount) * 100)) : 0;
-
-  if (!planOpen) {
-    return (
-      <button
-        type="button"
-        data-testid="inline-plan-collapsed"
-        aria-expanded={false}
-        onClick={() => setPlanOpen(true)}
-        className="flex w-full items-center justify-between gap-2 py-1 text-left text-body text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <Icon name="chevron-right" className={FAINT_ICON_SM_CLS} aria-hidden="true" />
-          <span>
-            Plan ·{" "}
-            <span className="font-semibold tabular-nums text-[var(--eh-text)]">
-              {displayedStepCount} of {totalCount} steps
-            </span>
-          </span>
-          {summaryNote && (
-            <>
-              <span aria-hidden="true" className="text-[var(--eh-text-faint)]">
-                ·
-              </span>
-              <span className="truncate">{summaryNote}</span>
-            </>
-          )}
-        </span>
-        {durationLabel && <span className="shrink-0 text-meta tabular-nums text-[var(--eh-text-faint)]">{durationLabel}</span>}
-      </button>
-    );
-  }
-
+  const progressPct = Math.min(100, Math.round((doneCount / totalCount) * 100));
   const foldEarlier = doneSteps.length > 3 && totalCount > 5 && !showEarlierDone;
   const hiddenDoneCount = foldEarlier ? doneSteps.length - 3 : 0;
   const visibleDoneSteps = foldEarlier ? doneSteps.slice(-3) : doneSteps;
@@ -176,26 +261,23 @@ function InlinePlanBlock({
 
   return (
     <div data-testid="inline-plan-expanded" aria-expanded={true} className="flex flex-col">
-      <button
-        type="button"
-        data-testid="inline-plan-toggle"
-        aria-expanded={true}
-        onClick={() => setPlanOpen(false)}
-        className="flex w-full items-center gap-[9px] text-left text-body text-[var(--eh-text-muted)]"
-      >
-        <Icon name="chevron-down" className={FAINT_ICON_SM_CLS} aria-hidden="true" />
+      <div className={`flex w-full items-center gap-[9px] text-body ${T_MUTED}`}>
+        <Icon name="chevron-down" className={FAINT_ICON_SM_CLS} />
         <span>
           Plan ·{" "}
-          <span className="font-semibold tabular-nums text-[var(--eh-text)]">
-            {displayedStepCount} of {totalCount} steps
+          <span className={`font-semibold tabular-nums ${T_INK}`}>
+            {doneCount} of {totalCount} steps
           </span>
         </span>
-        <span className="ml-1.5">
-          <PlanBar pct={Math.max(progressPct, displayedStepCount > 0 ? 4 : 0)} widthPx={110} />
+        <span className="ml-1.5 block h-[3px] w-[110px] shrink-0 overflow-hidden rounded-full bg-[var(--eh-border)]">
+          <span
+            className="block h-full rounded-full bg-[var(--eh-text)] transition-[width] duration-300"
+            style={{ width: `${Math.max(progressPct, doneCount > 0 ? 4 : 0)}%` }}
+          />
         </span>
-      </button>
+      </div>
 
-      <div className="mt-2 ml-[7px] grid border-l border-[var(--eh-border)] pl-[17px]">
+      <div className={`mt-2 ml-[7px] grid border-l ${B_DEF} pl-[17px]`}>
         {hiddenDoneCount > 0 && (
           <button
             type="button"
@@ -203,7 +285,7 @@ function InlinePlanBlock({
             onClick={() => setShowEarlierDone(true)}
             className={PLAN_FOLD_ROW_CLS}
           >
-            <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <Icon name="chevron-right" className="h-3.5 w-3.5" />
             <span>
               {hiddenDoneCount} earlier {hiddenDoneCount === 1 ? "step" : "steps"} done
             </span>
@@ -211,14 +293,14 @@ function InlinePlanBlock({
         )}
 
         {visibleDoneSteps.map((step) => (
-          <div key={step.id} className={cn(STEP_ROW_CLS, "text-[var(--eh-text-muted)]")}>
-            <Icon name="check" className="h-4 w-4 shrink-0 text-[var(--eh-success)]" aria-hidden="true" />
+          <div key={step.id} className={cn(STEP_ROW_CLS, T_MUTED)}>
+            <Icon name="check" className="h-4 w-4 text-[var(--eh-success)]" />
             <span className="truncate">{step.title}</span>
             {step.linkLabel && step.linkUrl && (
               <button
                 type="button"
                 onClick={() => onOpenExternal(step.linkUrl!)}
-                className="ml-auto shrink-0 text-list text-[var(--eh-text-faint)] underline decoration-[var(--eh-border-heavy)] underline-offset-[3px] transition-colors hover:text-[var(--eh-text)]"
+                className={`ml-auto shrink-0 text-list ${T_FAINT} underline decoration-[var(--eh-border-heavy)] underline-offset-[3px] ${TC} ${HOVER_INK}`}
               >
                 {step.linkLabel}
               </button>
@@ -227,8 +309,8 @@ function InlinePlanBlock({
         ))}
 
         {activeStep && (
-          <div className={cn(STEP_ROW_CLS, "font-medium text-[var(--eh-text)]")}>
-            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--eh-text)]">
+          <div className={cn(STEP_ROW_CLS, `font-medium ${T_INK}`)}>
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className={`h-4 w-4 shrink-0 ${T_INK}`}>
               <circle cx="9" cy="9" r="7" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2" />
               <path
                 d="M9 2a7 7 0 1 1-6.6 4.7"
@@ -249,7 +331,7 @@ function InlinePlanBlock({
             onClick={() => setShowUpcoming(true)}
             className={PLAN_FOLD_ROW_CLS}
           >
-            <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <Icon name="chevron-right" className="h-3.5 w-3.5" />
             <span>
               {upcomingSteps.length} upcoming {upcomingSteps.length === 1 ? "step" : "steps"}
             </span>
@@ -258,11 +340,10 @@ function InlinePlanBlock({
 
         {!foldUpcoming &&
           upcomingSteps.map((step) => (
-            <div key={step.id} className={cn(STEP_ROW_CLS, "text-[var(--eh-text-faint)]")}>
+            <div key={step.id} className={cn(STEP_ROW_CLS, T_FAINT)}>
               <Icon
                 name={step.state === "blocked" ? "alert-circle" : "circle"}
-                className={cn("h-4 w-4 shrink-0", step.state === "blocked" && "text-[var(--eh-warn)]")}
-                aria-hidden="true"
+                className={cn("h-4 w-4", step.state === "blocked" && "text-[var(--eh-warn)]")}
               />
               <span className="truncate">{step.title}</span>
             </div>
@@ -298,23 +379,6 @@ function isLegacyWorkerBriefMessage(msg: { mine: boolean; text: string }, brief?
     if (text.replace(/\s+/g, " ").includes(sample)) return true;
   }
   return false;
-}
-
-function threadStatusPhrase(state: "running" | "waiting" | "done" | "failed" | "stopped" | "ready"): string {
-  switch (state) {
-    case "running":
-      return "is working";
-    case "waiting":
-      return "needs your answer";
-    case "done":
-      return "finished";
-    case "failed":
-      return "is stuck";
-    case "stopped":
-      return "was stopped";
-    case "ready":
-      return "is ready";
-  }
 }
 
 function formatOriginTime(at?: string | null): string | null {
@@ -370,39 +434,16 @@ function UserBubble({
 }) {
   const store = useWorkspaceStoreApi();
   const client = store.getState().getClient();
-  const { pushToast } = useToast();
   const shownFiles = files ?? message?.files ?? [];
-  const receipt = getOpsReportReceiptBlock(message?.blocks);
-  const isIncident = hasIncidentReportBlock(message?.blocks);
-  const reportable = Boolean(canReport && onReport && message?.messageId && message.messageId > 0 && !isIncident);
-  const opsDesc = reportable ? buildOpsMenuDescriptor(receipt, localOpsReport) : null;
-  const opsMenuItems =
-    opsDesc && message
-      ? [
-          {
-            id: "report-ops",
-            label: opsDesc.label,
-            subtitle: opsDesc.subtitle,
-            disabled: opsDesc.disabled,
-            icon: <Icon name="bug" className="h-3.5 w-3.5" />,
-            onSelect: () => {
-              if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
-                store
-                  .getState()
-                  .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
-                  .then((found) => {
-                    if (!found) pushToast({ title: "The message was deleted", tone: "info" });
-                  })
-                  .catch(() => undefined);
-              } else if (opsDesc.kind === "report_again" && receipt) {
-                onReport?.(message, { previousReportId: receipt.reportId });
-              } else {
-                onReport?.(message, { localEntry: localOpsReport });
-              }
-            },
-          },
-        ]
-      : null;
+  const { isIncident, receiptPill, moreMenu, wrap } = useThreadOpsChrome({
+    message,
+    canReport,
+    localOpsReport,
+    serverUnreachable,
+    align: "end",
+    onReport,
+    onRetryOpsReport,
+  });
   const bubbleBody = (
     <div className="group flex flex-col items-end gap-1">
       {isIncident && message?.blocks?.length && roomId != null && onNavigate ? (
@@ -425,103 +466,63 @@ function UserBubble({
             <div className="flex flex-wrap justify-end gap-1.5">
               {shownFiles.map((f, idx) => {
                 const resolved = client ? client.resolveUrl(f.url) : f.url;
-                if (f.kind === "image") {
-                  return (
-                    <button
-                      key={`${f.url}-${idx}`}
-                      type="button"
-                      onClick={() => onOpenLink(resolved)}
-                      className="overflow-hidden rounded-[12px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]"
-                    >
-                      <img src={resolved} alt={f.name || "Attachment"} className="max-h-[180px] max-w-[260px] object-cover" />
-                    </button>
-                  );
-                }
                 return (
                   <button
                     key={`${f.url}-${idx}`}
                     type="button"
                     onClick={() => onOpenLink(resolved)}
-                    className="inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-1.5 text-caption text-[var(--eh-text)] hover:border-[var(--eh-border)]"
+                    className={
+                      f.kind === "image"
+                        ? `overflow-hidden rounded-[12px] border ${B_SUBTLE} ${BG_RAISED}`
+                        : `inline-flex items-center gap-1.5 rounded-[10px] border ${B_SUBTLE} ${BG_RAISED} px-2.5 py-1.5 text-caption ${T_INK} hover:border-[var(--eh-border)]`
+                    }
                   >
-                    <Icon name="paperclip" className="h-3.5 w-3.5 text-[var(--eh-text-faint)]" aria-hidden="true" />
-                    <span className="max-w-[180px] truncate">{f.name}</span>
+                    {f.kind === "image" ? (
+                      <img src={resolved} alt={f.name || "Attachment"} className="max-h-[180px] max-w-[260px] object-cover" />
+                    ) : (
+                      <>
+                        <Icon name="paperclip" className={FAINT_ICON_SM_CLS} />
+                        <span className="max-w-[180px] truncate">{f.name}</span>
+                      </>
+                    )}
                   </button>
                 );
               })}
             </div>
           )}
           {text.trim() !== "" && (
-            <div className="rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-chat leading-[1.5] text-[var(--eh-text)]">
+            <div className={`rounded-[18px] bg-[var(--eh-bubble-mine)] px-4 py-[11px] text-chat leading-[1.5] ${T_INK}`}>
               <Markdown source={text} onOpenLink={onOpenLink} />
             </div>
           )}
         </div>
       )}
       {queued && (
-        <div data-testid="thread-queued-row" className="flex items-center justify-end gap-2 px-1 text-caption text-[var(--eh-text-faint)]">
+        <div data-testid="thread-queued-row" className={`flex items-center justify-end gap-2 px-1 text-caption ${T_FAINT}`}>
           <span>{queuedWorking ? `Waiting for ${queuedAgentName ?? "assistant"} to finish` : "Not read yet"}</span>
           {onSendNow && (
             <button
               type="button"
               data-testid="thread-queued-send-now"
               onClick={onSendNow}
-              className="font-semibold text-[var(--eh-text)] hover:underline"
+              className={`font-semibold ${T_INK} hover:underline`}
             >
               Send now
             </button>
           )}
         </div>
       )}
-      {(localOpsReport || receipt) && (
-        <Suspense fallback={null}>
-          <LazyOpsReportReceiptPill
-            receipt={receipt}
-            localEntry={localOpsReport}
-            serverUnreachable={serverUnreachable}
-            align="end"
-            onOpenReview={() => message && onReport?.(message, { localEntry: localOpsReport })}
-            onRetryLocal={() => message?.messageId && onRetryOpsReport?.(message.messageId)}
-          />
-        </Suspense>
-      )}
-      {opsMenuItems && message && (
-        <div className="flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
-          <DropdownMenu
-            align="end"
-            aria-label="Message actions"
-            items={opsMenuItems}
-            trigger={({ toggle, "aria-expanded": expanded, "aria-haspopup": haspopup }) => (
-              <IconButton
-                size="sm"
-                variant="ghost"
-                data-testid={`thread-more-btn-${message.messageId}`}
-                aria-label="More actions"
-                tooltip="More"
-                aria-expanded={expanded}
-                aria-haspopup={haspopup}
-                icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
-                onClick={toggle}
-              />
-            )}
-          />
-        </div>
-      )}
+      {receiptPill}
+      {moreMenu}
     </div>
   );
-  if (!opsMenuItems) return bubbleBody;
-  return (
-    <ContextMenu items={() => opsMenuItems} aria-label="Message actions">
-      {bubbleBody}
-    </ContextMenu>
-  );
+  return wrap(bubbleBody);
 }
 
 /** A teammate's turn: its tile, its name with where and when, its words, then anything it carries (a plan, its steps). */
 function ThreadTurn({
   message,
   teammate,
-  action,
   roomId,
   canReport,
   localOpsReport,
@@ -536,7 +537,6 @@ function ThreadTurn({
 }: {
   message: ThreadMessageView;
   teammate?: string | null;
-  action?: ReactNode;
   roomId?: number;
   canReport?: boolean;
   localOpsReport?: DesktopOpsOutboxEntry | null;
@@ -549,57 +549,31 @@ function ThreadTurn({
   onDecisionAnswered?: () => void;
   children?: ReactNode;
 }) {
-  const store = useWorkspaceStoreApi();
-  const { pushToast } = useToast();
   const meta = [message.role, message.place, message.time].filter((part) => Boolean(part && part.trim())).join(" · ");
-  const receipt = getOpsReportReceiptBlock(message.blocks);
-  const isIncident = hasIncidentReportBlock(message.blocks);
-  const reportable = Boolean(canReport && onReport && message.messageId && message.messageId > 0 && !isIncident);
-  const opsDesc = reportable ? buildOpsMenuDescriptor(receipt, localOpsReport) : null;
-  const opsMenuItems = opsDesc
-    ? [
-        {
-          id: "report-ops",
-          label: opsDesc.label,
-          subtitle: opsDesc.subtitle,
-          disabled: opsDesc.disabled,
-          icon: <Icon name="bug" className="h-3.5 w-3.5" />,
-          onSelect: () => {
-            if ((opsDesc.kind === "open" || opsDesc.kind === "investigating") && receipt) {
-              store
-                .getState()
-                .jumpToMessage(receipt.targetRoomId, receipt.reportMessageId)
-                .then((found) => {
-                  if (!found) pushToast({ title: "The message was deleted", tone: "info" });
-                })
-                .catch(() => undefined);
-            } else if (opsDesc.kind === "report_again" && receipt) {
-              onReport?.(message, { previousReportId: receipt.reportId });
-            } else {
-              onReport?.(message, { localEntry: localOpsReport });
-            }
-          },
-        },
-      ]
-    : null;
+  const { receiptPill, moreMenu, wrap } = useThreadOpsChrome({
+    message,
+    canReport,
+    localOpsReport,
+    serverUnreachable,
+    align: "start",
+    onReport,
+    onRetryOpsReport,
+  });
   const turnBody = (
     <div className="group flex gap-[13px]" data-author-agent-id={message.authorAgentId ?? undefined}>
       <TurnAvatar name={teammate ?? message.authorAgentId ?? message.author} isLead={message.role === "Lead"} />
       <div className="min-w-0 flex-1">
-        <div className="flex items-start gap-2">
-          <div className="flex min-w-0 items-baseline gap-2 text-row leading-[1.4] font-semibold tracking-[-0.01em] text-[var(--eh-text)]">
-            <span className="truncate">{message.author}</span>
-            {meta && <span className="truncate text-list font-normal tracking-normal text-[var(--eh-text-faint)]">{meta}</span>}
-          </div>
-          {action && <div className="ml-auto shrink-0 self-center">{action}</div>}
+        <div className={`flex min-w-0 items-baseline gap-2 text-row leading-[1.4] font-semibold tracking-[-0.01em] ${T_INK}`}>
+          <span className="truncate">{message.author}</span>
+          {meta && <span className={`truncate text-list font-normal tracking-normal ${T_FAINT}`}>{meta}</span>}
         </div>
         {message.text && (
-          <div className="mt-0.5 text-chat leading-[1.55] text-[var(--eh-text)]">
+          <div className={`mt-0.5 text-chat leading-[1.55] ${T_INK}`}>
             <Markdown source={message.text} onOpenLink={onOpenLink} />
           </div>
         )}
         {message.refs && message.refs.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-list text-[var(--eh-text-faint)]">
+          <div className={`mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-list ${T_FAINT}`}>
             {message.refs.map((ref, idx) => (
               <span key={`${ref.label}-${idx}`} className="inline-flex items-center gap-1.5">
                 {idx > 0 && <span aria-hidden="true">·</span>}
@@ -607,9 +581,9 @@ function ThreadTurn({
                   <button
                     type="button"
                     onClick={() => onOpenLink(ref.url!)}
-                    className="inline-flex items-center gap-1 transition-colors hover:text-[var(--eh-text)]"
+                    className={`inline-flex items-center gap-1 ${TC} ${HOVER_INK}`}
                   >
-                    {ref.kind === "pr" && <Icon name="git-branch" className="h-3 w-3" aria-hidden="true" />}
+                    {ref.kind === "pr" && <Icon name="git-branch" className="h-3 w-3" />}
                     <span>{ref.label}</span>
                     {ref.external && <span aria-hidden="true">↗</span>}
                   </button>
@@ -636,50 +610,13 @@ function ThreadTurn({
             </Suspense>
           </div>
         )}
-        {(localOpsReport || receipt) && (
-          <Suspense fallback={null}>
-            <LazyOpsReportReceiptPill
-              receipt={receipt}
-              localEntry={localOpsReport}
-              serverUnreachable={serverUnreachable}
-              align="start"
-              onOpenReview={() => onReport?.(message, { localEntry: localOpsReport })}
-              onRetryLocal={() => message.messageId && onRetryOpsReport?.(message.messageId)}
-            />
-          </Suspense>
-        )}
-        {opsMenuItems && (
-          <div className="mt-0.5 flex h-6 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
-            <DropdownMenu
-              align="start"
-              aria-label="Message actions"
-              items={opsMenuItems}
-              trigger={({ toggle, "aria-expanded": expanded, "aria-haspopup": haspopup }) => (
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  data-testid={`thread-more-btn-${message.messageId}`}
-                  aria-label="More actions"
-                  tooltip="More"
-                  aria-expanded={expanded}
-                  aria-haspopup={haspopup}
-                  icon={<Icon name="more-horizontal" className="h-3.5 w-3.5" />}
-                  onClick={toggle}
-                />
-              )}
-            />
-          </div>
-        )}
+        {receiptPill}
+        {moreMenu}
         {children}
       </div>
     </div>
   );
-  if (!opsMenuItems) return turnBody;
-  return (
-    <ContextMenu items={() => opsMenuItems} aria-label="Message actions">
-      {turnBody}
-    </ContextMenu>
-  );
+  return wrap(turnBody);
 }
 
 function ThreadDetailsPanel({
@@ -720,17 +657,17 @@ function ThreadDetailsPanel({
           ([label, value, mono]) =>
             value && (
               <div key={label} className="flex items-baseline gap-3">
-                <dt className="w-20 shrink-0 text-[var(--eh-text-faint)]">{label}</dt>
-                <dd className={cn("min-w-0 truncate text-[var(--eh-text)]", mono && "font-mono")}>{value}</dd>
+                <dt className={`w-20 shrink-0 ${T_FAINT}`}>{label}</dt>
+                <dd className={cn(`min-w-0 truncate ${T_INK}`, mono && "font-mono")}>{value}</dd>
               </div>
             ),
         )}
         <div className="flex items-baseline gap-3">
-          <dt className="w-20 shrink-0 text-[var(--eh-text-faint)]">Run</dt>
+          <dt className={`w-20 shrink-0 ${T_FAINT}`}>Run</dt>
           <dd>
             <button
               type="button"
-              className="text-left font-medium text-[var(--eh-text)] underline decoration-[var(--eh-border-heavy)] underline-offset-2 hover:opacity-80"
+              className={`text-left font-medium ${T_INK} underline decoration-[var(--eh-border-heavy)] underline-offset-2 hover:opacity-80`}
               onClick={() =>
                 store.getState().openTaskLauncher({
                   mode: "run",
@@ -746,19 +683,19 @@ function ThreadDetailsPanel({
       </dl>
 
       {subtasks.length > 0 && (
-        <div className="flex flex-col gap-1.5 border-t border-[var(--eh-border-subtle)] pt-3">
+        <div className={`flex flex-col gap-1.5 border-t ${B_SUBTLE} pt-3`}>
           <div className={CAP_MUTED_CLS}>Sub-threads ({subtasks.length})</div>
           {subtasks.map((sub) => (
             <button
               key={sub.id}
               type="button"
               onClick={() => openRoomSidebarThread(roomId, `task:${sub.id}`)}
-              className="flex items-center gap-2 rounded-[var(--eh-radius-md)] px-2 py-1.5 text-left text-caption text-[var(--eh-text)] transition-colors hover:bg-[var(--eh-hover)]"
+              className={`flex items-center gap-2 ${R_MD} px-2 py-1.5 text-left text-caption ${T_INK} ${TC} hover:bg-[var(--eh-hover)]`}
             >
-              <Icon name="git-branch" className={FAINT_ICON_SM_CLS} aria-hidden="true" />
+              <Icon name="git-branch" className={FAINT_ICON_SM_CLS} />
               <span className="min-w-0 flex-1 truncate">{sub.title}</span>
               {sub.plan && (
-                <span className="shrink-0 tabular-nums text-[var(--eh-text-faint)]">
+                <span className={`shrink-0 tabular-nums ${T_FAINT}`}>
                   {sub.plan.done}/{sub.plan.total}
                 </span>
               )}
@@ -832,8 +769,12 @@ export function ThreadPane({
   const [postingResolution, setPostingResolution] = useState(false);
   const [taskReloadTick, setTaskReloadTick] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const planRef = useRef<HTMLDivElement | null>(null);
   const infoPopoverRef = useRef<HTMLDivElement | null>(null);
+  const closeInfo = () => {
+    setInfoOpen(false);
+    setInfoSubPage(null);
+    setEditingBrief(false);
+  };
 
   const threadIssue = useMemo(
     () => (thread.taskId != null ? state?.issues?.find((i) => i.id === thread.taskId) : undefined),
@@ -865,18 +806,10 @@ export function ThreadPane({
   useEffect(() => {
     if (!infoOpen) return undefined;
     const onPointer = (e: MouseEvent) => {
-      if (infoPopoverRef.current && !infoPopoverRef.current.contains(e.target as Node)) {
-        setInfoOpen(false);
-        setInfoSubPage(null);
-        setEditingBrief(false);
-      }
+      if (infoPopoverRef.current && !infoPopoverRef.current.contains(e.target as Node)) closeInfo();
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setInfoOpen(false);
-        setInfoSubPage(null);
-        setEditingBrief(false);
-      }
+      if (e.key === "Escape") closeInfo();
     };
     document.addEventListener("mousedown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -1174,7 +1107,8 @@ export function ThreadPane({
     fetchedDetail?.budgetAllocatedCents ?? fetchedDetail?.work?.budgetAllocatedCents ?? thread.budgetAllocatedCents ?? null;
   const effectiveBudgetSpent = fetchedDetail?.budgetSpentCents ?? fetchedDetail?.work?.budgetSpentCents ?? thread.budgetSpentCents ?? 0;
   const showBudgetPill = effectiveBudgetCap != null && effectiveBudgetCap > 0;
-  const threadAssignRef = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId }) ?? thread.id;
+  const threadRef = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
+  const threadAssignRef = threadRef ?? thread.id;
   const threadSpaceId = fetchedDetail?.spaceId ?? state?.rooms?.find((r) => r.id === roomId)?.space ?? 1;
   const navigateRoute = (route: DesktopRoute) => store.getState().navigate(route);
   const canReportInThread = Boolean(
@@ -1246,19 +1180,21 @@ export function ThreadPane({
         })),
     [delegationGroups, inlineGroupIds],
   );
+  const applyDetail = (detail: ThreadDetail) => {
+    setFetchedDetail(detail);
+    const page = threadDetailToTaskPage(detail);
+    if (page) setFetchedTask(page);
+    if (Array.isArray(detail.messages)) setFetchedMsgs(detail.messages);
+  };
   const refreshThreadDetail = async () => {
     setTaskReloadTick((t) => t + 1);
     onRefreshThreads?.();
     const client = liveClient();
-    const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
-    if (client && ref && typeof client.getThread === "function") {
-      const detail = await client.getThread(ref);
-      setFetchedDetail(detail);
-      const page = threadDetailToTaskPage(detail);
-      if (page) setFetchedTask(page);
-      if (Array.isArray(detail.messages)) setFetchedMsgs(detail.messages);
+    if (client && threadRef && typeof client.getThread === "function") {
+      applyDetail(await client.getThread(threadRef));
     }
   };
+  const refreshQuiet = () => run(refreshThreadDetail());
 
   const resolutionDismissed = edits.dismissedResolutionIds.includes(thread.id) || edits.postedResolutionIds.includes(thread.id);
   const showResolutionBar =
@@ -1313,15 +1249,14 @@ export function ThreadPane({
       if (!client) {
         patchRoomPreviewEdits(roomId, (prev) => ({ ...prev, stoppedThreadIds: [...prev.stoppedThreadIds, thread.id] }));
       } else {
-        const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
-        await tryThreadRoute(ref, client.updateThread && ((r) => client.updateThread(r, { stop: true })), async () => {
+        await tryThreadRoute(threadRef, client.updateThread && ((r) => client.updateThread(r, { stop: true })), async () => {
           if (thread.taskId != null) await client.applySettings({ taskStop: thread.taskId });
           else if (activeSessionId) await client.stopSession(activeSessionId);
         });
         setRoomLiveActive(false);
         setRoomLiveDoing(null);
         if (!hasAnyQueued) setRoomStopped(true);
-        await refreshThreadDetail().catch(() => undefined);
+        refreshQuiet();
       }
       pushToast({ title: "Stopped worker", description: effectiveTitle, tone: "info" });
     } catch (err) {
@@ -1335,11 +1270,10 @@ export function ThreadPane({
     try {
       const client = liveClient();
       if (!client) return;
-      const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
       let usedCanonical = false;
-      if (ref && typeof client.sendNowThread === "function") {
+      if (threadRef && typeof client.sendNowThread === "function") {
         try {
-          await client.sendNowThread(ref, messageId != null ? { messageId } : {});
+          await client.sendNowThread(threadRef, messageId != null ? { messageId } : {});
           usedCanonical = true;
         } catch (err) {
           if (!isUnsupportedThreadRoute(err)) throw err;
@@ -1347,15 +1281,10 @@ export function ThreadPane({
       }
       if (!usedCanonical && messageId != null) {
         await client.applySettings({ queueRunNow: { room: threadRoomId ?? roomId, message: messageId } });
+        setRoomQueued((prev) => prev.filter((q) => q.id !== messageId));
       }
       setRoomStopped(false);
-      if (messageId != null) {
-        setRoomQueued((prev) => prev.filter((q) => q.id !== messageId));
-        setFetchedMsgs((prev) => (prev ? prev.map((m) => (m.id === messageId ? { ...m, queued: false } : m)) : prev));
-      } else {
-        setRoomQueued([]);
-      }
-      await refreshThreadDetail().catch(() => undefined);
+      refreshQuiet();
     } catch (err) {
       toastErr("Could not send now", err);
     }
@@ -1368,14 +1297,14 @@ export function ThreadPane({
     try {
       const client = liveClient();
       if (client) {
-        const ref = canonicalThreadRef({ threadRoomId, taskId, sessionId: activeSessionId });
+        const ref = taskId === thread.taskId ? threadRef : canonicalThreadRef({ threadRoomId, taskId, sessionId: activeSessionId });
         const body = briefDraft.trim();
         await tryThreadRoute(ref, client.updateThreadWork && ((r) => client.updateThreadWork(r, { brief: body })), () =>
           client.applySettings({ taskSet: { id: taskId, body } }),
         );
       }
       setEditingBrief(false);
-      await refreshThreadDetail().catch(() => undefined);
+      refreshQuiet();
       pushToast({ title: "Instructions saved", tone: "success" });
     } catch (err) {
       toastErr("Could not save instructions", err);
@@ -1389,8 +1318,7 @@ export function ThreadPane({
     try {
       const client = liveClient();
       if (client) {
-        const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
-        await tryThreadRoute(ref, client.updateThread && ((r) => client.updateThread(r, { start: true })), () =>
+        await tryThreadRoute(threadRef, client.updateThread && ((r) => client.updateThread(r, { start: true })), () =>
           client.applySettings({ taskStart: thread.taskId! }),
         );
       }
@@ -1432,8 +1360,7 @@ export function ThreadPane({
           { text: choice, files: [] },
         );
       } else if (thread.taskId != null) {
-        const ref = canonicalThreadRef({ threadRoomId, taskId: thread.taskId, sessionId: activeSessionId });
-        await tryThreadRoute(ref, client.updateThreadWork && ((r) => client.updateThreadWork(r, { decideChoice: choice })), () =>
+        await tryThreadRoute(threadRef, client.updateThreadWork && ((r) => client.updateThreadWork(r, { decideChoice: choice })), () =>
           client.applySettings({ taskDecide: thread.taskId!, choice }),
         );
       }
@@ -1563,7 +1490,7 @@ export function ThreadPane({
           return [...list, optimistic];
         });
       }
-      await refreshThreadDetail().catch(() => undefined);
+      refreshQuiet();
     } catch (err) {
       setDraft(text);
       setPendingFiles(filesToSend);
@@ -1576,7 +1503,7 @@ export function ThreadPane({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSend().catch(() => undefined);
+      run(handleSend());
     }
   };
 
@@ -1586,17 +1513,6 @@ export function ThreadPane({
   const originLabel = originTimeLabel ? `${originTimeLabel} · ${originRoomName}` : originRoomName;
   const filesCount = outputs.totalCount;
   const hasComposerContent = Boolean(draft.trim() || pendingFiles.length > 0);
-  const planBlock = (working: boolean) => (
-    <InlinePlanBlock
-      key={thread.id}
-      steps={effectivePlanSteps}
-      isWorking={working}
-      forceOpen
-      summaryNote={thread.planSummaryNote}
-      durationLabel={thread.planDurationLabel}
-      onOpenExternal={onOpenExternal}
-    />
-  );
 
   const handleOpenOrigin = () => {
     const targetRoom = anchorMsg?.room ?? roomId;
@@ -1616,12 +1532,12 @@ export function ThreadPane({
     <div
       data-testid="thread-detail-view"
       data-thread-pane="true"
-      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
+      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${BG_MAIN}`}
     >
       {/* Calm 60px header: agent face + name + topic (one tap opens info popover), expand wide, close */}
       <header
         className={cn(
-          "relative z-20 flex h-[60px] shrink-0 items-center gap-2.5 border-b border-[var(--eh-border-subtle)]",
+          `relative z-20 flex h-[60px] shrink-0 items-center gap-2.5 border-b ${B_SUBTLE}`,
           w1 ? "pr-[18px] pl-5" : "pr-3 pl-4",
         )}
       >
@@ -1630,33 +1546,25 @@ export function ThreadPane({
             type="button"
             data-testid="thread-info-trigger"
             aria-expanded={infoOpen}
-            onClick={() => {
-              setInfoOpen((open) => {
-                if (open) {
-                  setInfoSubPage(null);
-                  setEditingBrief(false);
-                }
-                return !open;
-              });
-            }}
-            className="flex max-w-full min-w-0 items-center gap-2.5 rounded-[12px] px-2 py-1 text-left transition-colors hover:bg-[var(--eh-hover)]"
+            onClick={() => (infoOpen ? closeInfo() : setInfoOpen(true))}
+            className={`flex max-w-full min-w-0 items-center gap-2.5 rounded-[12px] px-2 py-1 text-left ${TC} hover:bg-[var(--eh-hover)]`}
           >
             <CastTile role={threadAgentRole} size={32} radius={9} />
             <div className="flex min-w-0 flex-1 flex-col leading-tight">
-              <span className="truncate text-body font-semibold tracking-[-0.015em] text-[var(--eh-text)]">{threadAgentName}</span>
-              <span data-testid={titleTestId} className="truncate text-caption text-[var(--eh-text-muted)]">
+              <span className={`truncate text-body font-semibold tracking-[-0.015em] ${T_INK}`}>{threadAgentName}</span>
+              <span data-testid={titleTestId} className={`truncate text-caption ${T_MUTED}`}>
                 {effectiveTitle}
               </span>
             </div>
-            <Icon name="chevron-down" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" aria-hidden="true" />
+            <Icon name="chevron-down" className={FAINT_ICON_SM_CLS} />
           </button>
 
           {infoOpen && (
             <div
               data-testid="thread-info-popover"
-              className="absolute top-[calc(100%+8px)] left-0 z-40 flex max-h-[min(78vh,640px)] w-[392px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[18px] border border-[var(--eh-border)] bg-[var(--eh-surface)] shadow-xl"
+              className={`absolute top-[calc(100%+8px)] left-0 z-40 flex max-h-[min(78vh,640px)] w-[392px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[18px] border ${B_DEF} bg-[var(--eh-surface)] shadow-xl`}
             >
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] px-4 py-3">
+              <div className={`flex items-center justify-between gap-2 border-b ${B_SUBTLE} px-4 py-3`}>
                 {infoSubPage !== null ? (
                   <button
                     type="button"
@@ -1665,51 +1573,43 @@ export function ThreadPane({
                       setEditingBrief(false);
                       setInfoSubPage(null);
                     }}
-                    className="inline-flex items-center gap-1 text-list font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
+                    className={`inline-flex items-center gap-1 text-list font-medium ${T_MUTED} ${HOVER_INK}`}
                   >
-                    <Icon name="chevron-left" className="h-4 w-4" aria-hidden="true" />
+                    <Icon name="chevron-left" className="h-4 w-4" />
                     <span>Back</span>
                   </button>
                 ) : (
-                  <span className="truncate text-body font-semibold text-[var(--eh-text)]">{effectiveTitle}</span>
+                  <span className={`truncate text-body font-semibold ${T_INK}`}>{effectiveTitle}</span>
                 )}
                 <IconButton
                   size="sm"
                   variant="ghost"
                   aria-label="Close thread info"
-                  icon={<Icon name="x" className="h-4 w-4" aria-hidden="true" />}
-                  onClick={() => {
-                    setInfoOpen(false);
-                    setInfoSubPage(null);
-                    setEditingBrief(false);
-                  }}
+                  icon={<Icon name="x" className="h-4 w-4" />}
+                  onClick={closeInfo}
                 />
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
                 {infoSubPage === null && (
                   <div className="flex flex-col gap-4">
-                    <div className="flex items-center gap-2 text-caption text-[var(--eh-text-muted)]">
+                    <div className={`flex items-center gap-2 text-caption ${T_MUTED}`}>
                       <CastTile role={threadAgentRole} size={20} radius={6} />
-                      <span>{`${threadAgentName} ${threadStatusPhrase(statusKind)}`}</span>
+                      <span>{`${threadAgentName} ${STATUS_TEXT[statusKind]}`}</span>
                     </div>
 
-                    {effectivePlanSteps.length > 0 && <div ref={planRef}>{planBlock(isWorking)}</div>}
+                    {effectivePlanSteps.length > 0 && (
+                      <InlinePlanBlock key={thread.id} steps={effectivePlanSteps} onOpenExternal={onOpenExternal} />
+                    )}
 
-                    <div className="flex flex-col border-t border-[var(--eh-border-subtle)] pt-1">
+                    <div className={`flex flex-col border-t ${B_SUBTLE} pt-1`}>
                       <div className="relative">
-                        <button
-                          type="button"
-                          data-testid="thread-info-row-agent"
+                        <InfoNavRow
+                          testId="thread-info-row-agent"
+                          label="Agent"
+                          value={assigneeLabel}
                           onClick={() => setAssignOpen((open) => !open)}
-                          className="flex h-10 w-full items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] text-left text-body text-[var(--eh-text)] hover:opacity-80"
-                        >
-                          <span>Agent</span>
-                          <span className="inline-flex min-w-0 items-center gap-1 text-caption text-[var(--eh-text-muted)]">
-                            <span className="truncate">{assigneeLabel}</span>
-                            <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          </span>
-                        </button>
+                        />
                         {assignOpen && (
                           <Suspense fallback={null}>
                             <LazyAssignThreadPopover
@@ -1737,45 +1637,29 @@ export function ThreadPane({
                           </Suspense>
                         )}
                       </div>
-
-                      <button
-                        type="button"
-                        data-testid="thread-info-row-files"
+                      <InfoNavRow
+                        testId="thread-info-row-files"
+                        label="Files"
+                        value={filesCount > 0 ? filesCount : "None"}
                         onClick={() => setInfoSubPage("files")}
-                        className="flex h-10 w-full items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] text-left text-body text-[var(--eh-text)] hover:opacity-80"
-                      >
-                        <span>Files</span>
-                        <span className="inline-flex items-center gap-1 text-caption text-[var(--eh-text-muted)]">
-                          <span>{filesCount > 0 ? filesCount : "None"}</span>
-                          <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid="thread-info-row-instructions"
+                      />
+                      <InfoNavRow
+                        testId="thread-info-row-instructions"
+                        label="Full instructions"
                         onClick={() => setInfoSubPage("instructions")}
-                        className="flex h-10 w-full items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] text-left text-body text-[var(--eh-text)] hover:opacity-80"
-                      >
-                        <span>Full instructions</span>
-                        <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid="thread-info-row-settings"
+                      />
+                      <InfoNavRow
+                        testId="thread-info-row-settings"
+                        label="Model, computer, alerts"
+                        border={false}
                         onClick={() => setInfoSubPage("settings")}
-                        className="flex h-10 w-full items-center justify-between gap-2 text-left text-body text-[var(--eh-text)] hover:opacity-80"
-                      >
-                        <span>Model, computer, alerts</span>
-                        <Icon name="chevron-right" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-muted)]" aria-hidden="true" />
-                      </button>
+                      />
                     </div>
                   </div>
                 )}
 
                 {infoSubPage === "files" && (
-                  <Suspense fallback={<div className="text-caption text-[var(--eh-text-faint)]">Loading files…</div>}>
+                  <Suspense fallback={<div className={`text-caption ${T_FAINT}`}>Loading files…</div>}>
                     <LazyThreadOutputsPanel outputs={outputs} onOpenExternal={onOpenExternal} />
                   </Suspense>
                 )}
@@ -1795,20 +1679,14 @@ export function ThreadPane({
                           <Button size="sm" variant="ghost" onClick={() => setEditingBrief(false)}>
                             Cancel
                           </Button>
-                          <Button
-                            size="sm"
-                            loading={savingBrief}
-                            onClick={() => {
-                              handleSaveBrief().catch(() => undefined);
-                            }}
-                          >
+                          <Button size="sm" loading={savingBrief} onClick={() => run(handleSaveBrief())}>
                             Save
                           </Button>
                         </div>
                       </>
                     ) : (
                       <>
-                        <p className="whitespace-pre-wrap text-caption leading-relaxed text-[var(--eh-text)]">
+                        <p className={`whitespace-pre-wrap text-caption leading-relaxed ${T_INK}`}>
                           {rawBrief?.trim() || "No instructions yet."}
                         </p>
                         {(thread.taskId ?? fetchedTask?.id ?? threadIssue?.id) != null && (
@@ -1834,9 +1712,9 @@ export function ThreadPane({
                   <div className="flex flex-col gap-3">
                     <ThreadDetailsPanel roomId={roomId} thread={thread} fetchedTask={fetchedTask} issue={threadIssue} />
                     {showBudgetPill && (
-                      <div className="flex items-center justify-between rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-3 py-2 text-caption">
-                        <span className="text-[var(--eh-text-muted)]">Budget</span>
-                        <span className="tabular-nums text-[var(--eh-text)]">
+                      <div className={`flex items-center justify-between ${R_MD} border ${B_SUBTLE} px-3 py-2 text-caption`}>
+                        <span className={T_MUTED}>Budget</span>
+                        <span className={`tabular-nums ${T_INK}`}>
                           ${(effectiveBudgetSpent / 100).toFixed(2)} / ${(effectiveBudgetCap / 100).toFixed(2)}
                         </span>
                       </div>
@@ -1845,15 +1723,13 @@ export function ThreadPane({
                       <Button
                         size="sm"
                         variant="secondary"
-                        iconLeft={<Icon name="monitor" className="h-3.5 w-3.5" aria-hidden="true" />}
-                        onClick={() => {
-                          handleOpenLiveScreen().catch(() => undefined);
-                        }}
+                        iconLeft={<Icon name="monitor" className="h-3.5 w-3.5" />}
+                        onClick={() => run(handleOpenLiveScreen())}
                       >
                         {liveScreenTarget.label}
                       </Button>
                     )}
-                    <div className="flex flex-wrap gap-2 border-t border-[var(--eh-border-subtle)] pt-3">
+                    <div className={`flex flex-wrap gap-2 border-t ${B_SUBTLE} pt-3`}>
                       {isWorking ? (
                         <Button
                           size="sm"
@@ -1861,7 +1737,7 @@ export function ThreadPane({
                           disabled={stopping}
                           onClick={() => {
                             setInfoOpen(false);
-                            handleStop().catch(() => undefined);
+                            run(handleStop());
                           }}
                         >
                           Stop
@@ -1872,7 +1748,7 @@ export function ThreadPane({
                           variant="secondary"
                           onClick={() => {
                             setInfoOpen(false);
-                            handleStartNow().catch(() => undefined);
+                            run(handleStartNow());
                           }}
                         >
                           Start now
@@ -1937,10 +1813,10 @@ export function ThreadPane({
               type="button"
               data-testid="thread-origin-link"
               onClick={handleOpenOrigin}
-              className="inline-flex w-fit items-center gap-1 text-caption text-[var(--eh-text-faint)] transition-colors hover:text-[var(--eh-text)]"
+              className={`inline-flex w-fit items-center gap-1 text-caption ${T_FAINT} ${TC} ${HOVER_INK}`}
             >
               <span>{originLabel}</span>
-              <Icon name="chevron-right" className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon name="chevron-right" className="h-3.5 w-3.5" />
             </button>
             {!anchorAlreadyShown && anchorMsg && (anchorMsg.text.trim() !== "" || (anchorMsg.files?.length ?? 0) > 0) && (
               <div data-testid="thread-origin-message">
@@ -1949,53 +1825,39 @@ export function ThreadPane({
             )}
           </div>
 
-          {messages.map((msg) =>
-            msg.mine ? (
+          {messages.map((msg) => {
+            const opsProps = {
+              message: msg,
+              roomId: threadRoomId ?? roomId,
+              canReport: canReportInThread,
+              localOpsReport: msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null,
+              serverUnreachable,
+              onReport: openReportForThreadMessage,
+              onRetryOpsReport: retryThreadOpsReport,
+              onReportAgainFromCard: handleReportAgainFromCard,
+              onNavigate: navigateRoute,
+              onOpenLink: onOpenExternal,
+            };
+            return msg.mine ? (
               <UserBubble
                 key={msg.id}
-                message={msg}
+                {...opsProps}
                 text={msg.text}
                 files={msg.files}
                 queued={msg.queued}
                 queuedWorking={isWorking}
                 queuedAgentName={threadAgentName}
-                onSendNow={
-                  msg.messageId != null
-                    ? () => {
-                        handleSendNow(msg.messageId).catch(() => undefined);
-                      }
-                    : undefined
-                }
-                canReport={canReportInThread}
-                localOpsReport={msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null}
-                serverUnreachable={serverUnreachable}
-                onReport={openReportForThreadMessage}
-                onRetryOpsReport={retryThreadOpsReport}
-                onReportAgainFromCard={handleReportAgainFromCard}
-                roomId={threadRoomId ?? roomId}
-                onNavigate={navigateRoute}
-                onOpenLink={onOpenExternal}
+                onSendNow={msg.messageId != null ? () => run(handleSendNow(msg.messageId)) : undefined}
               />
             ) : (
               <ThreadTurn
                 key={msg.id}
-                message={msg}
+                {...opsProps}
                 teammate={msg.authorAgentId ?? thread.teammate ?? msg.author}
-                roomId={threadRoomId ?? roomId}
-                canReport={canReportInThread}
-                localOpsReport={msg.messageId ? (opsOutboxByMessage[msg.messageId] ?? null) : null}
-                serverUnreachable={serverUnreachable}
-                onReport={openReportForThreadMessage}
-                onRetryOpsReport={retryThreadOpsReport}
-                onReportAgainFromCard={handleReportAgainFromCard}
-                onDecisionAnswered={() => {
-                  refreshThreadDetail().catch(() => undefined);
-                }}
-                onNavigate={navigateRoute}
-                onOpenLink={onOpenExternal}
+                onDecisionAnswered={refreshQuiet}
               />
-            ),
-          )}
+            );
+          })}
 
           {extraQueuedItems.map((q) => (
             <UserBubble
@@ -2004,9 +1866,7 @@ export function ThreadPane({
               queued
               queuedWorking={isWorking}
               queuedAgentName={threadAgentName}
-              onSendNow={() => {
-                handleSendNow(q.id).catch(() => undefined);
-              }}
+              onSendNow={() => run(handleSendNow(q.id))}
               onOpenLink={onOpenExternal}
             />
           ))}
@@ -2027,36 +1887,34 @@ export function ThreadPane({
           {isWaiting && decision && (!hasInlineDecision || Boolean(matchingApproval)) && (
             <div
               data-testid="thread-waiting-callout"
-              className="flex flex-col gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)]/55 p-4"
+              className={`flex flex-col gap-3 ${R_CARD} border ${B_DEF} bg-[var(--eh-surface-raised)]/55 p-4`}
             >
               <div className="flex items-center justify-between gap-2 text-caption">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[var(--eh-warn-text)]">
                   <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-warn)]" />
                   <span>Waiting on you</span>
                 </span>
-                {decision.refLabel && <span className="tabular-nums text-[var(--eh-text-faint)]">{decision.refLabel}</span>}
+                {decision.refLabel && <span className={`tabular-nums ${T_FAINT}`}>{decision.refLabel}</span>}
               </div>
               <div className="flex flex-col gap-1">
-                <div className="text-body font-semibold text-[var(--eh-text)]">{decision.question}</div>
-                {decision.context && <p className="text-caption leading-relaxed text-[var(--eh-text-muted)]">{decision.context}</p>}
+                <div className={`text-body font-semibold ${T_INK}`}>{decision.question}</div>
+                {decision.context && <p className={`text-caption leading-relaxed ${T_MUTED}`}>{decision.context}</p>}
               </div>
               {decisionDraft && (
-                <div className="flex flex-col gap-1.5 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-3 py-2">
-                  <div className="flex items-center justify-between text-micro text-[var(--eh-text-faint)]">
+                <div className={`flex flex-col gap-1.5 ${R_MD} border ${B_SUBTLE} ${BG_MAIN} px-3 py-2`}>
+                  <div className={`flex items-center justify-between text-micro ${T_FAINT}`}>
                     <span>Draft message</span>
                     <button
                       type="button"
-                      onClick={() => {
-                        copyToClipboard(decisionDraft)
-                          .then((ok) => ok && pushToast({ title: "Copied draft", tone: "info" }))
-                          .catch(() => undefined);
-                      }}
-                      className="font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]"
+                      onClick={() =>
+                        run(copyToClipboard(decisionDraft).then((ok) => ok && pushToast({ title: "Copied draft", tone: "info" })))
+                      }
+                      className={`font-medium ${T_MUTED} ${HOVER_INK}`}
                     >
                       Copy
                     </button>
                   </div>
-                  <p className="whitespace-pre-wrap text-caption text-[var(--eh-text)]">{decisionDraft}</p>
+                  <p className={`whitespace-pre-wrap text-caption ${T_INK}`}>{decisionDraft}</p>
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -2067,9 +1925,7 @@ export function ThreadPane({
                     variant={idx === 0 ? "yes" : "secondary"}
                     disabled={deciding}
                     data-testid={`thread-decision-opt-${idx}`}
-                    onClick={() => {
-                      handleDecision(opt, idx).catch(() => undefined);
-                    }}
+                    onClick={() => run(handleDecision(opt, idx))}
                   >
                     {opt}
                   </Button>
@@ -2091,7 +1947,7 @@ export function ThreadPane({
               type="button"
               data-testid="thread-live-line"
               onClick={() => setInfoOpen(true)}
-              className="flex w-fit max-w-full items-center gap-2.5 rounded-full py-1 pr-3 pl-0.5 text-left text-caption text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+              className={`flex w-fit max-w-full items-center gap-2.5 rounded-full py-1 pr-3 pl-0.5 text-left text-caption ${T_MUTED} ${TC} ${HOVER_INK}`}
             >
               <CastTile role={threadAgentRole} size={24} radius={7} />
               <span className="truncate">{calmLiveLine}</span>
@@ -2100,23 +1956,21 @@ export function ThreadPane({
           )}
 
           {!isWorking && !hasAnyQueued && isDone && (
-            <div data-testid="thread-status-done" className="inline-flex items-center gap-1.5 text-caption text-[var(--eh-text-faint)]">
-              <Icon name="check-circle" className="h-4 w-4 text-[var(--eh-success)]" aria-hidden="true" />
+            <div data-testid="thread-status-done" className={`inline-flex items-center gap-1.5 text-caption ${T_FAINT}`}>
+              <Icon name="check-circle" className="h-4 w-4 text-[var(--eh-success)]" />
               <span>Finished</span>
             </div>
           )}
 
           {!isWorking && !hasAnyQueued && !isDone && isStuck && (
             <div data-testid="thread-status-stuck" className="inline-flex items-center gap-2 text-caption text-[var(--eh-danger)]">
-              <Icon name="alert-circle" className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <Icon name="alert-circle" className="h-4 w-4" />
               <span>{`${threadAgentName} is stuck`}</span>
               <button
                 type="button"
                 data-testid="thread-status-retry"
-                onClick={() => {
-                  handleStartNow().catch(() => undefined);
-                }}
-                className="font-semibold text-[var(--eh-text)] hover:underline"
+                onClick={() => run(handleStartNow())}
+                className={`font-semibold ${T_INK} hover:underline`}
               >
                 Try again
               </button>
@@ -2124,7 +1978,7 @@ export function ThreadPane({
           )}
 
           {!isWorking && !hasAnyQueued && !isDone && !isStuck && roomStopped && (
-            <div data-testid="thread-status-stopped" className="text-caption text-[var(--eh-text-faint)]">
+            <div data-testid="thread-status-stopped" className={`text-caption ${T_FAINT}`}>
               {`You stopped ${threadAgentName}. Write to carry on.`}
             </div>
           )}
@@ -2135,13 +1989,13 @@ export function ThreadPane({
         <div
           data-testid="thread-resolution-bar"
           className={cn(
-            "mx-3 mb-2 flex shrink-0 items-center justify-between gap-3 rounded-[var(--eh-radius-card)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]/65 px-3.5 py-2.5",
+            `mx-3 mb-2 flex shrink-0 items-center justify-between gap-3 ${R_CARD} border ${B_SUBTLE} bg-[var(--eh-surface-raised)]/65 px-3.5 py-2.5`,
             expanded && "mx-auto w-full max-w-[720px]",
           )}
         >
           <div className="min-w-0 flex-1">
-            <div className="truncate text-list font-semibold text-[var(--eh-text)]">{thread.consensusSummary ?? "Ready to wrap up?"}</div>
-            <div className="truncate text-caption text-[var(--eh-text-muted)]">Post to channel &amp; save to memory?</div>
+            <div className={`truncate text-list font-semibold ${T_INK}`}>{thread.consensusSummary ?? "Ready to wrap up?"}</div>
+            <div className={`truncate text-caption ${T_MUTED}`}>Post to channel &amp; save to memory?</div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
@@ -2162,9 +2016,7 @@ export function ThreadPane({
               variant="primary"
               data-testid="thread-post-channel-btn"
               loading={postingResolution}
-              onClick={() => {
-                handlePostResolution().catch(() => undefined);
-              }}
+              onClick={() => run(handlePostResolution())}
             >
               Post to channel
             </Button>
@@ -2176,7 +2028,7 @@ export function ThreadPane({
       <div className="shrink-0 px-6 pb-[18px]">
         <div
           className={cn(
-            "flex flex-col rounded-[20px] border border-[var(--eh-border)] bg-[var(--eh-card-bg)] pt-3.5 pr-3 pb-2.5 pl-[18px] eh-w1-lift transition-colors focus-within:border-[var(--eh-border-heavy)] hover:border-[var(--eh-border-heavy)]",
+            `flex flex-col rounded-[20px] border ${B_DEF} bg-[var(--eh-card-bg)] pt-3.5 pr-3 pb-2.5 pl-[18px] eh-w1-lift ${TC} focus-within:border-[var(--eh-border-heavy)] hover:border-[var(--eh-border-heavy)]`,
             expanded && "mx-auto w-full max-w-[720px]",
           )}
         >
@@ -2185,17 +2037,17 @@ export function ThreadPane({
               {pendingFiles.map((f, idx) => (
                 <span
                   key={`${f.name}-${idx}`}
-                  className="inline-flex items-center gap-1 rounded-[var(--eh-radius-sm)] bg-[var(--eh-surface-raised)] px-2 py-0.5 text-micro text-[var(--eh-text-muted)]"
+                  className={`inline-flex items-center gap-1 rounded-[var(--eh-radius-sm)] ${BG_RAISED} px-2 py-0.5 text-micro ${T_MUTED}`}
                 >
-                  <Icon name="paperclip" className="h-3 w-3" aria-hidden="true" />
+                  <Icon name="paperclip" className="h-3 w-3" />
                   <span className="max-w-[140px] truncate">{f.name}</span>
                   <button
                     type="button"
                     aria-label={`Remove ${f.name}`}
                     onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
-                    className="text-[var(--eh-text-faint)] hover:text-[var(--eh-text)]"
+                    className={`${T_FAINT} ${HOVER_INK}`}
                   >
-                    <Icon name="x" className="h-2.5 w-2.5" aria-hidden="true" />
+                    <Icon name="x" className="h-2.5 w-2.5" />
                   </button>
                 </span>
               ))}
@@ -2210,7 +2062,7 @@ export function ThreadPane({
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             aria-label={placeholder}
-            className="w-full resize-none bg-transparent text-chat leading-[1.5] text-[var(--eh-text)] placeholder:text-[var(--eh-text-faint)] focus:outline-none"
+            className={`w-full resize-none bg-transparent text-chat leading-[1.5] ${T_INK} placeholder:text-[var(--eh-text-faint)] focus:outline-none`}
           />
 
           <div className="mt-2.5 -ml-2 flex items-center gap-1">
@@ -2220,7 +2072,7 @@ export function ThreadPane({
               multiple
               className="hidden"
               onChange={(e) => {
-                handleAttachFiles(e.target.files).catch(() => undefined);
+                run(handleAttachFiles(e.target.files));
                 e.target.value = "";
               }}
             />
@@ -2228,15 +2080,15 @@ export function ThreadPane({
               size="sm"
               variant="ghost"
               aria-label="Attach file"
-              icon={<Icon name="plus" className="h-4 w-4" aria-hidden="true" />}
+              icon={<Icon name="plus" className="h-4 w-4" />}
               onClick={() => fileInputRef.current?.click()}
             />
             <IconButton
               size="sm"
               variant="ghost"
               aria-label="Apps"
-              icon={<Icon name="layout-grid" className="h-4 w-4" aria-hidden="true" />}
-              onClick={() => store.getState().navigate({ kind: "connections" })}
+              icon={<Icon name="layout-grid" className="h-4 w-4" />}
+              onClick={() => navigateRoute({ kind: "connections" })}
             />
             <span className="flex-1" />
             {isWorking && (
@@ -2246,10 +2098,8 @@ export function ThreadPane({
                 data-testid="thread-stop-btn"
                 disabled={stopping}
                 className="h-[34px] rounded-full px-3 text-list"
-                iconLeft={<Icon name="square" weight="fill" className="h-3 w-3" aria-hidden="true" />}
-                onClick={() => {
-                  handleStop().catch(() => undefined);
-                }}
+                iconLeft={<Icon name="square" weight="fill" className="h-3 w-3" />}
+                onClick={() => run(handleStop())}
               >
                 Stop
               </Button>
@@ -2260,17 +2110,15 @@ export function ThreadPane({
                 data-testid="thread-composer-send"
                 aria-label="Send thread message"
                 disabled={sending || !hasComposerContent}
-                onClick={() => {
-                  handleSend().catch(() => undefined);
-                }}
+                onClick={() => run(handleSend())}
                 className={cn(
-                  "ml-1 inline-flex h-[34px] w-[34px] items-center justify-center rounded-full transition-colors",
+                  `ml-1 inline-flex h-[34px] w-[34px] items-center justify-center rounded-full ${TC}`,
                   hasComposerContent
                     ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] hover:bg-[var(--eh-cta-hover)]"
-                    : "bg-[var(--eh-pressed)] text-[var(--eh-text-muted)]",
+                    : `bg-[var(--eh-pressed)] ${T_MUTED}`,
                 )}
               >
-                <Icon name="arrow-up" className="h-4 w-4" aria-hidden="true" />
+                <Icon name="arrow-up" className="h-4 w-4" />
               </button>
             )}
           </div>

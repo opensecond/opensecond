@@ -59,6 +59,7 @@ pub struct RunnerService {
     /// lands only once the runner has opened it, and no worker takes the task meanwhile.
     pub(super) starting: Arc<Mutex<BTreeSet<i64>>>,
     pub(super) threads: Arc<OnceLock<RunnerThreads>>,
+    pub(super) sync: Arc<OnceLock<crate::services::sync::SyncService>>,
     pub(super) pools: Arc<OnceLock<crate::services::pools::PoolService>>,
     pub(super) compute: Arc<OnceLock<crate::services::compute::ComputeService>>,
     pub(super) execution_tokens:
@@ -100,6 +101,7 @@ impl RunnerService {
             tasking: Arc::default(),
             starting: Arc::default(),
             threads: Arc::default(),
+            sync: Arc::default(),
             pools: Arc::default(),
             compute: Arc::default(),
             execution_tokens: Arc::default(),
@@ -134,6 +136,12 @@ impl RunnerService {
     /// Binds task-thread stores and live hub for mirroring runner turns into task threads.
     pub(crate) fn use_threads(&self, threads: RunnerThreads) {
         drop(self.threads.set(threads));
+    }
+
+    /// Binds [`SyncService`](crate::services::sync::SyncService) so clearing queued messages
+    /// publishes updated `chat_message` (`queued: false`) frames to home SSE v5 streams.
+    pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
+        drop(self.sync.set(sync));
     }
 
     /// Binds [`ExecutionTokenRegistry`](crate::mcp::execution_tokens::ExecutionTokenRegistry) so

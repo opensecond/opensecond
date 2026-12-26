@@ -2441,18 +2441,24 @@ impl SyncService {
         {
             tracing::warn!(%error, "sync message_proposals enrichment failed");
         }
-        let mut rooms_seen = BTreeSet::new();
-        for msg in messages {
-            if rooms_seen.insert(msg.room)
-                && let Ok(Some(entries)) = self
-                    .db
-                    .settings()
-                    .get(&crate::services::task_threads::queued_key(msg.room))
-                    .await
-                && !entries.is_empty()
-            {
-                let queued_ids: BTreeSet<i64> =
-                    entries.into_iter().map(|e| e.message_id).collect();
+        if lines.iter().any(|l| l.mine) {
+            let room_ids: BTreeSet<i64> = messages.iter().map(|m| m.room.get()).collect();
+            let mut queued_ids = BTreeSet::new();
+            if let Ok(rows) = self.db.settings().list_prefix("threadQueued:").await {
+                for (key, raw_json) in rows {
+                    if key
+                        .strip_prefix("threadQueued:")
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .is_some_and(|rid| room_ids.contains(&rid))
+                        && let Ok(entries) = serde_json::from_str::<
+                            Vec<crate::services::task_threads::QueuedThreadTurn>,
+                        >(&raw_json)
+                    {
+                        queued_ids.extend(entries.into_iter().map(|e| e.message_id));
+                    }
+                }
+            }
+            if !queued_ids.is_empty() {
                 for line in &mut lines {
                     if line.mine && queued_ids.contains(&line.id.get()) {
                         line.queued = true;

@@ -2,7 +2,7 @@
 //! steering (ADR 0038 Phase 2).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use opensecond_api as api;
 use opensecond_api::chat::{ChatFile, ChatMessage, DecisionCardState, MessageBlock};
@@ -165,12 +165,14 @@ pub(crate) struct QueuedThreadTurn {
 }
 
 /// Result of attempting to deliver queued messages in a thread immediately (`Send now`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SendNowResult {
     /// Whether an active turn was interrupted to deliver waiting messages.
     pub interrupted: bool,
     /// Whether queued message delivery was triggered (`false` when already read).
     pub delivered: bool,
+    /// Message ids actually removed from the durable queue and delivered.
+    pub delivered_ids: Vec<MessageId>,
 }
 
 pub(crate) fn queued_key(room: RoomId) -> SettingKey<Vec<QueuedThreadTurn>> {
@@ -182,27 +184,30 @@ pub(crate) async fn clear_queued_setting_on_turn_started(
     room: RoomId,
     turn_id: Option<&str>,
     prompt: Option<&str>,
-) -> bool {
+) -> Vec<MessageId> {
     let key = queued_key(room);
     let Ok(Some(mut entries)) = settings.get(&key).await else {
-        return false;
+        return Vec::new();
     };
     if entries.is_empty() {
-        return false;
+        return Vec::new();
     }
-    let before = entries.len();
-    if let Some(tid) = turn_id.map(str::trim).filter(|s| !s.is_empty())
-        && let Some(pos) = entries.iter().position(|e| e.turn_id.as_deref() == Some(tid))
+    let removed = if let Some(tid) = turn_id.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(pos) = entries
+            .iter()
+            .position(|e| e.turn_id.as_deref() == Some(tid))
     {
-        entries.remove(pos);
+        Some(entries.remove(pos))
     } else if let Some(text) = prompt.map(str::trim).filter(|s| !s.is_empty())
         && let Some(pos) = entries.iter().position(|e| e.text.trim() == text)
     {
-        entries.remove(pos);
-    }
-    if entries.len() == before {
-        return false;
-    }
+        Some(entries.remove(pos))
+    } else {
+        None
+    };
+    let Some(removed) = removed else {
+        return Vec::new();
+    };
     let write_res = if entries.is_empty() {
         settings.remove(&key).await.map(drop)
     } else {
@@ -210,13 +215,89 @@ pub(crate) async fn clear_queued_setting_on_turn_started(
     };
     if let Err(error) = write_res {
         tracing::debug!(%room, %error, "failed updating queued thread entries on turn_started");
-        return false;
+        return Vec::new();
     }
-    true
+    vec![MessageId::new(removed.message_id)]
+}
+
+/// Records `sync_changes` message updates and broadcasts `chat_message` (`queued: false`) SSE
+/// frames so SQLite mirrors and open thread views clear waiting rows immediately.
+pub(crate) async fn notify_queued_cleared(
+    db: &Database,
+    live: &LiveHub,
+    sync: Option<&crate::services::sync::SyncService>,
+    clock: &dyn Clock,
+    room: RoomId,
+    cleared_ids: &[MessageId],
+) {
+    if cleared_ids.is_empty() {
+        return;
+    }
+    let space_id = db.rooms().space_of(room).await.ok().flatten();
+    let now = clock.now();
+    let mut files_map = db
+        .files()
+        .of_messages(cleared_ids)
+        .await
+        .unwrap_or_default();
+    let mut blocks_map = db
+        .message_blocks()
+        .of_messages(cleared_ids)
+        .await
+        .unwrap_or_default();
+    let messages = db.messages();
+    let sync_changes = db.sync_changes();
+    for &msg_id in cleared_ids {
+        let Some(stored) = messages.get(msg_id).await.ok().flatten() else {
+            continue;
+        };
+        let seq = sync_changes
+            .record(&opensecond_db::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Message,
+                msg_id.get().to_string(),
+                Some(room),
+                space_id,
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ))
+            .await
+            .ok();
+        let blocks = blocks_map
+            .remove(&msg_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| MessageBlock::from_stored(&item.kind, &item.payload_json).ok())
+            .collect();
+        let files = files_map
+            .remove(&msg_id)
+            .unwrap_or_default()
+            .iter()
+            .map(chat_file)
+            .collect();
+        let mut chat_msg = crate::services::runners::chat_message_from_stored(&stored, now, blocks);
+        chat_msg.files = files;
+        chat_msg.queued = false;
+        live.push_message_with_sync(
+            room,
+            None,
+            chat_msg.clone(),
+            seq,
+            stored.client_id.clone(),
+            stored.author_is_guest,
+        );
+        if let Some(sync_svc) = sync {
+            sync_svc
+                .publish_message(room, None, &stored, &chat_msg, None, None)
+                .await;
+        }
+    }
+    live.notify_room_changed(room);
 }
 
 #[derive(Debug)]
 struct Inner {
+    db: Database,
+    sync: OnceLock<crate::services::sync::SyncService>,
     rooms: RoomStore,
     room_cards: RoomCardStore,
     messages: MessageStore,
@@ -239,6 +320,8 @@ impl TaskThreadService {
     pub fn new(parts: TaskThreadParts) -> Self {
         Self {
             inner: Arc::new(Inner {
+                db: parts.db.clone(),
+                sync: OnceLock::new(),
                 rooms: parts.db.rooms(),
                 room_cards: parts.db.room_cards(),
                 messages: parts.db.messages(),
@@ -255,6 +338,24 @@ impl TaskThreadService {
                 family: parts.family,
             }),
         }
+    }
+
+    /// Binds [`SyncService`](crate::services::sync::SyncService) so clearing queued messages
+    /// publishes updated `chat_message` (`queued: false`) frames to home SSE v5 streams.
+    pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
+        drop(self.inner.sync.set(sync));
+    }
+
+    async fn notify_queued_cleared(&self, room: RoomId, cleared_ids: &[MessageId]) {
+        notify_queued_cleared(
+            &self.inner.db,
+            &self.inner.live,
+            self.inner.sync.get(),
+            self.inner.clock.as_ref(),
+            room,
+            cleared_ids,
+        )
+        .await;
     }
 
     pub(crate) async fn queued_entries(
@@ -349,6 +450,9 @@ impl TaskThreadService {
         let Some(anchor_msg) = self.inner.messages.get(anchor_id).await? else {
             return Ok(None);
         };
+        if anchor_msg.room != parent_id {
+            return Ok(None);
+        }
         let files = self
             .inner
             .files
@@ -458,10 +562,11 @@ impl TaskThreadService {
         &self,
         room: RoomId,
         session_id: &SessionId,
-    ) -> Result<(Vec<QueuedThreadTurn>, bool), TaskThreadError> {
+    ) -> Result<(Vec<QueuedThreadTurn>, bool, Vec<MessageId>), TaskThreadError> {
         let entries = self.queued_entries(room).await?;
         let mut remaining = Vec::new();
         let mut started_any = false;
+        let mut delivered_ids = Vec::new();
         for mut entry in entries {
             if entry.held_after_stop {
                 let sent = self
@@ -483,13 +588,14 @@ impl TaskThreadService {
                     remaining.push(entry);
                 } else {
                     started_any = true;
+                    delivered_ids.push(MessageId::new(entry.message_id));
                 }
             } else {
                 remaining.push(entry);
             }
         }
         self.set_queued_entries(room, &remaining).await?;
-        Ok((remaining, started_any))
+        Ok((remaining, started_any, delivered_ids))
     }
 
     /// Interrupts the current turn without discarding waiting messages and immediately delivers
@@ -520,27 +626,32 @@ impl TaskThreadService {
             return Ok(SendNowResult::default());
         }
         if let Some(session_id) = self.active_session_for_task(task_id).await? {
-            let (mut remaining, started_any) =
+            let (mut remaining, started_any, mut delivered_ids) =
                 self.flush_held_to_session(room, &session_id).await?;
             if remaining.is_empty() {
+                if !delivered_ids.is_empty() {
+                    self.notify_queued_cleared(room, &delivered_ids).await;
+                }
                 if started_any {
                     self.keep_live_transitioning(room);
-                    self.inner.live.notify_room_changed(room);
                 }
                 return Ok(SendNowResult {
                     interrupted: false,
                     delivered: started_any,
+                    delivered_ids,
                 });
             }
             // Interrupt the active turn while preserving waiting turns on the runner.
             self.inner.runners.halt(&session_id, false).await?;
-            remaining.remove(0);
+            let removed = remaining.remove(0);
+            delivered_ids.push(MessageId::new(removed.message_id));
             self.set_queued_entries(room, &remaining).await?;
+            self.notify_queued_cleared(room, &delivered_ids).await;
             self.keep_live_transitioning(room);
-            self.inner.live.notify_room_changed(room);
             return Ok(SendNowResult {
                 interrupted: true,
                 delivered: true,
+                delivered_ids,
             });
         }
         // Worker without an active runner session: preserve queued instructions, stop active
@@ -552,10 +663,7 @@ impl TaskThreadService {
             .collect();
         if !held_texts.is_empty()
             && let Some(task_row) = self.inner.tasks_store.get(task_id).await?
-            && task_row
-                .next
-                .as_deref()
-                .is_none_or(|n| n.trim().is_empty())
+            && task_row.next.as_deref().is_none_or(|n| n.trim().is_empty())
         {
             let combined = held_texts.join("\n\n");
             self.inner
@@ -563,24 +671,31 @@ impl TaskThreadService {
                 .queue_next(task_id, &combined, true, self.now())
                 .await?;
         }
-        let had_active_worker = self
-            .inner
-            .tasks_store
-            .get(task_id)
-            .await?
-            .is_some_and(|t| t.worker.is_some() || t.status == opensecond_core::task::Status::Working);
+        let had_active_worker = self.inner.tasks_store.get(task_id).await?.is_some_and(|t| {
+            t.worker.is_some() || t.status == opensecond_core::task::Status::Working
+        });
         if had_active_worker && let Err(error) = self.inner.tasks.stop_worker(task_id).await {
             tracing::debug!(%error, task = task_id.get(), "stop_worker during send_now");
         }
         if let Err(error) = self.inner.tasks.workers().resume(task_id).await {
             tracing::info!(%error, task = task_id.get(), "worker resume during send_now deferred");
+            return Ok(SendNowResult {
+                interrupted: had_active_worker,
+                delivered: false,
+                delivered_ids: Vec::new(),
+            });
         }
+        let delivered_ids: Vec<MessageId> = entries
+            .into_iter()
+            .map(|e| MessageId::new(e.message_id))
+            .collect();
         self.set_queued_entries(room, &[]).await?;
+        self.notify_queued_cleared(room, &delivered_ids).await;
         self.keep_live_transitioning(room);
-        self.inner.live.notify_room_changed(room);
         Ok(SendNowResult {
             interrupted: had_active_worker,
             delivered: true,
+            delivered_ids,
         })
     }
 
@@ -974,7 +1089,10 @@ impl TaskThreadService {
         };
         self.close_open_runner_question(room, &text).await;
         if let Some(session_id) = self.active_session_for_task(task_id).await? {
-            let _ = self.flush_held_to_session(room, &session_id).await?;
+            let (_, _, delivered_ids) = self.flush_held_to_session(room, &session_id).await?;
+            if !delivered_ids.is_empty() {
+                self.notify_queued_cleared(room, &delivered_ids).await;
+            }
             return self
                 .steer_active_session(
                     (room, task_id, stored_msg.id),
@@ -1021,7 +1139,7 @@ impl TaskThreadService {
             .await?;
             if send_now {
                 let res = self.send_now(room, Some(stored_msg.id)).await?;
-                if res.delivered {
+                if res.delivered_ids.contains(&stored_msg.id) {
                     queued = false;
                 }
             }
@@ -1087,7 +1205,7 @@ impl TaskThreadService {
             .await?;
             if send_now {
                 let res = self.send_now(room, Some(message_id)).await?;
-                if res.delivered {
+                if res.delivered_ids.contains(&message_id) {
                     queued = false;
                 }
             }
@@ -1150,22 +1268,17 @@ impl TaskThreadService {
             return Ok(false);
         };
         let had_queued = self.mark_queued_held_after_stop(room).await?;
-        let had_worker_running = self
-            .inner
-            .tasks_store
-            .get(task_id)
-            .await?
-            .is_some_and(|t| {
-                t.worker.is_some()
-                    || t.status == opensecond_core::task::Status::Working
-                    || self.inner.tasks.workers().is_starting(task_id)
-            });
+        let had_worker_running = self.inner.tasks_store.get(task_id).await?.is_some_and(|t| {
+            t.worker.is_some()
+                || t.status == opensecond_core::task::Status::Working
+                || self.inner.tasks.workers().is_starting(task_id)
+        });
         if let Err(error) = self.inner.tasks.stop_worker(task_id).await {
             tracing::debug!(%error, task = task_id.get(), "stop_worker during thread interrupt");
         }
         if !had_worker_running
             && let Some(session_id) = self.active_session_for_task(task_id).await?
-            && let Err(error) = self.inner.runners.halt(&session_id, false).await
+            && let Err(error) = self.inner.runners.halt(&session_id, true).await
         {
             tracing::debug!(%error, session = %session_id, "runner halt during thread interrupt");
         }
@@ -1374,9 +1487,10 @@ impl TaskThreadService {
             .await?
             .map_or_else(|| "Main".to_owned(), |p| p.name);
         let anchor_message = match row.anchor {
-            Some(anchor_id) => self
-                .resolve_anchor_message(anchor_id, parent_id, &parent_name)
-                .await?,
+            Some(anchor_id) => {
+                self.resolve_anchor_message(anchor_id, parent_id, &parent_name)
+                    .await?
+            }
             None => None,
         };
         let anchor_preview = anchor_message

@@ -249,17 +249,8 @@ impl RunnerService {
                     .await;
                 }
                 if kind == "turn_started" {
-                    let prompt = turn.and_then(|v| text(v, "prompt"));
-                    if crate::services::task_threads::clear_queued_setting_on_turn_started(
-                        &rt.settings,
-                        room.id,
-                        turn_id.as_deref(),
-                        prompt.as_deref(),
-                    )
-                    .await
-                    {
-                        rt.live.notify_room_changed(room.id);
-                    }
+                    self.clear_queued_on_turn_started(rt, room.id, turn_id.as_deref(), turn)
+                        .await;
                     self.start_live_relay(
                         rt,
                         machine,
@@ -314,6 +305,34 @@ impl RunnerService {
                 .await;
             }
             _ => {}
+        }
+    }
+
+    async fn clear_queued_on_turn_started(
+        &self,
+        rt: &RunnerThreads,
+        room: RoomId,
+        turn_id: Option<&str>,
+        turn: Option<&Value>,
+    ) {
+        let prompt = turn.and_then(|v| text(v, "prompt"));
+        let cleared = crate::services::task_threads::clear_queued_setting_on_turn_started(
+            &rt.settings,
+            room,
+            turn_id,
+            prompt.as_deref(),
+        )
+        .await;
+        if !cleared.is_empty() {
+            crate::services::task_threads::notify_queued_cleared(
+                &rt.db,
+                &rt.live,
+                self.sync.get(),
+                self.parts.clock.as_ref(),
+                room,
+                &cleared,
+            )
+            .await;
         }
     }
 

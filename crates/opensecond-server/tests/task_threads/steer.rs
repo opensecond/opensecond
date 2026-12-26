@@ -435,4 +435,287 @@ async fn plain_stop_preserves_queued_messages_and_send_now_delivers_without_losi
             .filter(|m| m.author == Author::Assistant)
             .all(|m| !m.text.contains("MCP task/plan tools"))
     );
+
+    // Clear queued flag on turn_started and verify sync_changes records Message update + queued: false.
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    let seq_before = db.sync_changes().head_seq().await.unwrap();
+    app.runners.answer(
+        "box",
+        "/sessions/r-cafe01/send",
+        json!({ "id": "r-cafe01", "turn": "r-cafe01:10", "queued": true }),
+    );
+    let q1_res: SendThreadMessageReply = app
+        .call(
+            Call::post(&format!("/api/threads/{tid}/messages"))
+                .token(&session)
+                .json(&json!({ "text": "Queued first (Q1)" })),
+        )
+        .await
+        .read_as();
+    assert!(q1_res.queued);
+    let q1_id = q1_res.message_id.expect("Q1 message id");
+
+    // Sending Q2 with sendNow: true delivers Q1 first, leaving Q2 accurately queued: true.
+    app.runners.answer(
+        "box",
+        "/sessions/r-cafe01/send",
+        json!({ "id": "r-cafe01", "turn": "r-cafe01:11", "queued": true }),
+    );
+    let q2_res: SendThreadMessageReply = app
+        .call(
+            Call::post(&format!("/api/threads/{tid}/messages"))
+                .token(&session)
+                .json(&json!({ "text": "Queued second (Q2)", "sendNow": true })),
+        )
+        .await
+        .read_as();
+    assert!(
+        q2_res.queued,
+        "Q2 must stay queued when Q1 was the message popped by send_now"
+    );
+    let q2_id = q2_res.message_id.expect("Q2 message id");
+
+    let after_q2: ThreadDetail = app
+        .call(Call::get(&format!("/api/threads/{tid}")).token(&session))
+        .await
+        .read_as();
+    assert!(
+        after_q2.messages.iter().any(|m| m.id == q1_id && !m.queued),
+        "Q1 should be cleared after send_now delivered it"
+    );
+    assert!(
+        after_q2.messages.iter().any(|m| m.id == q2_id && m.queued),
+        "Q2 should still be marked queued"
+    );
+
+    // Runner turn_started for Q2 clears Q2 and records a SyncEntityKind::Message upsert.
+    let started = app
+        .call(
+            Call::post("/api/runner/events")
+                .header("authorization", "Bearer tok-box")
+                .json(&json!({
+                    "machine": "box",
+                    "kind": "turn_started",
+                    "at": "2026-12-26T12:00:20Z",
+                    "session": { "id": "r-cafe01", "title": "Pick a search vendor", "status": "running" },
+                    "turn": { "id": "r-cafe01:11", "prompt": "Queued second (Q2)", "by": "runner" }
+                })),
+        )
+        .await;
+    assert_eq!(started.status, 200, "{}", started.text);
+
+    let after_start: ThreadDetail = app
+        .call(Call::get(&format!("/api/threads/{tid}")).token(&session))
+        .await
+        .read_as();
+    assert!(
+        after_start
+            .messages
+            .iter()
+            .any(|m| m.id == q2_id && !m.queued),
+        "turn_started must clear queued on Q2"
+    );
+    let changes = db.sync_changes().query_since(seq_before, 50).await.unwrap();
+    for id in [q1_id, q2_id] {
+        assert!(
+            changes.iter().any(|c| {
+                c.entity_kind == opensecond_core::sync::SyncEntityKind::Message
+                    && c.entity_id == id.get().to_string()
+            }),
+            "sync_changes must record Message upsert for cleared queued msg {id}"
+        );
+    }
+
+    // Plain Stop on a non-working standalone linked runner session calls /stop (halt(sid, true)).
+    let task_id = db
+        .rooms()
+        .get(opensecond_core::RoomId::new(tid))
+        .await
+        .unwrap()
+        .unwrap()
+        .task
+        .expect("task id");
+    db.tasks()
+        .update(
+            task_id,
+            opensecond_core::task::TaskChange {
+                status: Some(opensecond_core::task::Status::Todo),
+                ..Default::default()
+            },
+            Who::Person,
+            None,
+            jiff::Timestamp::from_second(1_770_000_050).unwrap(),
+        )
+        .await
+        .unwrap();
+    app.runners.answer(
+        "box",
+        "/sessions/r-cafe01/send",
+        json!({ "id": "r-cafe01", "turn": "r-cafe01:12", "queued": true }),
+    );
+    let _q3: SendThreadMessageReply = app
+        .call(
+            Call::post(&format!("/api/threads/{tid}/messages"))
+                .token(&session)
+                .json(&json!({ "text": "Wait until stopped" })),
+        )
+        .await
+        .read_as();
+    let stops_before = app.runners.requests_to("/sessions/r-cafe01/stop").len();
+    let stop_standalone = app
+        .call(
+            Call::post(paths::SETTINGS)
+                .token(&session)
+                .json(&json!({ "interrupt": true, "room": tid })),
+        )
+        .await;
+    assert_eq!(stop_standalone.status, 200, "{}", stop_standalone.text);
+    assert_eq!(
+        app.runners.requests_to("/sessions/r-cafe01/stop").len(),
+        stops_before + 1,
+        "plain Stop with !had_worker_running must call /stop (halt(sid, true))"
+    );
+    let held_key: opensecond_db::SettingKey<Vec<serde_json::Value>> =
+        opensecond_db::SettingKey::named(format!("threadQueued:{tid}"));
+    let held = db
+        .settings()
+        .get(&held_key)
+        .await
+        .unwrap()
+        .unwrap_or_default();
+    assert!(
+        held.iter()
+            .any(|e| e.get("heldAfterStop").and_then(serde_json::Value::as_bool) == Some(true)),
+        "queued entry must remain heldAfterStop"
+    );
+
+    // Security check: resolve_anchor_message rejects cross-room message ids.
+    let other_room = create_room(&app, "Other").await;
+    let foreign_msg = db
+        .messages()
+        .append(
+            opensecond_core::message::NewMessage {
+                room: other_room.id,
+                author: Author::User,
+                text: "secret from other room".to_owned(),
+                reply_to: None,
+            },
+            jiff::Timestamp::from_second(1_770_000_061).unwrap(),
+        )
+        .await
+        .unwrap();
+    let resolved_foreign = app
+        .state
+        .task_threads()
+        .resolve_anchor_message(foreign_msg.id, opensecond_core::RoomId::new(1), "Main")
+        .await
+        .unwrap();
+    assert!(
+        resolved_foreign.is_none(),
+        "resolve_anchor_message must reject messages belonging to a different room"
+    );
+}
+
+#[tokio::test]
+async fn send_now_preserves_queued_entries_when_worker_resume_fails() {
+    use opensecond_api::canonical_threads::{
+        SendNowThreadReply, SendThreadMessageReply, ThreadDetail,
+    };
+
+    let app = TestApp::with_dependencies(AuthMode::Enforce, |deps, _| Dependencies {
+        workers: None,
+        ..deps
+    })
+    .await;
+    let session = app.sign_in().await;
+    let room = create_room(&app, "Ops").await;
+    let anchor = send_room_turn(&app, &session, room.id, "Check backup job").await;
+    let branched: BranchTaskReply = app
+        .call(
+            Call::post(&paths::message_branch(anchor.id))
+                .token(&session)
+                .json(&json!({ "title": "Check backup job", "start": false })),
+        )
+        .await
+        .read_as();
+    let tid = branched.room.get();
+    let task_id = TaskId::new(branched.task.get());
+
+    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
+    db.tasks()
+        .update(
+            task_id,
+            opensecond_core::task::TaskChange {
+                status: Some(opensecond_core::task::Status::Working),
+                owner: Some(opensecond_core::task::Owner::Assistant),
+                body: Some(Some("Verify backups".to_owned())),
+                ..Default::default()
+            },
+            Who::Person,
+            None,
+            jiff::Timestamp::from_second(1_770_000_100).unwrap(),
+        )
+        .await
+        .unwrap();
+    db.tasks()
+        .set_worker(task_id, Some("worker-1".to_owned()), None)
+        .await
+        .unwrap();
+
+    let queued_reply: SendThreadMessageReply = app
+        .call(
+            Call::post(&format!("/api/threads/{tid}/messages"))
+                .token(&session)
+                .json(&json!({ "text": "Also verify retention" })),
+        )
+        .await
+        .read_as();
+    assert!(queued_reply.ok);
+    assert!(
+        queued_reply.queued,
+        "message sent to Working task without runner session must queue"
+    );
+    let queued_msg_id = queued_reply.message_id.expect("queued message id");
+
+    let send_now_res = app
+        .call(
+            Call::post(&paths::thread_send_now(tid))
+                .token(&session)
+                .json(&json!({ "messageId": queued_msg_id.get() })),
+        )
+        .await;
+    assert_eq!(send_now_res.status, 200, "{}", send_now_res.text);
+    let send_now: SendNowThreadReply = send_now_res.read_as();
+    assert!(send_now.ok);
+    assert!(
+        !send_now.delivered,
+        "send_now must report delivered: false when worker resume fails"
+    );
+
+    let held_key: opensecond_db::SettingKey<Vec<serde_json::Value>> =
+        opensecond_db::SettingKey::named(format!("threadQueued:{tid}"));
+    let held = db
+        .settings()
+        .get(&held_key)
+        .await
+        .unwrap()
+        .unwrap_or_default();
+    assert!(
+        held.iter()
+            .any(|e| e.get("messageId").and_then(serde_json::Value::as_i64)
+                == Some(queued_msg_id.get())),
+        "threadQueued must remain intact when worker resume fails"
+    );
+
+    let detail: ThreadDetail = app
+        .call(Call::get(&format!("/api/threads/{tid}")).token(&session))
+        .await
+        .read_as();
+    assert!(
+        detail
+            .messages
+            .iter()
+            .any(|m| m.id == queued_msg_id && m.queued),
+        "GET /api/threads must still mark message queued after failed worker resume"
+    );
 }

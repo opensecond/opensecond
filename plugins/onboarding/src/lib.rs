@@ -303,6 +303,7 @@ mod tests {
                 author_agent_id: None,
                 suggested_replies: Vec::new(),
                 blocks,
+                queued: false,
             }
         }
     }

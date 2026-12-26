@@ -246,6 +246,7 @@ pub struct RunnerEngines {
 /// thread rooms.
 #[derive(Clone, Debug)]
 pub(crate) struct RunnerThreads {
+    pub(crate) db: opensecond_db::Database,
     pub(crate) rooms: RoomStore,
     pub(crate) messages: MessageStore,
     pub(crate) blocks: MessageBlockStore,
