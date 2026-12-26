@@ -346,6 +346,39 @@ pub fn format_ordinal(n: u32) -> String {
     format!("{n}{suffix}")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EffectiveCheckState {
+    Passed,
+    Failed,
+    Waived,
+    Pending,
+}
+
+fn effective_check_state(
+    check: &WorkCheck,
+    children_required_total: usize,
+    children_done: usize,
+    children_open: usize,
+) -> EffectiveCheckState {
+    if check.kind == CheckKind::ChildrenDone && children_required_total > 0 {
+        return match check.status {
+            CheckStatus::Failed => EffectiveCheckState::Failed,
+            CheckStatus::Waived if is_check_validly_satisfied(check) => EffectiveCheckState::Waived,
+            _ if children_open == 0 && children_done > 0 => EffectiveCheckState::Passed,
+            _ => EffectiveCheckState::Pending,
+        };
+    }
+
+    match check.status {
+        CheckStatus::Passed if is_check_validly_satisfied(check) => EffectiveCheckState::Passed,
+        CheckStatus::Failed => EffectiveCheckState::Failed,
+        CheckStatus::Waived if is_check_validly_satisfied(check) => EffectiveCheckState::Waived,
+        CheckStatus::Pending | CheckStatus::Passed | CheckStatus::Waived => {
+            EffectiveCheckState::Pending
+        }
+    }
+}
+
 /// Computes rollup proof counts and the next missing proof description from checks, children, and
 /// verified evidence.
 #[must_use]
@@ -354,24 +387,6 @@ pub fn summarize_proof(
     children: &[ChildWorkItem],
     evidence: &[WorkEvidence],
 ) -> ProofSummary {
-    let mut required_total = 0usize;
-    let mut required_passed = 0usize;
-    let mut required_failed = 0usize;
-    let mut required_waived = 0usize;
-
-    for check in checks {
-        if !check.required {
-            continue;
-        }
-        required_total += 1;
-        match check.status {
-            CheckStatus::Passed if is_check_validly_satisfied(check) => required_passed += 1,
-            CheckStatus::Failed => required_failed += 1,
-            CheckStatus::Waived if is_check_validly_satisfied(check) => required_waived += 1,
-            CheckStatus::Pending | CheckStatus::Passed | CheckStatus::Waived => {}
-        }
-    }
-
     let mut children_required_total = 0usize;
     let mut children_done = 0usize;
     let mut children_canceled = 0usize;
@@ -389,11 +404,37 @@ pub fn summarize_proof(
         }
     }
 
+    let mut required_total = 0usize;
+    let mut required_passed = 0usize;
+    let mut required_failed = 0usize;
+    let mut required_waived = 0usize;
+
+    for check in checks {
+        if !check.required {
+            continue;
+        }
+        required_total += 1;
+        match effective_check_state(check, children_required_total, children_done, children_open) {
+            EffectiveCheckState::Passed => required_passed += 1,
+            EffectiveCheckState::Failed => required_failed += 1,
+            EffectiveCheckState::Waived => required_waived += 1,
+            EffectiveCheckState::Pending => {}
+        }
+    }
+
     let next_missing_proof = if all_required_children_canceled(checks, children) {
         Some("Decision needed: all required items canceled".to_owned())
     } else if let Some(failed) = checks
         .iter()
-        .filter(|check| check.required && check.status == CheckStatus::Failed)
+        .filter(|check| {
+            check.required
+                && effective_check_state(
+                    check,
+                    children_required_total,
+                    children_done,
+                    children_open,
+                ) == EffectiveCheckState::Failed
+        })
         .min_by_key(|check| check.id)
     {
         if failed.kind == CheckKind::CiGreen
@@ -409,11 +450,12 @@ pub fn summarize_proof(
         .iter()
         .filter(|check| {
             check.required
-                && match check.status {
-                    CheckStatus::Pending => true,
-                    CheckStatus::Passed | CheckStatus::Waived => !is_check_validly_satisfied(check),
-                    CheckStatus::Failed => false,
-                }
+                && effective_check_state(
+                    check,
+                    children_required_total,
+                    children_done,
+                    children_open,
+                ) == EffectiveCheckState::Pending
         })
         .min_by_key(|check| check.id)
     {

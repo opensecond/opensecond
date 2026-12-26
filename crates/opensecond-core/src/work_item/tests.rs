@@ -1578,3 +1578,192 @@ fn status_line_formats_failed_ci_and_merged_pr() {
         "PR #212 merged"
     );
 }
+
+#[test]
+fn target_ref_binding_requires_matching_external_id() {
+    let plugin = WorkActor::plugin("github");
+    let mut bound_check = check(10, CheckKind::PrMerged, true, CheckStatus::Pending);
+    bound_check.target_ref = Some("github:example/repo#42".to_owned());
+
+    let missing_id_ev = evidence(
+        10,
+        EvidenceKind::Pr,
+        EvidenceState::Merged,
+        EvidenceTrustLevel::VerifiedExternal,
+        100,
+        EvidenceDetail::None,
+    );
+    assert!(!can_evidence_satisfy_check(&bound_check, &missing_id_ev));
+    assert!(!does_evidence_fail_check(&bound_check, &missing_id_ev));
+    assert_eq!(
+        validate_direct_check_pass(&plugin, &bound_check, Some(&missing_id_ev)),
+        Err(WorkRefusal::InsufficientEvidenceTrust(
+            EvidenceTrustLevel::VerifiedExternal,
+            CheckKind::PrMerged,
+        ))
+    );
+
+    let mut blank_id_ev = missing_id_ev.clone();
+    blank_id_ev.external_id = Some("   ".to_owned());
+    assert!(!can_evidence_satisfy_check(&bound_check, &blank_id_ev));
+    assert!(!does_evidence_fail_check(&bound_check, &blank_id_ev));
+
+    let mut padded_check = bound_check;
+    padded_check.target_ref = Some("  github:example/repo#42  ".to_owned());
+    let mut padded_ev = missing_id_ev.clone();
+    padded_ev.external_id = Some(" github:example/repo#42 ".to_owned());
+    assert!(can_evidence_satisfy_check(&padded_check, &padded_ev));
+
+    let unbound_none = check(11, CheckKind::PrMerged, true, CheckStatus::Pending);
+    assert!(can_evidence_satisfy_check(&unbound_none, &missing_id_ev));
+
+    let mut unbound_blank = unbound_none;
+    unbound_blank.target_ref = Some("   ".to_owned());
+    assert!(can_evidence_satisfy_check(&unbound_blank, &missing_id_ev));
+}
+
+#[test]
+fn empty_ci_suite_zero_of_zero_does_not_satisfy_ci_green() {
+    let plugin = WorkActor::plugin("github");
+    let ci_check = check(12, CheckKind::CiGreen, true, CheckStatus::Pending);
+    let empty_ci_ev = evidence(
+        12,
+        EvidenceKind::CiSuite,
+        EvidenceState::Passed,
+        EvidenceTrustLevel::VerifiedExternal,
+        120,
+        EvidenceDetail::CiSuite(CiSuiteEvidenceInfo {
+            head_sha: "abc123".to_owned(),
+            passed_count: 0,
+            failed_count: 0,
+            pending_count: 0,
+            total_count: 0,
+        }),
+    );
+
+    assert!(!can_evidence_satisfy_check(&ci_check, &empty_ci_ev));
+    assert!(!does_evidence_fail_check(&ci_check, &empty_ci_ev));
+    assert_eq!(
+        validate_direct_check_pass(&plugin, &ci_check, Some(&empty_ci_ev)),
+        Err(WorkRefusal::InsufficientEvidenceTrust(
+            EvidenceTrustLevel::VerifiedExternal,
+            CheckKind::CiGreen,
+        ))
+    );
+}
+
+#[test]
+fn summarize_proof_children_done_live_consistency_with_evaluate_dod() {
+    let owner = WorkActor::human_owner("owner-1");
+    let pending_children_check = [check(
+        1,
+        CheckKind::ChildrenDone,
+        true,
+        CheckStatus::Pending,
+    )];
+    let stale_passed_check = [passed_check(
+        1,
+        CheckKind::ChildrenDone,
+        EvidenceTrustLevel::KernelObserved,
+    )];
+
+    // Pending row + all required children Done -> live pass matches evaluate_dod.
+    let all_done = [
+        child(1, "OS-1", WorkStatus::Done, true, vec![]),
+        child(2, "OS-2", WorkStatus::Done, true, vec![]),
+    ];
+    let proof_done = summarize_proof(&pending_children_check, &all_done, &[]);
+    assert_eq!(proof_done.required_total, 1);
+    assert_eq!(proof_done.required_passed, 1);
+    assert_eq!(proof_done.next_missing_proof, None);
+    assert_eq!(
+        evaluate_dod(&pending_children_check, &all_done, &owner, false),
+        DodOutcome::SatisfiedVerified
+    );
+
+    // Pending row + Done and Canceled required children -> live pass matches evaluate_dod.
+    let done_and_canceled = [
+        child(1, "OS-1", WorkStatus::Done, true, vec![]),
+        child(2, "OS-2", WorkStatus::Canceled, true, vec![]),
+    ];
+    let proof_mixed = summarize_proof(&pending_children_check, &done_and_canceled, &[]);
+    assert_eq!(proof_mixed.required_passed, 1);
+    assert_eq!(proof_mixed.next_missing_proof, None);
+    assert_eq!(
+        evaluate_dod(&pending_children_check, &done_and_canceled, &owner, false),
+        DodOutcome::SatisfiedVerified
+    );
+
+    // Stale Passed row + open child -> live pending matches evaluate_dod Unmet.
+    let working_and_done = [
+        child(1, "OS-1", WorkStatus::Working, true, vec![]),
+        child(2, "OS-2", WorkStatus::Done, true, vec![]),
+    ];
+    let proof_stale = summarize_proof(&stale_passed_check, &working_and_done, &[]);
+    assert_eq!(proof_stale.required_passed, 0);
+    assert_eq!(
+        proof_stale.next_missing_proof.as_deref(),
+        Some("1 of 2 items open")
+    );
+    assert!(matches!(
+        evaluate_dod(&stale_passed_check, &working_and_done, &owner, false),
+        DodOutcome::Unmet { .. }
+    ));
+
+    // Pending and stale Passed rows + all required children Canceled -> matches evaluate_dod.
+    let all_canceled = [
+        child(1, "OS-1", WorkStatus::Canceled, true, vec![]),
+        child(2, "OS-2", WorkStatus::Canceled, true, vec![]),
+    ];
+    for checks_case in [&pending_children_check[..], &stale_passed_check[..]] {
+        let proof_canceled = summarize_proof(checks_case, &all_canceled, &[]);
+        assert_eq!(proof_canceled.required_passed, 0);
+        assert_eq!(
+            proof_canceled.next_missing_proof.as_deref(),
+            Some("Decision needed: all required items canceled")
+        );
+        assert_eq!(
+            evaluate_dod(checks_case, &all_canceled, &owner, false),
+            DodOutcome::AllRequiredChildrenCanceled
+        );
+    }
+
+    // Explicit Failed and valid/invalid Waived behavior, plus 0-required-children fallback.
+    let failed_check = [check(1, CheckKind::ChildrenDone, true, CheckStatus::Failed)];
+    let proof_failed = summarize_proof(&failed_check, &all_done, &[]);
+    assert_eq!(proof_failed.required_failed, 1);
+    assert_eq!(proof_failed.required_passed, 0);
+    assert_eq!(
+        proof_failed.next_missing_proof.as_deref(),
+        Some("children_done failed")
+    );
+
+    let valid_waived = [waived_check(
+        1,
+        CheckKind::ChildrenDone,
+        ActorKind::Human,
+        "accepted",
+    )];
+    let open_child = [child(1, "OS-1", WorkStatus::Working, true, vec![])];
+    let proof_waived = summarize_proof(&valid_waived, &open_child, &[]);
+    assert_eq!(proof_waived.required_waived, 1);
+    assert_eq!(proof_waived.required_passed, 0);
+
+    let invalid_waived = [waived_check(
+        1,
+        CheckKind::ChildrenDone,
+        ActorKind::Agent,
+        "self waived",
+    )];
+    let proof_invalid_waived_done = summarize_proof(&invalid_waived, &all_done, &[]);
+    assert_eq!(proof_invalid_waived_done.required_passed, 1);
+    assert_eq!(proof_invalid_waived_done.required_waived, 0);
+    let proof_invalid_waived_open = summarize_proof(&invalid_waived, &open_child, &[]);
+    assert_eq!(proof_invalid_waived_open.required_passed, 0);
+    assert_eq!(proof_invalid_waived_open.required_waived, 0);
+
+    let proof_no_children_passed = summarize_proof(&stale_passed_check, &[], &[]);
+    assert_eq!(proof_no_children_passed.required_passed, 1);
+    let proof_no_children_pending = summarize_proof(&pending_children_check, &[], &[]);
+    assert_eq!(proof_no_children_pending.required_passed, 0);
+}

@@ -94,12 +94,24 @@ pub const fn validate_evidence_trust_for_check(
     }
 }
 
-/// Whether `check.target_ref` and `evidence.external_id` agree whenever both are specified.
+/// Whether `evidence.external_id` matches a non-blank `check.target_ref` (trimmed).
+///
+/// When `check.target_ref` is `None` or blank, any evidence is eligible. When `check.target_ref`
+/// is non-blank, `evidence.external_id` must be present and match after trimming whitespace.
 fn target_refs_match(check: &WorkCheck, evidence: &WorkEvidence) -> bool {
-    match (check.target_ref.as_deref(), evidence.external_id.as_deref()) {
-        (Some(expected), Some(actual)) => expected == actual,
-        _ => true,
-    }
+    let Some(expected) = check
+        .target_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return true;
+    };
+    evidence
+        .external_id
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|actual| actual == expected)
 }
 
 /// Returns whether `evidence` strictly satisfies `check`.
@@ -125,7 +137,8 @@ pub fn can_evidence_satisfy_check(check: &WorkCheck, evidence: &WorkEvidence) ->
             }
             match &evidence.detail {
                 EvidenceDetail::CiSuite(ci) => {
-                    ci.failed_count == 0
+                    ci.total_count > 0
+                        && ci.failed_count == 0
                         && ci.pending_count == 0
                         && ci.passed_count == ci.total_count
                 }
