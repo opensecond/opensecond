@@ -78,6 +78,7 @@ mod pulls;
 mod push;
 mod queued_messages;
 mod recall;
+mod release_builds;
 mod room_cards;
 mod room_context;
 mod room_links;
@@ -186,6 +187,10 @@ pub use pulls::{PullStore, RemoteFile};
 pub use push::PushStore;
 pub use queued_messages::{HeldMessage, QueuedMessageStore};
 pub use recall::{IndexBatch, RecallStore, TranscriptOffset};
+pub use release_builds::{
+    RecordBuildProvenanceInput, RecordBuildProvenanceOutcome, ReleaseBuildPlatform,
+    ReleaseBuildStore, ReleaseBuildStoreError, StoredReleaseBuild, normalize_commit_sha,
+};
 pub use room_cards::{RoomCardStore, StoredRoomCard};
 pub use room_context::RoomContextStore;
 pub use room_links::{RoomLinkStore, StoredRoomLink};
@@ -674,6 +679,13 @@ impl Database {
         BuildStore::new(self.conn.clone())
     }
 
+    /// Repository- and commit-scoped release build provenance records (`release_builds`,
+    /// `release_build_commits`).
+    #[must_use]
+    pub fn release_builds(&self) -> ReleaseBuildStore {
+        ReleaseBuildStore::new(self.conn.clone(), self.read_conn.clone())
+    }
+
     /// The maker of consistent copies of the database, for backups.
     #[must_use]
     pub fn backups(&self) -> BackupStore {
@@ -1060,7 +1072,7 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(13))
+    migration::Migrator::down(&txn, Some(14))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1080,7 +1092,7 @@ pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), D
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(12))
+    migration::Migrator::down(&txn, Some(13))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1113,7 +1125,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
 pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
     let conn = open(url, true, Timing::SERVER).await?;
     let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(12))
+    migration::Migrator::down(&txn, Some(13))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;

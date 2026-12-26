@@ -292,7 +292,17 @@ export function IssueDetailScreen({ route, navigation }: RootScreenProps<"IssueD
                   {view.parentProofRows.map((row) => (
                     <View key={row.id} style={styles.proofRow}>
                       <WorkItemGlyph state={row.glyph} size={14} />
-                      <Text style={[styles.proofText, { color: colors.textSecondary }]}>{row.label}</Text>
+                      <Text
+                        style={[
+                          styles.proofText,
+                          {
+                            color: row.glyph === "bad" ? colors.danger : colors.textSecondary,
+                            fontWeight: row.glyph === "bad" ? "600" : "400",
+                          },
+                        ]}
+                      >
+                        {row.label}
+                      </Text>
                       {row.waivable && row.checkId != null && (
                         <Pressable
                           testID={`mobile-waive-check-${threadId}-${row.checkId}`}
@@ -307,6 +317,11 @@ export function IssueDetailScreen({ route, navigation }: RootScreenProps<"IssueD
                       )}
                     </View>
                   ))}
+                  {view.parentGithubCaption && (
+                    <Text testID="mobile-issue-parent-github-caption" style={[styles.ghCaption, { color: colors.textTertiary }]}>
+                      {view.parentGithubCaption}
+                    </Text>
+                  )}
                 </View>
               )}
 
@@ -358,24 +373,43 @@ export function IssueDetailScreen({ route, navigation }: RootScreenProps<"IssueD
               </View>
             </View>
 
-            {/* Regression chip ONLY (never any build chip at PR 5) */}
-            {view.regressionChip && (
-              <Pressable
-                testID="mobile-issue-regression-chip"
-                accessibilityRole="button"
-                onPress={() =>
-                  navigation.push("IssueDetail", {
-                    threadId: view.regressionChip!.targetThreadId,
-                    key: view.regressionChip!.targetKey,
-                    spaceId,
-                    hostRoomId: thread?.channelId ?? hostRoomId,
-                  })
-                }
-                style={({ pressed }) => [styles.chip, { borderColor: colors.border }, pressed && styles.pressed]}
-              >
-                <Text style={[styles.chipText, { color: colors.text }]}>{view.regressionChip.label}</Text>
-                <Icon name="chevron-forward" size={12} color={colors.text} />
-              </Pressable>
+            {/* Build and regression chips — zero wrapper view when both are absent */}
+            {(view.buildChip || view.regressionChip) && (
+              <View testID="mobile-issue-detail-chips" style={styles.chipRow}>
+                {view.buildChip && (
+                  <View testID="mobile-issue-build-chip" style={[styles.chip, styles.chipInRow, { borderColor: colors.border }]}>
+                    <Text
+                      style={[
+                        styles.chipText,
+                        {
+                          color: view.buildChip.isShipped ? colors.text : colors.textTertiary,
+                          fontWeight: view.buildChip.isShipped ? "600" : "500",
+                        },
+                      ]}
+                    >
+                      {view.buildChip.label}
+                    </Text>
+                  </View>
+                )}
+                {view.regressionChip && (
+                  <Pressable
+                    testID="mobile-issue-regression-chip"
+                    accessibilityRole="button"
+                    onPress={() =>
+                      navigation.push("IssueDetail", {
+                        threadId: view.regressionChip!.targetThreadId,
+                        key: view.regressionChip!.targetKey,
+                        spaceId,
+                        hostRoomId: thread?.channelId ?? hostRoomId,
+                      })
+                    }
+                    style={({ pressed }) => [styles.chip, styles.chipInRow, { borderColor: colors.border }, pressed && styles.pressed]}
+                  >
+                    <Text style={[styles.chipText, { color: colors.text }]}>{view.regressionChip.label}</Text>
+                    <Icon name="chevron-forward" size={12} color={colors.text} />
+                  </Pressable>
+                )}
+              </View>
             )}
 
             {view.lastMoveLine && (
@@ -729,11 +763,13 @@ function MobilePartRow({
   const ringColor =
     part.faceTone === "done" || part.faceTone === "go"
       ? okColor
-      : part.faceTone === "hand"
-        ? colors.textTertiary
-        : part.faceTone === "need"
-          ? sunColor
-          : colors.borderHeavy;
+      : part.faceTone === "bad"
+        ? colors.danger
+        : part.faceTone === "hand"
+          ? colors.textTertiary
+          : part.faceTone === "need"
+            ? sunColor
+            : colors.borderHeavy;
 
   return (
     <View testID={`mobile-issue-part-${part.threadId}`} style={styles.partRow}>
@@ -784,7 +820,17 @@ function MobilePartRow({
         {part.proofRows.map((row) => (
           <View key={row.id} style={styles.proofRow}>
             <WorkItemGlyph state={row.glyph} size={14} />
-            <Text style={[styles.proofText, { color: colors.textSecondary }]}>{row.label}</Text>
+            <Text
+              style={[
+                styles.proofText,
+                {
+                  color: row.glyph === "bad" ? colors.danger : colors.textSecondary,
+                  fontWeight: row.glyph === "bad" ? "600" : "400",
+                },
+              ]}
+            >
+              {row.label}
+            </Text>
             {row.waivable && row.checkId != null && (
               <Pressable
                 testID={`mobile-waive-check-${part.threadId}-${row.checkId}`}
@@ -796,6 +842,11 @@ function MobilePartRow({
             )}
           </View>
         ))}
+        {part.githubCaption && (
+          <Text testID={`mobile-issue-part-github-caption-${part.threadId}`} style={[styles.ghCaption, { color: colors.textTertiary }]}>
+            {part.githubCaption}
+          </Text>
+        )}
       </View>
     </View>
   );
@@ -834,6 +885,7 @@ const styles = StyleSheet.create({
   proofRow: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 5 },
   parentProofList: { marginBottom: 14 },
   proofText: { flex: 1, fontSize: 13, lineHeight: 18 },
+  ghCaption: { fontSize: 11, lineHeight: 15, marginTop: 4 },
   skipText: { fontSize: 12, fontWeight: "500" },
   rule: { height: 1, marginTop: 2, marginBottom: 18 },
   finishTitle: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
@@ -847,6 +899,8 @@ const styles = StyleSheet.create({
     marginTop: 9,
   },
   closeByHandText: { fontSize: 13, fontWeight: "600" },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
+  chipInRow: { marginTop: 0 },
   chip: {
     alignSelf: "flex-start",
     flexDirection: "row",

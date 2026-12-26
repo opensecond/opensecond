@@ -150,6 +150,117 @@ struct GraphQlMergeQueueEntry {
     position: Option<u32>,
 }
 
+#[derive(Debug, Deserialize)]
+struct CommitRefResponse {
+    sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompareCommitsResponse {
+    #[serde(default)]
+    commits: Vec<CommitRefResponse>,
+}
+
+const MAX_COMPARE_COMMITS: usize = 250;
+
+/// Resolves a git tag or branch ref to its 40-hex commit SHA (strictly read-only).
+pub(crate) async fn fetch_tag_commit_sha(
+    api_base_url: &str,
+    token: Option<&str>,
+    repo: &str,
+    git_ref: &str,
+) -> Result<String, String> {
+    let canonical = canonicalize_github_repo(repo)
+        .ok_or_else(|| format!("invalid GitHub repo slug '{repo}'"))?;
+    let trimmed_ref = git_ref.trim();
+    if trimmed_ref.is_empty()
+        || trimmed_ref.contains("..")
+        || trimmed_ref.contains('/')
+        || trimmed_ref.contains('?')
+        || trimmed_ref.contains('#')
+    {
+        return Err(format!("invalid git ref '{trimmed_ref}'"));
+    }
+    let client = build_client()?;
+    let url = format!(
+        "{}/repos/{canonical}/commits/{trimmed_ref}",
+        api_base_url.trim_end_matches('/')
+    );
+    let resp = apply_headers(client.get(&url), token)
+        .send()
+        .await
+        .map_err(|err| format!("GitHub GET commit {trimmed_ref} failed: {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GitHub GET commit {trimmed_ref} returned HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+    let body: CommitRefResponse = resp
+        .json()
+        .await
+        .map_err(|err| format!("failed decoding GitHub commit {trimmed_ref}: {err}"))?;
+    let sha = body.sha.trim();
+    if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("GitHub returned invalid commit SHA '{sha}'"));
+    }
+    Ok(sha.to_ascii_lowercase())
+}
+
+/// Fetches the bounded commit SHAs between `base_ref` and `head_ref` via GitHub REST compare
+/// (`GET /repos/{owner}/{repo}/compare/{base}...{head}`).
+pub(crate) async fn fetch_compare_commits(
+    api_base_url: &str,
+    token: Option<&str>,
+    repo: &str,
+    base_ref: &str,
+    head_ref: &str,
+) -> Result<Vec<String>, String> {
+    let canonical = canonicalize_github_repo(repo)
+        .ok_or_else(|| format!("invalid GitHub repo slug '{repo}'"))?;
+    let base_trimmed = base_ref.trim();
+    let head_trimmed = head_ref.trim();
+    for part in [base_trimmed, head_trimmed] {
+        if part.is_empty()
+            || part.contains("..")
+            || part.contains('/')
+            || part.contains('?')
+            || part.contains('#')
+        {
+            return Err(format!("invalid compare ref '{part}'"));
+        }
+    }
+    let client = build_client()?;
+    let url = format!(
+        "{}/repos/{canonical}/compare/{base_trimmed}...{head_trimmed}?per_page=100",
+        api_base_url.trim_end_matches('/')
+    );
+    let resp = apply_headers(client.get(&url), token)
+        .send()
+        .await
+        .map_err(|err| format!("GitHub GET compare failed: {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GitHub GET compare returned HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+    let body: CompareCommitsResponse = resp
+        .json()
+        .await
+        .map_err(|err| format!("failed decoding GitHub compare response: {err}"))?;
+    Ok(body
+        .commits
+        .into_iter()
+        .take(MAX_COMPARE_COMMITS)
+        .filter_map(|c| {
+            let s = c.sha.trim();
+            (s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| s.to_ascii_lowercase())
+        })
+        .collect())
+}
+
 /// Aggregated CI check-suite snapshot fetched from GitHub REST endpoints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AggregatedCommitCi {

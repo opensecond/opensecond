@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  BUILDS_PROVENANCE_PATH,
   CALLER_SCOPE_HEADER,
   ISSUES_BOARD_PATH,
   WORK_ITEM_ERROR_CODES,
@@ -70,9 +71,10 @@ describe("work-item lifecycle API client", () => {
     expect(threadWorkRelationPath(42, 9)).toBe("/api/threads/42/work/relations/9");
     expect(threadWorkRevertBeforeShipPath(42)).toBe("/api/threads/42/work/revert-before-ship");
     expect(threadWorkLinkPrPath(42)).toBe("/api/threads/42/work/evidence/link-pr");
+    expect(BUILDS_PROVENANCE_PATH).toBe("/api/builds/provenance");
   });
 
-  it("calls all 13 lifecycle endpoints with expected methods, paths, queries, headers, and payloads", async () => {
+  it("calls all 14 lifecycle endpoints with expected methods, paths, queries, headers, and payloads", async () => {
     const { http, calls } = makeMockHttp(200, { ok: true });
     const client = createWorkItemsClient(http);
     const controller = new AbortController();
@@ -91,8 +93,21 @@ describe("work-item lifecycle API client", () => {
     await client.removeRelation(10, 9, opts);
     await client.revertBeforeShip(10, undefined, opts);
     await client.linkPr(10, { repo: "org/repo", number: 212 }, opts);
+    await client.recordBuildProvenance(
+      {
+        platform: "ios",
+        repo: "org/repo",
+        buildNumber: "10034",
+        version: "1.9.1",
+        commitSha: "1111111111111111111111111111111111111111",
+        commitShas: ["2222222222222222222222222222222222222222"],
+        releaseTag: "v1.9.1-ios",
+        publishedAt: "2026-12-26T12:00:00Z",
+      },
+      opts,
+    );
 
-    expect(calls).toHaveLength(13);
+    expect(calls).toHaveLength(14);
 
     const expected: Array<[string, string, unknown]> = [
       ["GET", "https://home.example.com/api/issues/board?spaceId=2&includeBacklog=true&doneWindowDays=30", undefined],
@@ -112,6 +127,20 @@ describe("work-item lifecycle API client", () => {
       ["DELETE", "https://home.example.com/api/threads/10/work/relations/9", undefined],
       ["POST", "https://home.example.com/api/threads/10/work/revert-before-ship", {}],
       ["POST", "https://home.example.com/api/threads/10/work/evidence/link-pr", { repo: "org/repo", number: 212 }],
+      [
+        "POST",
+        "https://home.example.com/api/builds/provenance",
+        {
+          platform: "ios",
+          repo: "org/repo",
+          buildNumber: "10034",
+          version: "1.9.1",
+          commitSha: "1111111111111111111111111111111111111111",
+          commitShas: ["2222222222222222222222222222222222222222"],
+          releaseTag: "v1.9.1-ios",
+          publishedAt: "2026-12-26T12:00:00Z",
+        },
+      ],
     ];
 
     expected.forEach(([method, url, body], index) => {

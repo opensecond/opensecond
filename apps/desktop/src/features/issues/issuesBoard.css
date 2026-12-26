@@ -6,6 +6,7 @@
   --iss-need-border: rgba(224, 148, 30, 0.42);
   --iss-sun: #8a5200;
   --iss-ok: #2b8a59;
+  --iss-bad: #c4382a;
   --iss-off: rgba(40, 28, 12, 0.28);
   --iss-faint: #706659;
   --iss-card-border: #e7e1d7;
@@ -16,6 +17,7 @@
   --iss-need-border: rgba(255, 184, 77, 0.36);
   --iss-sun: #ffc872;
   --iss-ok: #5fc48d;
+  --iss-bad: #f47f6e;
   --iss-off: rgba(255, 255, 255, 0.26);
   --iss-faint: #94908a;
   --iss-card-border: #2a2a2a;
@@ -142,6 +144,10 @@
 
 .iss-part-node-need {
   border-color: var(--iss-sun);
+}
+
+.iss-part-node-bad {
+  border-color: var(--iss-bad);
 }
 
 .iss-panel {

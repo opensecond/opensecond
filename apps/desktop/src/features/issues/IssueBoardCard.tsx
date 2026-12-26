@@ -32,7 +32,11 @@ export function IssueBoardCard({ card, selected, onSelect }: IssueBoardCardProps
       <div
         className={cn(
           "flex items-start gap-1.5 text-body leading-[19px]",
-          card.isNeedsYou ? "font-semibold text-[var(--iss-sun)]" : "text-[var(--eh-text-muted)]",
+          card.isNeedsYou
+            ? "font-semibold text-[var(--iss-sun)]"
+            : card.isFailed
+              ? "font-semibold text-[var(--iss-bad)]"
+              : "text-[var(--eh-text-muted)]",
         )}
       >
         {!card.isNeedsYou && <WorkItemGlyph state={card.glyph} size={16} className="mt-[1.5px]" />}
@@ -65,9 +69,11 @@ export function IssueBoardCard({ card, selected, onSelect }: IssueBoardCardProps
         )}
 
         <span
+          data-testid={`issue-card-corner-${card.threadId}`}
+          data-corner-kind={card.isRegressionCorner ? "regression" : card.isBuildCorner ? "build" : "key"}
           className={cn(
             "shrink-0 text-caption font-medium whitespace-nowrap",
-            card.isRegressionCorner ? "text-[var(--eh-text-muted)]" : "text-[var(--iss-faint)]",
+            card.isRegressionCorner || card.isBuildCorner ? "text-[var(--eh-text-muted)]" : "text-[var(--iss-faint)]",
           )}
         >
           {card.cornerLabel}

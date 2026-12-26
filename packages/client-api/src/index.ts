@@ -98,6 +98,7 @@ export {
 } from "./chunkedUpload";
 export { LIVE_FOCUS_PATH, setLiveFocus, type LiveFocusHttp, type SetLiveFocusResult } from "./liveFocus";
 export {
+  BUILDS_PROVENANCE_PATH,
   ISSUES_BOARD_PATH,
   WORK_ITEM_ERROR_CODES,
   acceptWorkItem,
@@ -109,6 +110,7 @@ export {
   getWorkItemThread,
   isWorkItemRefusalError,
   linkWorkItemPr,
+  recordBuildProvenance,
   removeWorkAssignment,
   removeWorkRelation,
   revertWorkItemBeforeShip,

@@ -47,7 +47,7 @@ export const PR5_EMPTY_STAGE_COPY: Readonly<Record<Pr5BoardStage, string>> = {
   done: "Nothing finished in the last 14 days",
 };
 
-export type Pr5GlyphKind = "ok" | "hand" | "go" | "need" | "ask" | "x" | "q" | "hollow";
+export type Pr5GlyphKind = "ok" | "hand" | "go" | "need" | "ask" | "x" | "q" | "hollow" | "bad";
 
 export interface Pr5BoardCounts {
   todo: number;
@@ -96,12 +96,14 @@ export interface Pr5BoardCardView {
   glyph: Pr5GlyphKind;
   isAmberCard: boolean;
   isNeedsYou: boolean;
+  isFailed: boolean;
   wrapStatusLine: boolean;
   lead: WorkAssignment | null;
   visibleHelpers: WorkAssignment[];
   extraHelperCount: number;
   cornerLabel: string;
   isRegressionCorner: boolean;
+  isBuildCorner: boolean;
   needsBannerItem: Pr5NeedsBannerItem | null;
 }
 
@@ -137,10 +139,11 @@ export interface Pr5FinishLinePartView {
   title: string;
   stage: WorkStatus;
   lead: WorkAssignment | null;
-  faceTone: "done" | "hand" | "go" | "need" | "x" | "todo" | "rev";
-  cornerGlyph: "ok" | "hand" | "x" | "hollow" | null;
+  faceTone: "done" | "hand" | "go" | "need" | "x" | "todo" | "rev" | "bad";
+  cornerGlyph: "ok" | "hand" | "x" | "hollow" | "bad" | null;
   subtitle: string;
   proofRows: Pr5ProofRowView[];
+  githubCaption: string | null;
   isCanceled: boolean;
   isMuted: boolean;
   isOptional: boolean;
@@ -162,6 +165,11 @@ export interface Pr5RegressionChipView {
   targetKey: string;
 }
 
+export interface Pr5BuildChipView {
+  label: string;
+  isShipped: boolean;
+}
+
 export interface Pr5IssueDetailView {
   threadId: number;
   key: string;
@@ -175,6 +183,7 @@ export interface Pr5IssueDetailView {
   amberBox: Pr5AmberBoxView | null;
   parts: Pr5FinishLinePartView[];
   parentProofRows: Pr5ProofRowView[];
+  parentGithubCaption: string | null;
   showRuleBeforeFinish: boolean;
   ownerAcceptedRow: Pr5OwnerAcceptedRowView | null;
   finishRow: {
@@ -183,6 +192,7 @@ export interface Pr5IssueDetailView {
     subtitle: string;
     showCloseByHand: boolean;
   };
+  buildChip: Pr5BuildChipView | null;
   regressionChip: Pr5RegressionChipView | null;
   lastMoveLine: string | null;
   composerPlaceholder: string;
@@ -320,8 +330,113 @@ function isCodeCheckKind(kind: ProofCheckView["kind"]): boolean {
   return kind === "pr_merged" || kind === "ci_green";
 }
 
-function isGitHubEvidence(ev: WorkEvidenceView): boolean {
-  return ev.kind === "pr" || ev.kind === "ci_suite" || ev.kind === "in_build" || ev.kind === "deployed";
+function formatOrdinal(n: number): string {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`;
+}
+
+function parseRepoNumberFromRef(raw: string | null | undefined): { repo: string; number: number } | null {
+  const match = raw ? /^github:([^#\s]+)#(\d+)$/i.exec(raw.trim()) : null;
+  const num = match ? Number(match[2]) : 0;
+  return match && Number.isSafeInteger(num) && num > 0 ? { repo: match[1]!.toLowerCase(), number: num } : null;
+}
+
+function collectVerifiedExternalEvidence(checks: readonly ProofCheckView[], evidence: readonly WorkEvidenceView[]): WorkEvidenceView[] {
+  const byId = new Map<number, WorkEvidenceView>();
+  for (const check of checks) {
+    if (check.evidence?.trustLevel === "verified_external") byId.set(check.evidence.id, check.evidence);
+  }
+  for (const ev of evidence) {
+    if (ev.trustLevel === "verified_external") byId.set(ev.id, ev);
+  }
+  return [...byId.values()];
+}
+
+function pickNewestEvidence(items: readonly WorkEvidenceView[]): WorkEvidenceView | null {
+  if (items.length === 0) return null;
+  return items.reduce((best, cur) => {
+    const bm = parseMs(best.observedAt) ?? 0;
+    const cm = parseMs(cur.observedAt) ?? 0;
+    return cm > bm || (cm === bm && cur.id > best.id) ? cur : best;
+  });
+}
+
+function pickLatestByKey<T>(items: readonly T[], keyOf: (item: T) => string, orderOf: (item: T) => [number, number]): T[] {
+  const map = new Map<string, { item: T; order: [number, number] }>();
+  for (const item of items) {
+    const k = keyOf(item);
+    const o = orderOf(item);
+    const prev = map.get(k);
+    if (!prev || o[0] > prev.order[0] || (o[0] === prev.order[0] && o[1] >= prev.order[1])) {
+      map.set(k, { item, order: o });
+    }
+  }
+  return [...map.values()].map((e) => e.item);
+}
+
+function latestVerifiedPrFor(checks: readonly ProofCheckView[], evidence: readonly WorkEvidenceView[]): WorkEvidenceView | null {
+  return pickNewestEvidence(collectVerifiedExternalEvidence(checks, evidence).filter((ev) => ev.kind === "pr" && ev.pr != null));
+}
+
+function latestMergedPrNumber(
+  detail: WorkItemDetail,
+  orderedChildren: readonly { child: WorkItemChildView; isCanceled: boolean }[],
+): number | null {
+  const mergedOf = (checks: readonly ProofCheckView[], evs: readonly WorkEvidenceView[]) =>
+    collectVerifiedExternalEvidence(checks, evs).filter(
+      (ev) => ev.kind === "pr" && ev.pr != null && (ev.state === "merged" || ev.pr.mergeState === "merged"),
+    );
+  const parent = mergedOf(detail.proofChecks, detail.evidence);
+  const list =
+    parent.length > 0
+      ? parent
+      : orderedChildren.filter((e) => !e.isCanceled).flatMap((e) => mergedOf(e.child.proofChecks ?? [], e.child.evidence ?? []));
+  return pickNewestEvidence(list)?.pr?.number ?? null;
+}
+
+const PR_MERGE_SUFFIX: Readonly<Record<string, string>> = {
+  auto_merge_enabled: "auto-merge enabled",
+  approved: "ready to merge",
+  checks_running: "checks running",
+  checks_failed: "not merged",
+  draft: "still a draft",
+  open: "waiting for review",
+};
+
+function formatVerifiedPrRow(ev: WorkEvidenceView): { glyph: Pr5GlyphKind; label: string } | null {
+  const pr = ev.pr;
+  if (!pr) return null;
+  const n = pr.number;
+  if (ev.state === "reverted" || pr.mergeState === "reverted") return { glyph: "x", label: `PR #${n} reverted` };
+  if (ev.state === "merged" || pr.mergeState === "merged") return { glyph: "ok", label: `PR #${n} merged` };
+  if (pr.mergeState === "closed" || ev.state === "closed") return { glyph: "x", label: `PR #${n}, closed, not merged` };
+  if (pr.mergeState === "in_merge_queue") {
+    const pos = pr.mergeQueuePosition != null && pr.mergeQueuePosition > 0 ? `${formatOrdinal(pr.mergeQueuePosition)} ` : "";
+    return { glyph: "hollow", label: `PR #${n}, ${pos}in merge queue` };
+  }
+  return { glyph: "hollow", label: `PR #${n}, ${PR_MERGE_SUFFIX[pr.mergeState] ?? "waiting for review"}` };
+}
+
+function formatVerifiedCiRow(ev: WorkEvidenceView): { glyph: Pr5GlyphKind; label: string } | null {
+  const ci = ev.ci;
+  if (!ci) return null;
+  if (ci.failedCount > 0 || ev.state === "failed") {
+    return { glyph: "bad", label: ci.totalCount > 0 ? `Checks failed, ${ci.failedCount} of ${ci.totalCount}` : "Checks failed" };
+  }
+  if (ev.state === "passed" || (ci.totalCount > 0 && ci.passedCount >= ci.totalCount && ci.failedCount === 0 && ci.pendingCount === 0)) {
+    return { glyph: "ok", label: ci.totalCount > 0 ? `Checks passed, ${ci.passedCount} of ${ci.totalCount}` : "Checks passed" };
+  }
+  return {
+    glyph: "hollow",
+    label: ci.totalCount > 0 && ci.passedCount > 0 ? `${ci.passedCount} of ${ci.totalCount} checks passed` : "Checks running",
+  };
+}
+
+function computeGithubCaption(verifiedRows: readonly Pr5ProofRowView[]): string | null {
+  if (verifiedRows.length === 0) return null;
+  if (verifiedRows.every((row) => row.glyph === "ok")) return "Confirmed by GitHub";
+  return verifiedRows.length >= 2 ? "GitHub confirms these" : "GitHub confirms this";
 }
 
 function formatCountWord(n: number): string {
@@ -516,21 +631,26 @@ function wasOwnerAccepted(item: WorkItemSummary | WorkItemDetail): boolean {
   return false;
 }
 
+const STAGE_LABEL: Readonly<Record<WorkStatus, string>> = {
+  backlog: "Backlog",
+  todo: "To do",
+  working: "Working",
+  in_review: "In review",
+  done: "Done",
+  canceled: "Cancelled",
+};
+
+const STAGE_INDEX: Readonly<Record<WorkStatus, number>> = {
+  backlog: 0,
+  todo: 0,
+  working: 1,
+  in_review: 2,
+  done: 3,
+  canceled: -1,
+};
+
 function normalizeStageLabel(stage: WorkStatus): string {
-  switch (stage) {
-    case "backlog":
-      return "Backlog";
-    case "todo":
-      return "To do";
-    case "working":
-      return "Working";
-    case "in_review":
-      return "In review";
-    case "done":
-      return "Done";
-    case "canceled":
-      return "Cancelled";
-  }
+  return STAGE_LABEL[stage];
 }
 
 function extractWorkingAgentNames(item: WorkItemSummary): string[] {
@@ -566,7 +686,7 @@ function formatArtifactListLabel(detail: WorkItemDetail, meta: WorkItemMetaEntry
   return names.length > 0 ? names.join(", ") : null;
 }
 
-/** Projects one board card strictly within PR 5 scope (no PR numbers, CI counts, GitHub or build labels). */
+/** Projects one board card with PR 6 verified GitHub statuses and PR 7 strictly gated build corners. */
 export function projectPr5BoardCard(
   item: WorkItemSummary,
   meta: WorkItemMetaEntry | undefined,
@@ -581,12 +701,15 @@ export function projectPr5BoardCard(
   const stage: Pr5BoardStage = item.stage === "backlog" || item.stage === "canceled" ? "todo" : item.stage;
 
   const hasRegression = item.stage === "done" && (Boolean(item.regressionFound) || (item.regressions?.length ?? 0) > 0);
-  const cornerLabel = hasRegression ? "Regression found" : item.key;
+  const hasShippedBuildCorner = item.stage === "done" && !hasRegression && item.buildTrackingEnabled === true && hasText(item.shippedLabel);
+  const cornerLabel = hasRegression ? "Regression found" : hasShippedBuildCorner ? item.shippedLabel!.trim() : item.key;
 
   let glyph: Pr5GlyphKind = "hollow";
   let statusText = "Waiting for proof";
   let isNeedsYou = false;
+  let isFailed = false;
   let needsBannerItem: Pr5NeedsBannerItem | null = null;
+  const serverStatus = item.statusLine?.trim() ?? "";
 
   if (item.stage === "done") {
     const doneDay = formatWorkItemDay(item.firstDoneAt ?? item.latestStatusEvent?.at, nowMs);
@@ -598,12 +721,20 @@ export function projectPr5BoardCard(
       statusText = doneDay ? `Done ${doneDay}` : "Done";
     } else {
       const choice = findDecisionPickEvent(item);
+      const multiPrMatch = /^(\d+ of \d+ merged)\b/i.exec(serverStatus);
+      const singlePrMatch = /^PR #\d+ merged\b/i.exec(serverStatus);
       if (choice) {
         glyph = "ok";
         statusText = `You picked ${choice}`;
       } else if (wasOwnerAccepted(item)) {
         glyph = "ok";
         statusText = doneDay ? `You accepted it ${doneDay}` : "You accepted it";
+      } else if (multiPrMatch) {
+        glyph = "ok";
+        statusText = multiPrMatch[1]!;
+      } else if (singlePrMatch) {
+        glyph = "ok";
+        statusText = doneDay ? `Merged ${doneDay}` : "Merged";
       } else {
         glyph = "ok";
         statusText = doneDay ? `Done ${doneDay}` : "Done";
@@ -638,8 +769,19 @@ export function projectPr5BoardCard(
     statusText = customAction ? `Needs you: ${customAction}` : "Needs your input";
     needsBannerItem = { threadId: item.threadId, key: item.key, questionTitle, issueTitle: title };
   } else if (item.stage === "in_review") {
-    glyph = "hollow";
-    statusText = hasUnconfirmedCodeMerge(item) ? "Merge not confirmed" : "Waiting for proof";
+    const revertedMatch = /\b(PR #\d+ reverted)\b/i.exec(serverStatus);
+    const failedCiMatch = /\b(Checks failed(?:, \d+ of \d+)?)\b/i.exec(serverStatus);
+    if (item.proofSummary.requiredFailed > 0 || revertedMatch || failedCiMatch) {
+      isFailed = true;
+      glyph = "bad";
+      statusText = revertedMatch?.[1] ?? failedCiMatch?.[1] ?? (serverStatus || "Checks failed");
+    } else if (/^(\d+ of \d+ merged|PR #\d+|Checks )/i.test(serverStatus)) {
+      glyph = "hollow";
+      statusText = serverStatus;
+    } else {
+      glyph = "hollow";
+      statusText = hasUnconfirmedCodeMerge(item) ? "Merge not confirmed" : "Waiting for proof";
+    }
   } else if (item.stage === "working") {
     const workerNames = extractWorkingAgentNames(item);
     if (workerNames.length >= 2) {
@@ -673,12 +815,14 @@ export function projectPr5BoardCard(
     glyph,
     isAmberCard: isNeedsYou,
     isNeedsYou,
+    isFailed,
     wrapStatusLine: isNeedsYou,
     lead: assignees.lead,
     visibleHelpers,
     extraHelperCount,
     cornerLabel,
     isRegressionCorner: hasRegression,
+    isBuildCorner: hasShippedBuildCorner,
     needsBannerItem,
   };
 }
@@ -735,17 +879,77 @@ function orderFinishLineChildrenPr5<T extends { child: WorkItemChildView }>(item
   return ordered;
 }
 
-function buildProofRows(
+function findMatchingCodeCheck(
   checks: readonly ProofCheckView[],
+  kind: "pr_merged" | "ci_green",
+  ev: WorkEvidenceView,
+): ProofCheckView | null {
+  const byEvidenceId = checks.find((c) => c.kind === kind && c.satisfiedByEvidenceId === ev.id);
+  if (byEvidenceId) return byEvidenceId;
+  const evRef = parseRepoNumberFromRef(ev.externalId);
+  if (evRef) {
+    const byRef = checks.find((c) => {
+      if (c.kind !== kind) return false;
+      const checkRef = parseRepoNumberFromRef(c.targetRef);
+      return checkRef != null && checkRef.repo === evRef.repo && checkRef.number === evRef.number;
+    });
+    if (byRef) return byRef;
+  }
+  return checks.find((c) => c.kind === kind && !c.targetRef) ?? null;
+}
+
+function buildProofRowsWithGitHub(
+  checks: readonly ProofCheckView[],
+  evidence: readonly WorkEvidenceView[],
   options: { threadId: number; emitUnconfirmedCode: boolean; unconfirmedFallback?: boolean },
-): Pr5ProofRowView[] {
+): { rows: Pr5ProofRowView[]; githubCaption: string | null; verifiedRows: Pr5ProofRowView[] } {
   const rows: Pr5ProofRowView[] = [];
-  let hasUnconfirmedCode = false;
+  const verifiedRows: Pr5ProofRowView[] = [];
+  const verifiedAll = collectVerifiedExternalEvidence(checks, evidence);
+  const prEvents = pickLatestByKey(
+    verifiedAll.filter((ev) => ev.kind === "pr" && ev.pr != null),
+    (ev) => `${(ev.pr?.repo ?? "").trim().toLowerCase()}#${ev.pr?.number ?? ev.id}`,
+    (ev) => [parseMs(ev.observedAt) ?? 0, ev.id],
+  );
+  const ciEvents = pickLatestByKey(
+    verifiedAll.filter((ev) => ev.kind === "ci_suite" && ev.ci != null),
+    (ev) => (ev.externalUri.trim() ? ev.externalUri.trim().toLowerCase() : ev.ci?.headSha ? `sha:${ev.ci.headSha}` : `id:${ev.id}`),
+    (ev) => [parseMs(ev.observedAt) ?? 0, ev.id],
+  );
+
+  const pushVerified = (
+    events: readonly WorkEvidenceView[],
+    checkKind: "pr_merged" | "ci_green",
+    prefix: string,
+    fmt: (ev: WorkEvidenceView) => { glyph: Pr5GlyphKind; label: string } | null,
+  ) => {
+    for (const ev of events) {
+      const formatted = fmt(ev);
+      if (!formatted) continue;
+      const check = findMatchingCodeCheck(checks, checkKind, ev);
+      const row: Pr5ProofRowView = {
+        id: `${prefix}-${ev.id}`,
+        glyph: formatted.glyph,
+        label: formatted.label,
+        checkId: check?.id ?? null,
+        required: check?.required ?? true,
+        waivable: Boolean(check && check.required && check.status !== "passed" && check.status !== "waived"),
+      };
+      rows.push(row);
+      verifiedRows.push(row);
+    }
+  };
+  pushVerified(prEvents, "pr_merged", "gh-pr", formatVerifiedPrRow);
+  pushVerified(ciEvents, "ci_green", "gh-ci", formatVerifiedCiRow);
+
+  let hasUnmatchedPrCheck = false;
+  let hasUnmatchedCiCheck = false;
 
   for (const check of checks) {
     if (isCodeCheckKind(check.kind)) {
       if (check.status !== "passed" && check.status !== "waived") {
-        hasUnconfirmedCode = true;
+        if (check.kind === "pr_merged" && prEvents.length === 0) hasUnmatchedPrCheck = true;
+        if (check.kind === "ci_green" && ciEvents.length === 0) hasUnmatchedCiCheck = true;
       }
       continue;
     }
@@ -774,7 +978,12 @@ function buildProofRows(
     });
   }
 
-  if (options.emitUnconfirmedCode && (hasUnconfirmedCode || options.unconfirmedFallback)) {
+  const emitUnconfirmed =
+    options.emitUnconfirmedCode &&
+    ((hasUnmatchedPrCheck && prEvents.length === 0) ||
+      (hasUnmatchedCiCheck && ciEvents.length === 0 && prEvents.length === 0) ||
+      (Boolean(options.unconfirmedFallback) && verifiedRows.length === 0));
+  if (emitUnconfirmed) {
     rows.push({
       id: `merge-unconfirmed-${options.threadId}`,
       glyph: "hollow",
@@ -785,19 +994,19 @@ function buildProofRows(
     });
   }
 
-  return rows;
-}
-
-function buildPartProofRows(child: WorkItemChildView): Pr5ProofRowView[] {
-  return buildProofRows(child.proofChecks ?? [], {
-    threadId: child.threadId,
-    emitUnconfirmedCode: child.stage === "in_review",
-  });
+  return { rows, githubCaption: computeGithubCaption(verifiedRows), verifiedRows };
 }
 
 function isPartOnlyCodeProof(child: WorkItemChildView): boolean {
   const checks = child.proofChecks ?? [];
   return checks.length > 0 && checks.every((c) => isCodeCheckKind(c.kind));
+}
+
+function hasVerifiedCodeSuccess(child: WorkItemChildView): boolean {
+  return collectVerifiedExternalEvidence(child.proofChecks ?? [], child.evidence ?? []).some(
+    (ev) =>
+      (ev.kind === "pr" && (ev.state === "merged" || ev.pr?.mergeState === "merged")) || (ev.kind === "ci_suite" && ev.state === "passed"),
+  );
 }
 
 function formatPartNote(child: WorkItemChildView, depChild: WorkItemChildView | undefined, issueStartsAfterKey: string | null): string {
@@ -816,8 +1025,14 @@ function formatPartNote(child: WorkItemChildView, depChild: WorkItemChildView | 
     case "todo":
     case "backlog":
       if (depChild) {
-        if (depChild.stage === "in_review" && hasUnconfirmedCodeMerge(depChild)) {
-          return "Starts when the merge is confirmed";
+        if (depChild.stage === "in_review") {
+          const verifiedPr = latestVerifiedPrFor(depChild.proofChecks ?? [], depChild.evidence ?? []);
+          if (verifiedPr?.pr?.number) {
+            return `Starts when PR #${verifiedPr.pr.number} is merged`;
+          }
+          if (hasUnconfirmedCodeMerge(depChild)) {
+            return "Starts when the merge is confirmed";
+          }
         }
         return depChild.lead?.displayName ? `Starts when ${depChild.lead.displayName} finishes` : `Starts after ${depChild.key}`;
       }
@@ -827,22 +1042,10 @@ function formatPartNote(child: WorkItemChildView, depChild: WorkItemChildView | 
 }
 
 function stageIndexOf(stage: WorkStatus): number {
-  switch (stage) {
-    case "backlog":
-    case "todo":
-      return 0;
-    case "working":
-      return 1;
-    case "in_review":
-      return 2;
-    case "done":
-      return 3;
-    case "canceled":
-      return -1;
-  }
+  return STAGE_INDEX[stage];
 }
 
-function formatLastMoveLine(detail: WorkItemDetail, nowMs: number): string | null {
+function formatLastMoveLine(detail: WorkItemDetail, nowMs: number, mergedPrNumber: number | null): string | null {
   const isManual = isExplicitManualClose(detail);
   const hasRegression = detail.regressions?.[0];
   if (detail.stage === "done") {
@@ -853,6 +1056,7 @@ function formatLastMoveLine(detail: WorkItemDetail, nowMs: number): string | nul
     if (isManual) return "Only the lead or you can close an issue by hand";
     if (detail.closureKind !== "verified") return "It closed on an agent’s word, so the tick is grey";
     if (wasOwnerAccepted(detail)) return "Set by your yes, not by an agent";
+    if (mergedPrNumber != null && !findDecisionPickEvent(detail)) return "Set by the merge, not by an agent";
   }
 
   const ev = detail.latestStatusEvent ?? detail.statusHistory[detail.statusHistory.length - 1] ?? null;
@@ -891,7 +1095,7 @@ function formatLastMoveLine(detail: WorkItemDetail, nowMs: number): string | nul
   }
 }
 
-/** Projects full finish-line detail strictly within PR 5 scope (no PR numbers, CI counts, GitHub or build labels). */
+/** Projects full finish-line detail with PR 6 verified GitHub badges and PR 7 strictly gated build chip. */
 export function projectPr5IssueDetail(
   detail: WorkItemDetail,
   meta: WorkItemMetaEntry | undefined,
@@ -913,6 +1117,7 @@ export function projectPr5IssueDetail(
   const ordered = orderFinishLineChildrenPr5(projected.children);
   const byId = new Map<number, WorkItemChildView>(ordered.map((e) => [e.child.threadId, e.child]));
   const issueStartsAfterKey = detail.startsAfter?.[0]?.key ?? null;
+  const mergedPrNumber = latestMergedPrNumber(detail, ordered);
 
   const parts: Pr5FinishLinePartView[] = ordered.map((entry, idx) => {
     const child = entry.child;
@@ -923,18 +1128,34 @@ export function projectPr5IssueDetail(
     const nextDependsOnThis = Boolean(nextEntry && (nextEntry.child.dependsOnChildIds ?? []).includes(child.threadId));
     const connectsToNext: "solid_ok" | "dashed" | null = nextDependsOnThis ? (child.stage === "done" ? "solid_ok" : "dashed") : null;
 
+    const childProof = buildProofRowsWithGitHub(child.proofChecks ?? [], child.evidence ?? [], {
+      threadId: child.threadId,
+      emitUnconfirmedCode: child.stage === "in_review",
+    });
+
     const codeOnlyDone = child.stage === "done" && isPartOnlyCodeProof(child);
+    const codeOnlyVerified = codeOnlyDone && hasVerifiedCodeSuccess(child);
+    const hasFailedCi = childProof.verifiedRows.some((row) => row.glyph === "bad");
+    const hasClosedOrRevertedPr = childProof.verifiedRows.some((row) => row.glyph === "x");
     let faceTone: Pr5FinishLinePartView["faceTone"] = "todo";
     let cornerGlyph: Pr5FinishLinePartView["cornerGlyph"] = null;
     if (child.stage === "done") {
-      faceTone = codeOnlyDone ? "hand" : "done";
-      cornerGlyph = codeOnlyDone ? "hand" : "ok";
+      faceTone = codeOnlyDone && !codeOnlyVerified ? "hand" : "done";
+      cornerGlyph = codeOnlyDone && !codeOnlyVerified ? "hand" : "ok";
     } else if (child.stage === "canceled") {
       faceTone = "x";
       cornerGlyph = "x";
     } else if (child.stage === "in_review") {
-      faceTone = "rev";
-      cornerGlyph = "hollow";
+      if (hasFailedCi) {
+        faceTone = "bad";
+        cornerGlyph = "bad";
+      } else if (hasClosedOrRevertedPr) {
+        faceTone = "rev";
+        cornerGlyph = "x";
+      } else {
+        faceTone = "rev";
+        cornerGlyph = "hollow";
+      }
     } else if (child.stage === "working") {
       faceTone = "go";
     } else {
@@ -955,7 +1176,8 @@ export function projectPr5IssueDetail(
       faceTone,
       cornerGlyph,
       subtitle,
-      proofRows: buildPartProofRows(child),
+      proofRows: childProof.rows,
+      githubCaption: childProof.githubCaption,
       isCanceled: child.stage === "canceled",
       isMuted: child.stage === "todo" || child.stage === "backlog",
       isOptional: entry.isOptional,
@@ -1015,6 +1237,15 @@ export function projectPr5IssueDetail(
     }
   }
 
+  // Parent-level proof rows (excluding owner_accepted)
+  const parentProof = buildProofRowsWithGitHub(detail.proofChecks, detail.evidence, {
+    threadId: detail.threadId,
+    emitUnconfirmedCode: detail.stage === "in_review" && parts.length === 0,
+    unconfirmedFallback: hasUnconfirmedCodeMerge(detail) && !parts.some((p) => p.proofRows.length > 0),
+  });
+  const parentProofRows = parentProof.rows;
+  const parentGithubCaption = parentProof.githubCaption;
+
   // Deterministic bold+rest sentence when no amber box is shown
   let sentence: Pr5IssueDetailView["sentence"] = null;
   if (!amberBox) {
@@ -1043,6 +1274,8 @@ export function projectPr5IssueDetail(
           sentence = { bold: "Done.", rest: when ? `You picked ${pick} ${when}.` : `You picked ${pick}.` };
         } else if (wasOwnerAccepted(detail)) {
           sentence = { bold: "Done.", rest: when ? `You accepted it ${when}.` : "You accepted it." };
+        } else if (mergedPrNumber != null) {
+          sentence = { bold: "Done.", rest: when ? `PR #${mergedPrNumber} was merged ${when}.` : `PR #${mergedPrNumber} was merged.` };
         } else {
           sentence = { bold: "Done.", rest: when ? `Finished ${when}.` : "" };
         }
@@ -1053,9 +1286,31 @@ export function projectPr5IssueDetail(
         rest: `${assignees.lead.displayName} is asked to cancel the issue or add work.`,
       };
     } else if (detail.stage === "in_review") {
-      sentence = hasUnconfirmedCodeMerge(detail)
-        ? { bold: "Finished, but not done.", rest: "The merge is not confirmed." }
-        : { bold: "Finished, but not done.", rest: "Its proof is still missing." };
+      const allVerified = [...parentProof.verifiedRows, ...parts.flatMap((p) => p.proofRows.filter((r) => r.id.startsWith("gh-")))];
+      const latestPr =
+        latestVerifiedPrFor(detail.proofChecks, detail.evidence) ??
+        pickNewestEvidence(
+          activeParts
+            .map((e) => latestVerifiedPrFor(e.child.proofChecks ?? [], e.child.evidence ?? []))
+            .filter((ev): ev is WorkEvidenceView => ev != null),
+        );
+      const prNum = latestPr?.pr?.number;
+      const reverted = allVerified.find((r) => r.label.endsWith("reverted"));
+      const unmerged = allVerified.find((r) => r.id.startsWith("gh-pr-") && r.glyph !== "ok");
+      const rest = allVerified.some((r) => r.glyph === "bad")
+        ? prNum != null
+          ? `Checks failed on PR #${prNum}.`
+          : "Checks failed."
+        : reverted
+          ? prNum != null
+            ? `PR #${prNum} was reverted before it shipped.`
+            : "The merge was reverted before it shipped."
+          : unmerged && prNum != null
+            ? `PR #${prNum} is not merged yet.`
+            : hasUnconfirmedCodeMerge(detail)
+              ? "The merge is not confirmed."
+              : "Its proof is still missing.";
+      sentence = { bold: "Finished, but not done.", rest };
     } else if (detail.stage === "working") {
       if (workingParts.length === 1) {
         const part = workingParts[0]!.child;
@@ -1085,13 +1340,6 @@ export function projectPr5IssueDetail(
       sentence = { bold: "Not started.", rest };
     }
   }
-
-  // Parent-level proof rows (excluding owner_accepted; emits "Merge not confirmed" when zero-child in_review has unconfirmed code proof)
-  const parentProofRows = buildProofRows(detail.proofChecks, {
-    threadId: detail.threadId,
-    emitUnconfirmedCode: detail.stage === "in_review" && parts.length === 0,
-    unconfirmedFallback: hasUnconfirmedCodeMerge(detail),
-  });
 
   // Accepted by you row (strictly below the thin 1px rule, only when an owner_accepted check exists)
   const activePartsCount = ordered.filter((p) => !p.isCanceled).length;
@@ -1180,7 +1428,15 @@ export function projectPr5IssueDetail(
     finishSubtitle = "Required proof is saved";
   }
 
-  // Regression chip (NEVER any build chip at PR 5!)
+  // Build chip (strictly gated on Done + buildTrackingEnabled === true)
+  const buildChip: Pr5BuildChipView | null =
+    detail.stage === "done" && detail.buildTrackingEnabled === true
+      ? hasText(detail.shippedLabel)
+        ? { label: detail.shippedLabel.trim(), isShipped: true }
+        : { label: hasText(detail.buildLabel) ? detail.buildLabel.trim() : "Not in a build yet", isShipped: false }
+      : null;
+
+  // Regression chip
   const foundReg = detail.regressions?.[0];
   const regressionChip: Pr5RegressionChipView | null = foundReg
     ? { kind: "found", label: `Regression found: ${foundReg.key}`, targetThreadId: foundReg.threadId, targetKey: foundReg.key }
@@ -1192,11 +1448,6 @@ export function projectPr5IssueDetail(
           targetKey: detail.regressionOf.key,
         }
       : null;
-
-  // Never let unredacted GitHub evidence leak into consumers through this view model.
-  void (detail.evidence satisfies WorkEvidenceView[]);
-  const _nonGitEvidence = detail.evidence.filter((ev) => !isGitHubEvidence(ev));
-  void _nonGitEvidence;
 
   return {
     threadId: detail.threadId,
@@ -1211,6 +1462,7 @@ export function projectPr5IssueDetail(
     amberBox,
     parts,
     parentProofRows,
+    parentGithubCaption,
     showRuleBeforeFinish: parts.length > 0 || parentProofRows.length > 0,
     ownerAcceptedRow,
     finishRow: {
@@ -1219,8 +1471,9 @@ export function projectPr5IssueDetail(
       subtitle: finishSubtitle,
       showCloseByHand,
     },
+    buildChip,
     regressionChip,
-    lastMoveLine: formatLastMoveLine(detail, nowMs),
+    lastMoveLine: formatLastMoveLine(detail, nowMs, mergedPrNumber),
     composerPlaceholder: assignees.lead?.displayName ? `Message ${assignees.lead.displayName}` : `Message ${chiefName}`,
     canCancel: detail.stage !== "canceled" && detail.stage !== "done",
     allRequiredCanceled: allCanceled,
@@ -1281,6 +1534,16 @@ export function projectPr5OlderIssues(
           key: wi.key,
           title: hit.title || wi.key,
           subtitle: day ? `You accepted it ${day}` : "You accepted it",
+          glyph: "ok",
+          stage: wi.stage,
+        };
+      }
+      if (/^(\d+ of \d+ merged|PR #\d+ merged)\b/i.test(wi.statusLine ?? "")) {
+        return {
+          threadId: hit.threadId,
+          key: wi.key,
+          title: hit.title || wi.key,
+          subtitle: day ? `Merged ${day}` : "Merged",
           glyph: "ok",
           stage: wi.stage,
         };

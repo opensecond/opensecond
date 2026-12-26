@@ -374,7 +374,12 @@ pub(super) fn map_check(
     c: &StoredWorkCheck,
     names: &NameBook,
     evidence_map: &HashMap<i64, WorkEvidenceView>,
+    evidence_list: &[WorkEvidenceView],
 ) -> ProofCheckView {
+    let linked_evidence = c
+        .satisfied_by_evidence_id
+        .and_then(|eid| evidence_map.get(&eid).cloned())
+        .or_else(|| find_matching_pending_evidence(c, evidence_list));
     ProofCheckView {
         id: c.id,
         kind: map_check_kind(c.kind),
@@ -388,10 +393,59 @@ pub(super) fn map_check(
             .map(|kind| names.principal(kind, c.satisfied_by_actor_id.as_deref())),
         satisfied_at: c.satisfied_at.map(timestamp_to_api),
         waive_reason: c.waive_reason.clone(),
-        evidence: c
-            .satisfied_by_evidence_id
-            .and_then(|eid| evidence_map.get(&eid).cloned()),
+        evidence: linked_evidence,
     }
+}
+
+fn find_matching_pending_evidence(
+    c: &StoredWorkCheck,
+    evidence_list: &[WorkEvidenceView],
+) -> Option<WorkEvidenceView> {
+    let expected_kind = match c.kind {
+        CheckKind::PrMerged => ApiEvidenceKind::Pr,
+        CheckKind::CiGreen => ApiEvidenceKind::CiSuite,
+        _ => return None,
+    };
+    let expected_pr = c
+        .target_ref
+        .as_deref()
+        .and_then(opensecond_core::work_item::parse_pr_target_ref);
+    let target_trimmed = c
+        .target_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    evidence_list
+        .iter()
+        .filter(|ev| ev.kind == expected_kind)
+        .filter(|ev| {
+            let Some(expected) = target_trimmed else {
+                return true;
+            };
+            let Some(actual) = ev
+                .external_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return false;
+            };
+            if actual == expected {
+                return true;
+            }
+            match (
+                expected_pr.as_ref(),
+                opensecond_core::work_item::parse_pr_target_ref(actual).as_ref(),
+            ) {
+                (Some(exp_pr), Some(act_pr)) => exp_pr == act_pr,
+                _ => false,
+            }
+        })
+        .max_by_key(|ev| {
+            let trust_rank = u8::from(ev.trust_level == ApiEvidenceTrustLevel::VerifiedExternal);
+            (trust_rank, ev.observed_at.as_str(), ev.id)
+        })
+        .cloned()
 }
 
 pub(super) fn map_event(ev: &StoredWorkEvent, names: &NameBook) -> WorkEventView {
@@ -559,7 +613,7 @@ pub(super) async fn project_summary(
             .blocked_since_ms
             .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
             .map(timestamp_to_api),
-        build_tracking_enabled: false,
+        build_tracking_enabled: snap.build_tracking_enabled,
         build_label: snap.flags.build_label.clone(),
         shipped_label: snap.flags.shipped_label.clone(),
         regression_found: snap.flags.regression_found,
@@ -590,18 +644,12 @@ pub(super) async fn project_summary(
 
 async fn project_child(
     app: &AppState,
-    store: &WorkItemStore,
     child: &WorkItemChildSnapshot,
     names: &NameBook,
 ) -> WorkItemChildView {
-    let evidence_rows = store
-        .list_evidence(child.item.thread_id)
-        .await
-        .unwrap_or_default();
-    let evidence_map: HashMap<i64, WorkEvidenceView> = evidence_rows
-        .iter()
-        .map(|ev| (ev.id, map_evidence(ev)))
-        .collect();
+    let evidence: Vec<WorkEvidenceView> = child.evidence.iter().map(map_evidence).collect();
+    let evidence_map: HashMap<i64, WorkEvidenceView> =
+        evidence.iter().map(|ev| (ev.id, ev.clone())).collect();
     let plan: Option<PlanSummary> = if app.task_plans() {
         app.tasks()
             .store()
@@ -632,8 +680,9 @@ async fn project_child(
         proof_checks: child
             .checks
             .iter()
-            .map(|c| map_check(c, names, &evidence_map))
+            .map(|c| map_check(c, names, &evidence_map, &evidence))
             .collect(),
+        evidence,
     }
 }
 
@@ -658,11 +707,11 @@ pub(super) async fn project_detail(
     let proof_checks: Vec<ProofCheckView> = record
         .checks
         .iter()
-        .map(|c| map_check(c, names, &evidence_map))
+        .map(|c| map_check(c, names, &evidence_map, &evidence))
         .collect();
     let mut children = Vec::with_capacity(record.children.len());
     for child in &record.children {
-        children.push(project_child(app, store, child, names).await);
+        children.push(project_child(app, child, names).await);
     }
     let status_history: Vec<WorkEventView> = record
         .events

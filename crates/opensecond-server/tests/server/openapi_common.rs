@@ -76,6 +76,7 @@ const TASKS_SHARD_PATHS: &[&str] = &[
     paths::THREAD_WORK_RELATION,
     paths::THREAD_WORK_REVERT_BEFORE_SHIP,
     paths::THREAD_WORK_LINK_PR,
+    paths::BUILDS_PROVENANCE,
     "/api/threads/{id}/assign",
     "/api/threads/{id}/delegate",
     "/api/threads/{id}/delegations",

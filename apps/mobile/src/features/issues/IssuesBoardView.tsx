@@ -190,7 +190,10 @@ function MobileIssueCard({
           numberOfLines={card.wrapStatusLine ? 2 : 1}
           style={[
             styles.statusText,
-            { color: card.isNeedsYou ? sunColor : colors.textSecondary, fontWeight: card.isNeedsYou ? "600" : "400" },
+            {
+              color: card.isNeedsYou ? sunColor : card.isFailed ? colors.danger : colors.textSecondary,
+              fontWeight: card.isNeedsYou || card.isFailed ? "600" : "400",
+            },
           ]}
         >
           {card.statusText}
@@ -228,7 +231,13 @@ function MobileIssueCard({
           </View>
         )}
 
-        <Text style={[styles.cornerLabel, { color: card.isRegressionCorner ? colors.textSecondary : colors.textTertiary }]}>
+        <Text
+          testID={`mobile-issue-card-corner-${card.threadId}`}
+          style={[
+            styles.cornerLabel,
+            { color: card.isRegressionCorner || card.isBuildCorner ? colors.textSecondary : colors.textTertiary },
+          ]}
+        >
           {card.cornerLabel}
         </Text>
       </View>

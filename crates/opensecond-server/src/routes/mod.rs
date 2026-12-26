@@ -28,6 +28,7 @@ mod approvals;
 mod approve;
 mod auth;
 mod backup;
+mod builds;
 mod builtin_ai;
 mod canonical_threads;
 mod compute;
@@ -195,6 +196,10 @@ const BEARER: &str = "bearer";
         opensecond_api::work_items::RevertBeforeShipResponse,
         opensecond_api::work_items::LinkPrEvidenceRequest,
         opensecond_api::work_items::LinkPrEvidenceResponse,
+        opensecond_api::builds::ProvenancePlatform,
+        opensecond_api::builds::RecordBuildProvenanceRequest,
+        opensecond_api::builds::ReleaseBuildView,
+        opensecond_api::builds::RecordBuildProvenanceResponse,
     )),
     tags(
         (name = "auth", description = "Pairing a device and renewing its session"),
@@ -441,6 +446,7 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(work_items::remove_relation))
         .routes(routes!(work_items::revert_before_ship))
         .routes(routes!(work_items::link_pr))
+        .routes(routes!(builds::provenance))
         .routes(routes!(delegation::delegate))
         .routes(routes!(delegation::list))
         .routes(routes!(delegation::cancel))

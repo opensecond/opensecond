@@ -31,6 +31,7 @@ mod pools;
 mod prefix_ledger;
 mod push;
 mod queued_messages;
+mod release_builds;
 mod room_context;
 mod room_links_cards;
 mod room_notifications;

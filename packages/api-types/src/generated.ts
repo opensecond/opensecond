@@ -954,6 +954,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builds/provenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Records a repository- and commit-scoped release build and links matching merged work-item
+         *     commits as verified `in_build` provenance (post-Done news; never gates `Done`).
+         * @description Requires either the server's program key (CI release token) or a signed-in human device
+         *     session; agent/MCP/runner execution tokens are always rejected with `403`.
+         */
+        post: operations["provenance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calendar": {
         parameters: {
             query?: never;
@@ -20124,6 +20146,11 @@ export interface components {
             scopes_supported: string[];
         };
         /**
+         * @description Platform supported by release build provenance records.
+         * @enum {string}
+         */
+        ProvenancePlatform: "ios" | "mac" | "server";
+        /**
          * @description One of: authenticated, unauthenticated, unknown. A newer server may send another word; clients keep it as it is.
          * @example authenticated
          * @example unauthenticated
@@ -20852,6 +20879,43 @@ export interface components {
          * @enum {string}
          */
         RecordAction: "start" | "stop";
+        /** @description Request body for `POST /api/builds/provenance`. */
+        RecordBuildProvenanceRequest: {
+            /** @description Build number or identifier string. */
+            buildNumber: string;
+            /** @description Built commit SHA (40 hex chars). */
+            commitSha: string;
+            /** @description Commit SHAs included since the previous release (each 40 hex chars, max 2000). */
+            commitShas?: string[];
+            /** @description Optional previous/parent release commit SHA (40 hex chars). */
+            parentCommitSha?: string | null;
+            /** @description Target platform (`ios`, `mac`, or `server`). */
+            platform: components["schemas"]["ProvenancePlatform"];
+            /** @description Build publication timestamp (RFC 3339). */
+            publishedAt: components["schemas"]["Timestamp"];
+            /** @description Optional git release tag. */
+            releaseTag?: string | null;
+            /** @description Repository slug (`owner/repo`). */
+            repo: string;
+            /** @description Optional provenance source identifier. */
+            source?: string | null;
+            /** @description Optional marketing version string. */
+            version?: string | null;
+        };
+        /** @description Response body for `POST /api/builds/provenance`. */
+        RecordBuildProvenanceResponse: {
+            /** @description Recorded release build provenance row. */
+            build: components["schemas"]["ReleaseBuildView"];
+            /** @description True when a new build row was created; false on idempotent replay. */
+            created: boolean;
+            /**
+             * Format: int32
+             * @description Number of `in_build` evidence rows inserted or updated.
+             */
+            linkedEvidenceCount: number;
+            /** @description Work item thread IDs (including propagated parents) linked to this build. */
+            matchedThreadIds: components["schemas"]["RoomId"][];
+        };
         /** @description `POST /api/calls/record`'s answer. */
         RecordCallReply: {
             /** @description Why not, when it didn't. */
@@ -20972,6 +21036,37 @@ export interface components {
          * @enum {string}
          */
         RelationKind: "blocks" | "depends_on" | "regression_of" | "duplicates" | "relates_to";
+        /** @description Persisted release build provenance record returned by `POST /api/builds/provenance`. */
+        ReleaseBuildView: {
+            /** @description Build number or identifier string. */
+            buildNumber: string;
+            /**
+             * Format: int32
+             * @description Number of unique commit SHAs indexed for this build.
+             */
+            commitCount: number;
+            /** @description Built commit SHA (40 lowercase hex chars). */
+            commitSha: string;
+            /**
+             * Format: int64
+             * @description Row identifier.
+             */
+            id: number;
+            /** @description Optional previous/parent release commit SHA. */
+            parentCommitSha?: string | null;
+            /** @description Target platform. */
+            platform: components["schemas"]["ProvenancePlatform"];
+            /** @description Publication timestamp. */
+            publishedAt: components["schemas"]["Timestamp"];
+            /** @description Optional git release tag. */
+            releaseTag?: string | null;
+            /** @description Canonical lowercase repository slug (`owner/repo`). */
+            repo: string;
+            /** @description Source identifier. */
+            source: string;
+            /** @description Optional marketing version string. */
+            version?: string | null;
+        };
         /** @description `PATCH /api/tasks/{id}`'s body: each field given changes. */
         RenameTask: {
             channelId?: components["schemas"]["RoomId"] | null;
@@ -26164,6 +26259,8 @@ export interface components {
             childRequired: boolean;
             /** @description Direct sibling thread identifiers this child depends on. */
             dependsOnChildIds?: components["schemas"]["RoomId"][];
+            /** @description Evidence records attached directly to this child deliverable. */
+            evidence?: components["schemas"]["WorkEvidenceView"][];
             /** @description Optional handoff note from a sibling dependency edge. */
             handoffNote?: string | null;
             /** @description Display key. */
@@ -29526,6 +29623,66 @@ export interface operations {
                 };
             };
             /** @description Not taken: the page isn't asking for a file, or it is over 100 MB */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    provenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordBuildProvenanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded build provenance and linked matching work items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordBuildProvenanceResponse"];
+                };
+            };
+            /** @description Invalid platform, repo, SHA, timestamp, or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Neither a signed-in human device nor the program key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Agent/MCP execution tokens cannot record release build provenance */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Build number already recorded for a different commit SHA */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -137,6 +137,7 @@ impl WorkItemStore {
 
         let txn = begin_write(&self.conn).await?;
         let (tw, _rm) = load_work_item_row(&txn, input.thread_id).await?;
+        let parent_thread_id = tw.parent_thread_id.map(opensecond_core::RoomId::new);
         let current_stage = stage_from_row(&tw)?;
         if input.kind == EvidenceKind::Pr
             && input.state == EvidenceState::Reverted
@@ -546,6 +547,35 @@ impl WorkItemStore {
                 && let Some(parent_id) = parent
             {
                 reconciled_parents = reconcile_parent_in_tx(&txn, parent_id, now, 0).await?;
+            }
+        }
+
+        if input.trust_level != EvidenceTrustLevel::UnverifiedClaim
+            && ((input.kind == EvidenceKind::Pr && input.state == EvidenceState::Merged)
+                || (input.kind == EvidenceKind::Commit && input.state == EvidenceState::Passed))
+            && let Some(ref commit_sha) = evidence.commit_sha
+            && let Some(repo) = crate::release_builds::repo_from_evidence_fields(
+                evidence.kind,
+                evidence.external_id.as_deref(),
+                &evidence.external_uri,
+                &evidence.payload_json,
+            )
+        {
+            let propagated = Box::pin(
+                crate::release_builds::attach_existing_builds_for_commit_in_tx(
+                    &txn,
+                    input.thread_id,
+                    parent_thread_id,
+                    &repo,
+                    commit_sha,
+                    now,
+                ),
+            )
+            .await?;
+            for pid in propagated {
+                if !reconciled_parents.contains(&pid) {
+                    reconciled_parents.push(pid);
+                }
             }
         }
 

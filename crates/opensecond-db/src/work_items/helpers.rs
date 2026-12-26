@@ -3,7 +3,7 @@
 //! Internal mapping, hydration, sync-change, and transactional invariant helpers for
 //! [`super::WorkItemStore`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use opensecond_core::agents::AgentId;
@@ -337,7 +337,7 @@ pub(super) fn row_to_event(row: work_item_event::Model) -> Result<StoredWorkEven
     })
 }
 
-pub(super) async fn record_thread_sync_in_tx(
+pub(crate) async fn record_thread_sync_in_tx(
     conn: &impl ConnectionTrait,
     thread_id: RoomId,
     now: Timestamp,
@@ -799,6 +799,7 @@ pub(super) async fn hydrate_children_ordered_in_tx(
                 handoff_note,
                 depends_on_child_ids: deps,
                 checks,
+                evidence,
             },
         );
     }
@@ -867,11 +868,49 @@ pub(super) async fn withdraw_open_approvals_in_tx(
     Ok(())
 }
 
+fn collect_repos_from_checks_and_evidence(
+    checks: &[StoredWorkCheck],
+    evidence: &[StoredWorkEvidence],
+    out: &mut HashSet<String>,
+) {
+    for ev in evidence {
+        if let Some(repo) = crate::release_builds::repo_from_evidence_fields(
+            ev.kind,
+            ev.external_id.as_deref(),
+            &ev.external_uri,
+            &ev.payload_json,
+        ) {
+            out.insert(repo);
+        }
+    }
+    for check in checks {
+        if matches!(check.kind, CheckKind::PrMerged | CheckKind::CiGreen)
+            && let Some(target_ref) = check.target_ref.as_deref()
+            && let Some((repo, _)) = parse_pr_target_ref(target_ref)
+        {
+            out.insert(repo);
+        }
+    }
+}
+
+fn has_verified_shipped_evidence(evidence: &[StoredWorkEvidence]) -> bool {
+    evidence.iter().any(|ev| {
+        ev.trust_level != EvidenceTrustLevel::UnverifiedClaim
+            && ev.state == EvidenceState::Passed
+            && matches!(ev.kind, EvidenceKind::InBuild | EvidenceKind::Deployed)
+    })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "hydrates assignments, evidence, checks, child signals, relations, flags, and status line in one snapshot pass"
+)]
 pub(super) async fn build_snapshot_in_tx(
     conn: &impl ConnectionTrait,
     tw: &thread_work::Model,
     rm: &room::Model,
-    build_tracking_enabled: bool,
+    force_build_tracking: bool,
+    tracked_repos: &HashSet<String>,
 ) -> Result<super::types::WorkItemSnapshot, DbError> {
     let item = row_to_work_item(tw, rm)?;
     let tid = item.thread_id;
@@ -887,7 +926,50 @@ pub(super) async fn build_snapshot_in_tx(
     }
     let evidence = load_evidence_in_tx(conn, tid).await?;
     let checks = load_checks_with_trust_in_tx(conn, tid, &evidence).await?;
-    let children = load_domain_children_in_tx(conn, tid).await?;
+    let child_pairs = load_child_models_in_tx(conn, tid).await?;
+    let mut children = Vec::with_capacity(child_pairs.len());
+    let mut referenced_repos = HashSet::new();
+    collect_repos_from_checks_and_evidence(&checks, &evidence, &mut referenced_repos);
+
+    let mut child_verified_code_evidence: Vec<opensecond_core::work_item::WorkEvidence> =
+        Vec::new();
+    for (ctw, crm) in &child_pairs {
+        let child_stage = stage_from_row(ctw)?;
+        children.push(opensecond_core::work_item::ChildWorkItem {
+            thread_id: ctw.room_id,
+            key: format_key(ctw.task_id),
+            title: crm.name.clone(),
+            stage: child_stage,
+            required: ctw.child_required,
+            depends_on_child_ids: Vec::new(),
+        });
+        if child_stage != WorkStatus::Canceled {
+            let child_tid = RoomId::new(ctw.room_id);
+            let child_ev = load_evidence_in_tx(conn, child_tid).await?;
+            let child_checks = load_checks_with_trust_in_tx(conn, child_tid, &child_ev).await?;
+            if !tracked_repos.is_empty() {
+                collect_repos_from_checks_and_evidence(
+                    &child_checks,
+                    &child_ev,
+                    &mut referenced_repos,
+                );
+            }
+            for ev in &child_ev {
+                if ev.trust_level == EvidenceTrustLevel::VerifiedExternal
+                    && matches!(ev.kind, EvidenceKind::Pr | EvidenceKind::CiSuite)
+                {
+                    child_verified_code_evidence.push(ev.as_domain());
+                }
+            }
+        }
+    }
+
+    let build_tracking_enabled = force_build_tracking
+        || has_verified_shipped_evidence(&evidence)
+        || referenced_repos
+            .iter()
+            .any(|repo| tracked_repos.contains(repo));
+
     let raw_relations = load_relations_for_thread_in_tx(conn, tid).await?;
     let relations = enrich_relations_in_tx(conn, tid, &raw_relations).await?;
     let events = load_events_in_tx(conn, tid).await?;
@@ -908,6 +990,19 @@ pub(super) async fn build_snapshot_in_tx(
     let domain_checks: Vec<WorkCheck> = checks.iter().map(StoredWorkCheck::as_domain).collect();
     let domain_evidence: Vec<opensecond_core::work_item::WorkEvidence> =
         evidence.iter().map(StoredWorkEvidence::as_domain).collect();
+    let status_evidence: Vec<opensecond_core::work_item::WorkEvidence> =
+        if !child_verified_code_evidence.is_empty()
+            && !domain_evidence.iter().any(|ev| {
+                ev.trust_level == EvidenceTrustLevel::VerifiedExternal
+                    && matches!(ev.kind, EvidenceKind::Pr | EvidenceKind::CiSuite)
+            })
+        {
+            let mut combined = domain_evidence.clone();
+            combined.extend(child_verified_code_evidence);
+            combined
+        } else {
+            domain_evidence.clone()
+        };
 
     let has_pending_approval = has_pending_approval_in_tx(conn, tid).await?;
     let blocked_plan = blocked_plan_step_in_tx(conn, tid).await?;
@@ -933,7 +1028,7 @@ pub(super) async fn build_snapshot_in_tx(
         evidence: &domain_evidence,
         relations: &relations,
     });
-    let proof_summary = summarize_proof(&domain_checks, &children, &domain_evidence);
+    let proof_summary = summarize_proof(&domain_checks, &children, &status_evidence);
     let status_line = compose_status_line(&StatusLineInput {
         stage: item.stage,
         closure_kind: item.closure_kind,
@@ -941,7 +1036,7 @@ pub(super) async fn build_snapshot_in_tx(
         proof: &proof_summary,
         checks: &domain_checks,
         children: &children,
-        evidence: &domain_evidence,
+        evidence: &status_evidence,
     });
 
     Ok(super::types::WorkItemSnapshot {
@@ -953,6 +1048,7 @@ pub(super) async fn build_snapshot_in_tx(
         relations,
         latest_status_event,
         status_line,
+        build_tracking_enabled,
     })
 }
 

@@ -13,15 +13,16 @@ use opensecond_core::work_item::{
     extract_reverted_commit_shas, format_pr_target_ref, resolve_pr_merge_state,
 };
 use opensecond_plugin_sdk::{
-    PrBindingLookup, RecordEvidenceInput, RevertCommitEvidenceInput, WorkEvidenceSink,
+    PrBindingLookup, RecordEvidenceInput, RecordReleaseBuildInput, RevertCommitEvidenceInput,
+    WorkEvidenceSink,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::dto::JisrSignalEventView;
 use crate::github_api::{
-    GitHubRestPullRequest, fetch_commit_ci_suite, fetch_merge_queue_position, fetch_pull_request,
-    parse_iso_ms,
+    GitHubRestPullRequest, fetch_commit_ci_suite, fetch_compare_commits,
+    fetch_merge_queue_position, fetch_pull_request, fetch_tag_commit_sha, parse_iso_ms,
 };
 use crate::store::StoredConnectionRecord;
 
@@ -153,6 +154,27 @@ struct PushCommit {
     url: Option<String>,
     #[serde(default)]
     timestamp: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseWebhook {
+    #[serde(default)]
+    action: Option<String>,
+    repository: RepoInfo,
+    release: ReleaseBody,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseBody {
+    tag_name: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    target_commitish: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    published_at: Option<String>,
 }
 
 pub(crate) fn repo_allowed_for_connection(
@@ -362,6 +384,12 @@ pub(crate) async fn process_verified_webhook(
                 return WebhookEvidenceOutcome::default();
             };
             handle_push_webhook(sink, record, payload, now_ms).await
+        }
+        "release" => {
+            let Ok(payload) = serde_json::from_slice::<ReleaseWebhook>(body) else {
+                return WebhookEvidenceOutcome::default();
+            };
+            handle_release_webhook(sink, record, token, payload, now_ms).await
         }
         _ => WebhookEvidenceOutcome::default(),
     }
@@ -766,6 +794,125 @@ async fn handle_push_webhook(
         handled: recorded_count > 0,
         external_id: first_ext,
         recorded_count,
+    }
+}
+
+fn infer_release_platform(tag_name: &str, release_name: Option<&str>) -> &'static str {
+    let haystack = format!("{tag_name} {}", release_name.unwrap_or("")).to_ascii_lowercase();
+    if haystack.contains("ios") || haystack.contains("iphone") {
+        "ios"
+    } else if haystack.contains("mac") || haystack.contains("desktop") || haystack.contains("dmg") {
+        "mac"
+    } else {
+        "server"
+    }
+}
+
+fn extract_release_build_number(tag_name: &str, release_name: Option<&str>) -> String {
+    let combined = format!("{} {tag_name}", release_name.unwrap_or(""));
+    for token in combined.split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-') {
+        if token.len() >= 3 && token.bytes().all(|b| b.is_ascii_digit()) {
+            return token.to_owned();
+        }
+    }
+    let clean_tag = tag_name.trim();
+    if clean_tag.chars().count() <= 64 {
+        clean_tag.to_owned()
+    } else {
+        clean_tag.chars().take(64).collect()
+    }
+}
+
+async fn handle_release_webhook(
+    sink: &Arc<dyn WorkEvidenceSink>,
+    record: &StoredConnectionRecord,
+    token: Option<&str>,
+    payload: ReleaseWebhook,
+    now_ms: i64,
+) -> WebhookEvidenceOutcome {
+    if payload.release.draft {
+        return WebhookEvidenceOutcome::default();
+    }
+    if !matches!(
+        payload.action.as_deref().map(str::trim),
+        Some("published" | "released")
+    ) {
+        return WebhookEvidenceOutcome::default();
+    }
+    let Some(repo) = canonicalize_github_repo(&payload.repository.full_name) else {
+        return WebhookEvidenceOutcome::default();
+    };
+    if !repo_allowed_for_connection(record, &repo) {
+        return WebhookEvidenceOutcome::default();
+    }
+    let tag_name = payload.release.tag_name.trim();
+    if tag_name.is_empty() {
+        return WebhookEvidenceOutcome::default();
+    }
+
+    let direct_sha = payload
+        .release
+        .target_commitish
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase);
+    let commit_sha = match direct_sha {
+        Some(sha) => sha,
+        None => match fetch_tag_commit_sha(&record.api_base_url, token, &repo, tag_name).await {
+            Ok(sha) => sha,
+            Err(err) => {
+                tracing::debug!(error = %err, repo, tag = tag_name, "could not resolve release tag commit SHA");
+                return WebhookEvidenceOutcome::default();
+            }
+        },
+    };
+
+    let mut commit_shas = BTreeSet::new();
+    commit_shas.insert(commit_sha.clone());
+    if let Ok(Some(prev_tag)) = sink.latest_release_tag(&repo, tag_name).await
+        && let Ok(compared) =
+            fetch_compare_commits(&record.api_base_url, token, &repo, &prev_tag, tag_name).await
+    {
+        for sha in compared {
+            commit_shas.insert(sha);
+        }
+    }
+
+    let platform = infer_release_platform(tag_name, payload.release.name.as_deref());
+    let build_number = extract_release_build_number(tag_name, payload.release.name.as_deref());
+    let published_at_ms = parse_iso_ms(payload.release.published_at.as_deref()).unwrap_or(now_ms);
+    let version = tag_name
+        .strip_prefix('v')
+        .unwrap_or(tag_name)
+        .chars()
+        .take(64)
+        .collect::<String>();
+
+    match sink
+        .record_release_build(RecordReleaseBuildInput {
+            connection_id: record.connection_id.clone(),
+            platform: platform.to_owned(),
+            repo: repo.clone(),
+            build_number: build_number.clone(),
+            version: (!version.is_empty()).then_some(version),
+            commit_sha,
+            parent_commit_sha: None,
+            commit_shas: commit_shas.into_iter().collect(),
+            release_tag: Some(tag_name.to_owned()),
+            published_at_ms,
+        })
+        .await
+    {
+        Ok(matched) => WebhookEvidenceOutcome {
+            handled: true,
+            external_id: Some(format!("build:{platform}:{repo}#{build_number}")),
+            recorded_count: matched.len(),
+        },
+        Err(err) => {
+            tracing::debug!(error = %err, repo, tag = tag_name, "failed recording release build provenance");
+            WebhookEvidenceOutcome::default()
+        }
     }
 }
 

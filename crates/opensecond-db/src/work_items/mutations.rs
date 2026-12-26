@@ -142,6 +142,15 @@ pub(crate) async fn reconcile_parent_in_tx(
             active.decide_by = Set(None);
             active.updated = Set(ts);
             active.update(conn).await?;
+            let _ = Box::pin(
+                crate::release_builds::propagate_child_builds_to_parent_in_tx(
+                    conn,
+                    parent_thread_id,
+                    ActorKind::System,
+                    now,
+                ),
+            )
+            .await?;
 
             append_event_in_tx(
                 conn,
@@ -226,6 +235,15 @@ async fn try_auto_close_after_check_change_in_tx(
     active.decide_by = Set(None);
     active.updated = Set(ts);
     active.update(conn).await?;
+    let _ = Box::pin(
+        crate::release_builds::propagate_child_builds_to_parent_in_tx(
+            conn,
+            thread_id,
+            ActorKind::System,
+            now,
+        ),
+    )
+    .await?;
 
     append_event_in_tx(
         conn,
@@ -366,6 +384,17 @@ impl WorkItemStore {
         }
         active.updated = Set(ts);
         let updated = active.update(&txn).await?;
+        if plan.to == WorkStatus::Done {
+            let _ = Box::pin(
+                crate::release_builds::propagate_child_builds_to_parent_in_tx(
+                    &txn,
+                    input.thread_id,
+                    ActorKind::System,
+                    now,
+                ),
+            )
+            .await?;
+        }
 
         let event = append_event_in_tx(
             &txn,
