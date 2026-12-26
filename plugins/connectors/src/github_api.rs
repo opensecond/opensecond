@@ -18,6 +18,8 @@ use serde_json::json;
 const DEFAULT_API_VERSION: &str = "2022-11-28";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = concat!("opensecond-jisr/", env!("CARGO_PKG_VERSION"));
+const CHECK_RUNS_PER_PAGE: usize = 100;
+const MAX_CHECK_RUN_PAGES: usize = 5;
 
 const MERGE_QUEUE_QUERY: &str = r"
 query($owner: String!, $name: String!, $number: Int!) {
@@ -73,6 +75,8 @@ pub(crate) struct GitHubGitRef {
 
 #[derive(Debug, Deserialize)]
 struct CheckRunsResponse {
+    #[serde(default)]
+    total_count: Option<usize>,
     #[serde(default)]
     check_runs: Vec<RestCheckRun>,
 }
@@ -179,6 +183,12 @@ pub(crate) fn parse_iso_ms(raw: Option<&str>) -> Option<i64> {
     Some(ts.as_millisecond())
 }
 
+/// Validates a git commit SHA before interpolating it into GitHub REST request URLs.
+pub(crate) fn is_valid_commit_sha(sha: &str) -> bool {
+    let trimmed = sha.trim();
+    (7..=64).contains(&trimmed.len()) && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn map_core_state(state: CoreEvidenceState) -> ApiEvidenceState {
     match state {
         CoreEvidenceState::Open => ApiEvidenceState::Open,
@@ -220,6 +230,89 @@ pub(crate) async fn fetch_pull_request(
         .map_err(|err| format!("failed decoding GitHub pull #{number}: {err}"))
 }
 
+async fn fetch_all_check_runs(
+    client: &Client,
+    base: &str,
+    token: Option<&str>,
+    canonical: &str,
+    sha: &str,
+) -> Result<Vec<RestCheckRun>, String> {
+    let mut all_runs = Vec::new();
+    let mut expected_total: Option<usize> = None;
+    let mut last_page_len = 0usize;
+    for page in 1..=MAX_CHECK_RUN_PAGES {
+        let url = format!(
+            "{base}/repos/{canonical}/commits/{sha}/check-runs?per_page={CHECK_RUNS_PER_PAGE}&page={page}"
+        );
+        let resp = apply_headers(client.get(&url), token)
+            .send()
+            .await
+            .map_err(|err| format!("GitHub GET check-runs page {page} failed: {err}"))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "GitHub GET check-runs page {page} returned HTTP {}",
+                resp.status().as_u16()
+            ));
+        }
+        let body: CheckRunsResponse = resp
+            .json()
+            .await
+            .map_err(|err| format!("failed decoding GitHub check-runs page {page}: {err}"))?;
+        if let Some(tc) = body.total_count {
+            expected_total = Some(expected_total.map_or(tc, |prev| prev.max(tc)));
+        }
+        last_page_len = body.check_runs.len();
+        all_runs.extend(body.check_runs);
+        if last_page_len == 0
+            || expected_total.is_some_and(|total| all_runs.len() >= total)
+            || (expected_total.is_none() && last_page_len < CHECK_RUNS_PER_PAGE)
+        {
+            break;
+        }
+    }
+    if let Some(total) = expected_total
+        && total > all_runs.len()
+    {
+        return Err(format!(
+            "GitHub check-runs truncated: collected {} of {total}",
+            all_runs.len()
+        ));
+    }
+    if expected_total.is_none() && last_page_len == CHECK_RUNS_PER_PAGE {
+        return Err(format!(
+            "GitHub check-runs exceeded {MAX_CHECK_RUN_PAGES}-page cap without total_count"
+        ));
+    }
+    Ok(all_runs)
+}
+
+async fn fetch_combined_statuses(
+    client: &Client,
+    base: &str,
+    token: Option<&str>,
+    canonical: &str,
+    sha: &str,
+) -> Result<Vec<RestCommitStatus>, String> {
+    let url = format!("{base}/repos/{canonical}/commits/{sha}/status?per_page=100");
+    let resp = apply_headers(client.get(&url), token)
+        .send()
+        .await
+        .map_err(|err| format!("GitHub GET commit status failed: {err}"))?;
+    if resp.status() == StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GitHub GET commit status returned HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+    resp.json::<CombinedStatusResponse>()
+        .await
+        .map(|body| body.statuses)
+        .map_err(|err| format!("failed decoding GitHub commit status: {err}"))
+}
+
 /// Fetches and aggregates check-runs and legacy commit statuses for `head_sha`.
 pub(crate) async fn fetch_commit_ci_suite(
     api_base_url: &str,
@@ -231,42 +324,17 @@ pub(crate) async fn fetch_commit_ci_suite(
     let canonical = canonicalize_github_repo(repo)
         .ok_or_else(|| format!("invalid GitHub repo slug '{repo}'"))?;
     let sha = head_sha.trim();
-    if sha.is_empty() {
-        return Err("head_sha must not be empty".to_owned());
+    if !is_valid_commit_sha(sha) {
+        return Err(format!("invalid git commit SHA '{sha}'"));
     }
     let client = build_client()?;
     let base = api_base_url.trim_end_matches('/');
 
-    let check_runs_url = format!("{base}/repos/{canonical}/commits/{sha}/check-runs?per_page=100");
-    let runs_resp = apply_headers(client.get(&check_runs_url), token)
-        .send()
-        .await
-        .map_err(|err| format!("GitHub GET check-runs failed: {err}"))?;
-    if !runs_resp.status().is_success() {
-        return Err(format!(
-            "GitHub GET check-runs returned HTTP {}",
-            runs_resp.status().as_u16()
-        ));
-    }
-    let runs_body: CheckRunsResponse = runs_resp
-        .json()
-        .await
-        .map_err(|err| format!("failed decoding GitHub check-runs: {err}"))?;
-
-    let status_url = format!("{base}/repos/{canonical}/commits/{sha}/status?per_page=100");
-    let legacy_statuses: Vec<RestCommitStatus> =
-        match apply_headers(client.get(&status_url), token).send().await {
-            Ok(resp) if resp.status().is_success() => resp
-                .json::<CombinedStatusResponse>()
-                .await
-                .map_or_default(|body| body.statuses),
-            Ok(resp) if resp.status() == StatusCode::NOT_FOUND => Vec::new(),
-            Ok(_) | Err(_) => Vec::new(),
-        };
+    let check_runs = fetch_all_check_runs(&client, base, token, &canonical, sha).await?;
+    let legacy_statuses = fetch_combined_statuses(&client, base, token, &canonical, sha).await?;
 
     let mut max_ts: Option<i64> = None;
-    let run_samples: Vec<CiCheckRunSample<'_>> = runs_body
-        .check_runs
+    let run_samples: Vec<CiCheckRunSample<'_>> = check_runs
         .iter()
         .map(|run| {
             let ts = parse_iso_ms(run.completed_at.as_deref())
@@ -347,4 +415,164 @@ pub(crate) async fn fetch_merge_queue_position(
         .merge_queue_entry?
         .position
         .filter(|pos| *pos > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::extract::{Query, State};
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use serde::Deserialize;
+
+    use super::*;
+
+    const VALID_SHA: &str = "1111111111111111111111111111111111111111";
+
+    #[derive(Deserialize)]
+    struct PageQuery {
+        #[serde(default)]
+        page: Option<usize>,
+    }
+
+    #[derive(Default)]
+    struct CiMock {
+        hits: AtomicUsize,
+        total_count: usize,
+        fail_on_page2: bool,
+        status_code: u16,
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "local loopback mock GitHub server in unit test"
+    )]
+    async fn start_ci_mock(
+        state: Arc<CiMock>,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        let app = Router::new()
+            .route(
+                "/repos/{owner}/{repo}/commits/{sha}/check-runs",
+                get(
+                    |State(st): State<Arc<CiMock>>, Query(q): Query<PageQuery>| async move {
+                        st.hits.fetch_add(1, Ordering::Relaxed);
+                        let page = q.page.unwrap_or(1);
+                        let runs: Vec<serde_json::Value> = if page == 1 {
+                            (1..=100)
+                                .map(|id| json!({"id": id, "name": format!("c-{id}"), "status": "completed", "conclusion": "success"}))
+                                .collect()
+                        } else if page == 2 && st.total_count == 105 {
+                            (101..=105)
+                                .map(|id| {
+                                    let conc = if id == 105 && st.fail_on_page2 { "failure" } else { "success" };
+                                    json!({"id": id, "name": format!("c-{id}"), "status": "completed", "conclusion": conc})
+                                })
+                                .collect()
+                        } else {
+                            (1..=100)
+                                .map(|i| {
+                                    let id = (page - 1) * 100 + i;
+                                    json!({"id": id, "name": format!("c-{id}"), "status": "completed", "conclusion": "success"})
+                                })
+                                .collect()
+                        };
+                        Json(json!({ "total_count": st.total_count, "check_runs": runs }))
+                    },
+                ),
+            )
+            .route(
+                "/repos/{owner}/{repo}/commits/{sha}/status",
+                get(|State(st): State<Arc<CiMock>>| async move {
+                    st.hits.fetch_add(1, Ordering::Relaxed);
+                    let code = StatusCode::from_u16(st.status_code).unwrap_or(StatusCode::OK);
+                    if !code.is_success() {
+                        return code.into_response();
+                    }
+                    Json(json!({ "statuses": [] })).into_response()
+                }),
+            )
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            drop(axum::serve(listener, app).await);
+        });
+        (addr, task)
+    }
+
+    #[tokio::test]
+    async fn fetch_commit_ci_suite_validates_sha_paginates_and_fails_closed() {
+        let state = Arc::new(CiMock {
+            total_count: 105,
+            fail_on_page2: true,
+            status_code: 200,
+            ..CiMock::default()
+        });
+        let (addr, task) = start_ci_mock(Arc::clone(&state)).await;
+        let base = format!("http://{addr}");
+
+        // Invalid / non-hex / path-traversal SHAs fail before issuing any HTTP request.
+        for bad in ["../repos/other", "sha1", "123456", &"g".repeat(40)] {
+            assert!(
+                fetch_commit_ci_suite(&base, Some("t"), "acme/app", bad, 1)
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(state.hits.load(Ordering::Relaxed), 0);
+
+        // Paginated check-runs (>100) fetches page 2 and catches failure #105.
+        let ci = fetch_commit_ci_suite(&base, Some("t"), "acme/app", VALID_SHA, 1)
+            .await
+            .unwrap();
+        assert_eq!(ci.state, ApiEvidenceState::Failed);
+        assert_eq!(ci.info.total_count, 105);
+        assert_eq!(ci.info.passed_count, 104);
+        assert_eq!(ci.info.failed_count, 1);
+
+        // Legacy /status HTTP 500 fails closed instead of silently returning empty statuses.
+        let status_fail = Arc::new(CiMock {
+            total_count: 105,
+            status_code: 500,
+            ..CiMock::default()
+        });
+        let (sf_addr, sf_task) = start_ci_mock(status_fail).await;
+        assert!(
+            fetch_commit_ci_suite(
+                &format!("http://{sf_addr}"),
+                Some("t"),
+                "acme/app",
+                VALID_SHA,
+                1
+            )
+            .await
+            .is_err()
+        );
+
+        // Truncated check-runs exceeding the 5-page cap fail closed.
+        let truncated = Arc::new(CiMock {
+            total_count: 600,
+            status_code: 200,
+            ..CiMock::default()
+        });
+        let (tr_addr, tr_task) = start_ci_mock(truncated).await;
+        assert!(
+            fetch_commit_ci_suite(
+                &format!("http://{tr_addr}"),
+                Some("t"),
+                "acme/app",
+                VALID_SHA,
+                1
+            )
+            .await
+            .is_err()
+        );
+
+        task.abort();
+        sf_task.abort();
+        tr_task.abort();
+    }
 }

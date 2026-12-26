@@ -284,7 +284,7 @@ impl KernelWorkEvidenceSink {
                         trust_level: EvidenceTrustLevel::VerifiedExternal,
                         source_plugin: ctx.source_plugin.to_owned(),
                         payload_json: payload,
-                        observed_at: ctx.observed_at,
+                        observed_at: ctx.observed_at.max(pr_ev.observed_at),
                         idempotency_key: Some(per_thread_key),
                         auto_advance: true,
                     },
@@ -339,13 +339,29 @@ impl WorkEvidenceSink for KernelWorkEvidenceSink {
                     input.observed_at_ms
                 ))
             })?;
-            let parent_id = self
+            let allowed_spaces = self
+                .allowed_spaces_for_connection(&input.connection_id)
+                .await?;
+            let item = self
                 .db
                 .work_items()
                 .get(input.thread_id)
                 .await
                 .map_err(map_store_err)?
-                .and_then(|wi| wi.parent_thread_id);
+                .ok_or_else(|| {
+                    PluginError::ToolInvalid(format!(
+                        "work item thread-{} not found",
+                        input.thread_id.get()
+                    ))
+                })?;
+            if !allowed_spaces.contains(&item.space_id) {
+                return Err(PluginError::ToolRefused(format!(
+                    "connection '{}' is not bound to the Space of work item thread-{}",
+                    input.connection_id.trim(),
+                    input.thread_id.get()
+                )));
+            }
+            let parent_id = item.parent_thread_id;
 
             let outcome = self
                 .db

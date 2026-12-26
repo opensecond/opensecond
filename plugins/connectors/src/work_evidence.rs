@@ -155,7 +155,10 @@ struct PushCommit {
     timestamp: Option<String>,
 }
 
-fn repo_allowed_for_connection(record: &StoredConnectionRecord, canonical_repo: &str) -> bool {
+pub(crate) fn repo_allowed_for_connection(
+    record: &StoredConnectionRecord,
+    canonical_repo: &str,
+) -> bool {
     record.repos.is_empty()
         || record
             .repos
@@ -203,7 +206,6 @@ pub(crate) async fn process_verified_webhook(
                 &payload.check_run.pull_requests,
                 &payload.check_run.status,
                 payload.check_run.conclusion.as_deref(),
-                false,
                 fallback_ms,
             )
             .await
@@ -230,7 +232,6 @@ pub(crate) async fn process_verified_webhook(
                 &payload.check_suite.pull_requests,
                 &payload.check_suite.status,
                 payload.check_suite.conclusion.as_deref(),
-                true,
                 fallback_ms,
             )
             .await
@@ -257,7 +258,6 @@ pub(crate) async fn process_verified_webhook(
                 &payload.workflow_run.pull_requests,
                 &payload.workflow_run.status,
                 payload.workflow_run.conclusion.as_deref(),
-                false,
                 fallback_ms,
             )
             .await
@@ -379,10 +379,7 @@ async fn record_reverts_from_pr_body(
     };
     let mut count = 0;
     for reverted_sha in extract_reverted_commit_shas(body) {
-        let ext_uri = pr
-            .html_url
-            .clone()
-            .unwrap_or_else(|| format!("https://github.com/{repo}/pull/{}", pr.number));
+        let ext_uri = canonical_pr_uri(pr.html_url.as_deref(), repo, pr.number);
         let key = format!("github:revert:{repo}:pr-{}:{reverted_sha}", pr.number);
         if let Ok(reverted) = sink
             .record_revert_by_commit_sha(RevertCommitEvidenceInput {
@@ -506,6 +503,7 @@ async fn handle_pull_request_webhook(
     for thread_id in threads {
         recorded_count += record_pr_and_ci(
             sink,
+            &record.connection_id,
             thread_id,
             &repo,
             &pr,
@@ -582,14 +580,13 @@ async fn handle_ci_webhook(
     pull_requests: &[LinkedPrRef],
     status: &str,
     conclusion: Option<&str>,
-    is_suite_level: bool,
     fallback_ms: i64,
 ) -> WebhookEvidenceOutcome {
     if !repo_allowed_for_connection(record, repo) {
         return WebhookEvidenceOutcome::default();
     }
     let sha = head_sha.trim();
-    if sha.is_empty() {
+    if !crate::github_api::is_valid_commit_sha(sha) {
         return WebhookEvidenceOutcome::default();
     }
 
@@ -602,7 +599,7 @@ async fn handle_ci_webhook(
         .await
         .ok();
     let fallback_ci = if ci_from_rest.is_none() {
-        build_fallback_ci(sha, status, conclusion, is_suite_level, fallback_ms)
+        build_fallback_ci(sha, status, conclusion, fallback_ms)
     } else {
         None
     };
@@ -619,7 +616,15 @@ async fn handle_ci_webhook(
         let Some(target_ref) = format_pr_target_ref(repo, pr_number) else {
             continue;
         };
-        let input = build_ci_evidence_input(thread_id, repo, pr_number, &target_ref, sha, ci);
+        let input = build_ci_evidence_input(
+            &record.connection_id,
+            thread_id,
+            repo,
+            pr_number,
+            &target_ref,
+            sha,
+            ci,
+        );
         if let Err(err) = sink.record_evidence(input).await {
             tracing::debug!(error = %err, target_ref, "failed recording CI evidence");
         } else {
@@ -641,7 +646,6 @@ fn build_fallback_ci(
     sha: &str,
     status: &str,
     conclusion: Option<&str>,
-    is_suite_level: bool,
     observed_at_ms: i64,
 ) -> Option<crate::github_api::AggregatedCommitCi> {
     let completed = status.trim().eq_ignore_ascii_case("completed");
@@ -673,21 +677,8 @@ fn build_fallback_ci(
             },
             observed_at_ms,
         }),
-        Some("success" | "neutral" | "skipped") if is_suite_level => {
-            Some(crate::github_api::AggregatedCommitCi {
-                state: EvidenceState::Passed,
-                info: opensecond_core::work_item::CiSuiteEvidenceInfo {
-                    head_sha: sha.to_owned(),
-                    passed_count: 1,
-                    failed_count: 0,
-                    pending_count: 0,
-                    total_count: 1,
-                },
-                observed_at_ms,
-            })
-        }
-        // Anti-false-green rule: never fabricate 1/1 green from a lone check_run or workflow_run
-        // when REST aggregation failed.
+        // Anti-false-green rule: REST-failure fallback never emits Passed (not even for
+        // check_suite, which covers only a single GitHub App).
         _ => None,
     }
 }
@@ -738,10 +729,10 @@ async fn handle_push_webhook(
             continue;
         }
         let observed_ms = parse_iso_ms(commit.timestamp.as_deref()).unwrap_or(now_ms);
-        let uri = commit
-            .url
-            .clone()
-            .unwrap_or_else(|| format!("https://github.com/{repo}/commit/{}", commit.id));
+        let uri = sanitize_external_uri(
+            commit.url.as_deref(),
+            format!("https://github.com/{repo}/commit/{}", commit.id),
+        );
         for reverted_sha in reverted_shas {
             let key = format!("github:revert:{repo}:{}:{reverted_sha}", commit.id);
             match sink
@@ -840,6 +831,7 @@ pub(crate) async fn reconcile_bound_pr(
 
     record_pr_and_ci(
         sink,
+        &record.connection_id,
         thread_id,
         &canonical_repo,
         &pr,
@@ -933,6 +925,7 @@ pub(crate) async fn reconcile_connection_prs(
 }
 
 fn build_ci_evidence_input(
+    connection_id: &str,
     thread_id: RoomId,
     repo: &str,
     pr_number: u64,
@@ -950,6 +943,7 @@ fn build_ci_evidence_input(
         ci.observed_at_ms
     );
     RecordEvidenceInput {
+        connection_id: connection_id.to_owned(),
         thread_id,
         kind: EvidenceKind::CiSuite,
         external_uri: format!("https://github.com/{repo}/pull/{pr_number}/checks"),
@@ -970,6 +964,35 @@ fn build_ci_evidence_input(
     }
 }
 
+fn sanitize_external_uri(raw: Option<&str>, fallback: String) -> String {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return fallback;
+    };
+    if trimmed
+        .bytes()
+        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return fallback;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("https://") {
+        if !rest.is_empty() && !rest.starts_with('/') {
+            return trimmed.to_owned();
+        }
+        return fallback;
+    }
+    if let Some(rest) = lower.strip_prefix("http://") {
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            if let Some(after) = rest.strip_prefix(host)
+                && (after.is_empty() || after.starts_with(':') || after.starts_with('/'))
+            {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    fallback
+}
+
 fn canonical_pr_uri(html_url: Option<&str>, repo: &str, pr_number: u64) -> String {
     let default_uri = format!("https://github.com/{repo}/pull/{pr_number}");
     let Some(raw) = html_url.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -979,7 +1002,7 @@ fn canonical_pr_uri(html_url: Option<&str>, repo: &str, pr_number: u64) -> Strin
     if lower.starts_with("https://github.com/") || lower.starts_with("http://github.com/") {
         default_uri
     } else {
-        raw.to_owned()
+        sanitize_external_uri(Some(raw), default_uri)
     }
 }
 
@@ -988,6 +1011,7 @@ fn canonical_pr_uri(html_url: Option<&str>, repo: &str, pr_number: u64) -> Strin
     reason = "builds the PR evidence input with all normalized GitHub fields"
 )]
 fn build_pr_evidence_input(
+    connection_id: &str,
     thread_id: RoomId,
     repo: &str,
     pr: &GitHubRestPullRequest,
@@ -1070,6 +1094,7 @@ fn build_pr_evidence_input(
         observed_ms
     );
     RecordEvidenceInput {
+        connection_id: connection_id.to_owned(),
         thread_id,
         kind: EvidenceKind::Pr,
         external_uri: pr_uri,
@@ -1088,6 +1113,7 @@ fn build_pr_evidence_input(
 )]
 async fn record_pr_and_ci(
     sink: &Arc<dyn WorkEvidenceSink>,
+    connection_id: &str,
     thread_id: RoomId,
     repo: &str,
     pr: &GitHubRestPullRequest,
@@ -1108,6 +1134,7 @@ async fn record_pr_and_ci(
     let head_sha = pr.head.as_ref().and_then(|h| h.sha.as_deref());
     let effective_ci = ci_suite.filter(|ci| ci.info.total_count > 0);
     let pr_input = build_pr_evidence_input(
+        connection_id,
         thread_id,
         repo,
         pr,
@@ -1120,9 +1147,17 @@ async fn record_pr_and_ci(
         approved_hint,
         observed_ms,
     );
-    let ci_input = effective_ci
-        .zip(head_sha)
-        .map(|(ci, sha)| build_ci_evidence_input(thread_id, repo, pr.number, &target_ref, sha, ci));
+    let ci_input = effective_ci.zip(head_sha).map(|(ci, sha)| {
+        build_ci_evidence_input(
+            connection_id,
+            thread_id,
+            repo,
+            pr.number,
+            &target_ref,
+            sha,
+            ci,
+        )
+    });
 
     let mut count = 0;
     if is_merged {
@@ -1308,6 +1343,7 @@ mod tests {
         check_runs: Mutex<BTreeMap<String, Value>>,
         check_runs_status: Mutex<StatusCode>,
         statuses: Mutex<BTreeMap<String, Value>>,
+        statuses_status: Mutex<StatusCode>,
         graphql_response: Mutex<Option<(StatusCode, Value)>>,
     }
 
@@ -1350,6 +1386,10 @@ mod tests {
                 get(
                     |State(st): State<Arc<MockApiState>>,
                      Path((_, _, sha)): Path<(String, String, String)>| async move {
+                        let code = *st.statuses_status.lock().unwrap();
+                        if !code.is_success() && code.as_u16() != 0 {
+                            return code.into_response();
+                        }
                         let body = st
                             .statuses
                             .lock()
@@ -1402,13 +1442,16 @@ mod tests {
         }
     }
 
+    const TEST_SHA1: &str = "1111111111111111111111111111111111111111";
+    const TEST_SHA_UNMATCHED: &str = "9999999999999999999999999999999999999999";
+
     fn bound_sink() -> (Arc<MockSink>, Arc<dyn WorkEvidenceSink>) {
         let mock_sink = Arc::new(MockSink::default());
         mock_sink.add_binding(ActivePrBinding {
             thread_id: RoomId::new(10),
             repo: "acme/app".to_owned(),
             pr_number: 42,
-            last_head_sha: Some("sha1".to_owned()),
+            last_head_sha: Some(TEST_SHA1.to_owned()),
         });
         let sink: Arc<dyn WorkEvidenceSink> = mock_sink.clone();
         (mock_sink, sink)
@@ -1435,25 +1478,20 @@ mod tests {
     async fn webhook_pr_draft_queue_canonical_uri_and_merge_order() {
         let api_state = Arc::new(MockApiState {
             check_runs_status: Mutex::new(StatusCode::OK),
+            statuses_status: Mutex::new(StatusCode::OK),
             ..MockApiState::default()
         });
         let (addr, task) = start_mock_api(Arc::clone(&api_state)).await;
         let record = test_record(format!("http://{addr}"));
         let (mock_sink, sink) = bound_sink();
 
-        let draft_body = br#"{
-          "action": "opened",
-          "repository": { "full_name": "Acme/App", "default_branch": "main" },
-          "pull_request": {
-            "number": 42, "state": "open", "draft": true, "merged": false,
-            "html_url": "https://github.com/Acme/App/pull/42",
-            "head": { "ref": "feature/x", "sha": "sha1" },
-            "updated_at": "2026-12-06T12:00:00Z"
-          }
-        }"#;
-        let out = send_webhook(&sink, &record, "pull_request", draft_body).await;
+        let draft_body = format!(
+            r#"{{"action":"opened","repository":{{"full_name":"Acme/App","default_branch":"main"}},"pull_request":{{"number":42,"state":"open","draft":true,"merged":false,"html_url":"https://github.com/Acme/App/pull/42","head":{{"ref":"feature/x","sha":"{TEST_SHA1}"}},"updated_at":"2026-12-06T12:00:00Z"}}}}"#
+        );
+        let out = send_webhook(&sink, &record, "pull_request", draft_body.as_bytes()).await;
         assert!(out.handled);
         let draft_ev = &mock_sink.recorded()[0];
+        assert_eq!(draft_ev.connection_id, "gh-test");
         assert_eq!(draft_ev.external_uri, "https://github.com/acme/app/pull/42");
         assert_eq!(draft_ev.payload_json["mergeState"], "draft");
         assert_eq!(draft_ev.payload_json["confirmedBy"], "github");
@@ -1466,42 +1504,25 @@ mod tests {
                 }}}
             }),
         ));
-        let ready_body = br#"{
-          "action": "enqueued",
-          "repository": { "full_name": "acme/app", "default_branch": "main" },
-          "pull_request": {
-            "number": 42, "state": "open", "draft": false, "merged": false,
-            "auto_merge": { "enabled_by": { "login": "owner" } },
-            "html_url": "https://github.com/acme/app/pull/42",
-            "head": { "ref": "feature/x", "sha": "sha1" },
-            "updated_at": "2026-12-06T12:01:00Z"
-          }
-        }"#;
-        send_webhook(&sink, &record, "pull_request", ready_body).await;
+        let ready_body = format!(
+            r#"{{"action":"enqueued","repository":{{"full_name":"acme/app","default_branch":"main"}},"pull_request":{{"number":42,"state":"open","draft":false,"merged":false,"auto_merge":{{"enabled_by":{{"login":"owner"}}}},"html_url":"https://github.com/acme/app/pull/42","head":{{"ref":"feature/x","sha":"{TEST_SHA1}"}},"updated_at":"2026-12-06T12:01:00Z"}}}}"#
+        );
+        send_webhook(&sink, &record, "pull_request", ready_body.as_bytes()).await;
         let queued = mock_sink.recorded().pop().unwrap();
         assert_eq!(queued.payload_json["mergeState"], "in_merge_queue");
         assert_eq!(queued.payload_json["mergeQueuePosition"], 2);
 
         api_state.check_runs.lock().unwrap().insert(
-            "sha1".to_owned(),
+            TEST_SHA1.to_owned(),
             json!({ "check_runs": [
                 { "id": 10, "name": "ci", "status": "completed", "conclusion": "success", "completed_at": "2026-12-06T12:04:00Z" }
             ]}),
         );
-        let merged_body = br#"{
-          "action": "closed",
-          "repository": { "full_name": "acme/app", "default_branch": "main" },
-          "pull_request": {
-            "number": 42, "state": "closed", "draft": false, "merged": true,
-            "merged_at": "2026-12-06T12:05:00Z",
-            "merge_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "html_url": "https://github.com/Acme/App/pull/42",
-            "head": { "ref": "feature/x", "sha": "sha1" },
-            "updated_at": "2026-12-06T12:05:00Z"
-          }
-        }"#;
+        let merged_body = format!(
+            r#"{{"action":"closed","repository":{{"full_name":"acme/app","default_branch":"main"}},"pull_request":{{"number":42,"state":"closed","draft":false,"merged":true,"merged_at":"2026-12-06T12:05:00Z","merge_commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","html_url":"https://github.com/Acme/App/pull/42","head":{{"ref":"feature/x","sha":"{TEST_SHA1}"}},"updated_at":"2026-12-06T12:05:00Z"}}}}"#
+        );
         let before_merge = mock_sink.recorded().len();
-        send_webhook(&sink, &record, "pull_request", merged_body).await;
+        send_webhook(&sink, &record, "pull_request", merged_body.as_bytes()).await;
         let after = mock_sink.recorded();
         let added = &after[before_merge..];
         assert_eq!(added.len(), 2);
@@ -1521,11 +1542,12 @@ mod tests {
     async fn webhook_ci_aggregation_and_anti_false_green() {
         let api_state = Arc::new(MockApiState {
             check_runs_status: Mutex::new(StatusCode::OK),
+            statuses_status: Mutex::new(StatusCode::OK),
             graphql_response: Mutex::new(Some((StatusCode::NOT_FOUND, json!({})))),
             ..MockApiState::default()
         });
         api_state.check_runs.lock().unwrap().insert(
-            "sha1".to_owned(),
+            TEST_SHA1.to_owned(),
             json!({ "check_runs": [
                 { "id": 1, "name": "test", "status": "completed", "conclusion": "failure", "app": { "slug": "gha" } },
                 { "id": 2, "name": "test", "status": "completed", "conclusion": "success", "app": { "slug": "gha" } },
@@ -1533,7 +1555,7 @@ mod tests {
             ]}),
         );
         api_state.statuses.lock().unwrap().insert(
-            "sha1".to_owned(),
+            TEST_SHA1.to_owned(),
             json!({ "statuses": [
                 { "context": "preview", "state": "success", "updated_at": "2026-12-06T12:02:00Z" }
             ]}),
@@ -1542,42 +1564,59 @@ mod tests {
         let record = test_record(format!("http://{addr}"));
         let (mock_sink, sink) = bound_sink();
 
-        let check_run_body = br#"{
-          "action": "completed",
-          "repository": { "full_name": "acme/app" },
-          "check_run": {
-            "head_sha": "sha1", "status": "completed", "conclusion": "success",
-            "completed_at": "2026-12-06T12:02:00Z", "pull_requests": []
-          }
-        }"#;
-        let ci_out = send_webhook(&sink, &record, "check_run", check_run_body).await;
+        let check_run_body = format!(
+            r#"{{"action":"completed","repository":{{"full_name":"acme/app"}},"check_run":{{"head_sha":"{TEST_SHA1}","status":"completed","conclusion":"success","completed_at":"2026-12-06T12:02:00Z","pull_requests":[]}}}}"#
+        );
+        let ci_out = send_webhook(&sink, &record, "check_run", check_run_body.as_bytes()).await;
         assert!(ci_out.handled);
         let ci_ev = mock_sink.recorded().pop().unwrap();
+        assert_eq!(ci_ev.connection_id, "gh-test");
         assert_eq!(ci_ev.kind, EvidenceKind::CiSuite);
         assert_eq!(ci_ev.state, EvidenceState::Pending);
         assert_eq!(ci_ev.payload_json["passedCount"], 2);
         assert_eq!(ci_ev.payload_json["pendingCount"], 1);
         assert_eq!(ci_ev.payload_json["totalCount"], 3);
 
-        *api_state.check_runs_status.lock().unwrap() = StatusCode::INTERNAL_SERVER_ERROR;
-        let before = mock_sink.recorded().len();
-        let blocked = send_webhook(&sink, &record, "check_run", check_run_body).await;
-        assert!(!blocked.handled);
-        assert_eq!(mock_sink.recorded().len(), before);
+        // /status HTTP 500 fails closed instead of ignoring legacy statuses.
+        *api_state.statuses_status.lock().unwrap() = StatusCode::INTERNAL_SERVER_ERROR;
+        let before_status_err = mock_sink.recorded().len();
+        assert!(
+            !send_webhook(&sink, &record, "check_run", check_run_body.as_bytes())
+                .await
+                .handled
+        );
+        assert_eq!(mock_sink.recorded().len(), before_status_err);
 
-        let suite_body = br#"{
-          "action": "completed",
-          "repository": { "full_name": "acme/app" },
-          "check_suite": {
-            "head_sha": "sha1", "status": "completed", "conclusion": "success",
-            "updated_at": "2026-12-06T12:03:00Z", "pull_requests": [{ "number": 42 }]
-          }
-        }"#;
-        let suite_out = send_webhook(&sink, &record, "check_suite", suite_body).await;
-        assert!(suite_out.handled);
+        // Passing check_run and passing single-app check_suite with REST 500 NEVER emit Passed.
+        *api_state.statuses_status.lock().unwrap() = StatusCode::OK;
+        *api_state.check_runs_status.lock().unwrap() = StatusCode::INTERNAL_SERVER_ERROR;
+        assert!(
+            !send_webhook(&sink, &record, "check_run", check_run_body.as_bytes())
+                .await
+                .handled
+        );
+        let suite_pass = format!(
+            r#"{{"action":"completed","repository":{{"full_name":"acme/app"}},"check_suite":{{"head_sha":"{TEST_SHA1}","status":"completed","conclusion":"success","updated_at":"2026-12-06T12:03:00Z","pull_requests":[{{"number":42}}]}}}}"#
+        );
+        assert!(
+            !send_webhook(&sink, &record, "check_suite", suite_pass.as_bytes())
+                .await
+                .handled
+        );
+        assert_eq!(mock_sink.recorded().len(), before_status_err);
+
+        // Failing check_suite with REST 500 safely falls back to Failed.
+        let suite_fail = format!(
+            r#"{{"action":"completed","repository":{{"full_name":"acme/app"}},"check_suite":{{"head_sha":"{TEST_SHA1}","status":"completed","conclusion":"failure","updated_at":"2026-12-06T12:04:00Z","pull_requests":[{{"number":42}}]}}}}"#
+        );
+        assert!(
+            send_webhook(&sink, &record, "check_suite", suite_fail.as_bytes())
+                .await
+                .handled
+        );
         assert_eq!(
             mock_sink.recorded().last().unwrap().state,
-            EvidenceState::Passed
+            EvidenceState::Failed
         );
 
         task.abort();
@@ -1587,11 +1626,12 @@ mod tests {
     async fn webhook_push_reverts_unmatched_and_rest_reconcile() {
         let api_state = Arc::new(MockApiState {
             check_runs_status: Mutex::new(StatusCode::OK),
+            statuses_status: Mutex::new(StatusCode::OK),
             graphql_response: Mutex::new(Some((StatusCode::NOT_FOUND, json!({})))),
             ..MockApiState::default()
         });
         api_state.check_runs.lock().unwrap().insert(
-            "sha1".to_owned(),
+            TEST_SHA1.to_owned(),
             json!({ "check_runs": [
                 { "id": 10, "name": "ci", "status": "completed", "conclusion": "success", "completed_at": "2026-12-06T12:04:00Z" }
             ]}),
@@ -1600,7 +1640,7 @@ mod tests {
             "number": 42, "state": "open", "draft": false, "merged": false,
             "auto_merge": { "enabled_by": { "login": "owner" } },
             "html_url": "https://github.com/Acme/App/pull/42",
-            "head": { "ref": "feature/x", "sha": "sha1" },
+            "head": { "ref": "feature/x", "sha": TEST_SHA1 },
             "updated_at": "2026-12-06T12:09:00Z"
         });
         let (addr, task) = start_mock_api(Arc::clone(&api_state)).await;
@@ -1628,9 +1668,11 @@ mod tests {
         );
 
         let before_unmatched = mock_sink.recorded().len();
-        let unmatched_body = br#"{"action":"opened","repository":{"full_name":"acme/app","default_branch":"main"},"pull_request":{"number":999,"state":"open","draft":false,"merged":false,"html_url":"https://github.com/acme/app/pull/999","head":{"ref":"chore/unrelated","sha":"zzz"},"updated_at":"2026-12-06T12:08:00Z"}}"#;
+        let unmatched_body = format!(
+            r#"{{"action":"opened","repository":{{"full_name":"acme/app","default_branch":"main"}},"pull_request":{{"number":999,"state":"open","draft":false,"merged":false,"html_url":"https://github.com/acme/app/pull/999","head":{{"ref":"chore/unrelated","sha":"{TEST_SHA_UNMATCHED}"}},"updated_at":"2026-12-06T12:08:00Z"}}}}"#
+        );
         assert!(
-            !send_webhook(&sink, &record, "pull_request", unmatched_body)
+            !send_webhook(&sink, &record, "pull_request", unmatched_body.as_bytes())
                 .await
                 .handled
         );
@@ -1648,6 +1690,7 @@ mod tests {
         let synced = mock_sink.recorded();
         let synced_added = &synced[before_sync..];
         assert_eq!(synced_added.len(), 2);
+        assert_eq!(synced_added[0].connection_id, "gh-test");
         assert_eq!(
             synced_added[0].external_uri,
             "https://github.com/acme/app/pull/42"
@@ -1666,5 +1709,46 @@ mod tests {
         assert_eq!(synced_added[1].state, EvidenceState::Passed);
 
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn uri_scheme_sanitization_rejects_non_https_and_non_loopback() {
+        assert_eq!(
+            canonical_pr_uri(Some("javascript:alert(1)"), "acme/app", 42),
+            "https://github.com/acme/app/pull/42"
+        );
+        assert_eq!(
+            canonical_pr_uri(Some("http://evil.example/pull/42"), "acme/app", 42),
+            "https://github.com/acme/app/pull/42"
+        );
+        assert_eq!(
+            canonical_pr_uri(Some("http://localhost.evil.com/pull/42"), "acme/app", 42),
+            "https://github.com/acme/app/pull/42"
+        );
+        assert_eq!(
+            canonical_pr_uri(
+                Some("https://git.corp.example/acme/app/pull/42"),
+                "acme/app",
+                42
+            ),
+            "https://git.corp.example/acme/app/pull/42"
+        );
+        assert_eq!(
+            canonical_pr_uri(
+                Some("http://127.0.0.1:8080/acme/app/pull/42"),
+                "acme/app",
+                42
+            ),
+            "http://127.0.0.1:8080/acme/app/pull/42"
+        );
+
+        let record = test_record("http://127.0.0.1:1".to_owned());
+        let (mock_sink, sink) = bound_sink();
+        let bad_push = br#"{"ref":"refs/heads/main","repository":{"full_name":"acme/app","default_branch":"main"},"commits":[{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","message":"This reverts commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.","url":"javascript:alert(1)","timestamp":"2026-12-06T12:07:00Z"}]}"#;
+        assert!(send_webhook(&sink, &record, "push", bad_push).await.handled);
+        assert_eq!(
+            mock_sink.reverts()[0].external_uri,
+            "https://github.com/acme/app/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        );
     }
 }

@@ -45,6 +45,7 @@ use crate::sqlite_store::JisrSqliteStore;
 use crate::store::{JisrPluginStore, StoredConnectionRecord, default_config};
 use crate::work_evidence::{
     process_verified_webhook, reconcile_bound_pr, reconcile_connection_prs,
+    repo_allowed_for_connection,
 };
 
 const DEFAULT_API_BASE_URL: &str = "https://api.github.com";
@@ -766,18 +767,33 @@ impl JisrService {
 
         let mut response =
             self.record_webhook_result(record.connection_id.clone(), headers.event, result);
+        self.apply_webhook_work_evidence(&record, &tenant, headers.event, body, now, &mut response)
+            .await;
 
-        if let Some(sink) = self.inner.work_evidence.get()
-            && let Some(event_name) = headers.event
+        Ok(response)
+    }
+
+    async fn apply_webhook_work_evidence(
+        &self,
+        record: &StoredConnectionRecord,
+        tenant: &TenantKey,
+        event_name: Option<&str>,
+        body: &[u8],
+        now: Timestamp,
+        response: &mut JisrWebhookResponse,
+    ) {
+        if response.status != JisrWebhookStatus::Duplicate
+            && let Some(sink) = self.inner.work_evidence.get()
+            && let Some(event_name) = event_name
         {
             let token = self
                 .inner
                 .secrets
-                .resolve_sync(&tenant, DEFAULT_TOKEN_SECRET_KEY)
+                .resolve_sync(tenant, DEFAULT_TOKEN_SECRET_KEY)
                 .ok();
             let now_ms = now.unix_secs().saturating_mul(1_000);
             let outcome =
-                process_verified_webhook(sink, &record, token.as_deref(), event_name, body, now_ms)
+                process_verified_webhook(sink, record, token.as_deref(), event_name, body, now_ms)
                     .await;
             if response.status == JisrWebhookStatus::Ignored && outcome.handled {
                 response.status = JisrWebhookStatus::Emitted;
@@ -785,8 +801,12 @@ impl JisrService {
                 response.detail = Some(event_name.to_owned());
             }
         }
-
-        Ok(response)
+        if response.status == JisrWebhookStatus::Ignored {
+            self.inner
+                .counters
+                .webhooks_ignored
+                .fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub(crate) async fn reconcile_pr_for_thread(
@@ -809,12 +829,7 @@ impl JisrService {
             if !record.enabled || record.meta().is_sync_suspended_at(self.now_jisr()) {
                 continue;
             }
-            let covers_repo = record
-                .repos
-                .iter()
-                .filter_map(|slug| canonicalize_github_repo(slug))
-                .any(|slug| slug == canonical_repo);
-            if !covers_repo {
+            if !repo_allowed_for_connection(&record, &canonical_repo) {
                 continue;
             }
             let lookup = PrBindingLookup {
@@ -910,18 +925,12 @@ impl JisrService {
                     detail: event_header.map(str::to_owned),
                 }
             }
-            WebhookIngestResult::Ignored { event, reason } => {
-                self.inner
-                    .counters
-                    .webhooks_ignored
-                    .fetch_add(1, Ordering::Relaxed);
-                JisrWebhookResponse {
-                    connection_id,
-                    status: JisrWebhookStatus::Ignored,
-                    external_id: None,
-                    detail: Some(format!("{event}: {reason}")),
-                }
-            }
+            WebhookIngestResult::Ignored { event, reason } => JisrWebhookResponse {
+                connection_id,
+                status: JisrWebhookStatus::Ignored,
+                external_id: None,
+                detail: Some(format!("{event}: {reason}")),
+            },
         }
     }
 

@@ -17,6 +17,8 @@ use crate::error::PluginError;
 /// External proof observation submitted by a verified inbound connector plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordEvidenceInput {
+    /// Connector connection identifier (used by the kernel to enforce Space containment).
+    pub connection_id: String,
     /// Target work-item thread identifier.
     pub thread_id: RoomId,
     /// Evidence kind (`Pr`, `CiSuite`, `Commit`, ...).

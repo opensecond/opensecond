@@ -68,6 +68,7 @@ impl Assistant for NoopAssistant {
 struct TestHarness {
     dir: TempDir,
     db: Database,
+    clock: Arc<ManualClock>,
     state: AppState,
     router: Router,
     bearer: String,
@@ -81,7 +82,7 @@ async fn setup_app() -> TestHarness {
     let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
     let db = Database::connect(&url).await.unwrap();
     let deps = Dependencies {
-        clock,
+        clock: Arc::clone(&clock) as _,
         random: Arc::new(OsRandom),
         assistant: Arc::new(NoopAssistant),
         secrets_dir: dir.path().join("secrets"),
@@ -105,6 +106,7 @@ async fn setup_app() -> TestHarness {
     TestHarness {
         dir,
         db,
+        clock,
         state,
         router,
         bearer,
@@ -190,6 +192,7 @@ async fn post_signed_webhook(
 
 #[derive(Default)]
 struct MockGitHubState {
+    hits: std::sync::atomic::AtomicUsize,
     pulls: Mutex<BTreeMap<u64, Value>>,
     check_runs: Mutex<BTreeMap<String, Value>>,
     statuses: Mutex<BTreeMap<String, Value>>,
@@ -210,6 +213,7 @@ async fn start_mock_github(
             get(
                 |State(st): State<Arc<MockGitHubState>>,
                  Path((_, _, num)): Path<(String, String, u64)>| async move {
+                    st.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     match st.pulls.lock().unwrap().get(&num).cloned() {
                         Some(body) => Json(body).into_response(),
                         None => StatusCode::NOT_FOUND.into_response(),
@@ -222,6 +226,7 @@ async fn start_mock_github(
             get(
                 |State(st): State<Arc<MockGitHubState>>,
                  Path((_, _, sha)): Path<(String, String, String)>| async move {
+                    st.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let body = st
                         .check_runs
                         .lock()
@@ -238,6 +243,7 @@ async fn start_mock_github(
             get(
                 |State(st): State<Arc<MockGitHubState>>,
                  Path((_, _, sha)): Path<(String, String, String)>| async move {
+                    st.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let body = st
                         .statuses
                         .lock()
@@ -252,6 +258,7 @@ async fn start_mock_github(
         .route(
             "/graphql",
             post(|State(st): State<Arc<MockGitHubState>>| async move {
+                st.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 match st.graphql.lock().unwrap().clone() {
                     Some((code, body)) => (code, Json(body)).into_response(),
                     None => StatusCode::NOT_FOUND.into_response(),
@@ -893,12 +900,27 @@ async fn binding_priority_space_isolation_strict_target_ref_and_ambiguity() {
         ApiCheckStatus::Pending
     );
 
-    // Bind gh-main to other_space -> now PR #99 binds thread_c cleanly!
+    // Bind gh-main to other_space -> a subsequent PR #99 update now binds thread_c cleanly.
     let gh_obj = ConnectionSource::of("github:gh-main").unwrap().object();
     h.db.connections()
         .set_bindings(&gh_obj, &[SpaceId::PERSONAL, other_space.id], now)
         .await
         .unwrap();
+    let pr99_after_bind = serde_json::to_vec(&json!({
+        "action": "synchronize",
+        "repository": { "full_name": "acme/app", "default_branch": "main" },
+        "pull_request": {
+            "id": 2002,
+            "number": 99,
+            "title": "PR 99",
+            "state": "open",
+            "draft": false,
+            "merged": false,
+            "head": { "ref": format!("os/thread-{}", thread_c.get()), "sha": "9999999999999999999999999999999999999999" },
+            "updated_at": "2026-12-06T12:11:30Z"
+        }
+    }))
+    .unwrap();
     assert_eq!(
         post_signed_webhook(
             &h.router,
@@ -906,7 +928,7 @@ async fn binding_priority_space_isolation_strict_target_ref_and_ambiguity() {
             secret,
             "pull_request",
             "p2-retry",
-            &pr99
+            &pr99_after_bind
         )
         .await
         .0,
@@ -1398,6 +1420,347 @@ async fn pre_ship_push_revert_shipped_lock_and_security_invariants() {
         200
     );
     assert_no_evidence(&h, unrelated_thread).await;
+
+    mock_task.abort();
+    h.state.plugins().shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn audit_blockers_dedup_space_refusal_skewed_revert_wildcard_and_force_merge() {
+    use opensecond_plugin_sdk::{
+        PluginError, RecordEvidenceInput as SdkRecordEvidenceInput, WorkEvidenceSink as _,
+    };
+    use opensecond_server::plugins::work_evidence::KernelWorkEvidenceSink;
+    use std::sync::atomic::Ordering;
+
+    let h = setup_app().await;
+    let mock = Arc::new(MockGitHubState::default());
+    let (addr, mock_task) = start_mock_github(Arc::clone(&mock)).await;
+    let secret = "unit-webhook-secret";
+    configure_jisr(&h, addr, secret).await;
+
+    let now = h.state.clock().now();
+    let other_space =
+        h.db.spaces()
+            .create(
+                &NewSpace {
+                    name: "Unbound".to_owned(),
+                    ..NewSpace::default()
+                },
+                now,
+            )
+            .await
+            .unwrap();
+    let other_scope =
+        h.db.scopes()
+            .create_channel(
+                NewChannel {
+                    space: other_space.id,
+                    name: "unbound-room".to_owned(),
+                    visibility: Visibility::Public,
+                    agents: Vec::new(),
+                    by: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+    let (_, unbound_thread) =
+        create_task_thread(&h, "Cross-space target", None, Some(other_scope.id)).await;
+
+    // 1. Kernel refuses direct record_evidence targeting a Space not bound to connection_id.
+    let sink = KernelWorkEvidenceSink::new(h.db.clone(), Arc::clone(&h.clock) as _)
+        .for_plugin(JISR_PLUGIN_ID);
+    let refused = sink
+        .record_evidence(SdkRecordEvidenceInput {
+            connection_id: "gh-main".to_owned(),
+            thread_id: unbound_thread,
+            kind: EvidenceKind::Pr,
+            external_uri: "https://github.com/acme/app/pull/1".to_owned(),
+            external_id: Some("github:acme/app#1".to_owned()),
+            commit_sha: Some("1111111111111111111111111111111111111111".to_owned()),
+            state: EvidenceState::Open,
+            payload_json: json!({ "repo": "acme/app", "number": 1, "mergeState": "open" }),
+            observed_at_ms: now.as_millisecond(),
+            idempotency_key: "cross-space-denied".to_owned(),
+        })
+        .await;
+    assert!(matches!(refused, Err(PluginError::ToolRefused(_))));
+    assert_no_evidence(&h, unbound_thread).await;
+
+    // 2. Duplicate webhook delivery skips process_verified_webhook (0 extra API hits);
+    //    handled check_run does NOT bump webhooksIgnored, whereas unhandled delivery DOES.
+    let (_, dup_thread) = create_task_thread(&h, "Dedup & force-merge", None, None).await;
+    post_json(
+        &h.router,
+        &format!("/api/threads/{}/work/evidence/link-pr", dup_thread.get()),
+        &h.bearer,
+        json!({ "repo": "acme/app", "number": 71 }),
+    )
+    .await;
+    let sha1 = "1111111111111111111111111111111111111111";
+    let sha2 = "2222222222222222222222222222222222222222";
+    let merge_sha = "3333333333333333333333333333333333333333";
+    mock.check_runs.lock().unwrap().insert(
+        sha1.to_owned(),
+        check_runs_json(2, 0, 0, "2026-12-06T12:10:00Z"),
+    );
+    let open_pr = serde_json::to_vec(&json!({
+        "action": "opened",
+        "repository": { "full_name": "acme/app", "default_branch": "main" },
+        "pull_request": {
+            "id": 7100, "number": 71, "title": "PR 71", "state": "open", "draft": false,
+            "merged": false, "head": { "ref": "feat/71", "sha": sha1 },
+            "updated_at": "2026-12-06T12:10:00Z"
+        }
+    }))
+    .unwrap();
+    let (st, _) = post_signed_webhook(
+        &h.router,
+        "gh-main",
+        secret,
+        "pull_request",
+        "dup-1",
+        &open_pr,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let hits_after_first = mock.hits.load(Ordering::Relaxed);
+    assert!(hits_after_first > 0);
+    let (st, body) = post_signed_webhook(
+        &h.router,
+        "gh-main",
+        secret,
+        "pull_request",
+        "dup-1",
+        &open_pr,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let dup_json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(dup_json["status"], "duplicate");
+    assert_eq!(mock.hits.load(Ordering::Relaxed), hits_after_first);
+
+    let ci_green = serde_json::to_vec(&json!({
+        "action": "completed",
+        "repository": { "full_name": "acme/app" },
+        "check_run": {
+            "id": 7101, "name": "ci", "head_sha": sha1, "status": "completed",
+            "conclusion": "success", "completed_at": "2026-12-06T12:11:00Z",
+            "pull_requests": [{ "number": 71 }]
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        post_signed_webhook(
+            &h.router,
+            "gh-main",
+            secret,
+            "check_run",
+            "ci-71",
+            &ci_green
+        )
+        .await
+        .0,
+        200
+    );
+    let status_after_handled = {
+        let (st, body) = get_json(&h.router, "/api/plugins/jisr/status", &h.bearer).await;
+        assert_eq!(st, 200);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        parsed["telemetry"]["webhooksIgnored"].as_u64().unwrap()
+    };
+    assert_eq!(status_after_handled, 0);
+
+    let unhandled_ping = serde_json::to_vec(&json!({ "zen": "keep it simple" })).unwrap();
+    assert_eq!(
+        post_signed_webhook(
+            &h.router,
+            "gh-main",
+            secret,
+            "ping",
+            "ping-1",
+            &unhandled_ping
+        )
+        .await
+        .0,
+        200
+    );
+    let status_after_ignored = {
+        let (st, body) = get_json(&h.router, "/api/plugins/jisr/status", &h.bearer).await;
+        assert_eq!(st, 200);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        parsed["telemetry"]["webhooksIgnored"].as_u64().unwrap()
+    };
+    assert_eq!(status_after_ignored, 1);
+
+    // 3. Force-merged PR on untested head_sha (sha2 with 0 checks) resets stale sha1 ci_green.
+    let force_merged = serde_json::to_vec(&json!({
+        "action": "closed",
+        "repository": { "full_name": "acme/app", "default_branch": "main" },
+        "pull_request": {
+            "id": 7100, "number": 71, "title": "PR 71", "state": "closed", "draft": false,
+            "merged": true, "merged_at": "2026-12-06T12:12:00Z", "merge_commit_sha": merge_sha,
+            "head": { "ref": "feat/71", "sha": sha2 }, "updated_at": "2026-12-06T12:12:00Z"
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        post_signed_webhook(
+            &h.router,
+            "gh-main",
+            secret,
+            "pull_request",
+            "fm-71",
+            &force_merged
+        )
+        .await
+        .0,
+        200
+    );
+    let fm_detail = fetch_detail(&h, dup_thread).await;
+    assert_eq!(fm_detail.summary.stage, WorkStatus::InReview);
+    assert_eq!(
+        fm_detail
+            .proof_checks
+            .iter()
+            .find(|c| c.kind == ApiCheckKind::CiGreen)
+            .unwrap()
+            .status,
+        ApiCheckStatus::Pending
+    );
+
+    // 4. Clock-skewed revert commit timestamp (earlier than merged_at) still reverts Done item.
+    let (_, skew_thread) = create_task_thread(&h, "Clock-skewed revert", None, None).await;
+    post_json(
+        &h.router,
+        &format!("/api/threads/{}/work/evidence/link-pr", skew_thread.get()),
+        &h.bearer,
+        json!({ "repo": "acme/app", "number": 72 }),
+    )
+    .await;
+    let head72 = "4444444444444444444444444444444444444444";
+    let merge72 = "5555555555555555555555555555555555555555";
+    mock.check_runs.lock().unwrap().insert(
+        head72.to_owned(),
+        check_runs_json(1, 0, 0, "2026-12-06T12:20:00Z"),
+    );
+    let merged72 = serde_json::to_vec(&json!({
+        "action": "closed",
+        "repository": { "full_name": "acme/app", "default_branch": "main" },
+        "pull_request": {
+            "id": 7200, "number": 72, "title": "PR 72", "state": "closed", "draft": false,
+            "merged": true, "merged_at": "2026-12-06T12:21:00Z", "merge_commit_sha": merge72,
+            "head": { "ref": "feat/72", "sha": head72 }, "updated_at": "2026-12-06T12:21:00Z"
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        post_signed_webhook(
+            &h.router,
+            "gh-main",
+            secret,
+            "pull_request",
+            "m-72",
+            &merged72
+        )
+        .await
+        .0,
+        200
+    );
+    let done72 = fetch_detail(&h, skew_thread).await;
+    assert_eq!(done72.summary.stage, WorkStatus::Done);
+    let first_done_72 = done72.summary.first_done_at.clone().unwrap();
+
+    let skewed_push = serde_json::to_vec(&json!({
+        "ref": "refs/heads/main",
+        "repository": { "full_name": "acme/app", "default_branch": "main" },
+        "commits": [{
+            "id": "6666666666666666666666666666666666666666",
+            "message": format!("Revert PR 72\n\nThis reverts commit {merge72}."),
+            "timestamp": "2026-12-06T12:00:00Z"
+        }]
+    }))
+    .unwrap();
+    assert_eq!(
+        post_signed_webhook(
+            &h.router,
+            "gh-main",
+            secret,
+            "push",
+            "rev-skew-72",
+            &skewed_push
+        )
+        .await
+        .0,
+        200
+    );
+    let rev72 = fetch_detail(&h, skew_thread).await;
+    assert_eq!(rev72.summary.stage, WorkStatus::InReview);
+    assert_eq!(rev72.summary.first_done_at.as_ref(), Some(&first_done_72));
+    assert_eq!(
+        rev72
+            .proof_checks
+            .iter()
+            .find(|c| c.kind == ApiCheckKind::PrMerged)
+            .unwrap()
+            .status,
+        ApiCheckStatus::Failed
+    );
+    assert!(
+        rev72
+            .status_history
+            .iter()
+            .any(|e| e.kind == WorkEventKind::RevertedBeforeShip)
+    );
+
+    // 5. Wildcard notifications-only connection (repos: []) reconciles link-pr immediately.
+    let (st, body) = post_json(
+        &h.router,
+        "/api/plugins/jisr/connectors",
+        &h.bearer,
+        json!({
+            "connectionId": "gh-main",
+            "apiBaseUrl": format!("http://{addr}"),
+            "repos": [],
+            "pollIssues": false,
+            "pollPulls": false,
+            "pollIssueComments": false,
+            "pollNotifications": true,
+            "allowUnauthenticated": true
+        }),
+    )
+    .await;
+    assert_eq!(st, 200, "wildcard connector upsert failed: {body}");
+    let head73 = "7777777777777777777777777777777777777777";
+    mock.pulls.lock().unwrap().insert(
+        73,
+        json!({
+            "number": 73, "state": "open", "draft": false, "merged": false,
+            "html_url": "https://github.com/acme/wild/pull/73",
+            "head": { "ref": "feat/73", "sha": head73 },
+            "updated_at": "2026-12-06T12:25:00Z"
+        }),
+    );
+    mock.check_runs.lock().unwrap().insert(
+        head73.to_owned(),
+        check_runs_json(1, 0, 0, "2026-12-06T12:25:00Z"),
+    );
+    let (_, wild_thread) = create_task_thread(&h, "Wildcard reconcile", None, None).await;
+    let (st, body) = post_json(
+        &h.router,
+        &format!("/api/threads/{}/work/evidence/link-pr", wild_thread.get()),
+        &h.bearer,
+        json!({ "repo": "acme/wild", "number": 73 }),
+    )
+    .await;
+    assert_eq!(st, 200, "wildcard link-pr failed: {body}");
+    let linked73: LinkPrEvidenceResponse = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        linked73.evidence.trust_level,
+        EvidenceTrustLevel::VerifiedExternal
+    );
+    assert_eq!(linked73.ci_green_check.status, ApiCheckStatus::Passed);
 
     mock_task.abort();
     h.state.plugins().shutdown(Duration::from_secs(2)).await;

@@ -2737,3 +2737,103 @@ async fn record_evidence_locks_shipped_revert_handles_pending_ci_and_tracks_bind
         CheckStatus::Passed
     );
 }
+
+#[tokio::test]
+async fn force_merged_pr_on_new_head_sha_resets_stale_ci_green() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let owner = WorkActor::human_owner("owner-1");
+    let room = make_issue(&db, "Force merge guard").await;
+
+    let binding = wi
+        .link_pr_binding(
+            LinkPrBindingInput {
+                thread_id: room,
+                repo: "acme/app".to_owned(),
+                number: 19,
+                external_uri: None,
+                actor: owner.clone(),
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    let sha1 = "1111111111111111111111111111111111111111";
+    let sha2 = "2222222222222222222222222222222222222222";
+    let merge_sha = "3333333333333333333333333333333333333333";
+
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: room,
+            kind: EvidenceKind::CiSuite,
+            external_uri: "https://github.com/acme/app/pull/19/checks".to_owned(),
+            external_id: Some("github:acme/app#19".to_owned()),
+            commit_sha: Some(sha1.to_owned()),
+            state: EvidenceState::Passed,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "github".to_owned(),
+            payload_json: json!({
+                "headSha": sha1,
+                "passedCount": 4,
+                "failedCount": 0,
+                "pendingCount": 0,
+                "totalCount": 4
+            }),
+            observed_at: at(2),
+            idempotency_key: Some("fm-ci-sha1".to_owned()),
+            auto_advance: true,
+        },
+        at(2),
+    )
+    .await
+    .unwrap();
+
+    let merged = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: room,
+                kind: EvidenceKind::Pr,
+                external_uri: binding.evidence.external_uri,
+                external_id: Some("github:acme/app#19".to_owned()),
+                commit_sha: Some(merge_sha.to_owned()),
+                state: EvidenceState::Merged,
+                trust_level: EvidenceTrustLevel::VerifiedExternal,
+                source_plugin: "github".to_owned(),
+                payload_json: json!({
+                    "repo": "acme/app",
+                    "number": 19,
+                    "headSha": sha2,
+                    "mergeCommitSha": merge_sha,
+                    "mergeState": MergeState::Merged.as_str()
+                }),
+                observed_at: at(3),
+                idempotency_key: Some("fm-pr-merged-sha2".to_owned()),
+                auto_advance: true,
+            },
+            at(3),
+        )
+        .await
+        .unwrap();
+    assert!(merged.ci_reset_on_sha_advance);
+    let checks = wi.list_checks(room).await.unwrap();
+    assert_eq!(
+        checks
+            .iter()
+            .find(|c| c.id == binding.ci_green_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Pending
+    );
+    assert_eq!(
+        checks
+            .iter()
+            .find(|c| c.id == binding.pr_merged_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Passed
+    );
+    assert_eq!(
+        wi.get(room).await.unwrap().unwrap().stage,
+        WorkStatus::InReview
+    );
+}

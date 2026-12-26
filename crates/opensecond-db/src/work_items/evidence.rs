@@ -37,7 +37,13 @@ use crate::time::millis;
 fn head_sha_of_evidence(ev: &super::types::StoredWorkEvidence) -> Option<&str> {
     match &ev.detail {
         EvidenceDetail::CiSuite(ci) => Some(ci.head_sha.as_str()),
-        EvidenceDetail::Pr(pr) => pr.head_sha.as_deref().or(ev.commit_sha.as_deref()),
+        EvidenceDetail::Pr(pr) => {
+            if ev.state == EvidenceState::Merged {
+                pr.head_sha.as_deref()
+            } else {
+                pr.head_sha.as_deref().or(ev.commit_sha.as_deref())
+            }
+        }
         EvidenceDetail::Build(b) => Some(b.commit_sha.as_str()),
         EvidenceDetail::None => ev.commit_sha.as_deref(),
     }
@@ -46,7 +52,13 @@ fn head_sha_of_evidence(ev: &super::types::StoredWorkEvidence) -> Option<&str> {
 fn head_sha_from_input(input: &RecordEvidenceInput, detail: &EvidenceDetail) -> Option<String> {
     match detail {
         EvidenceDetail::CiSuite(ci) => Some(ci.head_sha.clone()),
-        EvidenceDetail::Pr(pr) => pr.head_sha.clone().or_else(|| input.commit_sha.clone()),
+        EvidenceDetail::Pr(pr) => {
+            if input.state == EvidenceState::Merged {
+                pr.head_sha.clone()
+            } else {
+                pr.head_sha.clone().or_else(|| input.commit_sha.clone())
+            }
+        }
         EvidenceDetail::Build(b) => Some(b.commit_sha.clone()),
         EvidenceDetail::None => input.commit_sha.clone(),
     }
@@ -231,13 +243,15 @@ impl WorkItemStore {
         )
         .await?;
 
-        // Reset `ci_green` checks back to `Pending` when a verified `CiSuite` or open `Pr` head
-        // SHA advances past the previous URI observation or the evidence referenced by the check,
-        // so stale green from a prior commit can never satisfy the new commit.
+        // Reset `ci_green` checks back to `Pending` when a verified `CiSuite`, open `Pr`, or
+        // merged `Pr` head SHA advances past the previous URI observation or the evidence
+        // referenced by the check, so stale green from a prior commit can never satisfy the new
+        // commit (even on a force-merge).
         let mut ci_reset_on_sha_advance = false;
         if input.trust_level != EvidenceTrustLevel::UnverifiedClaim
             && (input.kind == EvidenceKind::CiSuite
-                || (input.kind == EvidenceKind::Pr && input.state == EvidenceState::Open))
+                || (input.kind == EvidenceKind::Pr
+                    && matches!(input.state, EvidenceState::Open | EvidenceState::Merged)))
             && let Some(new_sha) = head_sha_from_input(&input, &incoming_detail)
         {
             let evidence_list = load_evidence_in_tx(&txn, input.thread_id).await?;
