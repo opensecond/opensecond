@@ -632,13 +632,17 @@ impl WorkEvidenceSink for KernelWorkEvidenceSink {
 
     fn latest_release_tag<'a>(
         &'a self,
+        platform: &'a str,
         repo: &'a str,
         exclude_tag: &'a str,
     ) -> BoxFuture<'a, Result<Option<String>, PluginError>> {
         Box::pin(async move {
+            let Some(parsed_platform) = ReleaseBuildPlatform::parse(platform) else {
+                return Ok(None);
+            };
             self.db
                 .release_builds()
-                .latest_release_tag_for_repo(repo, exclude_tag)
+                .latest_release_tag_for_repo(parsed_platform, repo, exclude_tag)
                 .await
                 .map_err(|err| PluginError::Storage(err.to_string()))
         })

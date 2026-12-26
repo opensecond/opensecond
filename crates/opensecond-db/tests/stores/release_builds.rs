@@ -649,3 +649,283 @@ async fn propagates_parent_build_only_when_done_and_all_code_children_ship() {
         WorkStatus::InReview
     );
 }
+
+#[tokio::test]
+async fn latest_release_tag_isolates_platforms_in_monorepo() {
+    let (_dir, db) = database().await;
+    let rb = db.release_builds();
+
+    for (platform, number, tag, sha, secs) in [
+        (ReleaseBuildPlatform::Ios, "10033", "v1.9.0-ios", SHA_A, 10),
+        (ReleaseBuildPlatform::Mac, "500", "v2.0.0-mac", SHA_B, 20),
+        (
+            ReleaseBuildPlatform::Server,
+            "900",
+            "v3.0.0-server",
+            SHA_C,
+            30,
+        ),
+    ] {
+        rb.record_provenance(
+            RecordBuildProvenanceInput {
+                platform,
+                repo: "acme/app".to_owned(),
+                build_number: number.to_owned(),
+                version: None,
+                commit_sha: sha.to_owned(),
+                parent_commit_sha: None,
+                commit_shas: vec![],
+                release_tag: Some(tag.to_owned()),
+                published_at: at(secs),
+                source: "ci_release".to_owned(),
+                actor_kind: ActorKind::System,
+                allowed_spaces: None,
+            },
+            at(secs),
+        )
+        .await
+        .unwrap();
+    }
+
+    assert_eq!(
+        rb.latest_release_tag_for_repo(ReleaseBuildPlatform::Ios, "Acme/App", "v1.9.1-ios")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("v1.9.0-ios")
+    );
+    assert_eq!(
+        rb.latest_release_tag_for_repo(ReleaseBuildPlatform::Mac, "acme/app", "v2.0.1-mac")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("v2.0.0-mac")
+    );
+    assert_eq!(
+        rb.latest_release_tag_for_repo(ReleaseBuildPlatform::Server, "acme/app", "v3.0.1-server")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("v3.0.0-server")
+    );
+    assert_eq!(
+        rb.latest_release_tag_for_repo(ReleaseBuildPlatform::Ios, "acme/app", "v1.9.0-ios")
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn parent_build_propagation_handles_optional_children_and_resolve_done() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let rb = db.release_builds();
+
+    // 1. Optional unfinished code child does NOT block propagation.
+    let (p1_task, p1_room) = make_issue(&db, "Optional unfinished").await;
+    let c_req = make_child(&db, p1_task, "Required code").await;
+    let c_opt = make_child(&db, p1_task, "Optional code").await;
+    wi.set_child_required(c_opt, false, at(5)).await.unwrap();
+    wi.link_pr_binding(
+        LinkPrBindingInput {
+            thread_id: c_opt,
+            repo: "acme/app".to_owned(),
+            number: 101,
+            external_uri: None,
+            actor: WorkActor::human_owner("owner"),
+        },
+        at(6),
+    )
+    .await
+    .unwrap();
+    link_and_merge_pr(&db, c_req, "acme/app", 100, SHA_A, 10).await;
+    assert_eq!(
+        wi.get(p1_room).await.unwrap().unwrap().stage,
+        WorkStatus::Done
+    );
+    rb.record_provenance(
+        RecordBuildProvenanceInput {
+            platform: ReleaseBuildPlatform::Ios,
+            repo: "acme/app".to_owned(),
+            build_number: "601".to_owned(),
+            version: None,
+            commit_sha: SHA_A.to_owned(),
+            parent_commit_sha: None,
+            commit_shas: vec![],
+            release_tag: None,
+            published_at: at(20),
+            source: "ci_release".to_owned(),
+            actor_kind: ActorKind::System,
+            allowed_spaces: None,
+        },
+        at(20),
+    )
+    .await
+    .unwrap();
+    let p1_snap = wi.get_snapshot(p1_room, false).await.unwrap().unwrap();
+    assert!(p1_snap.flags.is_shipped);
+    assert_eq!(p1_snap.flags.shipped_label.as_deref(), Some("In build 601"));
+
+    // 2. Optional Done code child DOES participate and parent waits for its build.
+    let (p2_task, p2_room) = make_issue(&db, "Optional done").await;
+    let c_req2 = make_child(&db, p2_task, "Required code 2").await;
+    let c_opt2 = make_child(&db, p2_task, "Optional code 2").await;
+    wi.set_child_required(c_opt2, false, at(25)).await.unwrap();
+    link_and_merge_pr(&db, c_req2, "acme/app", 102, SHA_B, 30).await;
+    link_and_merge_pr(&db, c_opt2, "acme/app", 103, SHA_C, 35).await;
+    assert_eq!(
+        wi.get(p2_room).await.unwrap().unwrap().stage,
+        WorkStatus::Done
+    );
+    rb.record_provenance(
+        RecordBuildProvenanceInput {
+            platform: ReleaseBuildPlatform::Ios,
+            repo: "acme/app".to_owned(),
+            build_number: "602".to_owned(),
+            version: None,
+            commit_sha: SHA_B.to_owned(),
+            parent_commit_sha: None,
+            commit_shas: vec![],
+            release_tag: None,
+            published_at: at(40),
+            source: "ci_release".to_owned(),
+            actor_kind: ActorKind::System,
+            allowed_spaces: None,
+        },
+        at(40),
+    )
+    .await
+    .unwrap();
+    let p2_mid = wi.get_snapshot(p2_room, false).await.unwrap().unwrap();
+    assert!(!p2_mid.flags.is_shipped);
+    rb.record_provenance(
+        RecordBuildProvenanceInput {
+            platform: ReleaseBuildPlatform::Ios,
+            repo: "acme/app".to_owned(),
+            build_number: "603".to_owned(),
+            version: None,
+            commit_sha: SHA_C.to_owned(),
+            parent_commit_sha: None,
+            commit_shas: vec![],
+            release_tag: None,
+            published_at: at(45),
+            source: "ci_release".to_owned(),
+            actor_kind: ActorKind::System,
+            allowed_spaces: None,
+        },
+        at(45),
+    )
+    .await
+    .unwrap();
+    let p2_shipped = wi.get_snapshot(p2_room, false).await.unwrap().unwrap();
+    assert!(p2_shipped.flags.is_shipped);
+    assert_eq!(
+        p2_shipped.flags.shipped_label.as_deref(),
+        Some("In build 603")
+    );
+
+    // 3a. Verified resolve_done propagates child build evidence.
+    let (p3_task, p3_room) = make_issue(&db, "Verified resolve_done").await;
+    let c_v = make_child(&db, p3_task, "Verified child").await;
+    link_and_merge_pr(&db, c_v, "acme/app", 104, SHA_D, 50).await;
+    assert_eq!(
+        wi.get(p3_room).await.unwrap().unwrap().stage,
+        WorkStatus::Done
+    );
+    wi.revert_before_ship(
+        RevertBeforeShipInput {
+            thread_id: p3_room,
+            reason: Some("reopen before ship".to_owned()),
+            reverted_pr_uri: None,
+            actor: WorkActor::human_owner("owner"),
+            idempotency_key: None,
+        },
+        at(55),
+    )
+    .await
+    .unwrap();
+    rb.record_provenance(
+        RecordBuildProvenanceInput {
+            platform: ReleaseBuildPlatform::Ios,
+            repo: "acme/app".to_owned(),
+            build_number: "604".to_owned(),
+            version: None,
+            commit_sha: SHA_D.to_owned(),
+            parent_commit_sha: None,
+            commit_shas: vec![],
+            release_tag: None,
+            published_at: at(60),
+            source: "ci_release".to_owned(),
+            actor_kind: ActorKind::System,
+            allowed_spaces: None,
+        },
+        at(60),
+    )
+    .await
+    .unwrap();
+    let p3_mid = wi.get_snapshot(p3_room, false).await.unwrap().unwrap();
+    assert_eq!(p3_mid.item.stage, WorkStatus::InReview);
+    assert!(!p3_mid.flags.is_shipped);
+    wi.resolve_done(
+        opensecond_db::ResolveDoneInput {
+            thread_id: p3_room,
+            manual_close: false,
+            reason: None,
+            actor: WorkActor::human_owner("owner"),
+            idempotency_key: None,
+        },
+        at(65),
+    )
+    .await
+    .unwrap();
+    let p3_done = wi.get_snapshot(p3_room, false).await.unwrap().unwrap();
+    assert_eq!(p3_done.item.stage, WorkStatus::Done);
+    assert!(p3_done.flags.is_shipped);
+    assert_eq!(p3_done.flags.shipped_label.as_deref(), Some("In build 604"));
+
+    // 3b. Manual resolve_done propagates shipped optional Done child build evidence.
+    let sha_e = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let (p4_task, p4_room) = make_issue(&db, "Manual resolve_done").await;
+    let c_m = make_child(&db, p4_task, "Optional shipped child").await;
+    wi.set_child_required(c_m, false, at(70)).await.unwrap();
+    link_and_merge_pr(&db, c_m, "acme/app", 105, sha_e, 75).await;
+    rb.record_provenance(
+        RecordBuildProvenanceInput {
+            platform: ReleaseBuildPlatform::Ios,
+            repo: "acme/app".to_owned(),
+            build_number: "605".to_owned(),
+            version: None,
+            commit_sha: sha_e.to_owned(),
+            parent_commit_sha: None,
+            commit_shas: vec![],
+            release_tag: None,
+            published_at: at(80),
+            source: "ci_release".to_owned(),
+            actor_kind: ActorKind::System,
+            allowed_spaces: None,
+        },
+        at(80),
+    )
+    .await
+    .unwrap();
+    let p4_open = wi.get_snapshot(p4_room, false).await.unwrap().unwrap();
+    assert_ne!(p4_open.item.stage, WorkStatus::Done);
+    assert!(!p4_open.flags.is_shipped);
+    wi.resolve_done(
+        opensecond_db::ResolveDoneInput {
+            thread_id: p4_room,
+            manual_close: true,
+            reason: Some("Shipped optional child".to_owned()),
+            actor: WorkActor::human_owner("owner"),
+            idempotency_key: None,
+        },
+        at(85),
+    )
+    .await
+    .unwrap();
+    let p4_done = wi.get_snapshot(p4_room, false).await.unwrap().unwrap();
+    assert_eq!(p4_done.item.stage, WorkStatus::Done);
+    assert!(p4_done.flags.is_shipped);
+    assert_eq!(p4_done.flags.shipped_label.as_deref(), Some("In build 605"));
+}

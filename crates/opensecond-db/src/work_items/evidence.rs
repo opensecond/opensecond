@@ -453,6 +453,15 @@ impl WorkItemStore {
                 active.decide_by = Set(None);
                 active.updated = Set(updated_ms);
                 active.update(&txn).await?;
+                let _ = Box::pin(
+                    crate::release_builds::propagate_child_builds_to_parent_in_tx(
+                        &txn,
+                        input.thread_id,
+                        ActorKind::System,
+                        now,
+                    ),
+                )
+                .await?;
                 append_event_in_tx(
                     &txn,
                     &NewWorkEvent {
@@ -546,7 +555,8 @@ impl WorkItemStore {
             if transitioned_to.is_some()
                 && let Some(parent_id) = parent
             {
-                reconciled_parents = reconcile_parent_in_tx(&txn, parent_id, now, 0).await?;
+                reconciled_parents =
+                    Box::pin(reconcile_parent_in_tx(&txn, parent_id, now, 0)).await?;
             }
         }
 

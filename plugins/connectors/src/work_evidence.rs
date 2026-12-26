@@ -808,19 +808,92 @@ fn infer_release_platform(tag_name: &str, release_name: Option<&str>) -> &'stati
     }
 }
 
-fn extract_release_build_number(tag_name: &str, release_name: Option<&str>) -> String {
-    let combined = format!("{} {tag_name}", release_name.unwrap_or(""));
-    for token in combined.split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-') {
-        if token.len() >= 3 && token.bytes().all(|b| b.is_ascii_digit()) {
-            return token.to_owned();
+fn is_bare_year(digits: &str) -> bool {
+    digits.len() == 4
+        && digits
+            .parse::<u16>()
+            .is_ok_and(|y| (1900..=2199).contains(&y))
+}
+
+fn extract_explicit_build_keyword(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let keyword = b"build";
+    let mut i = 0usize;
+    while i + keyword.len() <= bytes.len() {
+        let boundary_before = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if boundary_before && bytes[i..i + keyword.len()].eq_ignore_ascii_case(keyword) {
+            let mut j = i + keyword.len();
+            while j < bytes.len()
+                && matches!(
+                    bytes[j],
+                    b' ' | b'\t' | b'\r' | b'\n' | b'#' | b'.' | b'_' | b':' | b'-'
+                )
+            {
+                j += 1;
+            }
+            let num_start = j;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let boundary_after = j == bytes.len() || !bytes[j].is_ascii_alphanumeric();
+            if j > num_start && boundary_after {
+                return Some(&text[num_start..j]);
+            }
         }
+        i += 1;
     }
-    let clean_tag = tag_name.trim();
-    if clean_tag.chars().count() <= 64 {
-        clean_tag.to_owned()
+    None
+}
+
+fn extract_semver_build_metadata(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'+' && i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+            let num_start = i + 1;
+            let mut j = num_start;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let boundary_after = j == bytes.len()
+                || bytes[j].is_ascii_whitespace()
+                || matches!(bytes[j], b')' | b',');
+            if j > num_start && boundary_after {
+                return Some(&text[num_start..j]);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_trailing_numeric_segment(tag: &str) -> Option<&str> {
+    let trimmed = tag.trim();
+    let sep_idx = trimmed.rfind(['-', '/'])?;
+    let tail = &trimmed[sep_idx + 1..];
+    if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) && !is_bare_year(tail) {
+        Some(tail)
     } else {
-        clean_tag.chars().take(64).collect()
+        None
     }
+}
+
+fn truncate_build_number(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= 64 {
+        trimmed.to_owned()
+    } else {
+        trimmed.chars().take(64).collect()
+    }
+}
+
+fn extract_release_build_number(tag_name: &str, release_name: Option<&str>) -> String {
+    let matched = extract_explicit_build_keyword(tag_name)
+        .or_else(|| release_name.and_then(extract_explicit_build_keyword))
+        .or_else(|| extract_semver_build_metadata(tag_name))
+        .or_else(|| release_name.and_then(extract_semver_build_metadata))
+        .or_else(|| extract_trailing_numeric_segment(tag_name));
+    truncate_build_number(matched.unwrap_or(tag_name))
 }
 
 async fn handle_release_webhook(
@@ -868,9 +941,10 @@ async fn handle_release_webhook(
         },
     };
 
+    let platform = infer_release_platform(tag_name, payload.release.name.as_deref());
     let mut commit_shas = BTreeSet::new();
     commit_shas.insert(commit_sha.clone());
-    if let Ok(Some(prev_tag)) = sink.latest_release_tag(&repo, tag_name).await
+    if let Ok(Some(prev_tag)) = sink.latest_release_tag(platform, &repo, tag_name).await
         && let Ok(compared) =
             fetch_compare_commits(&record.api_base_url, token, &repo, &prev_tag, tag_name).await
     {
@@ -879,7 +953,6 @@ async fn handle_release_webhook(
         }
     }
 
-    let platform = infer_release_platform(tag_name, payload.release.name.as_deref());
     let build_number = extract_release_build_number(tag_name, payload.release.name.as_deref());
     let published_at_ms = parse_iso_ms(payload.release.published_at.as_deref()).unwrap_or(now_ms);
     let version = tag_name
@@ -1377,6 +1450,8 @@ mod tests {
         bindings: Mutex<Vec<ActivePrBinding>>,
         recorded: Mutex<Vec<RecordEvidenceInput>>,
         reverts: Mutex<Vec<RevertCommitEvidenceInput>>,
+        latest_tags: Mutex<BTreeMap<(String, String), String>>,
+        recorded_builds: Mutex<Vec<RecordReleaseBuildInput>>,
         branch_map: Mutex<BTreeMap<i64, RoomId>>,
         next_id: Mutex<i64>,
     }
@@ -1482,6 +1557,34 @@ mod tests {
                 }])
             })
         }
+
+        fn latest_release_tag<'a>(
+            &'a self,
+            platform: &'a str,
+            repo: &'a str,
+            exclude_tag: &'a str,
+        ) -> BoxFuture<'a, Result<Option<String>, PluginError>> {
+            let key = (
+                platform.to_owned(),
+                canonicalize_github_repo(repo).unwrap_or_default(),
+            );
+            let tag = self
+                .latest_tags
+                .lock()
+                .unwrap()
+                .get(&key)
+                .filter(|t| t.as_str() != exclude_tag)
+                .cloned();
+            Box::pin(async move { Ok(tag) })
+        }
+
+        fn record_release_build(
+            &self,
+            input: RecordReleaseBuildInput,
+        ) -> BoxFuture<'_, Result<Vec<RoomId>, PluginError>> {
+            self.recorded_builds.lock().unwrap().push(input);
+            Box::pin(async move { Ok(vec![RoomId::new(10)]) })
+        }
     }
 
     #[derive(Default)]
@@ -1491,6 +1594,8 @@ mod tests {
         check_runs_status: Mutex<StatusCode>,
         statuses: Mutex<BTreeMap<String, Value>>,
         statuses_status: Mutex<StatusCode>,
+        compares: Mutex<BTreeMap<String, Value>>,
+        compare_hits: Mutex<Vec<String>>,
         graphql_response: Mutex<Option<(StatusCode, Value)>>,
     }
 
@@ -1545,6 +1650,19 @@ mod tests {
                             .cloned()
                             .unwrap_or_else(|| json!({ "statuses": [] }));
                         Json(body).into_response()
+                    },
+                ),
+            )
+            .route(
+                "/repos/{owner}/{repo}/compare/{basehead}",
+                get(
+                    |State(st): State<Arc<MockApiState>>,
+                     Path((_, _, basehead)): Path<(String, String, String)>| async move {
+                        st.compare_hits.lock().unwrap().push(basehead.clone());
+                        match st.compares.lock().unwrap().get(&basehead).cloned() {
+                            Some(body) => Json(body).into_response(),
+                            None => StatusCode::NOT_FOUND.into_response(),
+                        }
                     },
                 ),
             )
@@ -1897,5 +2015,95 @@ mod tests {
             mock_sink.reverts()[0].external_uri,
             "https://github.com/acme/app/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         );
+    }
+
+    #[test]
+    fn extract_release_build_number_handles_explicit_semver_trailing_and_fallback() {
+        // Explicit build keyword patterns (ignoring "rebuild").
+        for (tag, name, expected) in [
+            ("v1.9.1-ios", Some("iOS 1.9.1 (build 10034)"), "10034"),
+            ("v1.9.1-ios", Some("iOS 1.9.1 Build #10035"), "10035"),
+            ("v1.9.1-build.10034", None, "10034"),
+            ("ios-build_42", None, "42"),
+            ("mac-build-99", None, "99"),
+            ("server-build:777", None, "777"),
+            ("ios-build10035", None, "10035"),
+            ("v1.9.1-ios", Some("rebuild 123 release"), "v1.9.1-ios"),
+            // Semver + build metadata (ignoring arithmetic and non-numeric metadata).
+            ("v1.0.0+10035", None, "10035"),
+            ("ios/v1.2.3-rc.1+888", None, "888"),
+            ("v1.9.1-ios", Some("1 + 2 fixes"), "v1.9.1-ios"),
+            ("v1.0.0+abc", None, "v1.0.0+abc"),
+            // Trailing numeric segment after - or /, excluding bare years 1900..=2199.
+            ("ios-v1.9.1-10035", None, "10035"),
+            ("ios/10035", None, "10035"),
+            ("mac-2026-10035", None, "10035"),
+            ("v1.0.0-2026", None, "v1.0.0-2026"),
+            ("release/2026", None, "release/2026"),
+            // Prose numbers / years are never hijacked.
+            (
+                "v1.9.1-ios",
+                Some("2026 Spring Release — 500 fixes"),
+                "v1.9.1-ios",
+            ),
+        ] {
+            assert_eq!(
+                extract_release_build_number(tag, name),
+                expected,
+                "tag={tag:?} name={name:?}"
+            );
+        }
+
+        // Clean tag fallback truncated to 64 chars.
+        let long_tag = format!("release-{}", "x".repeat(80));
+        let truncated = extract_release_build_number(&long_tag, None);
+        assert_eq!(truncated.chars().count(), 64);
+        assert!(long_tag.starts_with(&truncated));
+    }
+
+    #[tokio::test]
+    async fn release_webhook_scopes_latest_release_tag_by_platform() {
+        let api_state = Arc::new(MockApiState::default());
+        api_state.compares.lock().unwrap().insert(
+            "v1.9.0-ios...v1.9.1-ios".to_owned(),
+            json!({ "commits": [{ "sha": TEST_SHA1 }] }),
+        );
+        let (addr, task) = start_mock_api(Arc::clone(&api_state)).await;
+        let record = test_record(format!("http://{addr}"));
+        let (mock_sink, sink) = bound_sink();
+        mock_sink.latest_tags.lock().unwrap().insert(
+            ("ios".to_owned(), "acme/app".to_owned()),
+            "v1.9.0-ios".to_owned(),
+        );
+        mock_sink.latest_tags.lock().unwrap().insert(
+            ("mac".to_owned(), "acme/app".to_owned()),
+            "v2.0.0-mac".to_owned(),
+        );
+
+        let release_body = serde_json::to_vec(&json!({
+            "action": "published",
+            "repository": { "full_name": "acme/app" },
+            "release": {
+                "tag_name": "v1.9.1-ios",
+                "name": "iOS 1.9.1 (build 10035)",
+                "target_commitish": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "draft": false,
+                "published_at": "2026-12-26T12:15:00Z"
+            }
+        }))
+        .unwrap();
+        let out = send_webhook(&sink, &record, "release", &release_body).await;
+        assert!(out.handled);
+        assert_eq!(
+            *api_state.compare_hits.lock().unwrap(),
+            vec!["v1.9.0-ios...v1.9.1-ios".to_owned()]
+        );
+        let builds = mock_sink.recorded_builds.lock().unwrap();
+        assert_eq!(builds.len(), 1);
+        assert_eq!(builds[0].platform, "ios");
+        assert_eq!(builds[0].build_number, "10035");
+        assert!(builds[0].commit_shas.contains(&TEST_SHA1.to_owned()));
+
+        task.abort();
     }
 }

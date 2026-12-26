@@ -879,6 +879,14 @@ function orderFinishLineChildrenPr5<T extends { child: WorkItemChildView }>(item
   return ordered;
 }
 
+function latestVerifiedPrEvents(verified: readonly WorkEvidenceView[]): WorkEvidenceView[] {
+  return pickLatestByKey(
+    verified.filter((ev) => ev.kind === "pr" && ev.pr != null),
+    (ev) => `${(ev.pr?.repo ?? "").trim().toLowerCase()}#${ev.pr?.number ?? ev.id}`,
+    (ev) => [parseMs(ev.observedAt) ?? 0, ev.id],
+  );
+}
+
 function findMatchingCodeCheck(
   checks: readonly ProofCheckView[],
   kind: "pr_merged" | "ci_green",
@@ -895,7 +903,21 @@ function findMatchingCodeCheck(
     });
     if (byRef) return byRef;
   }
-  return checks.find((c) => c.kind === kind && !c.targetRef) ?? null;
+  return checks.find((c) => c.kind === kind && !c.targetRef?.trim()) ?? null;
+}
+
+function isStaleCiEvidence(ev: WorkEvidenceView, prs: readonly WorkEvidenceView[], checks: readonly ProofCheckView[]): boolean {
+  const ciCheck = findMatchingCodeCheck(checks, "ci_green", ev);
+  if (ciCheck && ciCheck.status === "pending" && ciCheck.satisfiedByEvidenceId == null && ev.state === "passed") return true;
+  const evRef = parseRepoNumberFromRef(ev.externalId);
+  const ext = ev.externalId?.trim();
+  const pr = evRef
+    ? prs.find((p) => p.pr!.repo.trim().toLowerCase() === evRef.repo && p.pr!.number === evRef.number)
+    : ext
+      ? prs.find((p) => p.externalId?.trim() === ext)
+      : pickNewestEvidence(prs);
+  const prSha = pr?.pr?.headSha?.trim().toLowerCase();
+  return Boolean(prSha && ev.ci?.headSha?.trim().toLowerCase() !== prSha);
 }
 
 function buildProofRowsWithGitHub(
@@ -906,13 +928,9 @@ function buildProofRowsWithGitHub(
   const rows: Pr5ProofRowView[] = [];
   const verifiedRows: Pr5ProofRowView[] = [];
   const verifiedAll = collectVerifiedExternalEvidence(checks, evidence);
-  const prEvents = pickLatestByKey(
-    verifiedAll.filter((ev) => ev.kind === "pr" && ev.pr != null),
-    (ev) => `${(ev.pr?.repo ?? "").trim().toLowerCase()}#${ev.pr?.number ?? ev.id}`,
-    (ev) => [parseMs(ev.observedAt) ?? 0, ev.id],
-  );
+  const prEvents = latestVerifiedPrEvents(verifiedAll);
   const ciEvents = pickLatestByKey(
-    verifiedAll.filter((ev) => ev.kind === "ci_suite" && ev.ci != null),
+    verifiedAll.filter((ev) => ev.kind === "ci_suite" && ev.ci != null && !isStaleCiEvidence(ev, prEvents, checks)),
     (ev) => (ev.externalUri.trim() ? ev.externalUri.trim().toLowerCase() : ev.ci?.headSha ? `sha:${ev.ci.headSha}` : `id:${ev.id}`),
     (ev) => [parseMs(ev.observedAt) ?? 0, ev.id],
   );
@@ -1003,9 +1021,13 @@ function isPartOnlyCodeProof(child: WorkItemChildView): boolean {
 }
 
 function hasVerifiedCodeSuccess(child: WorkItemChildView): boolean {
-  return collectVerifiedExternalEvidence(child.proofChecks ?? [], child.evidence ?? []).some(
+  const checks = child.proofChecks ?? [];
+  const verified = collectVerifiedExternalEvidence(checks, child.evidence ?? []);
+  const prs = latestVerifiedPrEvents(verified);
+  return verified.some(
     (ev) =>
-      (ev.kind === "pr" && (ev.state === "merged" || ev.pr?.mergeState === "merged")) || (ev.kind === "ci_suite" && ev.state === "passed"),
+      (ev.kind === "pr" && (ev.state === "merged" || ev.pr?.mergeState === "merged")) ||
+      (ev.kind === "ci_suite" && ev.state === "passed" && !isStaleCiEvidence(ev, prs, checks)),
   );
 }
 

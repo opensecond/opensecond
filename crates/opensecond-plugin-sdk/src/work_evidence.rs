@@ -169,10 +169,11 @@ pub trait WorkEvidenceSink: Send + Sync + std::fmt::Debug {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    /// Returns the most recently published release tag recorded for `repo` (excluding
+    /// Returns the most recently published release tag recorded for `(platform, repo)` (excluding
     /// `exclude_tag`), if any, so release webhooks can compare against the previous release.
     fn latest_release_tag<'a>(
         &'a self,
+        _platform: &'a str,
         _repo: &'a str,
         _exclude_tag: &'a str,
     ) -> BoxFuture<'a, Result<Option<String>, PluginError>> {

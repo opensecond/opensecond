@@ -1,7 +1,14 @@
 // License: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it } from "vitest";
-import type { WorkAssignment, WorkItemChildView, WorkItemDetail, WorkItemSummary } from "@opensecond/api-types";
+import type {
+  ProofCheckView,
+  WorkAssignment,
+  WorkEvidenceView,
+  WorkItemChildView,
+  WorkItemDetail,
+  WorkItemSummary,
+} from "@opensecond/api-types";
 import {
   buildWorkItemMetaIndex,
   computePr5BoardCounts,
@@ -1069,5 +1076,120 @@ describe("workItemPresentation (PR 6/7 truthful GitHub & build provenance gating
       { spaceId: 1, query: "Recent match", doneWindowDays: 14, nowMs: NOW_MS },
     );
     expect(searched.map((r) => r.threadId)).toEqual([902]);
+  });
+
+  it("filters stale CiSuite evidence on SHA advance, force-merge, reset pending check, and code-only child", () => {
+    const sha1 = "1111111111111111111111111111111111111111";
+    const sha2 = "2222222222222222222222222222222222222222";
+    const ciSha1: WorkEvidenceView = {
+      id: 201,
+      kind: "ci_suite",
+      externalUri: "https://github.com/org/repo/pull/55/checks",
+      externalId: "github:org/repo#55",
+      state: "passed",
+      trustLevel: "verified_external",
+      sourcePlugin: "jisr",
+      observedAt: "2026-12-26T09:10:00Z",
+      updatedAt: "2026-12-26T09:10:00Z",
+      ci: { repo: "org/repo", headSha: sha1, passedCount: 7, failedCount: 0, pendingCount: 0, totalCount: 7 },
+    };
+    const prSha2Open: WorkEvidenceView = {
+      id: 202,
+      kind: "pr",
+      externalUri: "https://github.com/org/repo/pull/55",
+      externalId: "github:org/repo#55",
+      state: "open",
+      trustLevel: "verified_external",
+      sourcePlugin: "jisr",
+      observedAt: "2026-12-26T09:12:00Z",
+      updatedAt: "2026-12-26T09:12:00Z",
+      pr: { repo: "org/repo", number: 55, headSha: sha2, mergeState: "open", confirmedBy: "github" },
+    };
+    const prSha2Merged: WorkEvidenceView = {
+      ...prSha2Open,
+      id: 203,
+      state: "merged",
+      pr: { repo: "org/repo", number: 55, headSha: sha2, mergeState: "merged", confirmedBy: "github" },
+    };
+    const pendingCiCheck: ProofCheckView = {
+      id: 301,
+      kind: "ci_green",
+      label: "CI",
+      required: true,
+      status: "pending",
+      targetRef: "github:org/repo#55",
+      satisfiedByEvidenceId: null,
+    };
+
+    // 1. sha1 green CI -> sha2 push: NO "Checks passed", caption is "GitHub confirms this".
+    const pushed = projectPr5IssueDetail(
+      makeDetail({ stage: "in_review", proofChecks: [pendingCiCheck], evidence: [ciSha1, prSha2Open] }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(pushed.parentProofRows.some((r) => r.label.includes("Checks passed"))).toBe(false);
+    expect(pushed.parentGithubCaption).toBe("GitHub confirms this");
+
+    // 2. sha1 green CI -> force-merge at sha2: NO "Checks passed".
+    const forceMerged = projectPr5IssueDetail(
+      makeDetail({ stage: "in_review", proofChecks: [pendingCiCheck], evidence: [ciSha1, prSha2Merged] }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(forceMerged.parentProofRows.some((r) => r.label.includes("Checks passed"))).toBe(false);
+    expect(forceMerged.parentProofRows.map((r) => r.label)).toEqual(["PR #55 merged"]);
+
+    // 3. Case-insensitive matching SHA2 with passed check renders "Checks passed, 7 of 7".
+    const matchedCi: WorkEvidenceView = {
+      ...ciSha1,
+      id: 204,
+      ci: { ...ciSha1.ci!, headSha: sha2.toUpperCase() },
+    };
+    const matched = projectPr5IssueDetail(
+      makeDetail({
+        stage: "in_review",
+        proofChecks: [{ ...pendingCiCheck, status: "passed", satisfiedByEvidenceId: 204 }],
+        evidence: [matchedCi, prSha2Open],
+      }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(matched.parentProofRows.some((r) => r.label === "Checks passed, 7 of 7")).toBe(true);
+
+    // 4. Reset pending ci_green (satisfiedByEvidenceId == null) filters passed CI even without pr.headSha.
+    const prNoSha: WorkEvidenceView = {
+      ...prSha2Open,
+      id: 205,
+      pr: { repo: "org/repo", number: 55, mergeState: "open", confirmedBy: "github" },
+    };
+    const resetPending = projectPr5IssueDetail(
+      makeDetail({ stage: "in_review", proofChecks: [pendingCiCheck], evidence: [ciSha1, prNoSha] }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(resetPending.parentProofRows.some((r) => r.label.includes("Checks passed"))).toBe(false);
+
+    // 5. Code-only child with stale passed CI and unmerged PR at sha2 does NOT appear verified green.
+    const childDetail = projectPr5IssueDetail(
+      makeDetail({
+        stage: "in_review",
+        children: [
+          {
+            threadId: 909,
+            key: "OS-909",
+            title: "Code part",
+            stage: "done",
+            childRequired: true,
+            lead: theo,
+            dependsOnChildIds: [],
+            proofChecks: [pendingCiCheck],
+            evidence: [ciSha1, prSha2Open],
+          },
+        ],
+      }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(childDetail.parts[0]?.faceTone).toBe("hand");
   });
 });

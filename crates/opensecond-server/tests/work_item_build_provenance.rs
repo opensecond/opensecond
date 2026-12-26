@@ -743,7 +743,7 @@ async fn end_to_end_provenance_projection_sync_sse_revert_lock_and_release_webho
         "repository": { "full_name": "acme/app" },
         "release": {
             "tag_name": "v1.9.1-ios",
-            "name": "iOS 1.9.1 (10034)",
+            "name": "iOS 1.9.1 (build 10034)",
             "target_commitish": SHA_REL_2,
             "draft": false,
             "published_at": "2026-12-26T12:15:00Z"

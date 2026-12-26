@@ -476,14 +476,15 @@ impl ReleaseBuildStore {
         tracked_repos_in_tx(&self.read_conn).await
     }
 
-    /// Returns the most recently published release tag for `repo` (excluding `exclude_tag`), if
-    /// any.
+    /// Returns the most recently published release tag for `(platform, repo)` (excluding
+    /// `exclude_tag`), if any.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`].
     pub async fn latest_release_tag_for_repo(
         &self,
+        platform: ReleaseBuildPlatform,
         repo: &str,
         exclude_tag: &str,
     ) -> Result<Option<String>, DbError> {
@@ -492,6 +493,7 @@ impl ReleaseBuildStore {
         };
         let exclude = exclude_tag.trim();
         let rows = release_build::Entity::find()
+            .filter(release_build::Column::Platform.eq(platform.as_str()))
             .filter(release_build::Column::Repo.eq(&canonical_repo))
             .filter(release_build::Column::ReleaseTag.is_not_null())
             .order_by_desc(release_build::Column::PublishedAtMs)
@@ -964,6 +966,12 @@ async fn upsert_in_build_evidence_in_tx(
     Ok((ev_id, changed))
 }
 
+fn is_eligible_propagation_child(tw: &thread_work::Model) -> bool {
+    tw.work_status.as_deref() != Some(WorkStatus::Canceled.as_str())
+        && tw.status != "canceled"
+        && (tw.child_required || tw.work_status.as_deref() == Some(WorkStatus::Done.as_str()))
+}
+
 async fn all_code_children_shipped_in_tx(
     conn: &impl ConnectionTrait,
     parent_thread_id: RoomId,
@@ -985,10 +993,7 @@ async fn all_code_children_shipped_in_tx(
         .await?;
     let active_children: Vec<_> = children
         .into_iter()
-        .filter(|tw| {
-            tw.work_status.as_deref() != Some(WorkStatus::Canceled.as_str())
-                && tw.status != "canceled"
-        })
+        .filter(is_eligible_propagation_child)
         .collect();
     if active_children.is_empty() {
         return Ok(false);
@@ -1065,10 +1070,7 @@ pub(crate) async fn propagate_child_builds_to_parent_in_tx(
         .await?;
     let active_child_ids: Vec<i64> = children
         .into_iter()
-        .filter(|tw| {
-            tw.work_status.as_deref() != Some(WorkStatus::Canceled.as_str())
-                && tw.status != "canceled"
-        })
+        .filter(is_eligible_propagation_child)
         .map(|tw| tw.room_id)
         .collect();
     if active_child_ids.is_empty() {

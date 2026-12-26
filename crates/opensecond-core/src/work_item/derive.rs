@@ -282,11 +282,22 @@ fn latest_verified_pr(evidence: &[WorkEvidence]) -> Option<(&WorkEvidence, &PrEv
 }
 
 fn latest_verified_ci(evidence: &[WorkEvidence]) -> Option<&CiSuiteEvidenceInfo> {
+    let expected_head_sha = latest_verified_pr(evidence)
+        .and_then(|(_, pr)| pr.head_sha.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     evidence
         .iter()
         .filter(|ev| {
             ev.trust_level == EvidenceTrustLevel::VerifiedExternal
                 && ev.kind == EvidenceKind::CiSuite
+        })
+        .filter(|ev| match (expected_head_sha, &ev.detail) {
+            (Some(pr_sha), EvidenceDetail::CiSuite(ci)) => {
+                ci.head_sha.trim().eq_ignore_ascii_case(pr_sha)
+            }
+            (Some(_), _) => false,
+            (None, _) => true,
         })
         .max_by_key(|ev| (ev.observed_at_ms, ev.id))
         .and_then(|ev| match &ev.detail {

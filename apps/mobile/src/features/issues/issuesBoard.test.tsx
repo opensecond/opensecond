@@ -231,6 +231,7 @@ vi.mock("@/theme", () => ({
         text: tones.text,
         textSecondary: tones.textSecondary,
         textTertiary: tones.textTertiary,
+        danger: tones.statusError,
         statusWarningBg: tones.statusWarningBg,
       },
       warm,

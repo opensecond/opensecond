@@ -503,6 +503,17 @@ impl WorkItemStore {
                 active.decide_by = Set(None);
                 active.updated = Set(ts);
                 let updated = active.update(&txn).await?;
+                if to == WorkStatus::Done {
+                    let _ = Box::pin(
+                        crate::release_builds::propagate_child_builds_to_parent_in_tx(
+                            &txn,
+                            input.thread_id,
+                            ActorKind::System,
+                            now,
+                        ),
+                    )
+                    .await?;
+                }
                 let event = append_event_in_tx(
                     &txn,
                     &NewWorkEvent {
@@ -582,7 +593,7 @@ impl WorkItemStore {
 
         record_thread_sync_in_tx(&txn, input.thread_id, now).await?;
         if let Some(parent_id) = parent {
-            let _ = reconcile_parent_in_tx(&txn, parent_id, now, 0).await?;
+            let _ = Box::pin(reconcile_parent_in_tx(&txn, parent_id, now, 0)).await?;
         }
         txn.commit().await?;
         Ok(outcome)
