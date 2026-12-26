@@ -133,6 +133,7 @@ describe("BottomBar", () => {
 
     world.press.get("bottom-bar-main")!();
     expect(onOpenMain).toHaveBeenCalledOnce();
+    expect(onOpenMain).toHaveBeenCalledWith();
     world.press.get("bottom-bar-you")!();
     expect(onSelectTab).toHaveBeenCalledWith("You");
   });

@@ -835,7 +835,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       takenDraftRef.current = undefined;
     }
   }, [draft, navigation, setText]);
-  // Shortcut tap (e.g. main agent button in the bottom bar) opens the chat ready to type once.
+  // Explicit compose triggers (e.g. New teammate or Ember Lite) open the chat ready to type once.
   const autoFocus = route.params?.autoFocus;
   const takenAutoFocusRef = useRef(false);
   useEffect(() => {
