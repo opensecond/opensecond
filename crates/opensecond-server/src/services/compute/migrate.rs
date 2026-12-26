@@ -231,6 +231,7 @@ impl ComputeService {
                 work_options: BTreeMap::new(),
                 low_effort_events: false,
                 strict_provider: false,
+                preferred_accounts: Vec::new(),
                 mode: brain_mode,
                 updated_at: None,
             };

@@ -14,12 +14,12 @@ use opensecond_api::cloud_vm::{
     DeleteCloudVmResponse,
 };
 use opensecond_api::compute::{
-    ActorKindDto, AgentBrainView, AgentBrainWrite, ComputeDirectiveDto, ComputePoliciesPage,
-    ComputePolicyView, ComputePolicyWrite, ComputePreviewRequest, ComputePreviewResponse,
-    ComputeTargetDto, CostClassDto, DowngradeReasonDto, DriverKindDto, GitWorktreeSnapshotDto,
-    HandoffPayloadDto, PolicyTierDto, QuotaHitDto, SpaceComputeGrantDto, SpaceComputeView,
-    SpaceComputeWrite, SwarmBudgetDto, SwarmDecisionDto, SwarmDemandDto, SwarmModeDto,
-    WorkerProfileDto,
+    ActorKindDto, AgentBrainView, AgentBrainWrite, AgentPreferredAccountDto, ComputeDirectiveDto,
+    ComputePoliciesPage, ComputePolicyView, ComputePolicyWrite, ComputePreviewRequest,
+    ComputePreviewResponse, ComputeTargetDto, CostClassDto, DowngradeReasonDto, DriverKindDto,
+    GitWorktreeSnapshotDto, HandoffPayloadDto, PolicyTierDto, QuotaHitDto, SpaceComputeGrantDto,
+    SpaceComputeView, SpaceComputeWrite, SwarmBudgetDto, SwarmDecisionDto, SwarmDemandDto,
+    SwarmModeDto, WorkerProfileDto,
 };
 use opensecond_api::connections::{
     AccountPickerBlock, AccountPickerOption, ConnectorRoutingPatch, ConnectorRoutingView,
@@ -324,6 +324,7 @@ fn add_compute_schemas(mut components: ComponentsBuilder) -> ComponentsBuilder {
     components = with::<SpaceComputeGrantDto>(components);
     components = with::<SpaceComputeView>(components);
     components = with::<SpaceComputeWrite>(components);
+    components = with::<AgentPreferredAccountDto>(components);
     components = with::<AgentBrainView>(components);
     components = with::<AgentBrainWrite>(components);
     components = with::<ActorKindDto>(components);
@@ -817,6 +818,7 @@ fn compute_schemas_use_the_wire_names() {
     for key in [
         "spaceId",
         "grants",
+        "effectiveGrants",
         "explicitGrants",
         "defaultChatPolicyId",
         "workerPolicies",
@@ -832,6 +834,7 @@ fn compute_schemas_use_the_wire_names() {
         "primary",
         "policyId",
         "options",
+        "preferredAccounts",
         "mode",
         "updatedAt",
     ] {

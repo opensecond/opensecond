@@ -162,6 +162,7 @@ async fn strict_acp_configured_agent_dispatches_on_acp_runner_and_fails_fast_wit
                 work_options: BTreeMap::new(),
                 low_effort_events: false,
                 strict_provider: true,
+                preferred_accounts: Vec::new(),
                 mode: None,
                 updated_at: None,
             },

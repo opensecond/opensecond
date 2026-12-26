@@ -740,6 +740,7 @@ async fn two_role_brain_lowers_events_routes_work_and_enforces_strict_provider()
                 work_options: BTreeMap::from([("effort".to_owned(), "high".to_owned())]),
                 low_effort_events: true,
                 strict_provider: true,
+                preferred_accounts: Vec::new(),
                 mode: None,
                 updated_at: None,
             },
@@ -872,5 +873,95 @@ async fn two_role_brain_lowers_events_routes_work_and_enforces_strict_provider()
     assert!(
         matches!(handoff, HandoffPlan::Exhausted { .. }),
         "strict provider handoff must exhaust instead of falling back to Claude"
+    );
+}
+
+#[tokio::test]
+async fn preferred_account_rejects_mismatched_driver_and_accepts_claude_http_pair() {
+    use opensecond_api::compute::{AgentBrainWrite, AgentPreferredAccountDto, DriverKindDto};
+
+    let app = TestApp::new().await;
+    setup_mixed_providers(&app);
+
+    let db = Database::connect(&app.url).await.unwrap();
+    let now = app.clock_now();
+    db.compute()
+        .set_space_config(
+            SpaceId::PERSONAL,
+            None,
+            &BTreeMap::new(),
+            &[
+                SpaceComputeGrant {
+                    space_id: SpaceId::PERSONAL.get(),
+                    device: "build".to_owned(),
+                    instance_id: "claude-a".to_owned(),
+                },
+                SpaceComputeGrant {
+                    space_id: SpaceId::PERSONAL.get(),
+                    device: "build".to_owned(),
+                    instance_id: "codex-a".to_owned(),
+                },
+            ],
+            true,
+            now,
+        )
+        .await
+        .unwrap();
+
+    let codex_on_claude = AgentBrainWrite {
+        preferred_accounts: Some(vec![AgentPreferredAccountDto {
+            space_id: 1,
+            driver: DriverKindDto::Codex,
+            device: Some("build".to_owned()),
+            instance_id: Some("claude-a".to_owned()),
+        }]),
+        ..AgentBrainWrite::default()
+    };
+    let err = app
+        .state
+        .compute()
+        .set_agent_brain("main", &codex_on_claude)
+        .await;
+    assert!(
+        matches!(err, Err(ComputeError::Invalid(_))),
+        "expected Invalid for codex pref pointing to claude-a, got {err:?}"
+    );
+
+    let claude_on_codex = AgentBrainWrite {
+        preferred_accounts: Some(vec![AgentPreferredAccountDto {
+            space_id: 1,
+            driver: DriverKindDto::Claude,
+            device: Some("build".to_owned()),
+            instance_id: Some("codex-a".to_owned()),
+        }]),
+        ..AgentBrainWrite::default()
+    };
+    let err = app
+        .state
+        .compute()
+        .set_agent_brain("main", &claude_on_codex)
+        .await;
+    assert!(
+        matches!(err, Err(ComputeError::Invalid(_))),
+        "expected Invalid for claude pref pointing to codex-a, got {err:?}"
+    );
+
+    let http_on_claude = AgentBrainWrite {
+        preferred_accounts: Some(vec![AgentPreferredAccountDto {
+            space_id: 1,
+            driver: DriverKindDto::Http,
+            device: Some("build".to_owned()),
+            instance_id: Some("claude-a".to_owned()),
+        }]),
+        ..AgentBrainWrite::default()
+    };
+    let saved = app
+        .state
+        .compute()
+        .set_agent_brain("main", &http_on_claude)
+        .await;
+    assert!(
+        saved.is_ok(),
+        "expected http pref pointing to claude-a to match, got {saved:?}"
     );
 }

@@ -20,11 +20,11 @@ use opensecond_api::compute::{
 use opensecond_api::providers::ConfigValue;
 use opensecond_core::agents::AgentId;
 use opensecond_core::compute::{
-    AccountHealthState, ActorKind, AgentBrain, ComputeDecision, ComputeDirective, ComputePolicy,
-    ComputeRequest, ComputeTarget, CostClass, DEFAULT_MAX_COOLDOWN_MS, DriverKind,
-    HysteresisConfig, PolicyTier, QuotaHit, RoutingError, SpaceComputeGrant, SwarmBudget,
-    SwarmCaps, SwarmDemand, TargetUsageSnapshot, WorkerProfile, advance_health_state_with_cap,
-    driver_to_compute, select_compute,
+    AccountHealthState, ActorKind, AgentBrain, AgentPreferredAccount, ComputeDecision,
+    ComputeDirective, ComputePolicy, ComputeRequest, ComputeTarget, CostClass,
+    DEFAULT_MAX_COOLDOWN_MS, DriverKind, HysteresisConfig, PolicyTier, QuotaHit, RoutingError,
+    SpaceComputeGrant, SwarmBudget, SwarmCaps, SwarmDemand, TargetUsageSnapshot, WorkerProfile,
+    advance_health_state_with_cap, driver_to_compute, select_compute,
 };
 use opensecond_core::providers::{DriverKind as CoreDriverKind, RuntimeMode};
 use opensecond_core::task::Task;
@@ -126,6 +126,10 @@ pub struct ResolvedChat {
     pub brain_claude_model: Option<String>,
     /// Whether this agent stays locked to its configured provider without cross-provider fallback.
     pub strict_provider: bool,
+    /// Whether the agent's preference for this `(space_id, driver)` explicitly selects Automatic.
+    pub automatic_account: bool,
+    /// Server-local preferred account id for `(space_id, driver)`, when explicitly pinned.
+    pub preferred_account: Option<String>,
 }
 
 /// Direct `agent_brains` fallback values for server-side Claude execution when full Space
@@ -443,10 +447,12 @@ impl ComputeService {
         }
         let cfg = self.parts.db.compute().get_space_config(space_id).await?;
         let grants = self.parts.db.compute().list_space_grants(space_id).await?;
+        let effective = self.effective_grants_for_space(space_id).await?;
         Ok(convert::space_config_to_api(
             space_id,
             cfg.as_ref(),
             &grants,
+            &effective,
         ))
     }
 
@@ -505,10 +511,12 @@ impl ComputeService {
             )
             .await?;
         let stored_grants = self.parts.db.compute().list_space_grants(space_id).await?;
+        let effective = self.effective_grants_for_space(space_id).await?;
         Ok(convert::space_config_to_api(
             space_id,
             Some(&saved),
             &stored_grants,
+            &effective,
         ))
     }
 
@@ -679,6 +687,64 @@ impl ComputeService {
                 "Compute policy `{policy_id}` was not found."
             )));
         }
+        if write.preferred_accounts.is_some() && !brain.preferred_accounts.is_empty() {
+            let inventory = self.collect_inventory().await?;
+            let mut seen_keys = BTreeSet::new();
+            for pref in &brain.preferred_accounts {
+                let key = (pref.space_id, pref.driver);
+                if !seen_keys.insert(key) {
+                    return Err(ComputeError::Invalid(format!(
+                        "Duplicate preferred account entry for Space {} and driver {:?}.",
+                        pref.space_id.get(),
+                        pref.driver
+                    )));
+                }
+                if self.parts.db.spaces().get(pref.space_id).await?.is_none() {
+                    return Err(ComputeError::NotFound(format!(
+                        "Space {} was not found.",
+                        pref.space_id.get()
+                    )));
+                }
+                match (&pref.device, &pref.instance_id) {
+                    (None, None) => {}
+                    (Some(device), Some(instance_id)) => {
+                        if has_wildcard(device)
+                            || has_wildcard(instance_id)
+                            || device.is_empty()
+                            || instance_id.is_empty()
+                        {
+                            return Err(ComputeError::Invalid(
+                                "Preferred account device and instanceId must be non-blank and free of wildcards."
+                                    .to_owned(),
+                            ));
+                        }
+                        let Some(item) = inventory
+                            .iter()
+                            .find(|i| &i.device == device && &i.instance_id == instance_id)
+                        else {
+                            return Err(ComputeError::Invalid(format!(
+                                "Unknown provider instance ({device}, {instance_id})."
+                            )));
+                        };
+                        if !drivers_match(pref.driver, item.driver) {
+                            return Err(ComputeError::Invalid(format!(
+                                "Preferred account ({device}, {instance_id}) uses driver {:?}, which does not match {:?}.",
+                                item.driver, pref.driver
+                            )));
+                        }
+                        let target = item.to_target(None, BTreeMap::new());
+                        self.ensure_target_permitted_in_space(pref.space_id, &target)
+                            .await?;
+                    }
+                    _ => {
+                        return Err(ComputeError::Invalid(
+                            "Preferred account must specify both device and instanceId, or omit both for Automatic."
+                                .to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
         Ok(brain)
     }
 
@@ -794,12 +860,36 @@ impl ComputeService {
         self.resolve_chat(ChatAsk::of(room_id)).await
     }
 
+    /// Returns `(space_id, permitted_account_ids)` for server-local Claude accounts granted to
+    /// `room_id`'s Space via [`Self::effective_grants_for_space`].
+    ///
+    /// # Errors
+    ///
+    /// [`ComputeError`] when reading Space metadata or grants fails.
+    pub async fn permitted_server_claude_accounts_for_room(
+        &self,
+        room_id: RoomId,
+    ) -> Result<(SpaceId, Vec<String>), ComputeError> {
+        let space_id = self.room_space_id(room_id).await?;
+        let grants = self.effective_grants_for_space(space_id).await?;
+        let ids = grants
+            .into_iter()
+            .filter(|g| g.device == crate::services::providers::SERVER_DEVICE)
+            .map(|g| g.instance_id)
+            .collect();
+        Ok((space_id, ids))
+    }
+
     /// [`Self::resolve_room_chat`] for one turn: another agent's in the room, or one the
     /// server's own event started.
     ///
     /// # Errors
     ///
     /// As [`Self::resolve_room_chat`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resolves Space grants, per-Space preferred accounts, live cooldown snapshots, policy tiers, and settled options"
+    )]
     pub async fn resolve_chat(
         &self,
         ask: ChatAsk<'_>,
@@ -823,6 +913,7 @@ impl ComputeService {
         let brain_claude_model = brain_claude_model(brain.as_ref());
         let has_own_target = !is_task_thread && has_brain_target;
         let strict_provider = brain.as_ref().is_some_and(|b| b.strict_provider);
+        let inventory = self.collect_inventory().await?;
         let policy = match self
             .resolve_policy_for_actor(
                 space_id,
@@ -835,7 +926,6 @@ impl ComputeService {
         {
             Ok(policy) => Some((Some(policy.id.clone()), policy)),
             Err(ComputeError::NotFound(_)) => {
-                let inventory = self.collect_inventory().await?;
                 let primary = brain.as_ref().and_then(|b| b.primary.clone());
                 self.build_policy_from_inventory(
                     "ephemeral-chat",
@@ -852,15 +942,115 @@ impl ComputeService {
             }
             Err(other) => return Err(other),
         };
-        let Some((policy_id, policy)) = policy else {
+        let Some((policy_id, mut policy)) = policy else {
             return Ok(None);
         };
         let grants = self.effective_grants_for_space(space_id).await?;
+        let mut automatic_account = false;
+        let mut preferred_account: Option<String> = None;
+        let mut preferred_target: Option<(String, String)> = None;
+        if let Some(primary) = brain.as_ref().and_then(|b| b.primary.as_ref()) {
+            let is_granted = |dev: &str, inst: &str| {
+                grants
+                    .iter()
+                    .any(|g| g.device == dev && g.instance_id == inst)
+            };
+            let permitted_same_driver: Vec<ComputeTarget> = inventory
+                .iter()
+                .filter(|item| {
+                    item.enabled
+                        && drivers_match(primary.driver, item.driver)
+                        && is_granted(&item.device, &item.instance_id)
+                })
+                .map(|item| item.to_target(Some(&primary.model), primary.options.clone()))
+                .collect();
+            let pref = brain
+                .as_ref()
+                .and_then(|b| b.preferred_account_for(space_id, primary.driver));
+            match pref {
+                Some(AgentPreferredAccount {
+                    device: Some(dev),
+                    instance_id: Some(inst),
+                    ..
+                }) if is_granted(dev, inst) => {
+                    preferred_target = Some((dev.clone(), inst.clone()));
+                    if dev == crate::services::providers::SERVER_DEVICE {
+                        preferred_account = Some(inst.clone());
+                    }
+                    policy = apply_preferred_tiers(
+                        policy,
+                        Some((dev.as_str(), inst.as_str())),
+                        &permitted_same_driver,
+                        strict_provider,
+                        primary.driver,
+                    );
+                }
+                Some(AgentPreferredAccount {
+                    device: Some(_),
+                    instance_id: Some(_),
+                    ..
+                }) => {
+                    policy = apply_preferred_tiers(
+                        policy,
+                        None,
+                        &permitted_same_driver,
+                        strict_provider,
+                        primary.driver,
+                    );
+                }
+                Some(AgentPreferredAccount {
+                    device: None,
+                    instance_id: None,
+                    ..
+                }) => {
+                    automatic_account = true;
+                    policy = apply_preferred_tiers(
+                        policy,
+                        None,
+                        &permitted_same_driver,
+                        strict_provider,
+                        primary.driver,
+                    );
+                }
+                _ => {
+                    let primary_allowed = is_granted(&primary.device, &primary.instance_id);
+                    if primary_allowed {
+                        policy = apply_preferred_tiers(
+                            policy,
+                            Some((primary.device.as_str(), primary.instance_id.as_str())),
+                            &permitted_same_driver,
+                            strict_provider,
+                            primary.driver,
+                        );
+                    } else if !permitted_same_driver.is_empty() {
+                        policy = apply_preferred_tiers(
+                            policy,
+                            None,
+                            &permitted_same_driver,
+                            strict_provider,
+                            primary.driver,
+                        );
+                    }
+                }
+            }
+        }
         let now = self.parts.clock.now();
         let snapshots = self
             .hydrate_snapshots(now, policy.max_cooldown_ms, true)
             .await?;
-        let current_target = if agent_id == AgentId::MAIN.as_str() {
+        let preferred_is_healthy = preferred_target.as_ref().is_some_and(|(dev, inst)| {
+            snapshots.iter().any(|s| {
+                s.device == *dev
+                    && s.instance_id == *inst
+                    && matches!(
+                        s.health,
+                        AccountHealthState::Healthy | AccountHealthState::Draining { .. }
+                    )
+            })
+        });
+        let current_target = if preferred_is_healthy {
+            preferred_target
+        } else if agent_id == AgentId::MAIN.as_str() {
             self.active_assistant_instance()
         } else {
             None
@@ -898,6 +1088,8 @@ impl ComputeService {
             has_explicit_brain_policy,
             brain_claude_model,
             strict_provider,
+            automatic_account,
+            preferred_account,
         }))
     }
 
@@ -1139,6 +1331,23 @@ impl ComputeService {
             .set_space_config(space_id, Some(&policy_id), &workers, &grants, explicit, now)
             .await?;
 
+        let mut preferred_accounts = existing
+            .as_ref()
+            .map_or_default(|b| b.preferred_accounts.clone());
+        let entry = AgentPreferredAccount {
+            space_id,
+            driver: target.driver,
+            device: Some(target.device.clone()),
+            instance_id: Some(target.instance_id.clone()),
+        };
+        if let Some(pos) = preferred_accounts
+            .iter()
+            .position(|p| p.space_id == space_id && p.driver == target.driver)
+        {
+            preferred_accounts[pos] = entry;
+        } else {
+            preferred_accounts.push(entry);
+        }
         let mut target_with_opts = target;
         target_with_opts.options.clone_from(&options);
         let brain = AgentBrain {
@@ -1150,6 +1359,7 @@ impl ComputeService {
             work_options: existing.as_ref().map_or_default(|b| b.work_options.clone()),
             low_effort_events: existing.as_ref().is_some_and(|b| b.low_effort_events),
             strict_provider: existing.is_some_and(|b| b.strict_provider),
+            preferred_accounts,
             mode,
             updated_at: None,
         };
@@ -1716,6 +1926,15 @@ impl ComputeService {
             let usage = usage_rows
                 .iter()
                 .find(|u| u.machine == inst.device && u.id == inst.id);
+            let pool_limited = inst
+                .limited_until
+                .as_ref()
+                .and_then(|raw| raw.as_str().parse::<Timestamp>().ok());
+            let usage_limited = usage.and_then(|u| u.limited_until);
+            let limited_until = match (pool_limited, usage_limited) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
             items.push(InventoryItem {
                 device: inst.device,
                 instance_id: inst.id,
@@ -1731,7 +1950,7 @@ impl ComputeService {
                 used_7d: inst.used_7d,
                 resets_5h: usage.and_then(|u| u.resets5h),
                 resets_7d: usage.and_then(|u| u.resets7d),
-                limited_until: usage.and_then(|u| u.limited_until),
+                limited_until,
             });
         }
 
@@ -1902,6 +2121,72 @@ fn is_local_instance(driver: &CoreDriverKind, config: &BTreeMap<String, ConfigVa
     })
 }
 
+fn apply_preferred_tiers(
+    mut base: ComputePolicy,
+    preferred: Option<(&str, &str)>,
+    permitted_same_driver: &[ComputeTarget],
+    strict_provider: bool,
+    primary_driver: DriverKind,
+) -> ComputePolicy {
+    let mut tiers = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut next_priority: u16 = 0;
+
+    if let Some((pref_dev, pref_inst)) = preferred
+        && let Some(first) = permitted_same_driver
+            .iter()
+            .find(|t| t.device == pref_dev && t.instance_id == pref_inst)
+    {
+        seen.insert((first.device.clone(), first.instance_id.clone()));
+        tiers.push(PolicyTier {
+            priority: 0,
+            target: first.clone(),
+            opt_in_only: false,
+        });
+        next_priority = 1;
+    }
+
+    let same_tier_priority = if preferred.is_some() {
+        next_priority
+    } else {
+        0
+    };
+    let mut added_same = false;
+    for target in permitted_same_driver {
+        if seen.insert((target.device.clone(), target.instance_id.clone())) {
+            tiers.push(PolicyTier {
+                priority: same_tier_priority,
+                target: target.clone(),
+                opt_in_only: false,
+            });
+            added_same = true;
+        }
+    }
+    if added_same {
+        next_priority = same_tier_priority.saturating_add(1);
+    }
+
+    for tier in base.tiers {
+        if strict_provider && tier.target.driver != primary_driver {
+            continue;
+        }
+        if seen.insert((tier.target.device.clone(), tier.target.instance_id.clone())) {
+            tiers.push(PolicyTier {
+                priority: next_priority,
+                target: tier.target,
+                opt_in_only: tier.opt_in_only,
+            });
+            next_priority = next_priority.saturating_add(1);
+        }
+    }
+
+    if strict_provider {
+        base.allow_cross_provider_handoff = false;
+    }
+    base.tiers = tiers;
+    base
+}
+
 fn brain_claude_model(brain: Option<&AgentBrain>) -> Option<String> {
     brain?
         .primary
@@ -1923,6 +2208,14 @@ fn models_from_config(
             .collect();
     }
     Vec::new()
+}
+
+fn drivers_match(expected: DriverKind, actual: DriverKind) -> bool {
+    if matches!(expected, DriverKind::Claude | DriverKind::Http) {
+        matches!(actual, DriverKind::Claude | DriverKind::Http)
+    } else {
+        actual == expected
+    }
 }
 
 fn has_wildcard(text: &str) -> bool {
@@ -2003,4 +2296,25 @@ fn validate_policy(policy: &ComputePolicy) -> Result<(), ComputeError> {
         validate_target(&tier.target)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drivers_match_pairs_claude_and_http_and_rejects_mismatches() {
+        assert!(drivers_match(DriverKind::Claude, DriverKind::Claude));
+        assert!(drivers_match(DriverKind::Claude, DriverKind::Http));
+        assert!(drivers_match(DriverKind::Http, DriverKind::Claude));
+        assert!(drivers_match(DriverKind::Http, DriverKind::Http));
+        assert!(drivers_match(DriverKind::Codex, DriverKind::Codex));
+        assert!(drivers_match(DriverKind::Acp, DriverKind::Acp));
+        assert!(drivers_match(DriverKind::OpenCode, DriverKind::OpenCode));
+
+        assert!(!drivers_match(DriverKind::Claude, DriverKind::Codex));
+        assert!(!drivers_match(DriverKind::Codex, DriverKind::Claude));
+        assert!(!drivers_match(DriverKind::Acp, DriverKind::Codex));
+        assert!(!drivers_match(DriverKind::OpenCode, DriverKind::Http));
+    }
 }

@@ -1,5 +1,15 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { InboundMemoryConfig, OpenSecondApi, PrivacyIntake, SpacesPage, SpaceWrite, TeammateImport } from "@/api";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type {
+  ConnectionPatch,
+  InboundMemoryConfig,
+  OpenSecondApi,
+  PrivacyIntake,
+  SpaceComputeView,
+  SpaceComputeWrite,
+  SpacesPage,
+  SpaceWrite,
+  TeammateImport,
+} from "@/api";
 import { api, syncEngine } from "@/services";
 import { METADATA_GC_TIME_MS } from "./metadataCache";
 import { queryKeys } from "./query";
@@ -7,6 +17,7 @@ import { queryKeys } from "./query";
 /** The keys of what the Spaces switcher, the Apps screen and the privacy switches read. */
 export const spaceKeys = {
   spaces: ["spaces"] as const,
+  compute: (spaceId: number) => ["spaceCompute", spaceId] as const,
   connections: (space: number | null) => ["connections", space] as const,
   allConnections: ["connections"] as const,
   catalog: ["connectionsCatalog"] as const,
@@ -23,6 +34,11 @@ export const spaceQueries = {
     queryFn: ({ signal }: { signal?: AbortSignal }) => endpoints.list(signal),
     staleTime: 60_000,
     gcTime: METADATA_GC_TIME_MS,
+  }),
+  compute: (endpoints: Spaces, spaceId: number) => ({
+    queryKey: spaceKeys.compute(spaceId),
+    queryFn: ({ signal }: { signal?: AbortSignal }) => endpoints.compute(spaceId, signal),
+    staleTime: 30_000,
   }),
   connections: (endpoints: Spaces, space: number | null) => ({
     queryKey: spaceKeys.connections(space),
@@ -130,6 +146,69 @@ export function useExternalMemory(enabled = true) {
 /** Saves the external memory switch and the Spaces opted in, shown at once and put back on failure. */
 export function useSetExternalMemory() {
   return useMutation(spaceMutations.externalMemory(useQueryClient(), api.spaces));
+}
+
+/** Reads server-authoritative compute grants for one or more Spaces. */
+export function useSpaceComputes(spaceIds: readonly number[], enabled = true) {
+  const uniqueIds = Array.from(new Set(spaceIds.filter((id) => Number.isFinite(id) && id > 0)));
+  return useQueries({
+    queries: uniqueIds.map((spaceId) => ({
+      ...spaceQueries.compute(api.spaces, spaceId),
+      enabled,
+    })),
+  });
+}
+
+export interface ShareProviderToSpaceInput {
+  device: string;
+  instanceId: string;
+  targetSpaceId: number;
+  currentSpaces: readonly number[];
+  spaceCompute: SpaceComputeView | null | undefined;
+}
+
+/** Shares an existing provider instance with `targetSpaceId` via connection bindings and explicit Space grants. */
+export function useShareProviderToSpace() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      device,
+      instanceId,
+      targetSpaceId,
+      currentSpaces,
+      spaceCompute,
+    }: ShareProviderToSpaceInput): Promise<SpaceComputeView | null> => {
+      const nextSpaces = Array.from(new Set([...currentSpaces, targetSpaceId]));
+      const patch: ConnectionPatch = { spaces: nextSpaces };
+      await api.spaces.patchConnection(`provider:${device}:${instanceId}`, patch);
+      if (spaceCompute?.explicitGrants) {
+        const grants = spaceCompute.grants ?? [];
+        const hasGrant = grants.some((g) => g.device === device && g.instanceId === instanceId);
+        if (!hasGrant) {
+          const write: SpaceComputeWrite = {
+            grants: [...grants, { device, instanceId }],
+            ...(spaceCompute.defaultChatPolicyId ? { defaultChatPolicyId: spaceCompute.defaultChatPolicyId } : {}),
+            workerPolicies: spaceCompute.workerPolicies ?? {},
+          };
+          return api.spaces.setCompute(targetSpaceId, write);
+        }
+      }
+      return api.spaces.compute(targetSpaceId);
+    },
+    onSuccess: (updatedCompute: SpaceComputeView | null, vars: ShareProviderToSpaceInput) => {
+      if (updatedCompute) {
+        client.setQueryData(spaceKeys.compute(vars.targetSpaceId), updatedCompute);
+      }
+    },
+    onSettled: async (_data, _error, vars) => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: spaceKeys.compute(vars.targetSpaceId) }),
+        client.invalidateQueries({ queryKey: spaceKeys.allConnections }),
+        client.invalidateQueries({ queryKey: queryKeys.providers }),
+        client.invalidateQueries({ queryKey: queryKeys.allStates }),
+      ]);
+    },
+  });
 }
 
 /** Adds a shared teammate by its slug; the state is read again so it shows on the home list. */

@@ -46,6 +46,7 @@ export type AgentPage = components["schemas"]["AgentPage"];
 export type AgentPermissionMode = components["schemas"]["AgentPermissionMode"];
 export type AgentPermissions = components["schemas"]["AgentPermissions"];
 export type AgentPermissionsRequest = components["schemas"]["AgentPermissionsRequest"];
+export type AgentPreferredAccountDto = components["schemas"]["AgentPreferredAccountDto"];
 export type AgentPrincipalKind = components["schemas"]["AgentPrincipalKind"];
 export type AgentProvider = components["schemas"]["AgentProvider"];
 export type AgentRoleTier = components["schemas"]["AgentRoleTier"];

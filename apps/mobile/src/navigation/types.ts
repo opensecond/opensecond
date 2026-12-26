@@ -83,6 +83,8 @@ export type RootStackParamList = {
   AgentDetail: { id: string; name?: string };
   GroupInfo: { room: number; name?: string };
   AgentInfo: { id: string; name?: string; room?: number };
+  /** Option C ("One dial") model picker and per-Space account selector for an agent. */
+  AgentThinking: { id: string; name?: string; room?: number };
   /** Every agent runtime on every device (Claude logins, the ACP agent, API keys): badge, health and switch. */
   Providers: undefined;
   /** One provider instance on one device: its label, accent, switch and health. */

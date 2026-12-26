@@ -96,3 +96,49 @@ describe("creating a Space", () => {
     await expect(api.spaces.create({ name: "Side Project" })).rejects.toThrow(SPACES_CREATE_UNSUPPORTED);
   });
 });
+
+describe("Space compute grants and connection patching", () => {
+  it("reads Space compute config and returns null from older servers", async () => {
+    const { server, api } = fakeApi();
+    expect(await api.spaces.compute(1)).toBeNull();
+    server.on("GET", "/api/spaces/2/compute", () =>
+      json(200, {
+        spaceId: 2,
+        grants: [{ device: "server", instanceId: "work" }],
+        effectiveGrants: [{ device: "server", instanceId: "work" }],
+        explicitGrants: true,
+        workerPolicies: {},
+      }),
+    );
+    const view = await api.spaces.compute(2);
+    expect(view).toMatchObject({
+      spaceId: 2,
+      explicitGrants: true,
+      effectiveGrants: [{ device: "server", instanceId: "work" }],
+    });
+  });
+
+  it("updates Space compute grants with PUT /api/spaces/{id}/compute", async () => {
+    const { server, api } = fakeApi();
+    server.on("PUT", "/api/spaces/2/compute", (r) => json(200, { spaceId: 2, ...(r.body as object) }));
+    const updated = await api.spaces.setCompute(2, {
+      grants: [{ device: "server", instanceId: "personal" }],
+      workerPolicies: {},
+    });
+    expect(updated.grants).toEqual([{ device: "server", instanceId: "personal" }]);
+    expect(server.to("/api/spaces/2/compute")[0]).toMatchObject({ method: "PUT" });
+  });
+
+  it("patches a connection's Space bindings with PATCH /api/connections/{id}", async () => {
+    const { server, api } = fakeApi();
+    server.on("PATCH", "/api/connections/provider%3Aserver%3Apersonal", (r) =>
+      json(200, slack("provider:server:personal", "personal", (r.body as { spaces: number[] }).spaces)),
+    );
+    const patched = await api.spaces.patchConnection("provider:server:personal", { spaces: [1, 2] });
+    expect(patched.spaces).toEqual([1, 2]);
+    expect(server.to("/api/connections/provider%3Aserver%3Apersonal")[0]).toMatchObject({
+      method: "PATCH",
+      body: { spaces: [1, 2] },
+    });
+  });
+});

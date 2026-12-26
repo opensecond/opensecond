@@ -394,6 +394,7 @@ fn claude_brain(
         work_options: std::collections::BTreeMap::new(),
         low_effort_events,
         strict_provider: false,
+        preferred_accounts: Vec::new(),
         mode: None,
         updated_at: None,
     }

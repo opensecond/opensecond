@@ -1,8 +1,9 @@
 //! Running one turn on a Claude CLI session, including failover, relinking, and recovery.
 
 use opensecond_core::RoomId;
+use opensecond_core::compute::{DEFAULT_MAX_COOLDOWN_MS, QuotaHit};
 use opensecond_core::execution::ExecutionLaneKey;
-use opensecond_core::failover::{FailoverEvent, LimitHit};
+use opensecond_core::failover::{FailoverEvent, LimitHit, PoolPickRequest};
 use opensecond_core::providers::DriverKind;
 use opensecond_core::providers::continuation::{ContinuationOutcome, STARTED_AFRESH_PREFACE};
 use opensecond_db::DbError;
@@ -42,6 +43,7 @@ struct RelinkAsk<'a> {
     next: &'a str,
     cwd: Option<&'a str>,
     old_session_id: Option<&'a str>,
+    allowed: Option<&'a [String]>,
 }
 
 enum StepAction {
@@ -108,6 +110,10 @@ impl ClaudeAssistant {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resolves Space-scoped account grants, session reuse, permissions, and turn envelope together"
+    )]
     async fn prepare_turn_context(
         &self,
         turn: &Turn,
@@ -121,13 +127,37 @@ impl ClaudeAssistant {
             .prepare_kept_session(room, lane, turn.fresh_session, &envelope, &mut kept)
             .await?;
         let chosen = self.chosen_for_lane(lane);
+        let space_allowed = self.allowed_accounts_for_room(room).await;
+        let allowed_slice = space_allowed.as_ref().map(|(_, ids)| ids.as_slice());
+        if !self.config.accounts.is_empty()
+            && let Some((space_id, ids)) = &space_allowed
+            && ids.is_empty()
+        {
+            self.state().open.remove(lane);
+            return Err(ClaudeError::NoPermittedAccountInSpace {
+                space_id: space_id.get(),
+            });
+        }
+        let is_allowed = |id: &str| allowed_slice.is_none_or(|ids| ids.iter().any(|a| a == id));
+        if kept.account.as_deref().is_some_and(|id| !is_allowed(id)) {
+            kept.account = None;
+        }
         let compute = self
-            .room_compute(room, turn.lane.agent(), turn.is_event, &chosen)
+            .room_compute(
+                room,
+                turn.lane.agent(),
+                turn.is_event,
+                &chosen,
+                allowed_slice,
+            )
             .await;
         let model = compute.model.or_else(|| self.config.model.clone());
         let target_account = match compute.account {
             Some(account) => Some(account),
-            None => self.best_auto_account(&[], kept.account.as_deref()).await,
+            None => {
+                self.best_auto_account(&[], kept.account.as_deref(), allowed_slice)
+                    .await
+            }
         };
         let provider = self.session_provider().await?;
         let permissions = self
@@ -135,7 +165,9 @@ impl ClaudeAssistant {
             .await?
             .map(|effective| with_mode(effective, compute.mode));
         let effort = compute.effort;
-        let taken = self.take_open(lane, model.as_deref());
+        let taken = self
+            .take_open(lane, model.as_deref())
+            .filter(|open| open.account.as_deref().is_none_or(is_allowed));
         let name = self.ember_name(agent).await?;
         let taken = reusable(
             room,
@@ -153,7 +185,15 @@ impl ClaudeAssistant {
             session
         } else {
             let current = target_account.as_deref().or(kept.account.as_deref());
-            let account = self.choose(current, &[]);
+            let account = self.choose_in(current, &[], allowed_slice);
+            if !self.config.accounts.is_empty()
+                && account.is_none()
+                && let Some((space_id, _)) = &space_allowed
+            {
+                return Err(ClaudeError::NoPermittedAccountInSpace {
+                    space_id: space_id.get(),
+                });
+            }
             self.start(
                 room,
                 turn,
@@ -313,6 +353,10 @@ impl ClaudeAssistant {
         .await;
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "refreshes Space grants, rotates pool account, persists cooldown, records exhaustion event, and relinks session"
+    )]
     async fn handle_account_failover(
         &self,
         turn: &Turn,
@@ -332,14 +376,18 @@ impl ClaudeAssistant {
         self.record_pending_failover(room, &mut ctx.pending_failover)
             .await;
         let from = old_session.account.clone();
-        let Some(next) = self.move_on(from.as_deref(), &hit) else {
+        let space_allowed = self.allowed_accounts_for_room(room).await;
+        let allowed_slice = space_allowed.as_ref().map(|(_, ids)| ids.as_slice());
+        let Some(next) = self.move_on_in(from.as_deref(), &hit, allowed_slice).await else {
             tracing::warn!(
                 %room,
                 account = from.as_deref().unwrap_or("-"),
                 why = hit.why,
                 "the account ran out and no other has room"
             );
-            let resume_at = from.as_deref().and_then(|id| self.out_until(id));
+            let resume_at = allowed_slice
+                .and_then(|ids| ids.iter().filter_map(|id| self.out_until(id)).min())
+                .or_else(|| from.as_deref().and_then(|id| self.out_until(id)));
             self.record_failover_event(FailoverEvent {
                 id: 0,
                 at: self.clock.now(),
@@ -385,6 +433,7 @@ impl ClaudeAssistant {
                     next: &next,
                     cwd,
                     old_session_id: old_session_id.as_deref(),
+                    allowed: allowed_slice,
                 },
                 &mut ctx.kept,
             )
@@ -434,7 +483,7 @@ impl ClaudeAssistant {
             (ask.old_session_id, self.account_config_dir(ask.next))
         {
             let from_dir = ask.from.and_then(|id| self.account_config_dir(id));
-            let all_dirs = self.all_account_dirs();
+            let all_dirs = self.account_dirs_in(ask.allowed);
             return Ok((
                 crate::services::continuation::relink_claude_transcript_for_cwd(
                     from_dir.as_deref(),
@@ -621,17 +670,54 @@ impl ClaudeAssistant {
             .await;
     }
 
-    /// Marks `from` out for `hit`, and names the account the session moves to, if one has
-    /// room.
-    fn move_on(&self, from: Option<&str>, hit: &LimitHit) -> Option<String> {
+    /// Marks `from` out for `hit`, persists the cooldown in `ComputeService`, and names the
+    /// next permitted account in `allowed` that has room (never crossing Space boundaries).
+    async fn move_on_in(
+        &self,
+        from: Option<&str>,
+        hit: &LimitHit,
+        allowed: Option<&[String]>,
+    ) -> Option<String> {
         let now = self.clock.now();
-        self.with_pool_mut(|pool| {
+        let next = self.with_pool_mut(|pool| {
             if let Some(from) = from {
                 pool.mark_out(from, hit, now);
             }
             let exclude: Vec<&str> = from.into_iter().collect();
-            pool.choose(from, &exclude, now).map(str::to_owned)
-        })
+            pool.choose_for(
+                &PoolPickRequest {
+                    current: from,
+                    exclude: &exclude,
+                    work_groups: &[],
+                    allow_opt_in: true,
+                    only_ids: allowed,
+                },
+                now,
+            )
+            .map(str::to_owned)
+        });
+        if let Some(from_id) = from
+            && let Some(compute) = self.compute.get()
+        {
+            let quota_hit = QuotaHit {
+                kind: "rate_limit".to_owned(),
+                retry_after_ms: None,
+                reset_at_ms: hit.until.map(jiff::Timestamp::as_millisecond),
+                message: hit.why.clone(),
+            };
+            if let Err(error) = compute
+                .record_quota_hit(
+                    crate::services::providers::SERVER_DEVICE,
+                    from_id,
+                    &quota_hit,
+                    DEFAULT_MAX_COOLDOWN_MS,
+                )
+                .await
+            {
+                tracing::warn!(account = from_id, %error, "could not persist Claude quota cooldown");
+            }
+        }
+        next
     }
 
     /// `turn`'s CLI isn't logged in: kept so, and [`CANT_THINK`] for the chat when the owner
@@ -659,13 +745,33 @@ impl ClaudeAssistant {
         }
     }
 
-    /// The account a session on `current` runs on now; none without accounts.
-    fn choose(&self, current: Option<&str>, exclude: &[&str]) -> Option<String> {
+    /// The account a session on `current` runs on now within `allowed`; none without permitted
+    /// accounts.
+    fn choose_in(
+        &self,
+        current: Option<&str>,
+        exclude: &[&str],
+        allowed: Option<&[String]>,
+    ) -> Option<String> {
         let now = self.clock.now();
         self.with_pool(|pool| {
-            pool.choose(current, exclude, now)
-                .or_else(|| pool.ids().first().map(String::as_str))
-                .map(str::to_owned)
+            pool.choose_for(
+                &PoolPickRequest {
+                    current,
+                    exclude,
+                    work_groups: &[],
+                    allow_opt_in: true,
+                    only_ids: allowed,
+                },
+                now,
+            )
+            .or_else(|| {
+                pool.ids()
+                    .iter()
+                    .find(|id| allowed.is_none_or(|ids| ids.iter().any(|a| a == *id)))
+                    .map(String::as_str)
+            })
+            .map(str::to_owned)
         })
     }
 }

@@ -146,6 +146,12 @@ pub enum ClaudeError {
     /// The room's agent is disabled: its room takes no turns, and no session is launched.
     #[error("the room's agent is disabled")]
     Disabled,
+    /// The room's Space has no permitted server-local Claude account.
+    #[error("no Claude account is permitted in Space {space_id}")]
+    NoPermittedAccountInSpace {
+        /// Space that denied every configured Claude account.
+        space_id: i64,
+    },
 }
 
 /// A room's session as it is kept between starts: its local id, the account it last ran on,

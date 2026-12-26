@@ -397,6 +397,11 @@ impl ComputeStore {
                 key: format!("agent_brains.{}.work_options_json", brain.agent_id),
                 source: e,
             })?;
+        let preferred_accounts_json =
+            serde_json::to_string(&brain.preferred_accounts).map_err(|e| DbError::Setting {
+                key: format!("agent_brains.{}.preferred_accounts_json", brain.agent_id),
+                source: e,
+            })?;
         let mode = brain.mode.map(|m| m.word().to_owned());
 
         agent_brain::Entity::insert(agent_brain::ActiveModel {
@@ -408,6 +413,7 @@ impl ComputeStore {
             work_options_json: Set(work_options_json),
             low_effort_events: Set(brain.low_effort_events),
             strict_provider: Set(brain.strict_provider),
+            preferred_accounts_json: Set(preferred_accounts_json),
             mode: Set(mode),
             updated_at: Set(now_ms),
         })
@@ -421,6 +427,7 @@ impl ComputeStore {
                     agent_brain::Column::WorkOptionsJson,
                     agent_brain::Column::LowEffortEvents,
                     agent_brain::Column::StrictProvider,
+                    agent_brain::Column::PreferredAccountsJson,
                     agent_brain::Column::Mode,
                     agent_brain::Column::UpdatedAt,
                 ])
@@ -615,6 +622,14 @@ fn brain_from_row(row: agent_brain::Model) -> Result<AgentBrain, DbError> {
             column: "agent_brains.work_options_json",
             value: row.work_options_json.clone(),
         })?;
+    let preferred_accounts = if row.preferred_accounts_json.trim().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(&row.preferred_accounts_json).map_err(|_| DbError::CorruptValue {
+            column: "agent_brains.preferred_accounts_json",
+            value: row.preferred_accounts_json.clone(),
+        })?
+    };
     let mode = row
         .mode
         .as_deref()
@@ -634,6 +649,7 @@ fn brain_from_row(row: agent_brain::Model) -> Result<AgentBrain, DbError> {
         work_options,
         low_effort_events: row.low_effort_events,
         strict_provider: row.strict_provider,
+        preferred_accounts,
         mode,
         updated_at: Some(row.updated_at),
     })
