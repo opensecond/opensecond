@@ -602,15 +602,15 @@ impl DelegationStore {
             };
             apply_assignee_to_active_model(&mut work, &assignee);
             work.insert(&txn).await.map_err(DbError::Query)?;
-            let _ = crate::work_items::sync_lead_assignment_in_tx(
+            let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
                 &txn,
                 child_room_id,
                 &assignee,
                 Some("assistant"),
                 now,
-            )
+            ))
             .await?;
-            let _ = crate::work_items::append_event_in_tx(
+            let _ = Box::pin(crate::work_items::append_event_in_tx(
                 &txn,
                 &crate::work_items::NewWorkEvent {
                     thread_id: child_room_id,
@@ -625,7 +625,7 @@ impl DelegationStore {
                     idempotency_key: None,
                     at: now,
                 },
-            )
+            ))
             .await?;
 
             let role = if child.guest {
@@ -912,85 +912,7 @@ impl DelegationStore {
                 active.work_status = Set(Some(keep.as_str().to_owned()));
             }
             DelegationState::Completed => {
-                let checks_rows = crate::entity::work_item_check::Entity::find()
-                    .filter(crate::entity::work_item_check::Column::ThreadId.eq(thread_id.get()))
-                    .all(&txn)
-                    .await
-                    .map_err(DbError::Query)?;
-                let ev_rows = crate::entity::work_item_evidence::Entity::find()
-                    .filter(crate::entity::work_item_evidence::Column::ThreadId.eq(thread_id.get()))
-                    .all(&txn)
-                    .await
-                    .map_err(DbError::Query)?;
-                let trust_map: std::collections::HashMap<
-                    i64,
-                    opensecond_core::work_item::EvidenceTrustLevel,
-                > = ev_rows
-                    .iter()
-                    .filter_map(|e| {
-                        opensecond_core::work_item::EvidenceTrustLevel::parse(&e.trust_level)
-                            .map(|t| (e.id, t))
-                    })
-                    .collect();
-                let domain_checks: Vec<opensecond_core::work_item::WorkCheck> = checks_rows
-                    .into_iter()
-                    .filter_map(|c| {
-                        Some(opensecond_core::work_item::WorkCheck {
-                            id: c.id,
-                            kind: opensecond_core::work_item::CheckKind::parse(&c.kind)?,
-                            label: c.label,
-                            target_ref: c.target_ref,
-                            required: c.required,
-                            status: opensecond_core::work_item::CheckStatus::parse(&c.status)?,
-                            satisfied_by_evidence_id: c.satisfied_by_evidence_id,
-                            satisfied_trust_level: c
-                                .satisfied_by_evidence_id
-                                .and_then(|id| trust_map.get(&id).copied()),
-                            satisfied_by_actor_kind: c
-                                .satisfied_by_actor_kind
-                                .as_deref()
-                                .and_then(ActorKind::parse),
-                            waive_reason: c.waive_reason,
-                        })
-                    })
-                    .collect();
-                let child_rows = thread_work::Entity::find()
-                    .filter(thread_work::Column::ParentThreadId.eq(thread_id.get()))
-                    .filter(thread_work::Column::Kind.is_null())
-                    .all(&txn)
-                    .await
-                    .map_err(DbError::Query)?;
-                let domain_children: Vec<opensecond_core::work_item::ChildWorkItem> = child_rows
-                    .into_iter()
-                    .map(|c| {
-                        let stage = c
-                            .work_status
-                            .as_deref()
-                            .and_then(WorkStatus::parse)
-                            .unwrap_or_else(|| {
-                                let legacy = Status::parse(&c.status).unwrap_or(Status::Todo);
-                                WorkStatus::from_legacy_status(legacy, false)
-                            });
-                        opensecond_core::work_item::ChildWorkItem {
-                            thread_id: c.room_id,
-                            key: format!(
-                                "{}{}",
-                                opensecond_core::task::wire::KEY_PREFIX,
-                                c.task_id
-                            ),
-                            title: String::new(),
-                            stage,
-                            required: c.child_required,
-                            depends_on_child_ids: Vec::new(),
-                        }
-                    })
-                    .collect();
-                let dod = evaluate_dod(
-                    &domain_checks,
-                    &domain_children,
-                    &WorkActor::system(),
-                    false,
-                );
+                let dod = Box::pin(evaluate_completed_child_dod_in_txn(&txn, thread_id)).await?;
                 if matches!(dod, DodOutcome::SatisfiedVerified) {
                     active.work_status = Set(Some(WorkStatus::Done.as_str().to_owned()));
                     active.status = Set(Status::Done.as_str().to_owned());
@@ -1038,7 +960,7 @@ impl DelegationStore {
         }
         active.update(&txn).await.map_err(DbError::Query)?;
         if let Some((from_ws, to_ws)) = logged_work_status {
-            let _ = crate::work_items::append_event_in_tx(
+            let _ = Box::pin(crate::work_items::append_event_in_tx(
                 &txn,
                 &crate::work_items::NewWorkEvent {
                     thread_id,
@@ -1056,7 +978,7 @@ impl DelegationStore {
                     idempotency_key: None,
                     at: now,
                 },
-            )
+            ))
             .await?;
         }
         if matches!(
@@ -1064,9 +986,11 @@ impl DelegationStore {
             DelegationState::Completed | DelegationState::Failed | DelegationState::Canceled
         ) && let Some(parent_id) = parent_thread_id
         {
-            crate::work_items::reconcile_parent_in_tx(&txn, parent_id, now, 0)
-                .await
-                .map_err(|e| DbError::Query(sea_orm::DbErr::Custom(e.to_string())))?;
+            Box::pin(crate::work_items::reconcile_parent_in_tx(
+                &txn, parent_id, now, 0,
+            ))
+            .await
+            .map_err(|e| DbError::Query(sea_orm::DbErr::Custom(e.to_string())))?;
         }
 
         if next == DelegationState::Completed {
@@ -1699,7 +1623,7 @@ async fn cancel_single_in_txn(
     active.updated = Set(ts);
     active.update(txn).await?;
     if from_ws != WorkStatus::Canceled {
-        let _ = crate::work_items::append_event_in_tx(
+        let _ = Box::pin(crate::work_items::append_event_in_tx(
             txn,
             &crate::work_items::NewWorkEvent {
                 thread_id: tid,
@@ -1714,10 +1638,86 @@ async fn cancel_single_in_txn(
                 idempotency_key: None,
                 at: now,
             },
-        )
+        ))
         .await?;
     }
     revoke_thread_in_txn(txn, tid, now).await
+}
+
+async fn evaluate_completed_child_dod_in_txn(
+    txn: &DatabaseTransaction,
+    thread_id: RoomId,
+) -> Result<DodOutcome, DbError> {
+    let checks_rows = crate::entity::work_item_check::Entity::find()
+        .filter(crate::entity::work_item_check::Column::ThreadId.eq(thread_id.get()))
+        .all(txn)
+        .await?;
+    let ev_rows = crate::entity::work_item_evidence::Entity::find()
+        .filter(crate::entity::work_item_evidence::Column::ThreadId.eq(thread_id.get()))
+        .all(txn)
+        .await?;
+    let trust_map: std::collections::HashMap<i64, opensecond_core::work_item::EvidenceTrustLevel> =
+        ev_rows
+            .iter()
+            .filter_map(|e| {
+                opensecond_core::work_item::EvidenceTrustLevel::parse(&e.trust_level)
+                    .map(|t| (e.id, t))
+            })
+            .collect();
+    let domain_checks: Vec<opensecond_core::work_item::WorkCheck> = checks_rows
+        .into_iter()
+        .filter_map(|c| {
+            Some(opensecond_core::work_item::WorkCheck {
+                id: c.id,
+                kind: opensecond_core::work_item::CheckKind::parse(&c.kind)?,
+                label: c.label,
+                target_ref: c.target_ref,
+                required: c.required,
+                status: opensecond_core::work_item::CheckStatus::parse(&c.status)?,
+                satisfied_by_evidence_id: c.satisfied_by_evidence_id,
+                satisfied_trust_level: c
+                    .satisfied_by_evidence_id
+                    .and_then(|id| trust_map.get(&id).copied()),
+                satisfied_by_actor_kind: c
+                    .satisfied_by_actor_kind
+                    .as_deref()
+                    .and_then(ActorKind::parse),
+                waive_reason: c.waive_reason,
+            })
+        })
+        .collect();
+    let child_rows = thread_work::Entity::find()
+        .filter(thread_work::Column::ParentThreadId.eq(thread_id.get()))
+        .filter(thread_work::Column::Kind.is_null())
+        .all(txn)
+        .await?;
+    let domain_children: Vec<opensecond_core::work_item::ChildWorkItem> = child_rows
+        .into_iter()
+        .map(|c| {
+            let stage = c
+                .work_status
+                .as_deref()
+                .and_then(WorkStatus::parse)
+                .unwrap_or_else(|| {
+                    let legacy = Status::parse(&c.status).unwrap_or(Status::Todo);
+                    WorkStatus::from_legacy_status(legacy, false)
+                });
+            opensecond_core::work_item::ChildWorkItem {
+                thread_id: c.room_id,
+                key: format!("{}{}", opensecond_core::task::wire::KEY_PREFIX, c.task_id),
+                title: String::new(),
+                stage,
+                required: c.child_required,
+                depends_on_child_ids: Vec::new(),
+            }
+        })
+        .collect();
+    Ok(evaluate_dod(
+        &domain_checks,
+        &domain_children,
+        &WorkActor::system(),
+        false,
+    ))
 }
 
 async fn revoke_thread_in_txn(

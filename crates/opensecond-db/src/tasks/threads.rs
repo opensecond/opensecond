@@ -80,7 +80,7 @@ impl TaskStore {
         now: Timestamp,
     ) -> Result<(Task, Option<Room>), TaskStoreError> {
         let txn = begin_write(&self.conn).await?;
-        let (task, thread_room) = create(&txn, new, by, now).await?;
+        let (task, thread_room) = Box::pin(create(&txn, new, by, now)).await?;
         txn.commit().await?;
         Ok((task, Some(thread_room)))
     }
@@ -330,7 +330,7 @@ async fn ensure_tracked_session_task(
         return Ok((updated, thread_room, true));
     }
 
-    let (created, thread_room) = create(
+    let (created, thread_room) = Box::pin(create(
         txn,
         NewTask {
             title: new.title.clone(),
@@ -346,7 +346,7 @@ async fn ensure_tracked_session_task(
         },
         Who::Person,
         now,
-    )
+    ))
     .await?;
     thread_work::Entity::update_many()
         .col_expr(

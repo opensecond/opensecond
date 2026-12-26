@@ -484,10 +484,15 @@ impl TaskStore {
         active.updated = Set(millis(now));
         active.update(&txn).await?;
 
-        let _ =
-            crate::work_items::sync_lead_assignment_in_tx(&txn, room, assignee, Some("owner"), now)
-                .await?;
-        let _ = crate::work_items::append_event_in_tx(
+        let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
+            &txn,
+            room,
+            assignee,
+            Some("owner"),
+            now,
+        ))
+        .await?;
+        let _ = Box::pin(crate::work_items::append_event_in_tx(
             &txn,
             &crate::work_items::NewWorkEvent {
                 thread_id: room,
@@ -507,7 +512,7 @@ impl TaskStore {
                 idempotency_key: None,
                 at: now,
             },
-        )
+        ))
         .await?;
 
         // Atomically withdraw open approvals bound to (thread_id, old_fence).
@@ -2694,15 +2699,15 @@ async fn create(
     apply_assignee_to_active_model(&mut work, &initial_assignee);
     work.insert(txn).await?;
 
-    let _ = crate::work_items::sync_lead_assignment_in_tx(
+    let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
         txn,
         thread_room.id,
         &initial_assignee,
         Some(by.as_str()),
         now,
-    )
+    ))
     .await?;
-    let _ = crate::work_items::append_event_in_tx(
+    let _ = Box::pin(crate::work_items::append_event_in_tx(
         txn,
         &crate::work_items::NewWorkEvent {
             thread_id: thread_room.id,
@@ -2720,7 +2725,7 @@ async fn create(
             idempotency_key: None,
             at: now,
         },
-    )
+    ))
     .await?;
 
     let line = match (&parent, landed) {
@@ -2734,9 +2739,14 @@ async fn create(
     if let Some(parent_rid) = parent_thread_id
         && !new.finding
     {
-        crate::work_items::reconcile_parent_in_tx(txn, RoomId::new(parent_rid), now, 0)
-            .await
-            .map_err(|e| DbError::Query(DbErr::Custom(e.to_string())))?;
+        Box::pin(crate::work_items::reconcile_parent_in_tx(
+            txn,
+            RoomId::new(parent_rid),
+            now,
+            0,
+        ))
+        .await
+        .map_err(|e| DbError::Query(DbErr::Custom(e.to_string())))?;
     }
     let task = find(txn, id).await?.ok_or(TaskRefusal::NoTask(id))?;
     let final_room = crate::rooms::from_row(
@@ -3024,15 +3034,15 @@ fn update<'a, C: ConnectionTrait>(
         }
         active.update(txn).await?;
         if let Some(ref assignee) = owner_changed_assignee {
-            let _ = crate::work_items::sync_lead_assignment_in_tx(
+            let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
                 txn,
                 RoomId::new(my_room_id),
                 assignee,
                 Some(by.as_str()),
                 now,
-            )
+            ))
             .await?;
-            let _ = crate::work_items::append_event_in_tx(
+            let _ = Box::pin(crate::work_items::append_event_in_tx(
                 txn,
                 &crate::work_items::NewWorkEvent {
                     thread_id: RoomId::new(my_room_id),
@@ -3055,11 +3065,11 @@ fn update<'a, C: ConnectionTrait>(
                     idempotency_key: None,
                     at: now,
                 },
-            )
+            ))
             .await?;
         }
         if let Some((from_ws, to_ws)) = logged_work_status {
-            let _ = crate::work_items::append_event_in_tx(
+            let _ = Box::pin(crate::work_items::append_event_in_tx(
                 txn,
                 &crate::work_items::NewWorkEvent {
                     thread_id: RoomId::new(my_room_id),
@@ -3079,7 +3089,7 @@ fn update<'a, C: ConnectionTrait>(
                     idempotency_key: None,
                     at: now,
                 },
-            )
+            ))
             .await?;
         }
         let reconcile_status = moved.or_else(|| {
@@ -3248,12 +3258,12 @@ fn update<'a, C: ConnectionTrait>(
                 .collect();
             parent_rooms.dedup();
             for parent_room in parent_rooms {
-                crate::work_items::reconcile_parent_in_tx(
+                Box::pin(crate::work_items::reconcile_parent_in_tx(
                     txn,
                     RoomId::new(parent_room),
                     now,
                     depth + 1,
-                )
+                ))
                 .await
                 .map_err(|e| DbError::Query(DbErr::Custom(e.to_string())))?;
             }

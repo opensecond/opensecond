@@ -979,14 +979,12 @@ pub(super) fn actor_from_lead_check(
     actor: &WorkActor,
     lead: Option<&StoredWorkAssignment>,
 ) -> WorkActor {
-    if actor.is_lead {
-        return actor.clone();
-    }
     let matches_lead = lead.is_some_and(|l| match (actor.kind, l.principal_kind) {
         (ActorKind::Human, PrincipalKind::Human) => true,
-        (ActorKind::Agent, PrincipalKind::Agent) => {
-            actor.id.as_deref() == l.agent_id.as_ref().map(AgentId::as_str)
-        }
+        (ActorKind::Agent, PrincipalKind::Agent) => actor
+            .id
+            .as_deref()
+            .is_some_and(|aid| Some(aid) == l.agent_id.as_ref().map(AgentId::as_str)),
         _ => false,
     });
     WorkActor {

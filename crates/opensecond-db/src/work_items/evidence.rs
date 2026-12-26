@@ -3,6 +3,8 @@
 //! Evidence recording, stale-update guarding, CI head-SHA reset, PR binding creation, and
 //! verified stage auto-advancement for [`super::WorkItemStore`].
 
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use opensecond_core::work_item::{
     ActorKind, CheckKind, CheckStatus, ClosureKind, DodOutcome, EvidenceDetail, EvidenceKind,
@@ -17,7 +19,8 @@ use serde_json::json;
 
 use super::WorkItemStore;
 use super::helpers::{
-    append_event_in_tx, evidence_detail_from_json, has_verified_shipped_evidence_in_tx,
+    append_event_in_tx, dual_write_legacy_status, evidence_detail_from_json,
+    has_pending_owner_accepted_in_tx, has_verified_shipped_evidence_in_tx,
     load_checks_with_trust_in_tx, load_domain_children_in_tx, load_evidence_in_tx,
     load_work_item_row, record_thread_sync_in_tx, row_to_check, row_to_evidence, stage_from_row,
 };
@@ -49,7 +52,13 @@ fn head_sha_from_input(input: &RecordEvidenceInput, detail: &EvidenceDetail) -> 
 }
 
 fn should_pr_move_to_in_review(ev: &super::types::StoredWorkEvidence) -> bool {
-    if ev.kind != EvidenceKind::Pr || ev.state != EvidenceState::Open {
+    if ev.kind != EvidenceKind::Pr {
+        return false;
+    }
+    if ev.state == EvidenceState::Merged {
+        return true;
+    }
+    if ev.state != EvidenceState::Open {
         return false;
     }
     match &ev.detail {
@@ -114,17 +123,25 @@ impl WorkItemStore {
 
         let mut prev_head_sha: Option<String> = None;
         let ev_model = if let Some(prev) = existing {
+            let prev_stored = row_to_evidence(prev.clone())?;
+            if prev_stored.trust_level != EvidenceTrustLevel::UnverifiedClaim
+                && input.trust_level == EvidenceTrustLevel::UnverifiedClaim
+            {
+                return Err(WorkItemStoreError::Conflict(format!(
+                    "cannot downgrade verified {} evidence ({}) to unverified_claim",
+                    prev_stored.kind.as_str(),
+                    prev_stored.external_uri
+                )));
+            }
             if observed_ms < prev.observed_at_ms {
-                let stored = row_to_evidence(prev)?;
                 txn.commit().await?;
                 return Ok(RecordEvidenceOutcome {
-                    evidence: stored,
+                    evidence: prev_stored,
                     stale_ignored: true,
                     ci_reset_on_sha_advance: false,
                     transitioned_to: None,
                 });
             }
-            let prev_stored = row_to_evidence(prev.clone())?;
             prev_head_sha = head_sha_of_evidence(&prev_stored).map(str::to_owned);
             let mut active = prev.into_active_model();
             active.external_id = Set(input.external_id.clone());
@@ -186,13 +203,20 @@ impl WorkItemStore {
         )
         .await?;
 
-        // Reset `ci_green` checks back to `Pending` when a `CiSuite` head SHA advances so stale
-        // green from a prior commit can never satisfy the new commit.
+        // Reset `ci_green` checks back to `Pending` when a verified `CiSuite` or open `Pr` head
+        // SHA advances past the previous URI observation or the evidence referenced by the check,
+        // so stale green from a prior commit can never satisfy the new commit.
         let mut ci_reset_on_sha_advance = false;
-        if input.kind == EvidenceKind::CiSuite
+        if input.trust_level != EvidenceTrustLevel::UnverifiedClaim
+            && (input.kind == EvidenceKind::CiSuite
+                || (input.kind == EvidenceKind::Pr && input.state == EvidenceState::Open))
             && let Some(new_sha) = head_sha_from_input(&input, &incoming_detail)
-            && should_reset_ci_check_on_sha_advance(prev_head_sha.as_deref(), &new_sha)
         {
+            let evidence_list = load_evidence_in_tx(&txn, input.thread_id).await?;
+            let ev_head_sha_map: HashMap<i64, String> = evidence_list
+                .iter()
+                .filter_map(|e| head_sha_of_evidence(e).map(|sha| (e.id, sha.to_owned())))
+                .collect();
             let ci_checks = work_item_check::Entity::find()
                 .filter(work_item_check::Column::ThreadId.eq(input.thread_id.get()))
                 .filter(work_item_check::Column::Kind.eq(CheckKind::CiGreen.as_str()))
@@ -208,7 +232,20 @@ impl WorkItemStore {
                     }
                     _ => true,
                 };
-                if matches_target {
+                if !matches_target {
+                    continue;
+                }
+                let check_prev_sha = check_row.satisfied_by_evidence_id.and_then(|eid| {
+                    if eid == evidence.id {
+                        prev_head_sha.as_deref()
+                    } else {
+                        ev_head_sha_map.get(&eid).map(String::as_str)
+                    }
+                });
+                let sha_advanced =
+                    should_reset_ci_check_on_sha_advance(prev_head_sha.as_deref(), &new_sha)
+                        || should_reset_ci_check_on_sha_advance(check_prev_sha, &new_sha);
+                if sha_advanced {
                     let mut active = check_row.into_active_model();
                     active.status = Set(CheckStatus::Pending.as_str().to_owned());
                     active.satisfied_by_evidence_id = Set(None);
@@ -280,6 +317,9 @@ impl WorkItemStore {
                 load_checks_with_trust_in_tx(&txn, input.thread_id, &evidence_list).await?;
             let children = load_domain_children_in_tx(&txn, input.thread_id).await?;
             let domain_checks: Vec<_> = checks.iter().map(StoredWorkCheck::as_domain).collect();
+            let has_decision_or_action =
+                tw.decision.is_some() || tw.action.as_deref().is_some_and(|s| !s.trim().is_empty());
+            let has_pending_owner = has_pending_owner_accepted_in_tx(&txn, input.thread_id).await?;
 
             if input.kind == EvidenceKind::Pr
                 && input.state == EvidenceState::Reverted
@@ -288,12 +328,14 @@ impl WorkItemStore {
             {
                 let preserved_first_done = tw.first_done_at;
                 let preserved_done_at = tw.done_at;
+                let legacy_status = dual_write_legacy_status(
+                    WorkStatus::InReview,
+                    has_decision_or_action,
+                    has_pending_owner,
+                );
                 let mut active = tw.into_active_model();
                 active.work_status = Set(Some(WorkStatus::InReview.as_str().to_owned()));
-                active.status = Set(WorkStatus::InReview
-                    .legacy_status_for_dual_write(false, false)
-                    .as_str()
-                    .to_owned());
+                active.status = Set(legacy_status.to_owned());
                 active.closure_kind = Set(None);
                 active.first_done_at = Set(preserved_first_done);
                 active.done_at = Set(preserved_done_at);
@@ -371,12 +413,19 @@ impl WorkItemStore {
             } else if should_pr_move_to_in_review(&evidence)
                 && matches!(current_stage, WorkStatus::Todo | WorkStatus::Working)
             {
+                let legacy_status = dual_write_legacy_status(
+                    WorkStatus::InReview,
+                    has_decision_or_action,
+                    has_pending_owner,
+                );
+                let reason = if input.state == EvidenceState::Merged {
+                    "Pull request merged; awaiting remaining required checks"
+                } else {
+                    "Pull request ready for review"
+                };
                 let mut active = tw.into_active_model();
                 active.work_status = Set(Some(WorkStatus::InReview.as_str().to_owned()));
-                active.status = Set(WorkStatus::InReview
-                    .legacy_status_for_dual_write(false, false)
-                    .as_str()
-                    .to_owned());
+                active.status = Set(legacy_status.to_owned());
                 active.updated = Set(updated_ms);
                 active.update(&txn).await?;
                 append_event_in_tx(
@@ -388,7 +437,7 @@ impl WorkItemStore {
                         to_status: Some(WorkStatus::InReview),
                         actor_kind: event_actor_kind,
                         actor_id: Some(source_plugin.to_owned()),
-                        reason: Some("Pull request ready for review".to_owned()),
+                        reason: Some(reason.to_owned()),
                         evidence_id: Some(evidence.id),
                         payload_json: "{}".to_owned(),
                         idempotency_key: None,
@@ -401,12 +450,14 @@ impl WorkItemStore {
                 && input.state == EvidenceState::Open
                 && current_stage == WorkStatus::Todo
             {
+                let legacy_status = dual_write_legacy_status(
+                    WorkStatus::Working,
+                    has_decision_or_action,
+                    has_pending_owner,
+                );
                 let mut active = tw.into_active_model();
                 active.work_status = Set(Some(WorkStatus::Working.as_str().to_owned()));
-                active.status = Set(WorkStatus::Working
-                    .legacy_status_for_dual_write(false, false)
-                    .as_str()
-                    .to_owned());
+                active.status = Set(legacy_status.to_owned());
                 active.updated = Set(updated_ms);
                 active.update(&txn).await?;
                 append_event_in_tx(

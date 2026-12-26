@@ -74,41 +74,38 @@ pub(crate) async fn reconcile_parent_in_tx(
     let ts = millis(now);
 
     // Keep any explicit `children_done` check row aligned with live required children.
-    if !required_children.is_empty() {
-        let all_terminal = required_children.iter().all(|c| c.stage.is_terminal());
-        let any_done = required_children
-            .iter()
-            .any(|c| c.stage == WorkStatus::Done);
-        let desired_status = if all_terminal && any_done {
-            CheckStatus::Passed
-        } else {
-            CheckStatus::Pending
-        };
-        let existing_checks = work_item_check::Entity::find()
-            .filter(work_item_check::Column::ThreadId.eq(parent_thread_id.get()))
-            .filter(work_item_check::Column::Kind.eq(CheckKind::ChildrenDone.as_str()))
-            .all(conn)
-            .await?;
-        for row in existing_checks {
-            if row.status == CheckStatus::Waived.as_str() {
-                continue;
+    let all_terminal = required_children.iter().all(|c| c.stage.is_terminal());
+    let any_done = required_children
+        .iter()
+        .any(|c| c.stage == WorkStatus::Done);
+    let desired_status = if all_terminal && any_done {
+        CheckStatus::Passed
+    } else {
+        CheckStatus::Pending
+    };
+    let existing_checks = work_item_check::Entity::find()
+        .filter(work_item_check::Column::ThreadId.eq(parent_thread_id.get()))
+        .filter(work_item_check::Column::Kind.eq(CheckKind::ChildrenDone.as_str()))
+        .all(conn)
+        .await?;
+    for row in existing_checks {
+        if row.status == CheckStatus::Waived.as_str() {
+            continue;
+        }
+        if row.status != desired_status.as_str() {
+            let mut active = row.into_active_model();
+            active.status = Set(desired_status.as_str().to_owned());
+            if desired_status == CheckStatus::Passed {
+                active.satisfied_by_actor_kind = Set(Some(ActorKind::System.as_str().to_owned()));
+                active.satisfied_by_actor_id = Set(Some("reconcile".to_owned()));
+                active.satisfied_at_ms = Set(Some(ts));
+            } else {
+                active.satisfied_by_actor_kind = Set(None);
+                active.satisfied_by_actor_id = Set(None);
+                active.satisfied_at_ms = Set(None);
             }
-            if row.status != desired_status.as_str() {
-                let mut active = row.into_active_model();
-                active.status = Set(desired_status.as_str().to_owned());
-                if desired_status == CheckStatus::Passed {
-                    active.satisfied_by_actor_kind =
-                        Set(Some(ActorKind::System.as_str().to_owned()));
-                    active.satisfied_by_actor_id = Set(Some("reconcile".to_owned()));
-                    active.satisfied_at_ms = Set(Some(ts));
-                } else {
-                    active.satisfied_by_actor_kind = Set(None);
-                    active.satisfied_by_actor_id = Set(None);
-                    active.satisfied_at_ms = Set(None);
-                }
-                active.updated_at_ms = Set(ts);
-                active.update(conn).await?;
-            }
+            active.updated_at_ms = Set(ts);
+            active.update(conn).await?;
         }
     }
 
@@ -123,7 +120,7 @@ pub(crate) async fn reconcile_parent_in_tx(
     if matches!(
         parent_stage,
         WorkStatus::Todo | WorkStatus::Working | WorkStatus::InReview
-    ) && !required_children.is_empty()
+    ) && (!required_children.is_empty() || domain_checks.iter().any(|c| c.required))
     {
         let dod = evaluate_dod(&domain_checks, &children, &WorkActor::system(), false);
         if matches!(dod, DodOutcome::SatisfiedVerified) {
@@ -140,6 +137,9 @@ pub(crate) async fn reconcile_parent_in_tx(
             active.done_at = Set(preserved_done_at);
             active.today = Set(false);
             active.eta = Set(None);
+            active.decision = Set(None);
+            active.action = Set(None);
+            active.decide_by = Set(None);
             active.updated = Set(ts);
             active.update(conn).await?;
 
@@ -624,15 +624,16 @@ impl WorkItemStore {
         }
 
         let parent = tw.parent_thread_id.map(RoomId::new);
+        let has_decision_or_action =
+            tw.decision.is_some() || tw.action.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let has_pending_owner = has_pending_owner_accepted_in_tx(&txn, input.thread_id).await?;
+        let legacy_status =
+            dual_write_legacy_status(plan.to, has_decision_or_action, has_pending_owner);
         let preserved_first_done = tw.first_done_at;
         let preserved_done_at = tw.done_at;
         let mut active = tw.into_active_model();
         active.work_status = Set(Some(plan.to.as_str().to_owned()));
-        active.status = Set(plan
-            .to
-            .legacy_status_for_dual_write(false, false)
-            .as_str()
-            .to_owned());
+        active.status = Set(legacy_status.to_owned());
         active.closure_kind = Set(None);
         active.first_done_at = Set(preserved_first_done);
         active.done_at = Set(preserved_done_at);
@@ -708,6 +709,21 @@ impl WorkItemStore {
 
         let ts = millis(now);
         let stored = if input.role == AssignmentRole::Lead {
+            let target_agent_str = input.agent_id.as_ref().map(|a| a.as_str().to_owned());
+            if let Some(existing_lead) = work_item_assignment::Entity::find()
+                .filter(work_item_assignment::Column::ThreadId.eq(input.thread_id.get()))
+                .filter(work_item_assignment::Column::Role.eq(AssignmentRole::Lead.as_str()))
+                .one(&txn)
+                .await?
+                && existing_lead.principal_kind == input.principal_kind.as_str()
+                && existing_lead.agent_id == target_agent_str
+                && tw.assignee_kind == input.principal_kind.as_str()
+                && tw.assignee_agent_id == target_agent_str
+            {
+                let stored = row_to_assignment(existing_lead)?;
+                txn.commit().await?;
+                return Ok(stored);
+            }
             let assignee = match input.agent_id {
                 Some(ref aid) => ThreadAssignee::Agent(aid.clone()),
                 None => ThreadAssignee::Human,
@@ -864,9 +880,10 @@ impl WorkItemStore {
 
         let ts = millis(now);
         let model = if let Some(existing) = query.one(&txn).await? {
+            let effective_required = existing.required || input.required;
             let mut active = existing.into_active_model();
             active.label = Set(label.to_owned());
-            active.required = Set(input.required);
+            active.required = Set(effective_required);
             active.updated_at_ms = Set(ts);
             active.update(&txn).await?
         } else {
@@ -927,6 +944,14 @@ impl WorkItemStore {
         let lead = assignments.iter().find(|a| a.role == AssignmentRole::Lead);
         let eff_actor = actor_from_lead_check(actor, lead);
         let evidence_list = load_evidence_in_tx(&txn, thread_id).await?;
+        if let Some(eid) = patch.evidence_id
+            && !evidence_list.iter().any(|e| e.id == eid)
+        {
+            return Err(WorkItemStoreError::RecordNotFound {
+                kind: "evidence",
+                id: eid,
+            });
+        }
         let trust_map = evidence_list
             .iter()
             .map(|e| (e.id, e.trust_level))
@@ -980,6 +1005,16 @@ impl WorkItemStore {
                     event_evidence_id = patch.evidence_id;
                 }
                 CheckStatus::Pending | CheckStatus::Failed => {
+                    let needs_owner = current.kind == CheckKind::OwnerAccepted
+                        || current.status == CheckStatus::Waived
+                        || (current.required && current.status == CheckStatus::Passed);
+                    if needs_owner {
+                        if !eff_actor.is_verified_human_owner() {
+                            return Err(WorkRefusal::OwnerRequired.into());
+                        }
+                    } else if !eff_actor.can_manual_close() {
+                        return Err(WorkRefusal::LeadOrOwnerRequired.into());
+                    }
                     active.status = Set(next_status.as_str().to_owned());
                     active.satisfied_by_evidence_id = Set(patch.evidence_id);
                     active.satisfied_by_actor_kind = Set(Some(eff_actor.kind.as_str().to_owned()));
@@ -1365,5 +1400,80 @@ impl WorkItemStore {
         let stored = append_event_in_tx(&txn, &event).await?;
         txn.commit().await?;
         Ok(stored)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::Timestamp;
+    use opensecond_core::task::{Owner, Who};
+    use sea_orm::sea_query::Expr;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    use super::*;
+    use crate::{Database, DatabaseUrl, NewTask};
+
+    #[tokio::test]
+    async fn revert_before_ship_preserves_waiting_when_open_action_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("test.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let wi = db.work_items();
+        let owner = WorkActor::human_owner("owner-1");
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+
+        let (_, room) = db
+            .tasks()
+            .create_with_thread(
+                NewTask {
+                    title: "Waiting revert".to_owned(),
+                    owner: Some(Owner::Assistant),
+                    ..NewTask::default()
+                },
+                Who::Assistant,
+                now,
+            )
+            .await
+            .unwrap();
+        let thread_id = room.unwrap().id;
+        wi.transition_stage(
+            TransitionStageInput {
+                thread_id,
+                to: WorkStatus::Done,
+                actor: owner.clone(),
+                reason: None,
+                manual_close: true,
+                idempotency_key: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+
+        thread_work::Entity::update_many()
+            .col_expr(
+                thread_work::Column::Action,
+                Expr::value(Some("Confirm follow-up".to_owned())),
+            )
+            .filter(thread_work::Column::RoomId.eq(thread_id.get()))
+            .exec(&wi.conn)
+            .await
+            .unwrap();
+
+        let reverted = wi
+            .revert_before_ship(
+                RevertBeforeShipInput {
+                    thread_id,
+                    actor: owner,
+                    reason: Some("reopen".to_owned()),
+                    reverted_pr_uri: None,
+                    idempotency_key: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        assert_eq!(reverted.item.stage, WorkStatus::InReview);
+        assert_eq!(reverted.item.legacy_status, "waiting");
     }
 }

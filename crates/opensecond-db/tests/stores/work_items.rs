@@ -15,6 +15,7 @@
 use jiff::SignedDuration;
 use opensecond_core::SpaceId;
 use opensecond_core::agents::{Agent, AgentId};
+use opensecond_core::approvals::{ActionKind, Approver, NewApproval, RequestState};
 use opensecond_core::delegation::DelegationState;
 use opensecond_core::task::{Owner, Status, TaskChange, ThreadAssignee, Who};
 use opensecond_core::work_item::{
@@ -23,10 +24,10 @@ use opensecond_core::work_item::{
     WorkKind, WorkRefusal, WorkStatus,
 };
 use opensecond_db::{
-    AddRelationInput, CreateDelegationBatch, Database, LinkPrBindingInput, NewDelegationChild,
-    NewTask, NewWorkCheck, OwnerAcceptInput, RecordEvidenceInput, ResolveDoneInput,
-    ResolveDoneOutcome, RevertBeforeShipInput, TransitionStageInput, UpdateWorkCheck,
-    UpsertAssignmentInput, WorkItemBoardQuery, WorkItemStoreError,
+    AddRelationInput, AgentStoreError, CreateDelegationBatch, Database, LinkPrBindingInput,
+    NewDelegationChild, NewTask, NewWorkCheck, OwnerAcceptInput, RecordEvidenceInput,
+    ResolveDoneInput, ResolveDoneOutcome, RevertBeforeShipInput, TransitionStageInput,
+    UpdateWorkCheck, UpsertAssignmentInput, WorkItemBoardQuery, WorkItemStoreError,
 };
 use serde_json::json;
 
@@ -1303,4 +1304,1101 @@ async fn legacy_task_store_preserves_first_done_at_and_dual_writes_work_item_sta
     let asked_wi = wi.get(asked_room.id).await.unwrap().unwrap();
     assert_eq!(asked_wi.legacy_status, "waiting");
     assert_eq!(asked_wi.stage, WorkStatus::Working);
+}
+
+#[tokio::test]
+async fn update_check_enforces_evidence_ownership_actor_guards_and_add_check_preserves_required() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let builder = make_agent(&db, "builder", "Builder").await;
+    let room = make_issue(&db, "Guarded checks").await;
+    let other_room = make_issue(&db, "Foreign thread").await;
+    db.tasks()
+        .assign_thread(room, &ThreadAssignee::Agent(builder), at(1))
+        .await
+        .unwrap();
+
+    let foreign_ev = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: other_room,
+                kind: EvidenceKind::Artifact,
+                external_uri: "file:///foreign.txt".to_owned(),
+                external_id: None,
+                commit_sha: None,
+                state: EvidenceState::Passed,
+                trust_level: EvidenceTrustLevel::KernelObserved,
+                source_plugin: "kernel".to_owned(),
+                payload_json: json!({}),
+                observed_at: at(2),
+                idempotency_key: None,
+                auto_advance: false,
+            },
+            at(2),
+        )
+        .await
+        .unwrap()
+        .evidence;
+    let local_ev = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: room,
+                kind: EvidenceKind::Artifact,
+                external_uri: "file:///local.txt".to_owned(),
+                external_id: None,
+                commit_sha: None,
+                state: EvidenceState::Passed,
+                trust_level: EvidenceTrustLevel::KernelObserved,
+                source_plugin: "kernel".to_owned(),
+                payload_json: json!({}),
+                observed_at: at(2),
+                idempotency_key: None,
+                auto_advance: false,
+            },
+            at(2),
+        )
+        .await
+        .unwrap()
+        .evidence;
+
+    let req_check = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::ArtifactAttached,
+                label: "Required artifact".to_owned(),
+                target_ref: None,
+                required: true,
+            },
+            at(3),
+        )
+        .await
+        .unwrap();
+    let opt_check = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::Custom,
+                label: "Optional note".to_owned(),
+                target_ref: None,
+                required: false,
+            },
+            at(3),
+        )
+        .await
+        .unwrap();
+    let owner_check = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::OwnerAccepted,
+                label: "Owner sign-off".to_owned(),
+                target_ref: None,
+                required: true,
+            },
+            at(3),
+        )
+        .await
+        .unwrap();
+
+    let owner = WorkActor::human_owner("owner-1");
+    let lead = WorkActor::agent("builder", false);
+    let contributor = WorkActor::agent("helper", false);
+
+    // Foreign-thread and missing evidence IDs return RecordNotFound("evidence") on any status.
+    for status in [
+        CheckStatus::Passed,
+        CheckStatus::Pending,
+        CheckStatus::Failed,
+    ] {
+        assert!(matches!(
+            wi.update_check(
+                req_check.id,
+                UpdateWorkCheck {
+                    status: Some(status),
+                    required: None,
+                    evidence_id: Some(foreign_ev.id),
+                    waive_reason: None,
+                },
+                &owner,
+                at(4),
+            )
+            .await,
+            Err(WorkItemStoreError::RecordNotFound {
+                kind: "evidence",
+                id
+            }) if id == foreign_ev.id
+        ));
+        assert!(matches!(
+            wi.update_check(
+                req_check.id,
+                UpdateWorkCheck {
+                    status: Some(status),
+                    required: None,
+                    evidence_id: Some(99_999),
+                    waive_reason: None,
+                },
+                &owner,
+                at(4),
+            )
+            .await,
+            Err(WorkItemStoreError::RecordNotFound {
+                kind: "evidence",
+                id: 99_999
+            })
+        ));
+    }
+
+    // Contributor cannot reset an optional check; lead can.
+    assert!(matches!(
+        wi.update_check(
+            opt_check.id,
+            UpdateWorkCheck {
+                status: Some(CheckStatus::Failed),
+                required: None,
+                evidence_id: None,
+                waive_reason: None,
+            },
+            &contributor,
+            at(5),
+        )
+        .await,
+        Err(WorkItemStoreError::Refused(
+            WorkRefusal::LeadOrOwnerRequired
+        ))
+    ));
+    let lead_failed = wi
+        .update_check(
+            opt_check.id,
+            UpdateWorkCheck {
+                status: Some(CheckStatus::Failed),
+                required: None,
+                evidence_id: None,
+                waive_reason: None,
+            },
+            &lead,
+            at(5),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_failed.status, CheckStatus::Failed);
+
+    // Lead cannot reset OwnerAccepted, Waived, or required Passed checks; owner can.
+    assert!(matches!(
+        wi.update_check(
+            owner_check.id,
+            UpdateWorkCheck {
+                status: Some(CheckStatus::Pending),
+                required: None,
+                evidence_id: None,
+                waive_reason: None,
+            },
+            &lead,
+            at(6),
+        )
+        .await,
+        Err(WorkItemStoreError::Refused(WorkRefusal::OwnerRequired))
+    ));
+    wi.update_check(
+        opt_check.id,
+        UpdateWorkCheck {
+            status: Some(CheckStatus::Waived),
+            required: None,
+            evidence_id: None,
+            waive_reason: Some("not needed".to_owned()),
+        },
+        &owner,
+        at(6),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        wi.update_check(
+            opt_check.id,
+            UpdateWorkCheck {
+                status: Some(CheckStatus::Pending),
+                required: None,
+                evidence_id: None,
+                waive_reason: None,
+            },
+            &lead,
+            at(7),
+        )
+        .await,
+        Err(WorkItemStoreError::Refused(WorkRefusal::OwnerRequired))
+    ));
+    wi.update_check(
+        req_check.id,
+        UpdateWorkCheck {
+            status: Some(CheckStatus::Passed),
+            required: None,
+            evidence_id: Some(local_ev.id),
+            waive_reason: None,
+        },
+        &lead,
+        at(7),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        wi.update_check(
+            req_check.id,
+            UpdateWorkCheck {
+                status: Some(CheckStatus::Pending),
+                required: None,
+                evidence_id: None,
+                waive_reason: None,
+            },
+            &lead,
+            at(8),
+        )
+        .await,
+        Err(WorkItemStoreError::Refused(WorkRefusal::OwnerRequired))
+    ));
+    assert_eq!(
+        wi.update_check(
+            req_check.id,
+            UpdateWorkCheck {
+                status: Some(CheckStatus::Pending),
+                required: None,
+                evidence_id: None,
+                waive_reason: None,
+            },
+            &owner,
+            at(9),
+        )
+        .await
+        .unwrap()
+        .status,
+        CheckStatus::Pending
+    );
+
+    // add_check upsert must never downgrade required=true to false; owner update_check can.
+    let upserted = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::ArtifactAttached,
+                label: "Renamed artifact".to_owned(),
+                target_ref: None,
+                required: false,
+            },
+            at(10),
+        )
+        .await
+        .unwrap();
+    assert!(upserted.required);
+    assert_eq!(upserted.label, "Renamed artifact");
+    let lowered = wi
+        .update_check(
+            req_check.id,
+            UpdateWorkCheck {
+                status: None,
+                required: Some(false),
+                evidence_id: None,
+                waive_reason: None,
+            },
+            &owner,
+            at(11),
+        )
+        .await
+        .unwrap();
+    assert!(!lowered.required);
+}
+
+#[tokio::test]
+async fn actor_from_lead_check_ignores_caller_claimed_is_lead_and_fails_closed() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let builder = make_agent(&db, "builder", "Builder").await;
+    let room = make_issue(&db, "Lead spoofing check").await;
+    db.tasks()
+        .assign_thread(room, &ThreadAssignee::Agent(builder), at(1))
+        .await
+        .unwrap();
+    let opt_check = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::Custom,
+                label: "Optional".to_owned(),
+                target_ref: None,
+                required: false,
+            },
+            at(2),
+        )
+        .await
+        .unwrap();
+
+    // Impostor claiming is_lead=true is rejected everywhere.
+    let impostor = WorkActor::agent("impostor", true);
+    assert!(matches!(
+        wi.resolve_done(
+            ResolveDoneInput {
+                thread_id: room,
+                actor: impostor.clone(),
+                manual_close: true,
+                reason: Some("spoof".to_owned()),
+                idempotency_key: None,
+            },
+            at(3),
+        )
+        .await,
+        Err(WorkItemStoreError::Refused(
+            WorkRefusal::ZeroChecksManualCloseRequired
+        ))
+    ));
+    assert!(matches!(
+        wi.delete_check(opt_check.id, &impostor, at(3)).await,
+        Err(WorkItemStoreError::Refused(
+            WorkRefusal::LeadOrOwnerRequired
+        ))
+    ));
+
+    // Actual DB lead (even with caller is_lead=false) succeeds.
+    let real_lead = WorkActor::agent("builder", false);
+    wi.delete_check(opt_check.id, &real_lead, at(4))
+        .await
+        .unwrap();
+    let closed = wi
+        .resolve_done(
+            ResolveDoneInput {
+                thread_id: room,
+                actor: real_lead,
+                manual_close: true,
+                reason: Some("completed".to_owned()),
+                idempotency_key: None,
+            },
+            at(5),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(closed, ResolveDoneOutcome::Closed { .. }));
+
+    // Reassign to Human lead; agent claiming is_lead=true still cannot revert.
+    db.tasks()
+        .assign_thread(room, &ThreadAssignee::Human, at(6))
+        .await
+        .unwrap();
+    assert!(matches!(
+        wi.revert_before_ship(
+            RevertBeforeShipInput {
+                thread_id: room,
+                actor: impostor,
+                reason: Some("spoof revert".to_owned()),
+                reverted_pr_uri: None,
+                idempotency_key: None,
+            },
+            at(7),
+        )
+        .await,
+        Err(WorkItemStoreError::Refused(
+            WorkRefusal::LeadOrOwnerRequired
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn record_evidence_refuses_verified_to_unverified_trust_downgrade() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let room = make_issue(&db, "Trust downgrade").await;
+    let uri = "https://github.com/acme/app/pull/99";
+
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: room,
+            kind: EvidenceKind::Pr,
+            external_uri: uri.to_owned(),
+            external_id: Some("github:acme/app#99".to_owned()),
+            commit_sha: Some("abc123".to_owned()),
+            state: EvidenceState::Merged,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "github".to_owned(),
+            payload_json: json!({
+                "repo": "acme/app",
+                "number": 99,
+                "mergeCommitSha": "abc123",
+                "mergeState": MergeState::Merged.as_str()
+            }),
+            observed_at: at(5),
+            idempotency_key: Some("pr-99-verified".to_owned()),
+            auto_advance: false,
+        },
+        at(5),
+    )
+    .await
+    .unwrap();
+
+    // Both newer and older UnverifiedClaim updates are refused without mutating the row.
+    for obs in [at(6), at(4)] {
+        assert!(matches!(
+            wi.record_evidence(
+                RecordEvidenceInput {
+                    thread_id: room,
+                    kind: EvidenceKind::Pr,
+                    external_uri: uri.to_owned(),
+                    external_id: Some("github:acme/app#99".to_owned()),
+                    commit_sha: Some("deadbeef".to_owned()),
+                    state: EvidenceState::Open,
+                    trust_level: EvidenceTrustLevel::UnverifiedClaim,
+                    source_plugin: "agent".to_owned(),
+                    payload_json: json!({}),
+                    observed_at: obs,
+                    idempotency_key: None,
+                    auto_advance: false,
+                },
+                at(7),
+            )
+            .await,
+            Err(WorkItemStoreError::Conflict(_))
+        ));
+    }
+
+    let list = wi.list_evidence(room).await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].trust_level, EvidenceTrustLevel::VerifiedExternal);
+    assert_eq!(list[0].state, EvidenceState::Merged);
+    assert_eq!(list[0].commit_sha.as_deref(), Some("abc123"));
+}
+
+#[tokio::test]
+async fn record_evidence_ci_head_sha_reset_handles_trust_different_uris_and_open_pr() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let owner = WorkActor::human_owner("owner-1");
+    let room = make_issue(&db, "CI SHA reset").await;
+
+    let ci_check = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::CiGreen,
+                label: "CI green".to_owned(),
+                target_ref: Some("github:acme/app#7".to_owned()),
+                required: true,
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    let waived_ci = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::CiGreen,
+                label: "Legacy CI".to_owned(),
+                target_ref: Some("github:acme/app#7-legacy".to_owned()),
+                required: false,
+            },
+            at(1),
+        )
+        .await
+        .unwrap();
+    wi.update_check(
+        waived_ci.id,
+        UpdateWorkCheck {
+            status: Some(CheckStatus::Waived),
+            required: None,
+            evidence_id: None,
+            waive_reason: Some("ignored".to_owned()),
+        },
+        &owner,
+        at(1),
+    )
+    .await
+    .unwrap();
+
+    // Pass ci_check on sha-1 via URI A.
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: room,
+            kind: EvidenceKind::CiSuite,
+            external_uri: "https://github.com/acme/app/actions/runs/1".to_owned(),
+            external_id: Some("github:acme/app#7".to_owned()),
+            commit_sha: Some("sha1".to_owned()),
+            state: EvidenceState::Passed,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "github".to_owned(),
+            payload_json: json!({
+                "headSha": "sha1",
+                "passedCount": 3,
+                "failedCount": 0,
+                "pendingCount": 0,
+                "totalCount": 3
+            }),
+            observed_at: at(2),
+            idempotency_key: None,
+            auto_advance: false,
+        },
+        at(2),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        wi.list_checks(room)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == ci_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Passed
+    );
+
+    // UnverifiedClaim CiSuite with a new SHA must NOT reset ci_green.
+    let unv_ci = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: room,
+                kind: EvidenceKind::CiSuite,
+                external_uri: "https://example.invalid/spoof-ci".to_owned(),
+                external_id: Some("github:acme/app#7".to_owned()),
+                commit_sha: Some("sha-spoof".to_owned()),
+                state: EvidenceState::Pending,
+                trust_level: EvidenceTrustLevel::UnverifiedClaim,
+                source_plugin: "agent".to_owned(),
+                payload_json: json!({
+                    "headSha": "sha-spoof",
+                    "passedCount": 0,
+                    "failedCount": 0,
+                    "pendingCount": 1,
+                    "totalCount": 1
+                }),
+                observed_at: at(3),
+                idempotency_key: None,
+                auto_advance: false,
+            },
+            at(3),
+        )
+        .await
+        .unwrap();
+    assert!(!unv_ci.ci_reset_on_sha_advance);
+    assert_eq!(
+        wi.list_checks(room)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == ci_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Passed
+    );
+
+    // Verified CiSuite at a DIFFERENT URI with sha-2 resets ci_green satisfied by URI A.
+    let diff_uri = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: room,
+                kind: EvidenceKind::CiSuite,
+                external_uri: "https://github.com/acme/app/actions/runs/2".to_owned(),
+                external_id: Some("github:acme/app#7".to_owned()),
+                commit_sha: Some("sha2".to_owned()),
+                state: EvidenceState::Pending,
+                trust_level: EvidenceTrustLevel::VerifiedExternal,
+                source_plugin: "github".to_owned(),
+                payload_json: json!({
+                    "headSha": "sha2",
+                    "passedCount": 1,
+                    "failedCount": 0,
+                    "pendingCount": 2,
+                    "totalCount": 3
+                }),
+                observed_at: at(4),
+                idempotency_key: None,
+                auto_advance: false,
+            },
+            at(4),
+        )
+        .await
+        .unwrap();
+    assert!(diff_uri.ci_reset_on_sha_advance);
+    assert_eq!(
+        wi.list_checks(room)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == ci_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Pending
+    );
+
+    // Pass ci_green on sha-2, then advance head_sha via verified open PR to sha-3.
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: room,
+            kind: EvidenceKind::CiSuite,
+            external_uri: "https://github.com/acme/app/actions/runs/2".to_owned(),
+            external_id: Some("github:acme/app#7".to_owned()),
+            commit_sha: Some("sha2".to_owned()),
+            state: EvidenceState::Passed,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "github".to_owned(),
+            payload_json: json!({
+                "headSha": "sha2",
+                "passedCount": 3,
+                "failedCount": 0,
+                "pendingCount": 0,
+                "totalCount": 3
+            }),
+            observed_at: at(5),
+            idempotency_key: None,
+            auto_advance: false,
+        },
+        at(5),
+    )
+    .await
+    .unwrap();
+    let open_pr = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: room,
+                kind: EvidenceKind::Pr,
+                external_uri: "https://github.com/acme/app/pull/7".to_owned(),
+                external_id: Some("github:acme/app#7".to_owned()),
+                commit_sha: Some("sha3".to_owned()),
+                state: EvidenceState::Open,
+                trust_level: EvidenceTrustLevel::VerifiedExternal,
+                source_plugin: "github".to_owned(),
+                payload_json: json!({
+                    "repo": "acme/app",
+                    "number": 7,
+                    "headSha": "sha3",
+                    "mergeState": MergeState::Open.as_str()
+                }),
+                observed_at: at(6),
+                idempotency_key: None,
+                auto_advance: false,
+            },
+            at(6),
+        )
+        .await
+        .unwrap();
+    assert!(open_pr.ci_reset_on_sha_advance);
+    let checks_after = wi.list_checks(room).await.unwrap();
+    assert_eq!(
+        checks_after
+            .iter()
+            .find(|c| c.id == ci_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Pending
+    );
+    assert_eq!(
+        checks_after
+            .iter()
+            .find(|c| c.id == waived_ci.id)
+            .unwrap()
+            .status,
+        CheckStatus::Waived
+    );
+}
+
+#[tokio::test]
+async fn agent_delete_rejects_agent_with_helper_work_item_assignment() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let reviewer = make_agent(&db, "reviewer", "Reviewer").await;
+    let room = make_issue(&db, "Helper guard").await;
+
+    let row = wi
+        .upsert_assignment(
+            UpsertAssignmentInput {
+                thread_id: room,
+                principal_kind: PrincipalKind::Agent,
+                agent_id: Some(reviewer.clone()),
+                role: AssignmentRole::Reviewer,
+                assigned_by: Some("owner".to_owned()),
+            },
+            at(2),
+        )
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        db.agents().delete(&reviewer).await,
+        Err(AgentStoreError::HasTasks(id)) if id == reviewer
+    ));
+
+    wi.remove_assignment(row.id, at(3)).await.unwrap();
+    assert!(db.agents().delete(&reviewer).await.unwrap());
+}
+
+#[tokio::test]
+async fn lifecycle_edge_cases_dual_write_merged_pr_same_lead_noop_and_empty_required_children() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let tasks = db.tasks();
+    let owner = WorkActor::human_owner("owner-1");
+
+    // 1. Dual-write preserves legacy 'waiting' during draft PR (Todo->Working) and ready PR
+    // (Working->InReview). (revert_before_ship waiting preservation is unit-tested in mutations.rs.)
+    let (asked_task, asked_room) = tasks
+        .create_with_thread(new_task("Waiting PR"), Who::Assistant, at(1))
+        .await
+        .unwrap();
+    let asked_room = asked_room.unwrap().id;
+    tasks
+        .ask(
+            asked_task.id,
+            "Question?".to_owned(),
+            "Approve".to_owned(),
+            None,
+            "Approve?",
+            Who::Assistant,
+            at(2),
+        )
+        .await
+        .unwrap();
+    wi.transition_stage(
+        TransitionStageInput {
+            thread_id: asked_room,
+            to: WorkStatus::Todo,
+            actor: owner.clone(),
+            reason: None,
+            manual_close: false,
+            idempotency_key: None,
+        },
+        at(3),
+    )
+    .await
+    .unwrap();
+    wi.add_check(
+        NewWorkCheck {
+            thread_id: asked_room,
+            kind: CheckKind::OwnerAccepted,
+            label: "Owner sign-off".to_owned(),
+            target_ref: None,
+            required: true,
+        },
+        at(3),
+    )
+    .await
+    .unwrap();
+    let draft_adv = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: asked_room,
+                kind: EvidenceKind::Pr,
+                external_uri: "https://github.com/acme/app/pull/10".to_owned(),
+                external_id: Some("github:acme/app#10".to_owned()),
+                commit_sha: Some("d1".to_owned()),
+                state: EvidenceState::Open,
+                trust_level: EvidenceTrustLevel::VerifiedExternal,
+                source_plugin: "github".to_owned(),
+                payload_json: json!({
+                    "repo": "acme/app",
+                    "number": 10,
+                    "headSha": "d1",
+                    "mergeState": MergeState::Draft.as_str()
+                }),
+                observed_at: at(4),
+                idempotency_key: None,
+                auto_advance: true,
+            },
+            at(4),
+        )
+        .await
+        .unwrap();
+    assert_eq!(draft_adv.transitioned_to, Some(WorkStatus::Working));
+    assert_eq!(
+        wi.get(asked_room).await.unwrap().unwrap().legacy_status,
+        "waiting"
+    );
+    let ready_adv = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: asked_room,
+                kind: EvidenceKind::Pr,
+                external_uri: "https://github.com/acme/app/pull/10".to_owned(),
+                external_id: Some("github:acme/app#10".to_owned()),
+                commit_sha: Some("d1".to_owned()),
+                state: EvidenceState::Open,
+                trust_level: EvidenceTrustLevel::VerifiedExternal,
+                source_plugin: "github".to_owned(),
+                payload_json: json!({
+                    "repo": "acme/app",
+                    "number": 10,
+                    "headSha": "d1",
+                    "mergeState": MergeState::Open.as_str()
+                }),
+                observed_at: at(5),
+                idempotency_key: None,
+                auto_advance: true,
+            },
+            at(5),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ready_adv.transitioned_to, Some(WorkStatus::InReview));
+    assert_eq!(
+        wi.get(asked_room).await.unwrap().unwrap().legacy_status,
+        "waiting"
+    );
+
+    // 2. Verified merged PR with other required checks unmet advances Todo/Working -> InReview.
+    for (title, start_working, pr_num) in [
+        ("Merged from todo", false, 11),
+        ("Merged from working", true, 12),
+    ] {
+        let room = make_issue(&db, title).await;
+        if start_working {
+            wi.transition_stage(
+                TransitionStageInput {
+                    thread_id: room,
+                    to: WorkStatus::Working,
+                    actor: owner.clone(),
+                    reason: None,
+                    manual_close: false,
+                    idempotency_key: None,
+                },
+                at(10),
+            )
+            .await
+            .unwrap();
+        }
+        wi.add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::PrMerged,
+                label: "PR merged".to_owned(),
+                target_ref: Some(format!("github:acme/app#{pr_num}")),
+                required: true,
+            },
+            at(10),
+        )
+        .await
+        .unwrap();
+        wi.add_check(
+            NewWorkCheck {
+                thread_id: room,
+                kind: CheckKind::OwnerAccepted,
+                label: "Owner sign-off".to_owned(),
+                target_ref: None,
+                required: true,
+            },
+            at(10),
+        )
+        .await
+        .unwrap();
+        let merged = wi
+            .record_evidence(
+                RecordEvidenceInput {
+                    thread_id: room,
+                    kind: EvidenceKind::Pr,
+                    external_uri: format!("https://github.com/acme/app/pull/{pr_num}"),
+                    external_id: Some(format!("github:acme/app#{pr_num}")),
+                    commit_sha: Some(format!("m{pr_num}")),
+                    state: EvidenceState::Merged,
+                    trust_level: EvidenceTrustLevel::VerifiedExternal,
+                    source_plugin: "github".to_owned(),
+                    payload_json: json!({
+                        "repo": "acme/app",
+                        "number": pr_num,
+                        "mergeCommitSha": format!("m{pr_num}"),
+                        "mergeState": MergeState::Merged.as_str()
+                    }),
+                    observed_at: at(11),
+                    idempotency_key: None,
+                    auto_advance: true,
+                },
+                at(11),
+            )
+            .await
+            .unwrap();
+        assert_eq!(merged.transitioned_to, Some(WorkStatus::InReview));
+        assert_eq!(
+            wi.get(room).await.unwrap().unwrap().stage,
+            WorkStatus::InReview
+        );
+    }
+
+    // 3. Same-lead upsert_assignment is a no-op (no fence bump, no approval withdrawal, no event).
+    let alpha = make_agent(&db, "alpha", "Alpha").await;
+    let (lead_task, lead_room) = tasks
+        .create_with_thread(new_task("Same lead"), Who::Assistant, at(12))
+        .await
+        .unwrap();
+    let lead_room = lead_room.unwrap().id;
+    let first_lead = wi
+        .upsert_assignment(
+            UpsertAssignmentInput {
+                thread_id: lead_room,
+                principal_kind: PrincipalKind::Agent,
+                agent_id: Some(alpha.clone()),
+                role: AssignmentRole::Lead,
+                assigned_by: Some("owner".to_owned()),
+            },
+            at(13),
+        )
+        .await
+        .unwrap();
+    let fence_before = tasks.fence_token_of(lead_room).await.unwrap().unwrap();
+    let (approval, _) = db
+        .approvals()
+        .create_or_find_pending(
+            &NewApproval {
+                agent: alpha.clone(),
+                kind: ActionKind::Post,
+                target: "blog".to_owned(),
+                summary: "Publish".to_owned(),
+                text: Some("hello".to_owned()),
+                files: Vec::new(),
+                approver: Approver::Owner,
+                amount_cents: None,
+                task: Some(lead_task.id),
+                guest_routed: false,
+            },
+            at(14),
+        )
+        .await
+        .unwrap();
+    db.approvals()
+        .bind_execution(approval.id, None, None, Some(fence_before))
+        .await
+        .unwrap();
+    let events_before = wi
+        .list_events(lead_room)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == WorkEventKind::AssigneeChanged)
+        .count();
+
+    let repeat_lead = wi
+        .upsert_assignment(
+            UpsertAssignmentInput {
+                thread_id: lead_room,
+                principal_kind: PrincipalKind::Agent,
+                agent_id: Some(alpha),
+                role: AssignmentRole::Lead,
+                assigned_by: Some("owner".to_owned()),
+            },
+            at(15),
+        )
+        .await
+        .unwrap();
+    assert_eq!(repeat_lead.id, first_lead.id);
+    assert_eq!(
+        tasks.fence_token_of(lead_room).await.unwrap().unwrap(),
+        fence_before
+    );
+    assert_eq!(
+        db.approvals()
+            .get(approval.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RequestState::Pending
+    );
+    assert_eq!(
+        wi.list_events(lead_room)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == WorkEventKind::AssigneeChanged)
+            .count(),
+        events_before
+    );
+
+    // 4. Empty required_children updates children_done and re-evaluates parent DoD.
+    let (reset_parent, reset_parent_room) = tasks
+        .create_with_thread(new_task("Reset children_done"), Who::Assistant, at(16))
+        .await
+        .unwrap();
+    let reset_parent_room = reset_parent_room.unwrap().id;
+    let cd_check = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: reset_parent_room,
+                kind: CheckKind::ChildrenDone,
+                label: "Children finished".to_owned(),
+                target_ref: None,
+                required: true,
+            },
+            at(16),
+        )
+        .await
+        .unwrap();
+    wi.add_check(
+        NewWorkCheck {
+            thread_id: reset_parent_room,
+            kind: CheckKind::OwnerAccepted,
+            label: "Owner sign-off".to_owned(),
+            target_ref: None,
+            required: true,
+        },
+        at(16),
+    )
+    .await
+    .unwrap();
+    let (_, c1) = make_child(&db, reset_parent.id, "Req child 1").await;
+    wi.transition_stage(
+        TransitionStageInput {
+            thread_id: c1,
+            to: WorkStatus::Done,
+            actor: owner.clone(),
+            reason: None,
+            manual_close: true,
+            idempotency_key: None,
+        },
+        at(17),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        wi.list_checks(reset_parent_room)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == cd_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Passed
+    );
+    wi.set_child_required(c1, false, at(18)).await.unwrap();
+    assert_eq!(
+        wi.list_checks(reset_parent_room)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == cd_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Pending
+    );
+
+    let (close_parent, close_parent_room) = tasks
+        .create_with_thread(
+            new_task("Auto-close after optional child"),
+            Who::Assistant,
+            at(19),
+        )
+        .await
+        .unwrap();
+    let close_parent_room = close_parent_room.unwrap().id;
+    let (_, c2) = make_child(&db, close_parent.id, "Open child 2").await;
+    wi.owner_accept(
+        OwnerAcceptInput {
+            thread_id: close_parent_room,
+            actor: owner,
+            note: Some("Accepted".to_owned()),
+        },
+        at(20),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        wi.get(close_parent_room).await.unwrap().unwrap().stage,
+        WorkStatus::Todo
+    );
+    wi.set_child_required(c2, false, at(21)).await.unwrap();
+    let parent_after_optional = wi.get(close_parent_room).await.unwrap().unwrap();
+    assert_eq!(parent_after_optional.stage, WorkStatus::Done);
+    assert_eq!(
+        parent_after_optional.closure_kind,
+        Some(ClosureKind::Verified)
+    );
 }

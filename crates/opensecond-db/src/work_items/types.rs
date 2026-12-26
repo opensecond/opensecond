@@ -25,10 +25,10 @@ pub enum WorkItemStoreError {
     /// The referenced work item thread does not exist in `thread_work`.
     #[error("work item thread {0} not found")]
     NotFound(RoomId),
-    /// A referenced child record (assignment, check, or relation) does not exist.
+    /// A referenced child record (assignment, check, evidence, or relation) does not exist.
     #[error("{kind} {id} not found")]
     RecordNotFound {
-        /// Record table label (`assignment`, `check`, `relation`).
+        /// Record table label (`assignment`, `check`, `evidence`, `relation`).
         kind: &'static str,
         /// Missing row identifier.
         id: i64,

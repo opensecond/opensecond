@@ -988,8 +988,9 @@ impl TaskService {
         items: Vec<ProgressItem>,
     ) -> Result<Value, TaskError> {
         let mut kids = self.tasks.subtasks(parent).await?;
-        let mut changed = Vec::new();
-        let mut worked = vec![parent];
+        let mut resolved = Vec::with_capacity(items.len());
+        // Pass 1: resolve and create all new subtasks before any update marks an existing sibling
+        // done, preventing parent reconciliation from closing the parent mid-batch.
         for item in items {
             let title = item.title.as_deref().map(str::trim);
             let found = match item.id {
@@ -1025,17 +1026,31 @@ impl TaskService {
                     )));
                 }
             };
-            let change = TaskChange {
-                status: item.status.filter(|s| *s != k.status),
-                progress: item.progress.filter(|p| Some(*p) != k.progress),
-                total: item.total.filter(|t| Some(*t) != k.total),
-                unit: item.unit.filter(|u| Some(u) != k.unit.as_ref()),
-                ..TaskChange::default()
+            resolved.push((k.id, item));
+        }
+
+        // Pass 2: apply status/progress/total/unit diffs after the full batch exists.
+        let mut changed = Vec::new();
+        let mut worked = vec![parent];
+        for (kid_id, item) in resolved {
+            let Some(idx) = kids.iter().position(|k| k.id == kid_id) else {
+                continue;
+            };
+            let change = {
+                let k = &kids[idx];
+                TaskChange {
+                    status: item.status.filter(|s| *s != k.status),
+                    progress: item.progress.filter(|p| Some(*p) != k.progress),
+                    total: item.total.filter(|t| Some(*t) != k.total),
+                    unit: item.unit.filter(|u| Some(u) != k.unit.as_ref()),
+                    ..TaskChange::default()
+                }
             };
             if !change.is_empty() {
-                self.update(k.id, change, Who::Assistant, None).await?;
-                changed.push(k.key());
-                worked.push(k.id);
+                let updated = self.update(kid_id, change, Who::Assistant, None).await?;
+                changed.push(updated.key());
+                worked.push(kid_id);
+                kids[idx] = updated;
             }
         }
         self.worked_on(&worked);
