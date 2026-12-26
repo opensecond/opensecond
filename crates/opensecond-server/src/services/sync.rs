@@ -1419,7 +1419,10 @@ impl SyncService {
 
         let all_visible_ids: Vec<RoomId> = visible_rooms.iter().map(|r| r.id).collect();
         let messages_store = self.db.messages();
-        let last_per_room = messages_store.latest_per_rooms(&all_visible_ids, 1).await?;
+        let (last_per_room, unread_by_room) = tokio::try_join!(
+            messages_store.latest_per_rooms(&all_visible_ids, 1),
+            messages_store.count_unread_many(&all_visible_ids),
+        )?;
         let message_rooms = if rooms_limit == 0 || messages_per_room == 0 {
             Vec::new()
         } else {
@@ -1473,6 +1476,7 @@ impl SyncService {
                     stars.contains(&r.id),
                     has_ops_target,
                     is_family,
+                    unread_by_room.get(&r.id).copied().unwrap_or(0),
                 )
             })
             .collect();
@@ -1692,7 +1696,9 @@ impl SyncService {
         }
 
         let mut space_ids = BTreeSet::new();
-        let mut room_ids = BTreeSet::new();
+        let mut explicit_room_ids = BTreeSet::new();
+        let mut message_room_ids = BTreeSet::new();
+        let mut deleted_room_ids = BTreeSet::new();
         let mut agent_ids = BTreeSet::new();
         let mut member_keys: Vec<(RoomId, String, u64)> = Vec::new();
         let mut message_upserts = Vec::new();
@@ -1703,6 +1709,11 @@ impl SyncService {
 
         for change in final_by_key.into_values() {
             if change.op == SyncOp::Delete {
+                if change.entity_kind == SyncEntityKind::Room
+                    && let Ok(id) = change.entity_id.parse::<i64>()
+                {
+                    deleted_room_ids.insert(RoomId::new(id));
+                }
                 tombstones.push(SyncTombstone {
                     entity_kind: api_entity_kind(change.entity_kind),
                     entity_id: change.entity_id,
@@ -1719,7 +1730,7 @@ impl SyncService {
                 }
                 SyncEntityKind::Room => {
                     if let Ok(id) = change.entity_id.parse::<i64>() {
-                        room_ids.insert(RoomId::new(id));
+                        explicit_room_ids.insert(RoomId::new(id));
                     }
                 }
                 SyncEntityKind::Agent => {
@@ -1734,6 +1745,9 @@ impl SyncService {
                 }
                 SyncEntityKind::Message => {
                     if let Ok(id) = change.entity_id.parse::<i64>() {
+                        if let Some(rid) = change.room_id {
+                            message_room_ids.insert(rid);
+                        }
                         message_upserts.push((MessageId::new(id), change.seq, change.room_id));
                     }
                 }
@@ -1757,6 +1771,13 @@ impl SyncService {
                         ));
                     }
                 }
+            }
+        }
+
+        let mut room_ids = explicit_room_ids.clone();
+        for rid in message_room_ids {
+            if !deleted_room_ids.contains(&rid) && scope.allows_room(rid) {
+                room_ids.insert(rid);
             }
         }
 
@@ -1848,13 +1869,14 @@ impl SyncService {
                 .collect()
         };
         let room_ids_vec: Vec<RoomId> = rooms_list.iter().map(|r| r.id).collect();
-        let last_per_room = if room_ids_vec.is_empty() {
-            BTreeMap::new()
+        let (last_per_room, unread_by_room) = if room_ids_vec.is_empty() {
+            (BTreeMap::new(), BTreeMap::new())
         } else {
-            self.db
-                .messages()
-                .latest_per_rooms(&room_ids_vec, 1)
-                .await?
+            let messages_store = self.db.messages();
+            tokio::try_join!(
+                messages_store.latest_per_rooms(&room_ids_vec, 1),
+                messages_store.count_unread_many(&room_ids_vec),
+            )?
         };
         let rooms_by_id: BTreeMap<RoomId, Room> =
             rooms_list.into_iter().map(|r| (r.id, r)).collect();
@@ -1878,9 +1900,10 @@ impl SyncService {
                         stars.contains(&rid),
                         has_ops_target,
                         is_family,
+                        unread_by_room.get(&rid).copied().unwrap_or(0),
                     ));
                 }
-                None => tombstones.push(SyncTombstone {
+                None if explicit_room_ids.contains(&rid) => tombstones.push(SyncTombstone {
                     entity_kind: ApiSyncEntityKind::Room,
                     entity_id: rid.get().to_string(),
                     room_id: Some(room_to_api(rid)),
@@ -1912,7 +1935,7 @@ impl SyncService {
             rooms_by_id
                 .keys()
                 .copied()
-                .filter(|rid| scope.allows_room(*rid))
+                .filter(|rid| explicit_room_ids.contains(rid) && scope.allows_room(*rid))
                 .collect()
         } else {
             BTreeSet::new()
@@ -2284,7 +2307,11 @@ impl SyncService {
             .metas
             .get(&room_id)
             .map_or(SpaceId::PERSONAL, |m| m.space);
-        let last = self.db.messages().last_said(room_id).await?;
+        let messages_store = self.db.messages();
+        let (last, unread) = tokio::try_join!(
+            messages_store.last_said(room_id),
+            messages_store.count_unread(room.id, room.seen_through),
+        )?;
         let notif = self
             .db
             .room_notifications()
@@ -2313,6 +2340,7 @@ impl SyncService {
                 starred,
                 has_ops_target,
                 is_family,
+                unread,
             ),
             space_id,
         )))
@@ -2648,6 +2676,10 @@ fn space_to_view(space: &Space) -> SpaceView {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "assembles a RoomRow from pre-fetched room metadata, unread count, and scope snapshot"
+)]
 fn build_room_row(
     room: &Room,
     snapshot: &ScopeSnapshot,
@@ -2656,6 +2688,7 @@ fn build_room_row(
     starred: bool,
     has_ops_target: bool,
     is_family: bool,
+    unread: u64,
 ) -> RoomRow {
     let archived = room.is_archived() && !room.is_main();
     let meta = snapshot.metas.get(&room.id);
@@ -2701,7 +2734,11 @@ fn build_room_row(
             ProjectStatus::Active
         },
         paused_until: None,
-        unread: 0,
+        unread: if archived {
+            0
+        } else {
+            u32::try_from(unread).unwrap_or(u32::MAX)
+        },
         needs: 0,
         ask: None,
         ask_id: None,

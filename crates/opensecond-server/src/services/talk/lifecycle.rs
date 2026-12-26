@@ -356,17 +356,40 @@ impl TalkService {
         }
     }
 
-    /// Marks `room`'s messages up to now seen.
+    /// Marks `room`'s messages up to now seen and publishes the updated room over Home SSE.
     ///
     /// # Errors
     ///
     /// [`TalkError::Database`].
     pub async fn seen(&self, room: RoomId) -> Result<(), TalkError> {
-        self.inner
+        let updated = self
+            .inner
             .rooms
             .mark_seen(room, self.inner.clock.now())
             .await?;
+        if updated && let Some(sync) = self.inner.sync.get() {
+            sync.publish_room(room, None, false).await;
+        }
         Ok(())
+    }
+
+    pub(super) async fn mark_seen_and_publish_room(&self, room: RoomId) {
+        match self
+            .inner
+            .rooms
+            .mark_seen(room, self.inner.clock.now())
+            .await
+        {
+            Ok(true) => {
+                if let Some(sync) = self.inner.sync.get() {
+                    sync.publish_room(room, None, false).await;
+                }
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(%room, %error, "failed to advance seen_through after owner message");
+            }
+        }
     }
 
     /// Resolves once no turn is running or queued, in any room.

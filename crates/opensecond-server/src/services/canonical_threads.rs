@@ -1612,6 +1612,7 @@ impl CanonicalThreadService {
                             req.client_id.as_deref(),
                         )
                         .await?;
+                    self.app.sync().publish_room(room.id, None, false).await;
                     let delivery = if reply.to == MessageTo::Session {
                         "runner_session"
                     } else {

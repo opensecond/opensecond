@@ -1626,4 +1626,209 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     h.engine.dispose();
     h.adapter.closeSync();
   });
+
+  it("clears unread immediately on enqueueSeen and enqueueSendMessage across SQLite, mirrorStore, and React Query", async () => {
+    const h = buildHarness(() => Promise.resolve(jsonRes(200, { ok: true })));
+    const sid = "machine:unread-clear";
+    h.mirror.upsertRooms(sid, [
+      { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 7, space: 1, lastId: 50 },
+      { id: 2, name: "Design", active: true, busy: false, needs: 0, project: null, unread: 4, space: 1, lastId: 80 },
+    ]);
+    h.engine.hydrateSync(sid, 1);
+    expect(h.engine.mirrorStore.getState().rooms.find((r) => r.id === 1)?.unreadCount).toBe(7);
+    expect(h.queryClient.getQueryData<OpenSecondState>(queryKeys.state(1))?.unread).toBe(true);
+
+    // enqueueSeen clears room 1 at frame 0 without touching room 2.
+    expect(h.engine.enqueueSeen(1, 50)).toBe(true);
+    expect(h.mirror.getRoom(sid, 1)?.unreadCount).toBe(0);
+    expect(h.mirror.getRoom(sid, 1)?.data.unread).toBe(0);
+    expect(h.engine.mirrorStore.getState().rooms.find((r) => r.id === 1)?.unreadCount).toBe(0);
+    expect(h.queryClient.getQueryData<OpenSecondState>(queryKeys.state(1))?.unread).toBe(false);
+    expect(h.queryClient.getQueryData<OpenSecondState>(queryKeys.state(1))?.rooms?.find((r) => r.id === 1)?.unread).toBe(0);
+    expect(h.mirror.getRoom(sid, 2)?.unreadCount).toBe(4);
+
+    // enqueueSendMessage clears room 2 at frame 0 too.
+    h.engine.outbox.enqueueSendMessage(sid, { roomId: 2, text: "Replying", files: [], quotes: [] });
+    expect(h.mirror.getRoom(sid, 2)?.unreadCount).toBe(0);
+    expect(h.mirror.getRoom(sid, 2)?.data.unread).toBe(0);
+    expect(h.engine.mirrorStore.getState().rooms.find((r) => r.id === 2)?.unreadCount).toBe(0);
+    expect(h.queryClient.getQueryData<OpenSecondState>(queryKeys.state(1))?.rooms?.find((r) => r.id === 2)?.unread).toBe(0);
+
+    await vi.waitFor(() => {
+      expect(h.mirror.listOutbox(sid, ["pending", "sending"])).toEqual([]);
+    });
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("protects pending seen outbox entries from stale sync/SSE/legacy overwrites while allowing strictly newer replies", async () => {
+    let releaseSeen!: () => void;
+    let resolveInFlightSync!: (res: Response) => void;
+    let syncCall = 0;
+    const h = buildHarness((url) => {
+      const path = new URL(url).pathname;
+      if (path === "/api/seen") {
+        return new Promise<Response>((resolve) => {
+          releaseSeen = () => resolve(jsonRes(200, { ok: true }));
+        });
+      }
+      if (path === "/api/sync") {
+        syncCall += 1;
+        if (syncCall === 1) {
+          return Promise.resolve(
+            jsonRes(200, {
+              seq: 12,
+              hasMore: false,
+              rooms: [{ id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 9, space: 1, lastId: 50 }],
+            }),
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveInFlightSync = resolve;
+        });
+      }
+      return Promise.resolve(jsonRes(404, {}));
+    });
+
+    const sid = "machine:seen-protect";
+    h.mirror.upsertSyncMeta(sid, { lastSeq: 10, updatedAt: "2026-12-25T10:00:00Z" });
+    h.mirror.upsertRooms(sid, [
+      { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 9, space: 1, lastId: 50 },
+    ]);
+    h.engine.hydrateSync(sid, 1);
+
+    // Hold POST /api/seen in-flight (status = 'sending', latestMessageId = 50).
+    h.engine.enqueueSeen(1, 50);
+    expect(h.mirror.getRoom(sid, 1)?.unreadCount).toBe(0);
+
+    // 1. Stale /api/sync delta with lastId=50 and unread=9 must stay 0.
+    await h.engine.syncNow(sid, { triggerPrefetch: false });
+    expect(h.mirror.getRoom(sid, 1)?.unreadCount).toBe(0);
+
+    // 2. Stale room_updated SSE with lastId=50 and unread=9 must stay 0.
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "room_updated",
+      seq: 13,
+      roomId: 1,
+      deleted: false,
+      room: { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 9, space: 1, lastId: 50 },
+    });
+    expect(h.mirror.getRoom(sid, 1)?.unreadCount).toBe(0);
+
+    // 3. Stale ingestLegacyState with lastId=50 and unread=9 must stay 0.
+    h.engine.ingestLegacyState(sid, 1, {
+      on: true,
+      room: 1,
+      busy: false,
+      unread: true,
+      earlier: false,
+      chat: [],
+      rooms: [{ id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 9, space: 1, lastId: 50 }],
+    } as unknown as OpenSecondState);
+    expect(h.mirror.getRoom(sid, 1)?.unreadCount).toBe(0);
+
+    // 4. In-flight /api/sync started while seen was pending still protects even if seen finishes mid-flight.
+    const inFlightSync = h.engine.syncNow(sid, { triggerPrefetch: false });
+    releaseSeen();
+    await vi.waitFor(() => {
+      expect(h.mirror.listOutbox(sid, ["pending", "sending"])).toEqual([]);
+    });
+    resolveInFlightSync(
+      jsonRes(200, {
+        seq: 14,
+        hasMore: false,
+        rooms: [{ id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 9, space: 1, lastId: 50 }],
+      }),
+    );
+    await inFlightSync;
+    expect(h.mirror.getRoom(sid, 1)?.unreadCount).toBe(0);
+
+    // 5. Re-enqueue seen at 50 and verify a strictly newer non-user message (51) IS allowed through.
+    h.engine.enqueueSeen(1, 50);
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "room_updated",
+      seq: 15,
+      roomId: 1,
+      deleted: false,
+      room: { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 1, space: 1, lastId: 51, lastMine: false },
+    });
+    expect(h.mirror.getRoom(sid, 1)?.unreadCount).toBe(1);
+
+    releaseSeen();
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
+
+  it("increments unread on live non-user chat_message for unfocused rooms without double-counting", () => {
+    const h = buildHarness(() => Promise.resolve(jsonRes(200, { ok: true })));
+    const sid = "machine:chat-msg-unread";
+    h.mirror.upsertRooms(sid, [
+      { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1, lastId: 10 },
+      { id: 2, name: "Other", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1, lastId: 20 },
+      { id: 3, name: "Archived", active: false, status: "archived", busy: false, needs: 0, project: null, unread: 0, space: 1, lastId: 30 },
+    ]);
+    h.engine.hydrateSync(sid, 1);
+    h.engine.setForeground(true);
+    h.engine.setFocusedRoom(1);
+
+    // New assistant message in unfocused room 2 increments unread to 1.
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "chat_message",
+      seq: 1,
+      roomId: 2,
+      message: { id: 21, text: "Reply", mine: false, at: "2026-12-25T10:00:00Z", time: "10:00" },
+    });
+    expect(h.mirror.getRoom(sid, 2)?.unreadCount).toBe(1);
+
+    // Replaying the same message id does not double-count.
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "chat_message",
+      seq: 2,
+      roomId: 2,
+      message: { id: 21, text: "Reply", mine: false, at: "2026-12-25T10:00:00Z", time: "10:00" },
+    });
+    expect(h.mirror.getRoom(sid, 2)?.unreadCount).toBe(1);
+
+    // Accompanying authoritative room_updated SETS (never adds) unread_count.
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "room_updated",
+      seq: 3,
+      roomId: 2,
+      deleted: false,
+      room: { id: 2, name: "Other", active: true, busy: false, needs: 0, project: null, unread: 1, space: 1, lastId: 21 },
+    });
+    expect(h.mirror.getRoom(sid, 2)?.unreadCount).toBe(1);
+
+    // User, event, focused foreground room, and archived room messages do not increment unread.
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "chat_message",
+      seq: 4,
+      roomId: 2,
+      message: { id: 22, text: "Mine", mine: true, at: "2026-12-25T10:01:00Z", time: "10:01" },
+    });
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "chat_message",
+      seq: 5,
+      roomId: 2,
+      message: { id: 23, text: "Event", mine: false, event: true, at: "2026-12-25T10:02:00Z", time: "10:02" },
+    });
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "chat_message",
+      seq: 6,
+      roomId: 1,
+      message: { id: 11, text: "Focused reply", mine: false, at: "2026-12-25T10:03:00Z", time: "10:03" },
+    });
+    h.engine.handleSseEntityEvent(sid, {
+      kind: "chat_message",
+      seq: 7,
+      roomId: 3,
+      message: { id: 31, text: "Archived reply", mine: false, at: "2026-12-25T10:04:00Z", time: "10:04" },
+    });
+    expect(h.mirror.getRoom(sid, 2)?.unreadCount).toBe(1);
+    expect(h.mirror.getRoom(sid, 1)?.unreadCount).toBe(0);
+    expect(h.mirror.getRoom(sid, 3)?.unreadCount).toBe(0);
+
+    h.engine.dispose();
+    h.adapter.closeSync();
+  });
 });

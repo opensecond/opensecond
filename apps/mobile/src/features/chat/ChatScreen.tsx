@@ -262,10 +262,10 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const talkPending = useTalk((s) => s.pending[room]);
   const pending = outboxPending ?? talkPending;
   const sent = outboxPending !== undefined ? false : talkPending !== undefined && chat !== undefined && delivered(talkPending, chat);
-  const latest = useMemo(() => chat?.findLast((m) => !m.mine && !m.event)?.id, [chat]);
-  useSeen(room, here && data?.unread === true, latest);
-
+  const latest = useMemo(() => chat?.findLast((m) => m.id > 0 && !m.mine && !m.event)?.id, [chat]);
   const current = data?.rooms?.find((r) => r.id === room);
+  const roomUnread = (here && data?.unread === true) || (current?.unread ?? 0) > 0;
+  useSeen(room, roomUnread, latest, chat !== undefined);
   const spaces = useSpaces(!emberLiteActive);
   const issuesRoom = isIssuesChannel(current);
   const gone = useActions(selectActionGone);

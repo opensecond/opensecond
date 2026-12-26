@@ -498,4 +498,30 @@ describe("@opensecond/client-sync", () => {
 
     adapter.closeSync();
   });
+
+  it("keeps rooms.unread_count and data_json.unread synchronized on updateRoomUnread", () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const db = createMirrorDb(adapter);
+    const sid = "machine:unread-sync";
+    db.upsertRooms(sid, [
+      { id: 7, name: "General", active: true, busy: false, needs: 0, project: null, unread: 5, space: 1, kind: "ongoing" },
+    ]);
+    expect(db.getRoom(sid, 7)?.unreadCount).toBe(5);
+    expect(db.getRoom(sid, 7)?.data.unread).toBe(5);
+
+    db.updateRoomUnread(sid, 7, 0);
+    expect(db.getRoom(sid, 7)?.unreadCount).toBe(0);
+    expect(db.getRoom(sid, 7)?.data.unread).toBe(0);
+
+    db.updateRoomUnread(sid, 7, 2);
+    expect(db.getRoom(sid, 7)?.unreadCount).toBe(2);
+    expect(db.getRoom(sid, 7)?.data.unread).toBe(2);
+
+    // Raw column divergence is still normalized by rowToRoom.
+    adapter.runSync("UPDATE rooms SET unread_count = 0 WHERE server_id = ? AND id = ?", [sid, 7]);
+    expect(db.getRoom(sid, 7)?.unreadCount).toBe(0);
+    expect(db.getRoom(sid, 7)?.data.unread).toBe(0);
+
+    adapter.closeSync();
+  });
 });

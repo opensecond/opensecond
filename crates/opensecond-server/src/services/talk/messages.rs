@@ -822,6 +822,7 @@ impl TalkService {
                 &[],
                 slot,
                 opensecond_api::talk::BusySendMode::Queue,
+                false,
             )
             .await?
         {

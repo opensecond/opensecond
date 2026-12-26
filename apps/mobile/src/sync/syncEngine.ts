@@ -49,6 +49,7 @@ import {
   type MirrorThreadRecord,
 } from "@/mirror";
 import type { ChatState } from "@/state/chat";
+import { applyOptimisticMarkReadToState } from "@/state/optimisticMutations";
 import { queryKeys } from "@/state/query";
 import { isRoomChatStale } from "@/state/roomSync";
 import type { Pending } from "@/state/talk";
@@ -702,13 +703,107 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     }
   }
 
+  function getPendingSeenWatermarks(serverId: string): Map<number, number | null> {
+    const out = new Map<number, number | null>();
+    for (const item of mirror.listOutbox(serverId, ["pending", "sending"])) {
+      if (item.kind !== "seen") continue;
+      try {
+        const payload = JSON.parse(item.payloadJson) as Partial<SeenOutboxPayload>;
+        const rid = typeof payload.roomId === "number" ? payload.roomId : item.roomId;
+        if (rid == null || !Number.isFinite(rid) || rid <= 0) continue;
+        const incoming =
+          typeof payload.latestMessageId === "number" && Number.isFinite(payload.latestMessageId) && payload.latestMessageId > 0
+            ? payload.latestMessageId
+            : null;
+        if (!out.has(rid)) {
+          out.set(rid, incoming);
+        } else {
+          const prev = out.get(rid) ?? null;
+          out.set(rid, prev !== null && incoming !== null ? Math.max(prev, incoming) : (incoming ?? prev));
+        }
+      } catch {
+        // Ignore malformed outbox entry.
+      }
+    }
+    return out;
+  }
+
+  function mergeSeenWatermarks(a: Map<number, number | null>, b: Map<number, number | null>): Map<number, number | null> {
+    if (a.size === 0) return b;
+    if (b.size === 0) return a;
+    const merged = new Map(a);
+    for (const [rid, val] of b.entries()) {
+      if (!merged.has(rid)) {
+        merged.set(rid, val);
+      } else {
+        const prev = merged.get(rid) ?? null;
+        merged.set(rid, prev !== null && val !== null ? Math.max(prev, val) : (val ?? prev));
+      }
+    }
+    return merged;
+  }
+
+  function hasStrictlyNewerNonUserMessage(
+    serverId: string,
+    roomId: number,
+    seenLatestId: number | null,
+    roomRow: RoomRow,
+    incomingMessages?: readonly MirrorChatMsg[],
+  ): boolean {
+    if (incomingMessages?.some((m) => m.id > 0 && !m.mine && !m.event && (seenLatestId === null || m.id > seenLatestId))) {
+      return true;
+    }
+    if (seenLatestId === null) {
+      return false;
+    }
+    if (roomRow.lastId != null && roomRow.lastId > seenLatestId && roomRow.lastMine !== true) {
+      return true;
+    }
+    return mirror.listMessages(serverId, roomId, 20).some((m) => m.id > seenLatestId && !m.mine && !m.event);
+  }
+
+  function protectRoomRowAgainstPendingSeen(
+    serverId: string,
+    row: RoomRow,
+    pendingSeen: Map<number, number | null>,
+    incomingMessages?: readonly MirrorChatMsg[],
+  ): RoomRow {
+    if ((row.unread ?? 0) <= 0 || !pendingSeen.has(row.id)) return row;
+    const seenLatestId = pendingSeen.get(row.id) ?? null;
+    if (hasStrictlyNewerNonUserMessage(serverId, row.id, seenLatestId, row, incomingMessages)) {
+      return row;
+    }
+    return { ...row, unread: 0 };
+  }
+
   function applyEntityEventToMirror(serverId: string, event: SyncSseEvent, appliedSeq: number | null): void {
     const ts = new Date(now()).toISOString();
     switch (event.kind) {
       case "chat_message": {
-        mirror.upsertMessages(serverId, event.roomId, [event.message]);
-        if (event.message.id > 0) {
-          chatStore.getState().hold(event.roomId, [event.message]);
+        const msg = event.message;
+        const existingRoom = mirror.getRoom(serverId, event.roomId);
+        const alreadyKnown =
+          msg.id > 0 &&
+          ((existingRoom?.lastMessageId != null && msg.id <= existingRoom.lastMessageId) ||
+            mirror.listMessages(serverId, event.roomId, 50).some((m) => m.id === msg.id));
+        mirror.upsertMessages(serverId, event.roomId, [msg]);
+        if (msg.id > 0) {
+          chatStore.getState().hold(event.roomId, [msg]);
+          if (
+            !msg.mine &&
+            !msg.event &&
+            !alreadyKnown &&
+            existingRoom !== null &&
+            !existingRoom.archived &&
+            !(foreground && focusedRoomId === event.roomId)
+          ) {
+            const pendingSeen = getPendingSeenWatermarks(serverId);
+            const hasPending = pendingSeen.has(event.roomId);
+            const seenLatestId = pendingSeen.get(event.roomId) ?? null;
+            if (!hasPending || (seenLatestId !== null && msg.id > seenLatestId)) {
+              mirror.updateRoomUnread(serverId, event.roomId, existingRoom.unreadCount + 1);
+            }
+          }
         }
         for (const listener of focusedMessageListeners) {
           listener(event);
@@ -739,7 +834,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         } else if (event.room) {
           const existing = mirror.getRoom(serverId, event.roomId)?.data;
           const row: RoomRow = "busy" in event.room ? event.room : roomPatchToRow(existing, event.room as RoomPatchResponse);
-          mirror.upsertRooms(serverId, [row]);
+          const protectedRow = protectRoomRowAgainstPendingSeen(serverId, row, getPendingSeenWatermarks(serverId));
+          mirror.upsertRooms(serverId, [protectedRow]);
         }
         break;
       }
@@ -871,6 +967,12 @@ export function createSyncEngine(deps: SyncEngineDeps) {
       idlePrefetch.cancel();
       cancelStage2Bootstrap();
       draftStore?.clearDraft?.(serverId, roomId);
+      if (serverId === activeServerId) {
+        publishFromMirror(serverId, { targetRoomId: roomId });
+        queryClient.setQueriesData<OpenSecondState>({ queryKey: queryKeys.allStates }, (prev) =>
+          applyOptimisticMarkReadToState(prev, roomId),
+        );
+      }
     },
     onSendSettled: (_serverId, roomId, _clientId, outcome) => {
       if (outcome !== "reconciled" && !isRoomLiveFollowing(roomId)) {
@@ -1071,8 +1173,15 @@ export function createSyncEngine(deps: SyncEngineDeps) {
     const ts = new Date(now()).toISOString();
     mirror.adapter.withTransactionSync(() => {
       if (state.rooms && state.rooms.length > 0) {
-        mirror.upsertRooms(serverId, state.rooms);
-        for (const room of state.rooms) {
+        const pendingSeen = getPendingSeenWatermarks(serverId);
+        const sanitizedRooms =
+          pendingSeen.size > 0
+            ? state.rooms.map((r) =>
+                protectRoomRowAgainstPendingSeen(serverId, r, pendingSeen, state.room === r.id ? state.chat : undefined),
+              )
+            : state.rooms;
+        mirror.upsertRooms(serverId, sanitizedRooms);
+        for (const room of sanitizedRooms) {
           if (room.agents && room.agents.length > 0) {
             mirror.replaceRoomMembers(
               serverId,
@@ -1352,6 +1461,7 @@ export function createSyncEngine(deps: SyncEngineDeps) {
         pages += 1;
         const isStage1 = since === 0;
         const stage1Rooms = isStage1 ? (rooms.length > 0 ? rooms : targetRoom > 0 ? [targetRoom] : []).slice(0, STAGE1_ROOMS_LIMIT) : rooms;
+        const pendingSeenBefore = getPendingSeenWatermarks(serverId);
         const result = await fetchDeltaWithRtt(serverId, {
           since,
           rooms: stage1Rooms,
@@ -1373,7 +1483,17 @@ export function createSyncEngine(deps: SyncEngineDeps) {
 
         const isBootstrap = since === 0 || result.envelope.reset === true;
         if (isBootstrap) wasBootstrap = true;
-        const updatedMeta = await mirror.applySyncEnvelopeAsync(serverId, result.envelope, result.etag, {
+        const pendingSeen = mergeSeenWatermarks(pendingSeenBefore, getPendingSeenWatermarks(serverId));
+        const envelopeToApply =
+          pendingSeen.size > 0 && result.envelope.rooms && result.envelope.rooms.length > 0
+            ? {
+                ...result.envelope,
+                rooms: result.envelope.rooms.map((r) =>
+                  protectRoomRowAgainstPendingSeen(serverId, r, pendingSeen, result.envelope.messagesByRoom?.[String(r.id)]),
+                ),
+              }
+            : result.envelope;
+        const updatedMeta = await mirror.applySyncEnvelopeAsync(serverId, envelopeToApply, result.etag, {
           isBootstrap,
           ...(isStage1 ? { messagesPerRoom: STAGE1_MESSAGES_PER_ROOM } : {}),
         });
@@ -1825,6 +1945,8 @@ export function createSyncEngine(deps: SyncEngineDeps) {
   function enqueueSeen(roomId: number, latestMessageId?: number | null): boolean {
     if (!activeServerId) return false;
     outbox.enqueueSeen(activeServerId, roomId, latestMessageId);
+    publishFromMirror(activeServerId, { targetRoomId: roomId });
+    queryClient.setQueriesData<OpenSecondState>({ queryKey: queryKeys.allStates }, (prev) => applyOptimisticMarkReadToState(prev, roomId));
     return true;
   }
 
