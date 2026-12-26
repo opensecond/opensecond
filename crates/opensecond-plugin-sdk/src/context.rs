@@ -15,6 +15,7 @@ use crate::readers::{
     RoomReader, TaskReader, TurnReader, WorkspaceReadinessReader,
 };
 use crate::storage::PluginStoreHandle;
+use crate::work_evidence::WorkEvidenceSink;
 
 /// Kernel capabilities and handles injected during [`crate::plugin::OpenSecondPlugin::init`].
 ///
@@ -36,6 +37,7 @@ pub struct PluginContext {
     workspace_readiness_reader: Option<Arc<dyn WorkspaceReadinessReader>>,
     onboarding_host: Option<Arc<dyn OnboardingHost>>,
     ops_host: Option<Arc<dyn OpsReportHost>>,
+    work_evidence_sink: Option<Arc<dyn WorkEvidenceSink>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
@@ -240,6 +242,42 @@ impl PluginContext {
             .ok_or_else(|| PluginError::Internal("ops host not configured by kernel".to_owned()))
     }
 
+    /// Returns the verified work-item evidence sink when [`Capability::WriteWorkEvidence`] is
+    /// declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::CapabilityDenied`] or [`PluginError::Internal`].
+    pub fn work_evidence_sink(&self) -> Result<&dyn WorkEvidenceSink, PluginError> {
+        if !self.manifest.has_capability(Capability::WriteWorkEvidence) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: self.manifest.id.to_string(),
+                capability: Capability::WriteWorkEvidence,
+            });
+        }
+        self.work_evidence_sink.as_deref().ok_or_else(|| {
+            PluginError::Internal("work evidence sink not configured by kernel".to_owned())
+        })
+    }
+
+    /// Shared handle to the verified work-item evidence sink when
+    /// [`Capability::WriteWorkEvidence`] is declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::CapabilityDenied`] or [`PluginError::Internal`].
+    pub fn work_evidence_sink_arc(&self) -> Result<Arc<dyn WorkEvidenceSink>, PluginError> {
+        if !self.manifest.has_capability(Capability::WriteWorkEvidence) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: self.manifest.id.to_string(),
+                capability: Capability::WriteWorkEvidence,
+            });
+        }
+        self.work_evidence_sink.clone().ok_or_else(|| {
+            PluginError::Internal("work evidence sink not configured by kernel".to_owned())
+        })
+    }
+
     /// Returns the read-only memory reader when [`Capability::ReadMemory`] is declared.
     ///
     /// # Errors
@@ -364,6 +402,7 @@ pub struct PluginContextBuilder {
     workspace_readiness_reader: Option<Arc<dyn WorkspaceReadinessReader>>,
     onboarding_host: Option<Arc<dyn OnboardingHost>>,
     ops_host: Option<Arc<dyn OpsReportHost>>,
+    work_evidence_sink: Option<Arc<dyn WorkEvidenceSink>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
@@ -388,6 +427,7 @@ impl PluginContextBuilder {
             workspace_readiness_reader: None,
             onboarding_host: None,
             ops_host: None,
+            work_evidence_sink: None,
             ask_resolver: None,
             plugin_store: None,
             event_publisher: None,
@@ -477,6 +517,15 @@ impl PluginContextBuilder {
         self
     }
 
+    /// Supplies the work-item evidence sink only if [`Capability::WriteWorkEvidence`] is declared.
+    #[must_use]
+    pub fn with_work_evidence_sink(mut self, sink: Arc<dyn WorkEvidenceSink>) -> Self {
+        if self.manifest.has_capability(Capability::WriteWorkEvidence) {
+            self.work_evidence_sink = Some(sink);
+        }
+        self
+    }
+
     /// Supplies the memory reader only if [`Capability::ReadMemory`] is declared.
     #[must_use]
     pub fn with_memory_reader(mut self, reader: Arc<dyn MemoryReader>) -> Self {
@@ -549,6 +598,7 @@ impl PluginContextBuilder {
             workspace_readiness_reader: self.workspace_readiness_reader,
             onboarding_host: self.onboarding_host,
             ops_host: self.ops_host,
+            work_evidence_sink: self.work_evidence_sink,
             ask_resolver: self.ask_resolver,
             plugin_store: self.plugin_store,
             event_publisher: self.event_publisher,

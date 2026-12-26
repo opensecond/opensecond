@@ -347,6 +347,12 @@ fn parse_manifest_capabilities(
                 "unknown capability '{trimmed}'"
             )));
         };
+        if cap == Capability::WriteWorkEvidence {
+            return Err(ExternalPluginError::InvalidManifest(
+                "capability 'write_work_evidence' is for built-in inbound connectors only"
+                    .to_owned(),
+            ));
+        }
         if cap_set.insert(cap) {
             capabilities.push(cap);
         }

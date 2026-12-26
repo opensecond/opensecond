@@ -17,9 +17,11 @@ opensecond-core = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
 futures-util = { workspace = true, features = ["alloc"] }
 garde = { workspace = true, features = ["derive"] }
+jiff = { workspace = true, features = ["std"] }
 opensecond-connector-core = { workspace = true }
 opensecond-connector-github = { workspace = true }
 opensecond-connector-runtime = { workspace = true }
+reqwest = { workspace = true, features = ["json", "rustls-no-provider"] }
 sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
 rustls = { workspace = true, features = ["ring", "std"] }
 serde = { workspace = true, features = ["derive"] }

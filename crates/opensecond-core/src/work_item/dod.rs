@@ -97,7 +97,8 @@ pub const fn validate_evidence_trust_for_check(
 /// Whether `evidence.external_id` matches a non-blank `check.target_ref` (trimmed).
 ///
 /// When `check.target_ref` is `None` or blank, any evidence is eligible. When `check.target_ref`
-/// is non-blank, `evidence.external_id` must be present and match after trimming whitespace.
+/// is non-blank, `evidence.external_id` must be present and match after trimming whitespace (with
+/// GitHub PR refs compared using canonical lowercase `owner/repo` and numeric PR id).
 fn target_refs_match(check: &WorkCheck, evidence: &WorkEvidence) -> bool {
     let Some(expected) = check
         .target_ref
@@ -107,11 +108,24 @@ fn target_refs_match(check: &WorkCheck, evidence: &WorkEvidence) -> bool {
     else {
         return true;
     };
-    evidence
+    let Some(actual) = evidence
         .external_id
         .as_deref()
         .map(str::trim)
-        .is_some_and(|actual| actual == expected)
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    if actual == expected {
+        return true;
+    }
+    match (
+        super::binding::parse_pr_target_ref(expected),
+        super::binding::parse_pr_target_ref(actual),
+    ) {
+        (Some(exp_pr), Some(act_pr)) => exp_pr == act_pr,
+        _ => false,
+    }
 }
 
 /// Returns whether `evidence` strictly satisfies `check`.

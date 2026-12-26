@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use opensecond_core::work_item::{
     ActorKind, CheckKind, CheckStatus, ClosureKind, DodOutcome, EvidenceDetail, EvidenceKind,
-    EvidenceState, EvidenceTrustLevel, MergeState, WorkActor, WorkEventKind, WorkStatus,
-    can_evidence_satisfy_check, does_evidence_fail_check, evaluate_dod, resolve_first_done_at,
+    EvidenceState, EvidenceTrustLevel, MergeState, WorkActor, WorkEventKind, WorkRefusal,
+    WorkStatus, can_evidence_satisfy_check, canonicalize_github_repo, does_evidence_fail_check,
+    evaluate_dod, format_pr_target_ref, parse_pr_target_ref, resolve_first_done_at,
     should_reset_ci_check_on_sha_advance,
 };
 use sea_orm::{
@@ -48,6 +49,22 @@ fn head_sha_from_input(input: &RecordEvidenceInput, detail: &EvidenceDetail) -> 
         EvidenceDetail::Pr(pr) => pr.head_sha.clone().or_else(|| input.commit_sha.clone()),
         EvidenceDetail::Build(b) => Some(b.commit_sha.clone()),
         EvidenceDetail::None => input.commit_sha.clone(),
+    }
+}
+
+fn target_refs_match_ref(target_ref: Option<&str>, external_id: Option<&str>) -> bool {
+    let Some(expected) = target_ref.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let Some(actual) = external_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    if actual == expected {
+        return true;
+    }
+    match (parse_pr_target_ref(expected), parse_pr_target_ref(actual)) {
+        (Some(exp_pr), Some(act_pr)) => exp_pr == act_pr,
+        _ => false,
     }
 }
 
@@ -108,6 +125,16 @@ impl WorkItemStore {
 
         let txn = begin_write(&self.conn).await?;
         let (tw, _rm) = load_work_item_row(&txn, input.thread_id).await?;
+        let current_stage = stage_from_row(&tw)?;
+        if input.kind == EvidenceKind::Pr
+            && input.state == EvidenceState::Reverted
+            && current_stage == WorkStatus::Done
+            && has_verified_shipped_evidence_in_tx(&txn, input.thread_id).await?
+        {
+            return Err(WorkItemStoreError::Refused(
+                WorkRefusal::CannotRevertShippedItem,
+            ));
+        }
         let payload_json = serde_json::to_string(&input.payload_json)
             .map_err(|e| WorkItemStoreError::InvalidInput(format!("invalid payload_json: {e}")))?;
         let incoming_detail = evidence_detail_from_json(input.kind, &payload_json);
@@ -140,6 +167,7 @@ impl WorkItemStore {
                     stale_ignored: true,
                     ci_reset_on_sha_advance: false,
                     transitioned_to: None,
+                    reconciled_parents: Vec::new(),
                 });
             }
             prev_head_sha = head_sha_of_evidence(&prev_stored).map(str::to_owned);
@@ -226,12 +254,10 @@ impl WorkItemStore {
                 if check_row.status == CheckStatus::Waived.as_str() {
                     continue;
                 }
-                let matches_target = match check_row.target_ref.as_deref().map(str::trim) {
-                    Some(expected) if !expected.is_empty() => {
-                        evidence.external_id.as_deref().map(str::trim) == Some(expected)
-                    }
-                    _ => true,
-                };
+                let matches_target = target_refs_match_ref(
+                    check_row.target_ref.as_deref(),
+                    evidence.external_id.as_deref(),
+                );
                 if !matches_target {
                     continue;
                 }
@@ -242,9 +268,11 @@ impl WorkItemStore {
                         ev_head_sha_map.get(&eid).map(String::as_str)
                     }
                 });
-                let sha_advanced =
-                    should_reset_ci_check_on_sha_advance(prev_head_sha.as_deref(), &new_sha)
-                        || should_reset_ci_check_on_sha_advance(check_prev_sha, &new_sha);
+                let already_on_new_sha =
+                    check_prev_sha.is_some_and(|s| s.trim().eq_ignore_ascii_case(new_sha.trim()));
+                let sha_advanced = !already_on_new_sha
+                    && (should_reset_ci_check_on_sha_advance(prev_head_sha.as_deref(), &new_sha)
+                        || should_reset_ci_check_on_sha_advance(check_prev_sha, &new_sha));
                 if sha_advanced {
                     let mut active = check_row.into_active_model();
                     active.status = Set(CheckStatus::Pending.as_str().to_owned());
@@ -299,6 +327,23 @@ impl WorkItemStore {
                     active.satisfied_at_ms = Set(Some(updated_ms));
                     active.updated_at_ms = Set(updated_ms);
                     active.update(&txn).await?;
+                } else if domain_check.kind == CheckKind::CiGreen
+                    && domain_ev.kind == EvidenceKind::CiSuite
+                    && domain_ev.state == EvidenceState::Pending
+                    && matches!(check_row.status.as_str(), "passed" | "failed")
+                    && target_refs_match_ref(
+                        check_row.target_ref.as_deref(),
+                        evidence.external_id.as_deref(),
+                    )
+                {
+                    let mut active = check_row.into_active_model();
+                    active.status = Set(CheckStatus::Pending.as_str().to_owned());
+                    active.satisfied_by_evidence_id = Set(None);
+                    active.satisfied_by_actor_kind = Set(None);
+                    active.satisfied_by_actor_id = Set(None);
+                    active.satisfied_at_ms = Set(None);
+                    active.updated_at_ms = Set(updated_ms);
+                    active.update(&txn).await?;
                 }
             }
         }
@@ -306,11 +351,11 @@ impl WorkItemStore {
         // Auto-advance lifecycle stage strictly on verified evidence (never UnverifiedClaim or
         // post-Done build/deploy evidence).
         let mut transitioned_to = None;
+        let mut reconciled_parents = Vec::new();
         if input.auto_advance
             && input.trust_level != EvidenceTrustLevel::UnverifiedClaim
             && !matches!(input.kind, EvidenceKind::InBuild | EvidenceKind::Deployed)
         {
-            let current_stage = stage_from_row(&tw)?;
             let parent = tw.parent_thread_id.map(opensecond_core::RoomId::new);
             let evidence_list = load_evidence_in_tx(&txn, input.thread_id).await?;
             let checks =
@@ -353,7 +398,10 @@ impl WorkItemStore {
                         reason: Some("Merged PR reverted before shipping".to_owned()),
                         evidence_id: Some(evidence.id),
                         payload_json: "{}".to_owned(),
-                        idempotency_key: None,
+                        idempotency_key: input
+                            .idempotency_key
+                            .as_ref()
+                            .map(|k| format!("{k}:revert")),
                         at: now,
                     },
                 )
@@ -483,7 +531,7 @@ impl WorkItemStore {
             if transitioned_to.is_some()
                 && let Some(parent_id) = parent
             {
-                let _ = reconcile_parent_in_tx(&txn, parent_id, now, 0).await?;
+                reconciled_parents = reconcile_parent_in_tx(&txn, parent_id, now, 0).await?;
             }
         }
 
@@ -494,6 +542,7 @@ impl WorkItemStore {
             stale_ignored: false,
             ci_reset_on_sha_advance,
             transitioned_to,
+            reconciled_parents,
         })
     }
 
@@ -514,13 +563,12 @@ impl WorkItemStore {
         input: LinkPrBindingInput,
         now: Timestamp,
     ) -> Result<LinkPrBindingOutcome, WorkItemStoreError> {
-        let repo = input.repo.trim();
-        if repo.is_empty() || !repo.contains('/') {
-            return Err(WorkItemStoreError::InvalidInput(
-                "repo must be formatted as owner/repo".to_owned(),
-            ));
-        }
-        let target_ref = format!("github:{repo}#{}", input.number);
+        let repo = canonicalize_github_repo(&input.repo).ok_or_else(|| {
+            WorkItemStoreError::InvalidInput("repo must be formatted as owner/repo".to_owned())
+        })?;
+        let target_ref = format_pr_target_ref(&repo, input.number).ok_or_else(|| {
+            WorkItemStoreError::InvalidInput("pull request number must be > 0".to_owned())
+        })?;
         let external_uri = input
             .external_uri
             .as_deref()

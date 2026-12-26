@@ -456,6 +456,8 @@ pub struct RecordEvidenceOutcome {
     pub ci_reset_on_sha_advance: bool,
     /// New lifecycle stage when the evidence triggered an automatic transition.
     pub transitioned_to: Option<WorkStatus>,
+    /// Parent thread identifiers reconciled in the same transaction.
+    pub reconciled_parents: Vec<RoomId>,
 }
 
 /// Input to create an unverified placeholder PR binding with pending `pr_merged` and `ci_green`

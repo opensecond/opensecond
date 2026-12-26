@@ -4,6 +4,7 @@
 //! trust-level guards, symmetric dependency cycle detection, DAG finish-line ordering, derived
 //! board flags, and deterministic status-line composition.
 
+mod binding;
 mod derive;
 mod dod;
 mod relations;
@@ -11,6 +12,13 @@ mod types;
 
 #[cfg(test)]
 mod tests;
+
+pub use binding::{
+    CiCheckRunSample, CommitStatusSample, PrMergeStateInput, aggregate_ci_counts,
+    canonicalize_github_repo, extract_reverted_commit_shas, extract_unique_issue_key,
+    format_pr_target_ref, parse_pr_target_ref, parse_thread_trailer,
+    parse_worktree_branch_thread_id, resolve_pr_merge_state,
+};
 
 pub use derive::{
     DeriveFlagsInput, NEEDS_DECISION_ALL_REQUIRED_CHILDREN_CANCELED, StatusLineInput,

@@ -4,6 +4,7 @@
 
 mod bridge;
 pub mod dto;
+mod github_api;
 mod hooks;
 mod routes;
 mod secrets;
@@ -11,6 +12,7 @@ mod service;
 mod sqlite_store;
 mod store;
 mod tools;
+mod work_evidence;
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -37,6 +39,7 @@ const JISR_CAPABILITIES: &[Capability] = &[
     Capability::RegisterRoutes,
     Capability::EmitEvents,
     Capability::PluginStorage,
+    Capability::WriteWorkEvidence,
 ];
 
 const JISR_HOOKS: &[HookKind] = &[HookKind::BeforeTurnContext];
@@ -148,6 +151,26 @@ impl JisrPlugin {
             Err(service::JisrOpError::NotFound(_)) => Ok(false),
             Err(error) => Err(service::into_plugin_error(error)),
         }
+    }
+
+    /// Reconciles one pull request bound to `thread_id` against the matching configured GitHub
+    /// connection (read-only REST + optional `GraphQL` merge queue lookup).
+    ///
+    /// Returns `Ok(false)` when Jisr is disabled, no `WorkEvidenceSink` is bound, or no enabled
+    /// connection covers `repo` and allows `thread_id`'s Space.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] when the sink lookup fails.
+    pub async fn reconcile_pr_for_thread(
+        &self,
+        repo: &str,
+        pr_number: u64,
+        thread_id: opensecond_core::RoomId,
+    ) -> Result<bool, PluginError> {
+        self.service
+            .reconcile_pr_for_thread(repo, pr_number, thread_id)
+            .await
     }
 }
 
@@ -352,7 +375,8 @@ mod tests {
         assert_eq!(manifest.id, "jisr");
         assert!(is_valid_plugin_id(&manifest.id));
         assert!(manifest.default_enabled);
-        assert_eq!(manifest.capabilities.len(), 5);
+        assert_eq!(manifest.capabilities.len(), 6);
+        assert!(manifest.has_capability(Capability::WriteWorkEvidence));
         assert_eq!(manifest.hooks.len(), 1);
         assert_eq!(manifest.ui_slots.len(), 1);
         assert_eq!(manifest.ui_slots[0].slot_id, "jisr-settings");

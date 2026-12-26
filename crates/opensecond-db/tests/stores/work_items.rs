@@ -2402,3 +2402,338 @@ async fn lifecycle_edge_cases_dual_write_merged_pr_same_lead_noop_and_empty_requ
         Some(ClosureKind::Verified)
     );
 }
+
+#[tokio::test]
+async fn record_evidence_locks_shipped_revert_handles_pending_ci_and_tracks_bindings() {
+    let (_dir, db) = database().await;
+    let wi = db.work_items();
+    let tasks = db.tasks();
+    let owner = WorkActor::human_owner("owner-1");
+
+    let (parent, parent_room) = tasks
+        .create_with_thread(new_task("Parent PR rollup"), Who::Assistant, at(1))
+        .await
+        .unwrap();
+    let parent_room = parent_room.unwrap().id;
+    let (child_task, child_room) = make_child(&db, parent.id, "Child PR").await;
+    assert_eq!(
+        wi.find_thread_by_task_id(child_task.get()).await.unwrap(),
+        Some(child_room)
+    );
+
+    // Mixed-case repo canonicalizes in link_pr_binding.
+    let binding = wi
+        .link_pr_binding(
+            LinkPrBindingInput {
+                thread_id: child_room,
+                repo: "Acme/App".to_owned(),
+                number: 12,
+                external_uri: None,
+                actor: owner.clone(),
+            },
+            at(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        binding.pr_merged_check.target_ref.as_deref(),
+        Some("github:acme/app#12")
+    );
+    assert_eq!(
+        wi.find_threads_by_external_id("github:ACME/app#12")
+            .await
+            .unwrap(),
+        vec![child_room]
+    );
+    assert_eq!(
+        wi.list_active_pr_bindings("ACME/App").await.unwrap().len(),
+        1
+    );
+
+    // Check-only binding (no PR evidence row) also appears in list_active_pr_bindings.
+    let check_only_room = make_issue(&db, "Check-only binding").await;
+    wi.add_check(
+        NewWorkCheck {
+            thread_id: check_only_room,
+            kind: CheckKind::PrMerged,
+            label: "PR #13 merged".to_owned(),
+            target_ref: Some("github:Acme/App#13".to_owned()),
+            required: true,
+        },
+        at(2),
+    )
+    .await
+    .unwrap();
+    let active_for_repo = wi.list_active_pr_bindings("acme/app").await.unwrap();
+    assert!(
+        active_for_repo
+            .iter()
+            .any(|b| b.thread_id == check_only_room && b.pr_number == 13)
+    );
+
+    // Green CI on sha-1 passes; same-SHA Pending re-run resets back to Pending; Waived stays Waived.
+    let waived = wi
+        .add_check(
+            NewWorkCheck {
+                thread_id: child_room,
+                kind: CheckKind::CiGreen,
+                label: "Waived CI".to_owned(),
+                target_ref: None,
+                required: false,
+            },
+            at(2),
+        )
+        .await
+        .unwrap();
+    wi.update_check(
+        waived.id,
+        UpdateWorkCheck {
+            status: Some(CheckStatus::Waived),
+            required: None,
+            evidence_id: None,
+            waive_reason: Some("ignored".to_owned()),
+        },
+        &owner,
+        at(2),
+    )
+    .await
+    .unwrap();
+    let sha1 = "1111111111111111111111111111111111111111";
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: child_room,
+            kind: EvidenceKind::CiSuite,
+            external_uri: "https://github.com/acme/app/pull/12/checks".to_owned(),
+            external_id: Some("github:acme/app#12".to_owned()),
+            commit_sha: Some(sha1.to_owned()),
+            state: EvidenceState::Passed,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "github".to_owned(),
+            payload_json: json!({
+                "headSha": sha1,
+                "passedCount": 3,
+                "failedCount": 0,
+                "pendingCount": 0,
+                "totalCount": 3
+            }),
+            observed_at: at(3),
+            idempotency_key: Some("ci-1".to_owned()),
+            auto_advance: true,
+        },
+        at(3),
+    )
+    .await
+    .unwrap();
+    // Same-SHA Open PR update must NOT clobber CI already evaluated on sha1.
+    let same_sha_pr = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: child_room,
+                kind: EvidenceKind::Pr,
+                external_uri: binding.evidence.external_uri.clone(),
+                external_id: Some("github:acme/app#12".to_owned()),
+                commit_sha: Some(sha1.to_owned()),
+                state: EvidenceState::Open,
+                trust_level: EvidenceTrustLevel::VerifiedExternal,
+                source_plugin: "github".to_owned(),
+                payload_json: json!({
+                    "repo": "acme/app",
+                    "number": 12,
+                    "headSha": sha1,
+                    "mergeState": MergeState::Approved.as_str()
+                }),
+                observed_at: at(4),
+                idempotency_key: Some("pr-open-same-sha".to_owned()),
+                auto_advance: true,
+            },
+            at(4),
+        )
+        .await
+        .unwrap();
+    assert!(!same_sha_pr.ci_reset_on_sha_advance);
+    assert_eq!(
+        wi.list_checks(child_room)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == binding.ci_green_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Passed
+    );
+
+    // Same-SHA Pending re-run resets ci_green back to Pending without touching Waived.
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: child_room,
+            kind: EvidenceKind::CiSuite,
+            external_uri: "https://github.com/acme/app/pull/12/checks".to_owned(),
+            external_id: Some("github:acme/app#12".to_owned()),
+            commit_sha: Some(sha1.to_owned()),
+            state: EvidenceState::Pending,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "github".to_owned(),
+            payload_json: json!({
+                "headSha": sha1,
+                "passedCount": 1,
+                "failedCount": 0,
+                "pendingCount": 2,
+                "totalCount": 3
+            }),
+            observed_at: at(5),
+            idempotency_key: Some("ci-rerun-pending".to_owned()),
+            auto_advance: true,
+        },
+        at(5),
+    )
+    .await
+    .unwrap();
+    let checks = wi.list_checks(child_room).await.unwrap();
+    assert_eq!(
+        checks
+            .iter()
+            .find(|c| c.id == binding.ci_green_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Pending
+    );
+    assert_eq!(
+        checks.iter().find(|c| c.id == waived.id).unwrap().status,
+        CheckStatus::Waived
+    );
+
+    // Pass CI + merge PR -> reconciles parent and returns parent in reconciled_parents.
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: child_room,
+            kind: EvidenceKind::CiSuite,
+            external_uri: "https://github.com/acme/app/pull/12/checks".to_owned(),
+            external_id: Some("github:acme/app#12".to_owned()),
+            commit_sha: Some(sha1.to_owned()),
+            state: EvidenceState::Passed,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "github".to_owned(),
+            payload_json: json!({
+                "headSha": sha1,
+                "passedCount": 3,
+                "failedCount": 0,
+                "pendingCount": 0,
+                "totalCount": 3
+            }),
+            observed_at: at(6),
+            idempotency_key: Some("ci-pass-2".to_owned()),
+            auto_advance: true,
+        },
+        at(6),
+    )
+    .await
+    .unwrap();
+    let merge_sha = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
+    let merged = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: child_room,
+                kind: EvidenceKind::Pr,
+                external_uri: binding.evidence.external_uri.clone(),
+                external_id: Some("github:acme/app#12".to_owned()),
+                commit_sha: Some(merge_sha.to_owned()),
+                state: EvidenceState::Merged,
+                trust_level: EvidenceTrustLevel::VerifiedExternal,
+                source_plugin: "github".to_owned(),
+                payload_json: json!({
+                    "repo": "acme/app",
+                    "number": 12,
+                    "headSha": sha1,
+                    "mergeCommitSha": merge_sha,
+                    "mergeState": MergeState::Merged.as_str()
+                }),
+                observed_at: at(7),
+                idempotency_key: Some("pr-merged-12".to_owned()),
+                auto_advance: true,
+            },
+            at(7),
+        )
+        .await
+        .unwrap();
+    assert_eq!(merged.transitioned_to, Some(WorkStatus::Done));
+    assert_eq!(merged.reconciled_parents, vec![parent_room]);
+    assert_eq!(
+        wi.find_threads_by_commit_sha(&merge_sha.to_ascii_lowercase())
+            .await
+            .unwrap(),
+        vec![child_room]
+    );
+
+    // Shipped Done refuses PR revert evidence BEFORE mutating evidence or checks.
+    wi.record_evidence(
+        RecordEvidenceInput {
+            thread_id: child_room,
+            kind: EvidenceKind::InBuild,
+            external_uri: "build://mac/200".to_owned(),
+            external_id: None,
+            commit_sha: Some(merge_sha.to_owned()),
+            state: EvidenceState::Passed,
+            trust_level: EvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "ci_release".to_owned(),
+            payload_json: json!({
+                "platform": "mac",
+                "buildNumber": "200",
+                "commitSha": merge_sha
+            }),
+            observed_at: at(8),
+            idempotency_key: Some("in-build-200".to_owned()),
+            auto_advance: true,
+        },
+        at(8),
+    )
+    .await
+    .unwrap();
+    let refused = wi
+        .record_evidence(
+            RecordEvidenceInput {
+                thread_id: child_room,
+                kind: EvidenceKind::Pr,
+                external_uri: binding.evidence.external_uri.clone(),
+                external_id: Some("github:acme/app#12".to_owned()),
+                commit_sha: Some(merge_sha.to_owned()),
+                state: EvidenceState::Reverted,
+                trust_level: EvidenceTrustLevel::VerifiedExternal,
+                source_plugin: "github".to_owned(),
+                payload_json: json!({
+                    "repo": "acme/app",
+                    "number": 12,
+                    "mergeCommitSha": merge_sha,
+                    "mergeState": MergeState::Reverted.as_str()
+                }),
+                observed_at: at(9),
+                idempotency_key: Some("pr-revert-too-late".to_owned()),
+                auto_advance: true,
+            },
+            at(9),
+        )
+        .await;
+    assert!(matches!(
+        refused,
+        Err(WorkItemStoreError::Refused(
+            WorkRefusal::CannotRevertShippedItem
+        ))
+    ));
+    let pr_after = wi
+        .list_evidence(child_room)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|e| e.kind == EvidenceKind::Pr)
+        .unwrap();
+    assert_eq!(pr_after.state, EvidenceState::Merged);
+    assert_eq!(
+        wi.list_checks(child_room)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == binding.pr_merged_check.id)
+            .unwrap()
+            .status,
+        CheckStatus::Passed
+    );
+}

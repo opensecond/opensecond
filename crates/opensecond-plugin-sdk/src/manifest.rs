@@ -113,6 +113,9 @@ pub enum Capability {
     CompactSessions,
     /// Collect privacy-checked message forensics and post structured incidents into `#ops`.
     ReportIncidents,
+    /// Record verified external work-item evidence via [`crate::work_evidence::WorkEvidenceSink`]
+    /// (built-in inbound connectors only; never exposed as an MCP tool or to external plugins).
+    WriteWorkEvidence,
 }
 
 impl Capability {
@@ -138,6 +141,7 @@ impl Capability {
             Self::GateWakes => "gate_wakes",
             Self::CompactSessions => "compact_sessions",
             Self::ReportIncidents => "report_incidents",
+            Self::WriteWorkEvidence => "write_work_evidence",
         }
     }
 
@@ -163,6 +167,7 @@ impl Capability {
             "gate_wakes" => Some(Self::GateWakes),
             "compact_sessions" => Some(Self::CompactSessions),
             "report_incidents" => Some(Self::ReportIncidents),
+            "write_work_evidence" => Some(Self::WriteWorkEvidence),
             _ => None,
         }
     }

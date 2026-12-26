@@ -27,6 +27,7 @@ pub mod readers;
 pub mod router;
 pub mod storage;
 pub mod tools;
+pub mod work_evidence;
 
 pub use asks::{AskResolver, TaskClosed, WaitingAsk};
 pub use context::{PluginContext, PluginContextBuilder};
@@ -71,6 +72,10 @@ pub use storage::{PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow};
 pub use tools::{
     AnyPluginTool, NoPluginArgs, PluginTool, PluginToolContext, PluginToolOutput,
     PluginToolRegistrar, RegisteredPluginTool, ToolScope,
+};
+pub use work_evidence::{
+    ActivePrBinding, PrBindingLookup, RecordEvidenceInput, RecordedEvidenceResult,
+    RevertCommitEvidenceInput, WorkEvidenceSink,
 };
 
 /// Formats an instant as the wire contract's UTC millisecond RFC 3339 string.
@@ -566,5 +571,124 @@ mod tests {
             .unwrap();
         assert_eq!(minted.code, "ABCD-EFGH");
         assert!(DefaultPlugin.route_prefix().is_none());
+    }
+
+    #[derive(Debug)]
+    struct StubWorkEvidenceSink;
+
+    impl WorkEvidenceSink for StubWorkEvidenceSink {
+        fn record_evidence(
+            &self,
+            _input: RecordEvidenceInput,
+        ) -> BoxFuture<'_, Result<RecordedEvidenceResult, PluginError>> {
+            Box::pin(async {
+                Ok(RecordedEvidenceResult {
+                    evidence_id: 7,
+                    transitioned_to: Some("in_review".to_owned()),
+                })
+            })
+        }
+
+        fn list_active_pr_bindings(
+            &self,
+            repo: &str,
+        ) -> BoxFuture<'_, Result<Vec<ActivePrBinding>, PluginError>> {
+            let repo = repo.to_owned();
+            Box::pin(async move {
+                Ok(vec![ActivePrBinding {
+                    thread_id: RoomId::new(42),
+                    repo,
+                    pr_number: 9,
+                    last_head_sha: Some("abc".to_owned()),
+                }])
+            })
+        }
+
+        fn find_work_items_by_commit_sha(
+            &self,
+            _commit_sha: &str,
+        ) -> BoxFuture<'_, Result<Vec<RoomId>, PluginError>> {
+            Box::pin(async { Ok(vec![RoomId::new(42)]) })
+        }
+    }
+
+    #[tokio::test]
+    async fn write_work_evidence_capability_and_context_gate() {
+        assert_eq!(
+            Capability::WriteWorkEvidence.as_str(),
+            "write_work_evidence"
+        );
+        assert_eq!(
+            Capability::from_str_name("write_work_evidence"),
+            Some(Capability::WriteWorkEvidence)
+        );
+
+        let denied = PluginContext::builder(MINIMAL_MANIFEST)
+            .with_work_evidence_sink(Arc::new(StubWorkEvidenceSink))
+            .build();
+        assert!(matches!(
+            denied.work_evidence_sink(),
+            Err(PluginError::CapabilityDenied {
+                capability: Capability::WriteWorkEvidence,
+                ..
+            })
+        ));
+        assert!(matches!(
+            denied.work_evidence_sink_arc(),
+            Err(PluginError::CapabilityDenied {
+                capability: Capability::WriteWorkEvidence,
+                ..
+            })
+        ));
+
+        let manifest = PluginManifest {
+            capabilities: Cow::Borrowed(&[Capability::WriteWorkEvidence]),
+            ..MINIMAL_MANIFEST
+        };
+        let allowed = PluginContext::builder(manifest)
+            .with_work_evidence_sink(Arc::new(StubWorkEvidenceSink))
+            .build();
+        let sink = allowed.work_evidence_sink().unwrap();
+        let bindings = sink
+            .list_active_pr_bindings_for_connection("gh", "acme/app")
+            .await
+            .unwrap();
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].pr_number, 9);
+        assert_eq!(
+            sink.resolve_pr_bindings(&PrBindingLookup {
+                connection_id: "gh".to_owned(),
+                repo: "acme/app".to_owned(),
+                pr_number: 9,
+                head_ref: None,
+                body: None,
+            })
+            .await
+            .unwrap(),
+            Vec::<RoomId>::new()
+        );
+        assert_eq!(
+            sink.record_revert_by_commit_sha(RevertCommitEvidenceInput {
+                connection_id: "gh".to_owned(),
+                repo: "acme/app".to_owned(),
+                reverted_commit_sha: "0".repeat(40),
+                revert_commit_sha: None,
+                external_uri: "https://github.com/acme/app/commit/1".to_owned(),
+                observed_at_ms: 1_700_000_000_000,
+                idempotency_key: "rev:1".to_owned(),
+            })
+            .await
+            .unwrap(),
+            Vec::<RecordedEvidenceResult>::new()
+        );
+        assert_eq!(
+            allowed
+                .work_evidence_sink_arc()
+                .unwrap()
+                .find_work_items_by_commit_sha("abc")
+                .await
+                .unwrap(),
+            vec![RoomId::new(42)]
+        );
     }
 }

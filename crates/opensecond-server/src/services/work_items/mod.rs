@@ -1009,18 +1009,83 @@ impl WorkItemService {
         }
         self.cascade_publish(&publish_ids, "evidence").await;
 
+        let reconciled = self
+            .try_reconcile_linked_pr(
+                outcome.evidence.external_id.as_deref(),
+                req.number,
+                thread_id,
+            )
+            .await;
+
         let names = NameBook::load(&self.app).await;
-        let ev_view = map_evidence(&outcome.evidence);
-        let ev_map = [(ev_view.id, ev_view.clone())].into_iter().collect();
-        let pr_merged_check = map_check(&outcome.pr_merged_check, &names, &ev_map);
-        let ci_green_check = map_check(&outcome.ci_green_check, &names, &ev_map);
         let work_item = self.require_detail(thread_id, &names).await?;
+        let (ev_view, pr_merged_check, ci_green_check) = if reconciled {
+            let ev = work_item
+                .evidence
+                .iter()
+                .find(|e| e.id == outcome.evidence.id)
+                .cloned()
+                .unwrap_or_else(|| map_evidence(&outcome.evidence));
+            let pr_check = work_item
+                .proof_checks
+                .iter()
+                .find(|c| c.id == outcome.pr_merged_check.id)
+                .cloned()
+                .unwrap_or_else(|| map_check(&outcome.pr_merged_check, &names, &HashMap::new()));
+            let ci_check = work_item
+                .proof_checks
+                .iter()
+                .find(|c| c.id == outcome.ci_green_check.id)
+                .cloned()
+                .unwrap_or_else(|| map_check(&outcome.ci_green_check, &names, &HashMap::new()));
+            (ev, pr_check, ci_check)
+        } else {
+            let ev = map_evidence(&outcome.evidence);
+            let ev_map = [(ev.id, ev.clone())].into_iter().collect();
+            let pr_check = map_check(&outcome.pr_merged_check, &names, &ev_map);
+            let ci_check = map_check(&outcome.ci_green_check, &names, &ev_map);
+            (ev, pr_check, ci_check)
+        };
         Ok(LinkPrEvidenceResponse {
             evidence: ev_view,
             pr_merged_check,
             ci_green_check,
             work_item,
         })
+    }
+
+    async fn try_reconcile_linked_pr(
+        &self,
+        external_id: Option<&str>,
+        number: u64,
+        thread_id: RoomId,
+    ) -> bool {
+        let Some(jisr) = self
+            .app
+            .plugins()
+            .plugin_as::<opensecond_plugin_connectors::JisrPlugin>(
+                opensecond_plugin_connectors::JISR_PLUGIN_ID,
+            )
+        else {
+            return false;
+        };
+        let repo = external_id
+            .and_then(|raw| {
+                opensecond_core::work_item::parse_pr_target_ref(raw).map(|(repo, _)| repo)
+            })
+            .unwrap_or_default();
+        match jisr.reconcile_pr_for_thread(&repo, number, thread_id).await {
+            Ok(ran) => ran,
+            Err(err) => {
+                tracing::debug!(
+                    error = %err,
+                    number,
+                    thread_id = thread_id.get(),
+                    "best-effort PR reconciliation after link-pr skipped"
+                );
+                false
+            }
+        }
     }
 
     /// Publishes `thread_updated` with `change_kind` for `thread_id` and its parent, if nested.
