@@ -198,6 +198,7 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
         clientId,
       },
     });
+    mirror.updateRoomUnread(serverId, input.roomId, 0);
     onSendEnqueued?.(serverId, input.roomId, clientId);
     onChanged?.(serverId);
     if (!stopped && canSend()) {
@@ -208,12 +209,36 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
 
   function enqueueSeen(serverId: string, roomId: number, latestMessageId?: number | null): MirrorOutboxRecord {
     const nowIso = new Date(now()).toISOString();
+    const clientId = `seen:${roomId}`;
+    let existingLatest: number | null = null;
+    const existing = mirror.listOutbox(serverId, ["pending", "sending"]).find((item) => item.clientId === clientId && item.kind === "seen");
+    if (existing) {
+      try {
+        const parsed = JSON.parse(existing.payloadJson) as Partial<SeenOutboxPayload>;
+        if (typeof parsed.latestMessageId === "number" && Number.isFinite(parsed.latestMessageId) && parsed.latestMessageId > 0) {
+          existingLatest = parsed.latestMessageId;
+        }
+      } catch {
+        existingLatest = null;
+      }
+    }
+    const incomingLatest =
+      typeof latestMessageId === "number" && Number.isFinite(latestMessageId) && latestMessageId > 0 ? latestMessageId : null;
+    let resolvedLatest: number | null =
+      existingLatest !== null && incomingLatest !== null ? Math.max(existingLatest, incomingLatest) : (incomingLatest ?? existingLatest);
+    if (resolvedLatest === null) {
+      const room = mirror.getRoom(serverId, roomId);
+      const fallback = room?.lastMessageId ?? room?.newestLoadedMsgId ?? null;
+      if (fallback !== null && Number.isFinite(fallback) && fallback > 0) {
+        resolvedLatest = fallback;
+      }
+    }
     mirror.updateRoomUnread(serverId, roomId, 0);
     const record = mirror.enqueueOutbox(serverId, {
-      clientId: `seen:${roomId}`,
+      clientId,
       kind: "seen",
       roomId,
-      payload: { roomId, latestMessageId: latestMessageId ?? null } satisfies SeenOutboxPayload,
+      payload: { roomId, latestMessageId: resolvedLatest } satisfies SeenOutboxPayload,
       createdAt: nowIso,
     });
     onChanged?.(serverId);

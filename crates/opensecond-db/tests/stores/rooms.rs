@@ -223,6 +223,84 @@ async fn unread_counts_the_assistant_s_messages_after_the_newest_one_seen() {
 }
 
 #[tokio::test]
+async fn count_unread_many_batches_rooms_and_excludes_trace_rows() {
+    let (dir, db) = database().await;
+    let messages = db.messages();
+    let rooms = db.rooms();
+
+    assert!(messages.count_unread_many(&[]).await.unwrap().is_empty());
+
+    let unseen = rooms.create("Unseen", at(0)).await.unwrap();
+    let partial = rooms.create("Partial", at(0)).await.unwrap();
+    let caught_up = rooms.create("CaughtUp", at(0)).await.unwrap();
+
+    let add_bot = |room: RoomId, text: &str, secs: i64| {
+        let messages = messages.clone();
+        let text = text.to_owned();
+        async move {
+            messages
+                .append_attributed(
+                    NewMessage {
+                        room,
+                        ..answer(&text)
+                    },
+                    Some(&opensecond_core::agents::AgentId::MAIN),
+                    0,
+                    None,
+                    at(secs),
+                )
+                .await
+                .unwrap()
+        }
+    };
+
+    // Unseen room (seen_through = NULL): 2 real assistant messages, 1 user, 1 trace.
+    add_bot(unseen.id, "u1", 1).await;
+    messages
+        .append(
+            NewMessage {
+                room: unseen.id,
+                ..said("me")
+            },
+            at(2),
+        )
+        .await
+        .unwrap();
+    let trace_msg = add_bot(unseen.id, "trace", 3).await;
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let conn = sea_orm::Database::connect(url.as_str()).await.unwrap();
+    sea_orm::ConnectionTrait::execute_unprepared(
+        &conn,
+        &format!(
+            "UPDATE messages SET event_kind = 'trace' WHERE id = {}",
+            trace_msg.id.get()
+        ),
+    )
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+    add_bot(unseen.id, "u2", 4).await;
+
+    // Partially seen room: 1 reply seen, 1 reply after seen_through.
+    add_bot(partial.id, "p1", 5).await;
+    rooms.mark_seen(partial.id, at(6)).await.unwrap();
+    add_bot(partial.id, "p2", 7).await;
+
+    // Caught-up room: reply marked seen (must be absent from map).
+    add_bot(caught_up.id, "c1", 8).await;
+    rooms.mark_seen(caught_up.id, at(9)).await.unwrap();
+
+    let counts = messages
+        .count_unread_many(&[RoomId::MAIN, unseen.id, partial.id, caught_up.id])
+        .await
+        .unwrap();
+    assert_eq!(counts.get(&unseen.id), Some(&2));
+    assert_eq!(counts.get(&partial.id), Some(&1));
+    assert_eq!(counts.get(&caught_up.id), None);
+    assert_eq!(counts.get(&RoomId::MAIN), None);
+}
+
+#[tokio::test]
 async fn seeing_a_room_sees_every_message_in_it_so_far() {
     let (_dir, db) = database().await;
     let messages = db.messages();

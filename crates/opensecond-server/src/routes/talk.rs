@@ -93,21 +93,7 @@ pub(super) async fn talk(
         if let Err(error) = app.tasks().said_in_scope(task, &text).await {
             tracing::warn!(%room, %error, "the task didn't note what was said in its Scope");
         }
-        return Ok(Json(TalkReply {
-            ok: true,
-            started: !matches!(said, crate::services::talk::Said::Duplicate(_)),
-            id: said
-                .message()
-                .map(|message| crate::convert::message_to_api(message.id)),
-            client_id: request.client_id,
-            queued: match said {
-                crate::services::talk::Said::Queued(queued) => {
-                    Some(crate::convert::queued_to_api(queued))
-                }
-                crate::services::talk::Said::Posted(_)
-                | crate::services::talk::Said::Duplicate(_) => None,
-            },
-        }));
+        return Ok(Json(talk_reply(&said, request.client_id)));
     }
     if route.is_some() {
         let reply = app
@@ -120,6 +106,7 @@ pub(super) async fn talk(
                 request.client_id.as_deref(),
             )
             .await?;
+        app.sync().publish_room(room, None, false).await;
         return Ok(Json(TalkReply {
             ok: true,
             started: true,
@@ -139,22 +126,26 @@ pub(super) async fn talk(
             request.client_id.as_deref(),
         )
         .await?;
-    Ok(Json(TalkReply {
+    Ok(Json(talk_reply(&said, request.client_id)))
+}
+
+fn talk_reply(said: &crate::services::talk::Said, client_id: Option<String>) -> TalkReply {
+    TalkReply {
         ok: true,
         started: !matches!(said, crate::services::talk::Said::Duplicate(_)),
         id: said
             .message()
             .map(|message| crate::convert::message_to_api(message.id)),
-        client_id: request.client_id,
+        client_id,
         queued: match said {
             crate::services::talk::Said::Queued(queued) => {
-                Some(crate::convert::queued_to_api(queued))
+                Some(crate::convert::queued_to_api(*queued))
             }
             crate::services::talk::Said::Posted(_) | crate::services::talk::Said::Duplicate(_) => {
                 None
             }
         },
-    }))
+    }
 }
 
 /// A room's messages have been seen on screen: its `unread` clears.

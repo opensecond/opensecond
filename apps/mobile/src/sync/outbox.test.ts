@@ -51,17 +51,23 @@ describe("outbox processor (real node:sqlite)", () => {
       quotes: [],
     });
 
-    // Draft cleared atomically, optimistic temp negative-id message stored, outbox queued.
+    // Draft cleared atomically, unread zeroed immediately, optimistic temp negative-id message stored, outbox queued.
     expect(mirror.getDraft(sid, 5)).toBeNull();
+    expect(mirror.getRoom(sid, 5)?.unreadCount).toBe(0);
+    expect(mirror.getRoom(sid, 5)?.data.unread).toBe(0);
     expect(sent.optimisticMessage.id).toBeLessThan(0);
     expect(mirror.listMessages(sid, 5)).toHaveLength(1);
     expect(mirror.listOutbox(sid)).toHaveLength(1);
 
-    // Coalesced seen markers collapse to one entry and immediately zero unread count.
+    // Coalesced seen markers collapse to one entry, preserve highest latestMessageId, and keep unread zeroed.
     outbox.enqueueSeen(sid, 5, 499);
     outbox.enqueueSeen(sid, 5, 500);
+    outbox.enqueueSeen(sid, 5, null);
     expect(mirror.getRoom(sid, 5)?.unreadCount).toBe(0);
-    expect(mirror.listOutbox(sid).filter((o) => o.kind === "seen")).toHaveLength(1);
+    expect(mirror.getRoom(sid, 5)?.data.unread).toBe(0);
+    const seenItems = mirror.listOutbox(sid).filter((o) => o.kind === "seen");
+    expect(seenItems).toHaveLength(1);
+    expect(JSON.parse(seenItems[0]!.payloadJson)).toEqual({ roomId: 5, latestMessageId: 500 });
 
     // Re-enable sending with a fresh processor to drain strictly FIFO.
     outbox.stop();

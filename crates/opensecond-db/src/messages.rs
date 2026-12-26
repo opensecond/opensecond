@@ -600,6 +600,19 @@ impl MessageStore {
         count_unread(&self.read_conn, room, seen_through).await
     }
 
+    /// Batched [`Self::count_unread`] for every room in `rooms`, joined against
+    /// `rooms.seen_through`. Rooms absent from the returned map have `0` unread messages.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn count_unread_many(
+        &self,
+        rooms: &[RoomId],
+    ) -> Result<BTreeMap<RoomId, u64>, DbError> {
+        count_unread_many(&self.read_conn, rooms).await
+    }
+
     /// Total number of messages stored in `room`.
     ///
     /// # Errors

@@ -32,6 +32,7 @@ impl TalkService {
         stored_files: &[StoredFile],
         slot: Slot,
         mode: BusySendMode,
+        mark_seen: bool,
     ) -> Result<Said, TalkError> {
         if let Some(issues) = self.inner.issues.get() {
             match issues.is_issues_room(room).await {
@@ -48,6 +49,9 @@ impl TalkService {
                         None,
                     )
                     .await;
+                    if mark_seen {
+                        self.mark_seen_and_publish_room(room).await;
+                    }
                     if let Err(error) = Box::pin(issues.handle_channel_message(room, &said)).await {
                         tracing::warn!(%room, message = %said.id, %error, "# issues reply failed");
                     }
@@ -62,8 +66,15 @@ impl TalkService {
         let mut routed = self.route(room, &said).await;
         if !routed.own_answers {
             drop(slot);
-            self.post_for_others(room, &said, resolved_quotes, stored_files, routed)
-                .await;
+            self.post_for_others(
+                room,
+                &said,
+                resolved_quotes,
+                stored_files,
+                routed,
+                mark_seen,
+            )
+            .await;
             return Ok(Said::Posted(said));
         }
         let own_slice = routed.own_slice.take();
@@ -78,6 +89,7 @@ impl TalkService {
             mode,
             own_slice,
             scope_snapshot,
+            mark_seen,
         )
         .await;
         self.after_routing(room, &said, routed);
@@ -91,6 +103,7 @@ impl TalkService {
         resolved_quotes: &[(Message, ReplyQuote)],
         stored_files: &[StoredFile],
         routed: crate::services::agent_turns::Routed,
+        mark_seen: bool,
     ) {
         self.mark(&[said.id], None).await;
         self.push_chat_message(
@@ -103,6 +116,9 @@ impl TalkService {
             None,
         )
         .await;
+        if mark_seen {
+            self.mark_seen_and_publish_room(room).await;
+        }
         self.after_routing(room, said, routed);
     }
 

@@ -8,7 +8,7 @@ import {
   type MirrorRoomMemberRecord,
   type MirrorRoomRecord,
 } from "../mappers";
-import { assertServerId } from "../serverId";
+import { assertServerId, safeMirrorJson } from "../serverId";
 import type { SqliteAsyncTransaction, SqlParam, SqlRow } from "../sqlite";
 import type { MirrorStoreContext } from "./context";
 
@@ -72,15 +72,17 @@ ON CONFLICT(server_id, room_id, agent_id) DO UPDATE SET
 
 export function rowToRoom(row: SqlRow): MirrorRoomRecord {
   const id = Number(row.id);
-  const data = parseJsonSafe<RoomRow>(row.data_json as string, {
+  const unreadCount = Number(row.unread_count ?? 0);
+  const parsed = parseJsonSafe<RoomRow>(row.data_json as string, {
     id,
     name: String(row.name),
     active: Number(row.archived ?? 0) === 0,
     busy: false,
     needs: Number(row.needs_count ?? 0),
     project: null,
-    unread: Number(row.unread_count ?? 0),
+    unread: unreadCount,
   });
+  const data: RoomRow = parsed.unread === unreadCount ? parsed : { ...parsed, unread: unreadCount };
   return {
     serverId: String(row.server_id),
     id,
@@ -92,7 +94,7 @@ export function rowToRoom(row: SqlRow): MirrorRoomRecord {
     visibility: asString(row.visibility, "private"),
     archived: Number(row.archived ?? 0) === 1,
     starred: Number(row.starred ?? 0) === 1,
-    unreadCount: Number(row.unread_count ?? 0),
+    unreadCount,
     needsCount: Number(row.needs_count ?? 0),
     lastMessageId: row.last_message_id == null ? null : Number(row.last_message_id),
     lastMessagePreview: (row.last_message_preview as string | null) ?? null,
@@ -273,12 +275,27 @@ export function createRoomsStore(ctx: MirrorStoreContext) {
 
   function updateRoomUnread(serverId: string, roomId: number, unreadCount: number): void {
     const sid = assertServerId(serverId);
-    ctx.adapter.runSync("UPDATE rooms SET unread_count = ?, updated_at = ? WHERE server_id = ? AND id = ?", [
-      Math.max(0, unreadCount),
-      ctx.now(),
+    const nextUnread = Math.max(0, unreadCount);
+    const ts = ctx.now();
+    const existing = ctx.adapter.getFirstSync<{ data_json: string }>("SELECT data_json FROM rooms WHERE server_id = ? AND id = ?", [
       sid,
       roomId,
     ]);
+    if (existing) {
+      const parsed = parseJsonSafe<RoomRow | null>(existing.data_json, null);
+      if (parsed && typeof parsed === "object") {
+        const nextJson = safeMirrorJson({ ...parsed, unread: nextUnread });
+        ctx.adapter.runSync("UPDATE rooms SET unread_count = ?, data_json = ?, updated_at = ? WHERE server_id = ? AND id = ?", [
+          nextUnread,
+          nextJson,
+          ts,
+          sid,
+          roomId,
+        ]);
+        return;
+      }
+    }
+    ctx.adapter.runSync("UPDATE rooms SET unread_count = ?, updated_at = ? WHERE server_id = ? AND id = ?", [nextUnread, ts, sid, roomId]);
   }
 
   function deleteRoom(serverId: string, roomId: number): void {

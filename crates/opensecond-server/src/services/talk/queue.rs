@@ -333,6 +333,7 @@ impl TalkService {
                     .await?;
                 crate::services::suggested_replies::clear(&self.inner.suggested_replies, room)
                     .await;
+                self.mark_seen_and_publish_room(room).await;
                 self.hold_turn(room, &held, &resolved_quotes, files, slot, mode);
                 return Ok(Said::Queued(held.id));
             }
@@ -377,6 +378,7 @@ impl TalkService {
                 None,
             )
             .await;
+            self.mark_seen_and_publish_room(room).await;
             return Ok(Said::Posted(said));
         };
         self.mark(&[said.id], Some(TurnMark::Waiting)).await;
@@ -391,6 +393,7 @@ impl TalkService {
                 None,
             )
             .await;
+            self.mark_seen_and_publish_room(room).await;
             return Ok(Said::Posted(said));
         }
         self.route_and_start(
@@ -401,6 +404,7 @@ impl TalkService {
             &stored_files,
             slot,
             mode,
+            true,
         )
         .await
     }
@@ -420,6 +424,7 @@ impl TalkService {
         mode: BusySendMode,
         own_slice: Option<crate::services::agent_turns::OwnSlice>,
         scope_snapshot: Option<Arc<crate::services::scopes::ScopeSnapshot>>,
+        mark_seen: bool,
     ) {
         let ticket = self.enqueue_turn(room, None, mode);
         self.push_chat_message(
@@ -432,6 +437,9 @@ impl TalkService {
             None,
         )
         .await;
+        if mark_seen {
+            self.mark_seen_and_publish_room(room).await;
+        }
         if self.inner.live.now(room).is_none() {
             self.sink(room).doing(READING);
         }

@@ -1944,3 +1944,369 @@ async fn sync_static_zstd_dict_negotiation_fallback_and_vary_headers() {
         Some(expected_vary)
     );
 }
+
+#[tokio::test]
+async fn sync_reports_real_unread_matching_state_and_delta_includes_message_rooms() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+
+    let active_room = db
+        .rooms()
+        .create("Unread Active", app.clock_now())
+        .await
+        .unwrap();
+    let archived_room = db
+        .rooms()
+        .create("Unread Archived", app.clock_now())
+        .await
+        .unwrap();
+    db.rooms()
+        .set_archived(archived_room.id, Some(app.clock_now()))
+        .await
+        .unwrap();
+
+    for idx in 0..3 {
+        db.messages()
+            .append_attributed(
+                NewMessage {
+                    room: active_room.id,
+                    author: Author::Assistant,
+                    text: format!("unread-{idx}"),
+                    reply_to: None,
+                },
+                Some(&AgentId::MAIN),
+                0,
+                None,
+                app.clock_now(),
+            )
+            .await
+            .unwrap();
+    }
+    db.messages()
+        .append_attributed(
+            NewMessage {
+                room: archived_room.id,
+                author: Author::Assistant,
+                text: "archived-reply".to_owned(),
+                reply_to: None,
+            },
+            Some(&AgentId::MAIN),
+            0,
+            None,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+
+    // Bootstrap /api/sync matches /api/state unread counts (including archived rooms reporting 0).
+    let state: opensecond_api::state::State = app
+        .call(Call::get("/api/state").token(&session))
+        .await
+        .read_as();
+    let boot: SyncResponse = app
+        .call(Call::get(paths::SYNC).query("since=0").token(&session))
+        .await
+        .read_as();
+
+    let state_active = state
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == active_room.id.get())
+        .unwrap();
+    let sync_active = boot
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == active_room.id.get())
+        .unwrap();
+    let sync_archived = boot
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == archived_room.id.get())
+        .unwrap();
+    assert_eq!(state_active.unread, 3);
+    assert_eq!(sync_active.unread, state_active.unread);
+    assert_eq!(sync_archived.unread, 0);
+
+    // Appending a new assistant message (without explicit room mutation) updates rooms[].unread in delta sync.
+    db.messages()
+        .append_attributed(
+            NewMessage {
+                room: active_room.id,
+                author: Author::Assistant,
+                text: "unread-delta".to_owned(),
+                reply_to: None,
+            },
+            Some(&AgentId::MAIN),
+            0,
+            None,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let delta: SyncResponse = app
+        .call(
+            Call::get(paths::SYNC)
+                .query(&format!("since={}", boot.seq))
+                .token(&session),
+        )
+        .await
+        .read_as();
+    let delta_active = delta
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == active_room.id.get())
+        .expect("delta sync must include room row when a new message arrives");
+    assert_eq!(delta_active.unread, 4);
+}
+
+#[tokio::test]
+async fn post_talk_advances_seen_through_and_publishes_room_updated_before_reply() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+
+    let room = db
+        .rooms()
+        .create("Talk Seen", app.clock_now())
+        .await
+        .unwrap();
+    let old_msg = db
+        .messages()
+        .append_attributed(
+            NewMessage {
+                room: room.id,
+                author: Author::Assistant,
+                text: "old-1".to_owned(),
+                reply_to: None,
+            },
+            Some(&AgentId::MAIN),
+            0,
+            None,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(db.messages().count_unread(room.id, None).await.unwrap(), 1);
+
+    // Open Home SSE before sending so we observe live event ordering.
+    let sse_resp = app
+        .send(
+            Request::get("/api/live?v=5&scope=home")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    let mut sse_body = sse_resp.into_body();
+
+    app.assistant.answers(&[], Some("new-reply"));
+    let talk_res = app
+        .call(Call::post(paths::TALK).token(&session).json(&json!({
+            "room": room.id.get(),
+            "text": "I read it",
+        })))
+        .await;
+    assert_eq!(talk_res.status, 200, "{}", talk_res.text);
+    let talk_reply: TalkReply = talk_res.read_as();
+    let user_msg_id = talk_reply.id.unwrap();
+    app.settle().await;
+
+    let frames = read_sse_frames_until(&mut sse_body, |frames| {
+        let saw_cleared = frames.iter().any(|f| {
+            f.event.as_deref() == Some("room_updated")
+                && serde_json::from_str::<Value>(&f.data).is_ok_and(|v| {
+                    v.get("roomId").and_then(Value::as_i64) == Some(room.id.get())
+                        && v.get("room")
+                            .and_then(|r| r.get("unread"))
+                            .and_then(Value::as_u64)
+                            == Some(0)
+                })
+        });
+        let saw_reply = frames
+            .iter()
+            .any(|f| f.event.as_deref() == Some("chat_message") && f.data.contains("new-reply"));
+        saw_cleared && saw_reply
+    })
+    .await;
+
+    let clear_pos = frames
+        .iter()
+        .position(|f| {
+            f.event.as_deref() == Some("room_updated")
+                && serde_json::from_str::<Value>(&f.data).is_ok_and(|v| {
+                    v.get("roomId").and_then(Value::as_i64) == Some(room.id.get())
+                        && v.get("room")
+                            .and_then(|r| r.get("unread"))
+                            .and_then(Value::as_u64)
+                            == Some(0)
+                })
+        })
+        .expect("expected live room_updated clearing unread to 0");
+    let reply_pos = frames
+        .iter()
+        .position(|f| f.event.as_deref() == Some("chat_message") && f.data.contains("new-reply"))
+        .expect("expected assistant reply chat_message");
+    assert!(
+        clear_pos < reply_pos,
+        "room_updated(unread=0) must be published before assistant reply"
+    );
+
+    let stored_room = db.rooms().get(room.id).await.unwrap().unwrap();
+    assert!(stored_room.seen_through.unwrap().get() >= user_msg_id.get());
+    assert!(stored_room.seen_through.unwrap().get() > old_msg.id.get());
+
+    // Only the new assistant reply after the owner's message is unread (1, not 2).
+    let state: opensecond_api::state::State = app
+        .call(Call::get("/api/state").token(&session))
+        .await
+        .read_as();
+    let sync: SyncResponse = app
+        .call(Call::get(paths::SYNC).query("since=0").token(&session))
+        .await
+        .read_as();
+    assert_eq!(
+        state
+            .rooms
+            .iter()
+            .find(|r| r.id.get() == room.id.get())
+            .unwrap()
+            .unread,
+        1
+    );
+    assert_eq!(
+        sync.rooms
+            .iter()
+            .find(|r| r.id.get() == room.id.get())
+            .unwrap()
+            .unread,
+        1
+    );
+}
+
+#[tokio::test]
+async fn post_seen_clears_unread_advances_sync_delta_and_publishes_home_sse() {
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+    let db = Database::connect(&app.url).await.unwrap();
+
+    let room = db
+        .rooms()
+        .create("Seen Live", app.clock_now())
+        .await
+        .unwrap();
+    db.messages()
+        .append_attributed(
+            NewMessage {
+                room: room.id,
+                author: Author::Assistant,
+                text: "msg-1".to_owned(),
+                reply_to: None,
+            },
+            Some(&AgentId::MAIN),
+            0,
+            None,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    db.messages()
+        .append_attributed(
+            NewMessage {
+                room: room.id,
+                author: Author::Assistant,
+                text: "msg-2".to_owned(),
+                reply_to: None,
+            },
+            Some(&AgentId::MAIN),
+            0,
+            None,
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+
+    let boot: SyncResponse = app
+        .call(Call::get(paths::SYNC).query("since=0").token(&session))
+        .await
+        .read_as();
+    assert_eq!(
+        boot.rooms
+            .iter()
+            .find(|r| r.id.get() == room.id.get())
+            .unwrap()
+            .unread,
+        2
+    );
+
+    let sse_resp = app
+        .send(
+            Request::get("/api/live?v=5&scope=home")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", session.tokens.access.as_str()),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    let mut sse_body = sse_resp.into_body();
+
+    let seen_res = app
+        .call(Call::post("/api/seen").token(&session).json(&json!({
+            "room": room.id.get(),
+        })))
+        .await;
+    assert_eq!(seen_res.status, 200, "{}", seen_res.text);
+
+    let frames = read_sse_frames_until(&mut sse_body, |frames| {
+        frames.iter().any(|f| {
+            f.event.as_deref() == Some("room_updated")
+                && serde_json::from_str::<Value>(&f.data).is_ok_and(|v| {
+                    v.get("roomId").and_then(Value::as_i64) == Some(room.id.get())
+                        && v.get("room")
+                            .and_then(|r| r.get("unread"))
+                            .and_then(Value::as_u64)
+                            == Some(0)
+                })
+        })
+    })
+    .await;
+    assert!(
+        frames.iter().any(|f| {
+            f.event.as_deref() == Some("room_updated")
+                && serde_json::from_str::<Value>(&f.data).is_ok_and(|v| {
+                    v.get("roomId").and_then(Value::as_i64) == Some(room.id.get())
+                        && v.get("room")
+                            .and_then(|r| r.get("unread"))
+                            .and_then(Value::as_u64)
+                            == Some(0)
+                })
+        }),
+        "POST /api/seen must publish room_updated with unread=0 on Home SSE"
+    );
+
+    let delta: SyncResponse = app
+        .call(
+            Call::get(paths::SYNC)
+                .query(&format!("since={}", boot.seq))
+                .token(&session),
+        )
+        .await
+        .read_as();
+    assert!(delta.seq > boot.seq);
+    assert_eq!(
+        delta
+            .rooms
+            .iter()
+            .find(|r| r.id.get() == room.id.get())
+            .expect("delta sync must include cleared room")
+            .unread,
+        0
+    );
+}

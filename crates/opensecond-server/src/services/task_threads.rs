@@ -531,6 +531,9 @@ impl TaskThreadService {
                 queued: false,
             });
         }
+        if let Err(error) = self.inner.rooms.mark_seen(room, self.now()).await {
+            tracing::warn!(%room, %error, "failed to advance seen_through on thread steer");
+        }
         let forwarded = match resolved_quotes.as_slice() {
             [] => text.clone(),
             [(_, quote)] if quote.comment.is_none() => {
