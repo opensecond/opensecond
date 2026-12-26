@@ -2,12 +2,16 @@
 
 //! Read queries for [`super::WorkItemStore`] backed by `read_conn`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use opensecond_core::RoomId;
 use opensecond_core::agents::AgentId;
-use opensecond_core::work_item::{EvidenceKind, EvidenceState, WorkKind, WorkStatus};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use opensecond_core::work_item::{
+    CheckKind, CheckStatus, EvidenceKind, EvidenceState, WorkKind, WorkStatus,
+    canonicalize_github_repo, format_pr_target_ref,
+};
+use sea_orm::sea_query::{Expr, Func};
+use sea_orm::{ColumnTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder};
 
 use super::WorkItemStore;
 use super::helpers::{
@@ -262,7 +266,27 @@ impl WorkItemStore {
         Ok(load_evidence_in_tx(&self.read_conn, thread_id).await?)
     }
 
-    /// Finds work item threads whose stored evidence references `commit_sha`.
+    /// Resolves the work-item thread identifier corresponding to a legacy `task_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkItemStoreError::Db`] on query failures.
+    pub async fn find_thread_by_task_id(
+        &self,
+        task_id: i64,
+    ) -> Result<Option<RoomId>, WorkItemStoreError> {
+        if task_id <= 0 {
+            return Ok(None);
+        }
+        let row = thread_work::Entity::find()
+            .filter(thread_work::Column::TaskId.eq(task_id))
+            .one(&self.read_conn)
+            .await?;
+        Ok(row.map(|tw| RoomId::new(tw.room_id)))
+    }
+
+    /// Finds work item threads whose stored evidence references `commit_sha` (ASCII
+    /// case-insensitive).
     ///
     /// # Errors
     ///
@@ -276,7 +300,12 @@ impl WorkItemStore {
             return Ok(Vec::new());
         }
         let rows = work_item_evidence::Entity::find()
-            .filter(work_item_evidence::Column::CommitSha.eq(needle))
+            .filter(
+                Expr::expr(Func::lower(Expr::col(
+                    work_item_evidence::Column::CommitSha,
+                )))
+                .eq(needle.to_ascii_lowercase()),
+            )
             .order_by_asc(work_item_evidence::Column::ThreadId)
             .all(&self.read_conn)
             .await?;
@@ -293,6 +322,8 @@ impl WorkItemStore {
     /// Finds work item threads matching an external identifier (for example `github:owner/repo#42`)
     /// across both evidence rows and check `target_ref` rows.
     ///
+    /// GitHub PR refs compare `owner/repo` case-insensitively; non-PR refs match verbatim.
+    ///
     /// # Errors
     ///
     /// [`WorkItemStoreError::Db`] on query failures.
@@ -304,9 +335,21 @@ impl WorkItemStore {
         if needle.is_empty() {
             return Ok(Vec::new());
         }
+        let canonical_pr = parse_pr_target_ref(needle)
+            .and_then(|(repo, number)| format_pr_target_ref(&repo, number));
         let mut ids = Vec::new();
-        let ev_rows = work_item_evidence::Entity::find()
-            .filter(work_item_evidence::Column::ExternalId.eq(needle))
+        let ev_query = work_item_evidence::Entity::find();
+        let ev_query = if let Some(ref canonical) = canonical_pr {
+            ev_query.filter(
+                Expr::expr(Func::lower(Expr::col(
+                    work_item_evidence::Column::ExternalId,
+                )))
+                .eq(canonical.as_str()),
+            )
+        } else {
+            ev_query.filter(work_item_evidence::Column::ExternalId.eq(needle))
+        };
+        let ev_rows = ev_query
             .order_by_asc(work_item_evidence::Column::ThreadId)
             .all(&self.read_conn)
             .await?;
@@ -316,8 +359,16 @@ impl WorkItemStore {
                 ids.push(rid);
             }
         }
-        let check_rows = work_item_check::Entity::find()
-            .filter(work_item_check::Column::TargetRef.eq(needle))
+        let check_query = work_item_check::Entity::find();
+        let check_query = if let Some(ref canonical) = canonical_pr {
+            check_query.filter(
+                Expr::expr(Func::lower(Expr::col(work_item_check::Column::TargetRef)))
+                    .eq(canonical.as_str()),
+            )
+        } else {
+            check_query.filter(work_item_check::Column::TargetRef.eq(needle))
+        };
+        let check_rows = check_query
             .order_by_asc(work_item_check::Column::ThreadId)
             .all(&self.read_conn)
             .await?;
@@ -331,7 +382,8 @@ impl WorkItemStore {
         Ok(ids)
     }
 
-    /// Lists active (`open` / `pending`) pull-request bindings for `repo`.
+    /// Lists active pull-request bindings for `repo` across both open/pending PR evidence and
+    /// pending/failed `pr_merged`/`ci_green` checks, excluding `Canceled` threads.
     ///
     /// # Errors
     ///
@@ -340,23 +392,29 @@ impl WorkItemStore {
         &self,
         repo: &str,
     ) -> Result<Vec<ActivePrBinding>, WorkItemStoreError> {
-        let target_repo = repo.trim();
-        if target_repo.is_empty() {
+        let Some(target_repo) = canonicalize_github_repo(repo) else {
             return Ok(Vec::new());
-        }
+        };
         let prefix = format!("github:{target_repo}#");
-        let rows = work_item_evidence::Entity::find()
+        let like_pattern = format!("{prefix}%");
+
+        let mut bindings: BTreeMap<(i64, u64), ActivePrBinding> = BTreeMap::new();
+        let ev_rows = work_item_evidence::Entity::find()
             .filter(work_item_evidence::Column::Kind.eq(EvidenceKind::Pr.as_str()))
             .filter(work_item_evidence::Column::State.is_in([
                 EvidenceState::Open.as_str(),
                 EvidenceState::Pending.as_str(),
             ]))
-            .filter(work_item_evidence::Column::ExternalId.starts_with(&prefix))
+            .filter(
+                Expr::expr(Func::lower(Expr::col(
+                    work_item_evidence::Column::ExternalId,
+                )))
+                .like(&like_pattern),
+            )
             .order_by_asc(work_item_evidence::Column::ThreadId)
             .all(&self.read_conn)
             .await?;
-        let mut out = Vec::new();
-        for row in rows {
+        for row in ev_rows {
             let stored = row_to_evidence(row)?;
             let Some(ext_id) = stored.external_id.as_deref() else {
                 continue;
@@ -371,14 +429,93 @@ impl WorkItemStore {
                 opensecond_core::work_item::EvidenceDetail::Pr(info) => info.head_sha,
                 _ => stored.commit_sha,
             };
-            out.push(ActivePrBinding {
-                thread_id: stored.thread_id,
-                repo: parsed_repo,
-                pr_number,
-                last_head_sha,
-            });
+            bindings
+                .entry((stored.thread_id.get(), pr_number))
+                .and_modify(|existing| {
+                    if existing.last_head_sha.is_none() {
+                        existing.last_head_sha.clone_from(&last_head_sha);
+                    }
+                })
+                .or_insert(ActivePrBinding {
+                    thread_id: stored.thread_id,
+                    repo: parsed_repo,
+                    pr_number,
+                    last_head_sha,
+                });
         }
-        Ok(out)
+
+        self.collect_active_pr_check_bindings(&target_repo, &like_pattern, &mut bindings)
+            .await?;
+
+        if bindings.is_empty() {
+            return Ok(Vec::new());
+        }
+        let thread_ids: Vec<i64> = bindings
+            .keys()
+            .map(|(tid, _)| *tid)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let active_threads: HashSet<i64> = thread_work::Entity::find()
+            .filter(thread_work::Column::RoomId.is_in(thread_ids))
+            .all(&self.read_conn)
+            .await?
+            .into_iter()
+            .filter(|tw| {
+                tw.work_status.as_deref() != Some(WorkStatus::Canceled.as_str())
+                    && tw.status != "canceled"
+            })
+            .map(|tw| tw.room_id)
+            .collect();
+
+        Ok(bindings
+            .into_values()
+            .filter(|b| active_threads.contains(&b.thread_id.get()))
+            .collect())
+    }
+
+    async fn collect_active_pr_check_bindings(
+        &self,
+        target_repo: &str,
+        like_pattern: &str,
+        bindings: &mut BTreeMap<(i64, u64), ActivePrBinding>,
+    ) -> Result<(), WorkItemStoreError> {
+        let check_rows = work_item_check::Entity::find()
+            .filter(
+                work_item_check::Column::Kind
+                    .is_in([CheckKind::PrMerged.as_str(), CheckKind::CiGreen.as_str()]),
+            )
+            .filter(
+                work_item_check::Column::Status
+                    .is_in([CheckStatus::Pending.as_str(), CheckStatus::Failed.as_str()]),
+            )
+            .filter(
+                Expr::expr(Func::lower(Expr::col(work_item_check::Column::TargetRef)))
+                    .like(like_pattern),
+            )
+            .order_by_asc(work_item_check::Column::ThreadId)
+            .all(&self.read_conn)
+            .await?;
+        for row in check_rows {
+            let Some(target_ref) = row.target_ref.as_deref() else {
+                continue;
+            };
+            let Some((parsed_repo, pr_number)) = parse_pr_target_ref(target_ref) else {
+                continue;
+            };
+            if parsed_repo != target_repo {
+                continue;
+            }
+            bindings
+                .entry((row.thread_id, pr_number))
+                .or_insert(ActivePrBinding {
+                    thread_id: RoomId::new(row.thread_id),
+                    repo: parsed_repo,
+                    pr_number,
+                    last_head_sha: None,
+                });
+        }
+        Ok(())
     }
 
     /// Lists all directed relation edges touching `thread_id` (incoming and outgoing).

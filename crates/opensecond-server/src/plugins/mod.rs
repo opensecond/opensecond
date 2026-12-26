@@ -12,6 +12,7 @@ pub mod hook_bus;
 pub mod ops_host;
 pub mod readers;
 pub mod tool_registry;
+pub mod work_evidence;
 
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -53,6 +54,7 @@ pub use readers::{
     KernelWorkspaceReadinessReader,
 };
 pub use tool_registry::ToolRegistry;
+pub use work_evidence::{EmptyWorkEvidenceSink, KernelWorkEvidenceSink};
 
 /// Built-in microkernel plugins registered at server startup (`ADR 0042`), Focus reading
 /// turns through Perceive alone.
@@ -191,6 +193,7 @@ pub struct PluginRegistry {
     workspace_readiness_reader: Arc<OnceLock<Arc<dyn WorkspaceReadinessReader>>>,
     onboarding_host: Arc<OnceLock<Arc<dyn OnboardingHost>>>,
     ops_host: Arc<OnceLock<Arc<dyn OpsReportHost>>>,
+    work_evidence_sink: Arc<OnceLock<Arc<KernelWorkEvidenceSink>>>,
     ask_resolver: Arc<OnceLock<Arc<dyn AskResolver>>>,
     plugins: Arc<Vec<Arc<dyn OpenSecondPlugin>>>,
     registered: Arc<RwLock<Vec<RegisteredPlugin>>>,
@@ -269,6 +272,7 @@ impl PluginRegistry {
             workspace_readiness_reader: Arc::new(OnceLock::new()),
             onboarding_host: Arc::new(OnceLock::new()),
             ops_host: Arc::new(OnceLock::new()),
+            work_evidence_sink: Arc::new(OnceLock::new()),
             ask_resolver: Arc::new(OnceLock::new()),
             plugins: Arc::new(plugins),
             registered: Arc::default(),
@@ -321,6 +325,12 @@ impl PluginRegistry {
     /// Binds the narrow [`OpsReportHost`] bridge for Report to Ops forensics and posting.
     pub fn use_ops_host(&self, host: Arc<dyn OpsReportHost>) {
         drop(self.ops_host.set(host));
+    }
+
+    /// Binds the kernel [`KernelWorkEvidenceSink`] for built-in inbound connectors declaring
+    /// [`Capability::WriteWorkEvidence`].
+    pub fn use_work_evidence_sink(&self, sink: Arc<KernelWorkEvidenceSink>) {
+        drop(self.work_evidence_sink.set(sink));
     }
 
     /// Binds the [`AskResolver`] for plugins declaring [`Capability::ResolveAsks`].
@@ -465,7 +475,7 @@ impl PluginRegistry {
                 .map_err(|err| PluginError::Migration(err.to_string()))?;
         }
 
-        let ctx = self.build_context(&manifest, store);
+        let ctx = self.build_context(&manifest, store, true);
         plugin.init(&ctx).await?;
 
         let mut hook_registrar = HookRegistrar::new(&manifest);
@@ -592,7 +602,7 @@ impl PluginRegistry {
             .db
             .plugin_store(&id)
             .map_err(|err| PluginError::Storage(err.to_string()))?;
-        let ctx = self.build_context(&manifest, store);
+        let ctx = self.build_context(&manifest, store, false);
         plugin.init(&ctx).await?;
 
         let mut hook_registrar = HookRegistrar::new(&manifest);
@@ -709,6 +719,7 @@ impl PluginRegistry {
         &self,
         manifest: &PluginManifest,
         store: opensecond_db::PluginStore,
+        is_builtin: bool,
     ) -> PluginContext {
         let zone = self
             .time_zone
@@ -800,6 +811,14 @@ impl PluginRegistry {
                 .cloned()
                 .unwrap_or_else(|| Arc::new(EmptyOpsReportHost));
             builder = builder.with_ops_host(ops_host);
+        }
+        if is_builtin && manifest.has_capability(Capability::WriteWorkEvidence) {
+            let sink: Arc<dyn opensecond_plugin_sdk::WorkEvidenceSink> =
+                match self.work_evidence_sink.get() {
+                    Some(kernel_sink) => Arc::new(kernel_sink.for_plugin(manifest.id.as_ref())),
+                    None => Arc::new(EmptyWorkEvidenceSink),
+                };
+            builder = builder.with_work_evidence_sink(sink);
         }
         builder.build()
     }

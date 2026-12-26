@@ -20,8 +20,10 @@ use opensecond_connector_github::{
 use opensecond_connector_runtime::{
     ConnectionBinding, ConnectorRuntime, RuntimeConfig, SyncOutcome,
 };
+use opensecond_core::work_item::canonicalize_github_repo;
 use opensecond_plugin_sdk::{
-    ContextFrame, KernelEventPublisher, PluginContext, PluginError, PluginHealth, TurnContextInput,
+    ContextFrame, KernelEventPublisher, PluginContext, PluginError, PluginHealth, PrBindingLookup,
+    TurnContextInput, WorkEvidenceSink,
 };
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
@@ -41,6 +43,10 @@ use crate::dto::{
 use crate::secrets::{EnvOrMemorySecretStore, is_valid_env_var_name};
 use crate::sqlite_store::JisrSqliteStore;
 use crate::store::{JisrPluginStore, StoredConnectionRecord, default_config};
+use crate::work_evidence::{
+    process_verified_webhook, reconcile_bound_pr, reconcile_connection_prs,
+    repo_allowed_for_connection,
+};
 
 const DEFAULT_API_BASE_URL: &str = "https://api.github.com";
 const DEFAULT_PER_PAGE: u8 = 50;
@@ -94,6 +100,7 @@ struct JisrServiceInner {
     ctx: OnceLock<PluginContext>,
     store: OnceLock<JisrPluginStore>,
     publisher: OnceLock<KernelEventPublisher>,
+    work_evidence: OnceLock<Arc<dyn WorkEvidenceSink>>,
     clock: RwLock<Option<KernelJisrClock>>,
     config: RwLock<JisrConfigView>,
     connections: RwLock<BTreeMap<String, StoredConnectionRecord>>,
@@ -133,6 +140,7 @@ impl JisrService {
                 ctx: OnceLock::new(),
                 store: OnceLock::new(),
                 publisher: OnceLock::new(),
+                work_evidence: OnceLock::new(),
                 clock: RwLock::new(None),
                 config: RwLock::new(default_config()),
                 connections: RwLock::new(BTreeMap::new()),
@@ -175,6 +183,9 @@ impl JisrService {
         drop(self.inner.store.set(plugin_store.clone()));
         if let Ok(publisher) = ctx.event_publisher() {
             drop(self.inner.publisher.set(publisher.clone()));
+        }
+        if let Ok(sink) = ctx.work_evidence_sink_arc() {
+            drop(self.inner.work_evidence.set(sink));
         }
 
         let clock = KernelJisrClock::new(ctx.clock_arc());
@@ -754,7 +765,102 @@ impl JisrService {
         .await
         .map_err(|err| self.map_webhook_ingest_error(err))?;
 
-        Ok(self.record_webhook_result(record.connection_id, headers.event, result))
+        let mut response =
+            self.record_webhook_result(record.connection_id.clone(), headers.event, result);
+        self.apply_webhook_work_evidence(&record, &tenant, headers.event, body, now, &mut response)
+            .await;
+
+        Ok(response)
+    }
+
+    async fn apply_webhook_work_evidence(
+        &self,
+        record: &StoredConnectionRecord,
+        tenant: &TenantKey,
+        event_name: Option<&str>,
+        body: &[u8],
+        now: Timestamp,
+        response: &mut JisrWebhookResponse,
+    ) {
+        if response.status != JisrWebhookStatus::Duplicate
+            && let Some(sink) = self.inner.work_evidence.get()
+            && let Some(event_name) = event_name
+        {
+            let token = self
+                .inner
+                .secrets
+                .resolve_sync(tenant, DEFAULT_TOKEN_SECRET_KEY)
+                .ok();
+            let now_ms = now.unix_secs().saturating_mul(1_000);
+            let outcome =
+                process_verified_webhook(sink, record, token.as_deref(), event_name, body, now_ms)
+                    .await;
+            if response.status == JisrWebhookStatus::Ignored && outcome.handled {
+                response.status = JisrWebhookStatus::Emitted;
+                response.external_id = outcome.external_id;
+                response.detail = Some(event_name.to_owned());
+            }
+        }
+        if response.status == JisrWebhookStatus::Ignored {
+            self.inner
+                .counters
+                .webhooks_ignored
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) async fn reconcile_pr_for_thread(
+        &self,
+        repo: &str,
+        pr_number: u64,
+        thread_id: opensecond_core::RoomId,
+    ) -> Result<bool, PluginError> {
+        let Some(sink) = self.inner.work_evidence.get() else {
+            return Ok(false);
+        };
+        if !self.current_config().enabled {
+            return Ok(false);
+        }
+        let Some(canonical_repo) = canonicalize_github_repo(repo) else {
+            return Ok(false);
+        };
+        let now_ms = self.now_jisr().unix_secs().saturating_mul(1_000);
+        for record in self.current_connections() {
+            if !record.enabled || record.meta().is_sync_suspended_at(self.now_jisr()) {
+                continue;
+            }
+            if !repo_allowed_for_connection(&record, &canonical_repo) {
+                continue;
+            }
+            let lookup = PrBindingLookup {
+                connection_id: record.connection_id.clone(),
+                repo: canonical_repo.clone(),
+                pr_number,
+                head_ref: None,
+                body: None,
+            };
+            let allowed = sink.resolve_pr_bindings(&lookup).await?;
+            if !allowed.contains(&thread_id) {
+                continue;
+            }
+            let token = self
+                .inner
+                .secrets
+                .resolve_sync(&record.tenant(), DEFAULT_TOKEN_SECRET_KEY)
+                .ok();
+            return Ok(reconcile_bound_pr(
+                sink,
+                &record,
+                token.as_deref(),
+                thread_id,
+                &canonical_repo,
+                pr_number,
+                None,
+                now_ms,
+            )
+            .await);
+        }
+        Ok(false)
     }
 
     fn map_webhook_ingest_error(&self, err: WebhookIngestError) -> JisrOpError {
@@ -819,18 +925,12 @@ impl JisrService {
                     detail: event_header.map(str::to_owned),
                 }
             }
-            WebhookIngestResult::Ignored { event, reason } => {
-                self.inner
-                    .counters
-                    .webhooks_ignored
-                    .fetch_add(1, Ordering::Relaxed);
-                JisrWebhookResponse {
-                    connection_id,
-                    status: JisrWebhookStatus::Ignored,
-                    external_id: None,
-                    detail: Some(format!("{event}: {reason}")),
-                }
-            }
+            WebhookIngestResult::Ignored { event, reason } => JisrWebhookResponse {
+                connection_id,
+                status: JisrWebhookStatus::Ignored,
+                external_id: None,
+                detail: Some(format!("{event}: {reason}")),
+            },
         }
     }
 
@@ -930,6 +1030,16 @@ impl JisrService {
                         .counters
                         .events_deduped
                         .fetch_add(count, Ordering::Relaxed);
+                }
+                if let Some(sink) = self.inner.work_evidence.get() {
+                    let token = self
+                        .inner
+                        .secrets
+                        .resolve_sync(&tenant, DEFAULT_TOKEN_SECRET_KEY)
+                        .ok();
+                    let recent = runtime_state.sink.recent_snapshot(100);
+                    let now_ms = self.now_jisr().unix_secs().saturating_mul(1_000);
+                    reconcile_connection_prs(sink, record, token.as_deref(), &recent, now_ms).await;
                 }
                 JisrConnectionSyncResult {
                     connection_id: record.connection_id.clone(),

@@ -99,6 +99,7 @@ pub(super) struct Foundation {
     pub(super) readiness_reader: Arc<KernelWorkspaceReadinessReader>,
     pub(super) onboarding_host: Arc<KernelOnboardingHost>,
     pub(super) ops_host: Arc<crate::plugins::KernelOpsHost>,
+    pub(super) work_evidence_sink: Arc<crate::plugins::KernelWorkEvidenceSink>,
 }
 
 pub(super) struct UiServices {
@@ -220,6 +221,7 @@ impl AppState {
         let readiness_reader = Arc::clone(&foundation.readiness_reader);
         let onboarding_host = Arc::clone(&foundation.onboarding_host);
         let ops_host = Arc::clone(&foundation.ops_host);
+        let work_evidence_sink = Arc::clone(&foundation.work_evidence_sink);
         let connections_host = Arc::clone(&msg_compute.connections_host);
         let workspace_transfer_hooks = Arc::clone(&state_backups.workspace_transfer_hooks);
         let memory_tool_host = Arc::clone(&talk_mem.memory_tool_host);
@@ -240,6 +242,7 @@ impl AppState {
         readiness_reader.bind(Arc::downgrade(&inner));
         onboarding_host.bind(Arc::downgrade(&inner));
         ops_host.bind(Arc::downgrade(&inner));
+        work_evidence_sink.bind(Arc::downgrade(&inner));
         connections_host.bind(Arc::downgrade(&inner));
         workspace_transfer_hooks.bind(Arc::downgrade(&inner));
         memory_tool_host.bind(Arc::downgrade(&inner));
@@ -491,9 +494,14 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         crate::plugins::KernelOpsHost::new(db.clone())
             .with_owner_name(deps.messaging.owner_name.clone()),
     );
+    let work_evidence_sink = Arc::new(crate::plugins::KernelWorkEvidenceSink::new(
+        db.clone(),
+        Arc::clone(&deps.clock),
+    ));
     plugins.use_workspace_readiness_reader(Arc::clone(&readiness_reader) as _);
     plugins.use_onboarding_host(Arc::clone(&onboarding_host) as _);
     plugins.use_ops_host(Arc::clone(&ops_host) as _);
+    plugins.use_work_evidence_sink(Arc::clone(&work_evidence_sink));
     Foundation {
         core,
         approvals,
@@ -509,6 +517,7 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         readiness_reader,
         onboarding_host,
         ops_host,
+        work_evidence_sink,
     }
 }
 

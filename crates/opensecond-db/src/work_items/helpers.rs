@@ -162,14 +162,7 @@ pub(super) fn evidence_detail_from_json(kind: EvidenceKind, payload_json: &str) 
 }
 
 pub(super) fn parse_pr_target_ref(raw: &str) -> Option<(String, u64)> {
-    let rest = raw.trim().strip_prefix("github:")?;
-    let (repo, num) = rest.rsplit_once('#')?;
-    let repo = repo.trim();
-    if repo.is_empty() || !repo.contains('/') {
-        return None;
-    }
-    let number = num.trim().parse::<u64>().ok()?;
-    Some((repo.to_owned(), number))
+    opensecond_core::work_item::parse_pr_target_ref(raw)
 }
 
 pub(super) fn stage_from_row(tw: &thread_work::Model) -> Result<WorkStatus, DbError> {

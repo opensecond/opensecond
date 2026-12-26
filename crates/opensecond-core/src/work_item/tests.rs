@@ -1767,3 +1767,273 @@ fn summarize_proof_children_done_live_consistency_with_evaluate_dod() {
     let proof_no_children_pending = summarize_proof(&pending_children_check, &[], &[]);
     assert_eq!(proof_no_children_pending.required_passed, 0);
 }
+
+#[test]
+fn github_repo_and_pr_target_ref_parsing_and_case_insensitive_matching() {
+    assert_eq!(
+        canonicalize_github_repo("  Acme/Widget-API "),
+        Some("acme/widget-api".to_owned())
+    );
+    assert_eq!(canonicalize_github_repo("acme"), None);
+    assert_eq!(canonicalize_github_repo("acme/a/b"), None);
+    assert_eq!(canonicalize_github_repo("acme/ bad"), None);
+    assert_eq!(
+        format_pr_target_ref("Acme/App", 42),
+        Some("github:acme/app#42".to_owned())
+    );
+    assert_eq!(format_pr_target_ref("Acme/App", 0), None);
+    assert_eq!(
+        parse_pr_target_ref("  github:Acme/App#42  "),
+        Some(("acme/app".to_owned(), 42))
+    );
+    assert_eq!(parse_pr_target_ref("GitHub:acme/app#42"), None);
+    assert_eq!(parse_pr_target_ref("github:acme/app#7-legacy"), None);
+    assert_eq!(parse_pr_target_ref("github:acme/app#0"), None);
+    assert_eq!(parse_pr_target_ref("github:acme/app#"), None);
+
+    let mut bound_check = check(20, CheckKind::PrMerged, true, CheckStatus::Pending);
+    bound_check.target_ref = Some("github:Acme/App#42".to_owned());
+
+    let mut same_pr_lower = evidence(
+        20,
+        EvidenceKind::Pr,
+        EvidenceState::Merged,
+        EvidenceTrustLevel::VerifiedExternal,
+        200,
+        EvidenceDetail::None,
+    );
+    same_pr_lower.external_id = Some("github:acme/app#42".to_owned());
+    assert!(can_evidence_satisfy_check(&bound_check, &same_pr_lower));
+
+    for mismatch in [
+        "github:acme/app#43",
+        "github:acme/app#42-legacy",
+        "github:other/app#42",
+        "github:acme/other#42",
+        "other:acme/app#42",
+    ] {
+        let mut bad = same_pr_lower.clone();
+        bad.external_id = Some(mismatch.to_owned());
+        assert!(
+            !can_evidence_satisfy_check(&bound_check, &bad),
+            "expected mismatch for {mismatch}"
+        );
+        assert!(!does_evidence_fail_check(&bound_check, &bad));
+    }
+
+    let mut non_pr_check = bound_check;
+    non_pr_check.target_ref = Some("custom:Alpha".to_owned());
+    let mut non_pr_lower = same_pr_lower;
+    non_pr_lower.external_id = Some("custom:alpha".to_owned());
+    assert!(!can_evidence_satisfy_check(&non_pr_check, &non_pr_lower));
+}
+
+#[test]
+fn worktree_branch_trailer_and_unique_issue_key_parsers_reject_ambiguity() {
+    assert_eq!(parse_worktree_branch_thread_id("os/thread-42"), Some(42));
+    assert_eq!(parse_worktree_branch_thread_id(" os/thread-7 "), Some(7));
+    assert_eq!(parse_worktree_branch_thread_id("os/thread-0"), None);
+    assert_eq!(parse_worktree_branch_thread_id("os/thread-42-extra"), None);
+    assert_eq!(
+        parse_worktree_branch_thread_id("feature/os/thread-42"),
+        None
+    );
+    assert_eq!(parse_worktree_branch_thread_id("os/thread--1"), None);
+
+    assert_eq!(
+        parse_thread_trailer("Summary\nOpenSecond-Thread: thread-99\nThanks"),
+        Some(99)
+    );
+    assert_eq!(
+        parse_thread_trailer("opensecond-thread: THREAD-99\nOpenSecond-Thread: thread-99"),
+        Some(99)
+    );
+    assert_eq!(
+        parse_thread_trailer("OpenSecond-Thread: thread-1\nOpenSecond-Thread: thread-2"),
+        None
+    );
+    assert_eq!(
+        parse_thread_trailer("OpenSecond-Thread: thread-99 extra"),
+        None
+    );
+    assert_eq!(parse_thread_trailer("OpenSecond-Thread: thread-0"), None);
+
+    assert_eq!(extract_unique_issue_key("Fixes OS-42"), Some(42));
+    assert_eq!(extract_unique_issue_key("Refs t-42 and OS-42"), Some(42));
+    assert_eq!(extract_unique_issue_key("Fixes OS-1 and OS-2"), None);
+    assert_eq!(extract_unique_issue_key("NOOS-42 and T-42x"), None);
+    assert_eq!(extract_unique_issue_key("No key here"), None);
+}
+
+#[test]
+fn extract_reverted_commit_shas_enforces_exact_40_hex_boundaries() {
+    let sha_a = "0123456789abcdef0123456789ABCDEF01234567";
+    let sha_b = "fedcba9876543210fedcba9876543210fedcba98";
+    let msg = format!(
+        "Revert \"feature\"\n\nThis reverts commit {sha_a}.\nthis reverts commit {sha_b}\n\
+         This reverts commit {sha_a}.\n\
+         This reverts commit 0123456789abcdef0123456789abcdef0123456\n\
+         This reverts commit 0123456789abcdef0123456789abcdef012345678\n\
+         fooThis reverts commit {sha_b}"
+    );
+    assert_eq!(
+        extract_reverted_commit_shas(&msg),
+        vec![sha_a.to_ascii_lowercase(), sha_b.to_owned()]
+    );
+    assert_eq!(
+        extract_reverted_commit_shas("No revert here"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn aggregate_ci_counts_dedupes_reruns_and_handles_empty() {
+    let (empty_state, empty_info) = aggregate_ci_counts("sha-empty", &[], &[]);
+    assert_eq!(empty_state, EvidenceState::Pending);
+    assert_eq!(empty_info.total_count, 0);
+
+    let runs = [
+        CiCheckRunSample {
+            id: 1,
+            app_slug: Some("github-actions"),
+            name: "test",
+            status: "completed",
+            conclusion: Some("failure"),
+        },
+        CiCheckRunSample {
+            id: 2,
+            app_slug: Some("github-actions"),
+            name: "test",
+            status: "completed",
+            conclusion: Some("success"),
+        },
+        CiCheckRunSample {
+            id: 3,
+            app_slug: Some("github-actions"),
+            name: "lint",
+            status: "completed",
+            conclusion: Some("skipped"),
+        },
+        CiCheckRunSample {
+            id: 4,
+            app_slug: Some("github-actions"),
+            name: "build",
+            status: "in_progress",
+            conclusion: None,
+        },
+    ];
+    let statuses = [
+        CommitStatusSample {
+            context: "deploy/preview",
+            state: "failure",
+        },
+        CommitStatusSample {
+            context: "deploy/preview",
+            state: "success",
+        },
+    ];
+    let (pending_state, pending_info) = aggregate_ci_counts("sha-1", &runs, &statuses);
+    assert_eq!(pending_state, EvidenceState::Pending);
+    assert_eq!(pending_info.passed_count, 3);
+    assert_eq!(pending_info.failed_count, 0);
+    assert_eq!(pending_info.pending_count, 1);
+    assert_eq!(pending_info.total_count, 4);
+
+    let failed_runs = [
+        runs[1],
+        runs[3],
+        CiCheckRunSample {
+            id: 5,
+            app_slug: Some("ci"),
+            name: "clippy",
+            status: "completed",
+            conclusion: Some("timed_out"),
+        },
+    ];
+    let (failed_state, failed_info) = aggregate_ci_counts("sha-2", &failed_runs, &[]);
+    assert_eq!(failed_state, EvidenceState::Failed);
+    assert_eq!(failed_info.passed_count, 1);
+    assert_eq!(failed_info.failed_count, 1);
+    assert_eq!(failed_info.pending_count, 1);
+    assert_eq!(failed_info.total_count, 3);
+}
+
+#[test]
+fn resolve_pr_merge_state_honors_precedence_and_queue_position() {
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            reverted: true,
+            merged: true,
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::Reverted
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            merged: true,
+            closed: true,
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::Merged
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            closed: true,
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::Closed
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            draft: true,
+            ci_state: Some(EvidenceState::Failed),
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::Draft
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            merge_queue_position: Some(2),
+            ci_state: Some(EvidenceState::Pending),
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::InMergeQueue
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            auto_merge_enabled: true,
+            ci_state: Some(EvidenceState::Failed),
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::ChecksFailed
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            auto_merge_enabled: true,
+            ci_state: Some(EvidenceState::Pending),
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::ChecksRunning
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            auto_merge_enabled: true,
+            approved: true,
+            ci_state: Some(EvidenceState::Passed),
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::AutoMergeEnabled
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput {
+            approved: true,
+            ci_state: Some(EvidenceState::Passed),
+            ..PrMergeStateInput::default()
+        }),
+        MergeState::Approved
+    );
+    assert_eq!(
+        resolve_pr_merge_state(&PrMergeStateInput::default()),
+        MergeState::Open
+    );
+}
