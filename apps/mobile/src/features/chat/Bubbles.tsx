@@ -42,6 +42,7 @@ import {
 import { QuoteView } from "./QuoteView";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
+import { ThreadUpdateRow } from "./ThreadUpdateRow";
 import { TraceRow } from "./TraceRow";
 import { useWarmChat } from "./warmChat";
 
@@ -313,12 +314,6 @@ function clockOf(at: string | null | undefined): string | null {
   return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
-function rollupToneColor(trigger: RollupMeta["trigger"], colors: ReturnType<typeof useTheme>["colors"]): string {
-  if (trigger === "done") return colors.done;
-  if (trigger === "blocked" || trigger === "ask") return colors.needsYou;
-  return colors.accent;
-}
-
 /**
  * OpenSecond's answer: rendered as an open editorial canvas or a subtle framed bubble depending on the active chat
  * layout choice, with trace and ref chips beneath it. Its height is its words' own: nothing sizes it but its content.
@@ -397,12 +392,38 @@ export const AssistantBubble = memo(function AssistantBubble({
     [parsedBlocks, decisionBlocks.length, hasIssueBlocks],
   );
   const hasTrace = messageId !== undefined && trace !== null && trace !== undefined && trace.steps > 0;
-  const badgeColor = rollup ? rollupToneColor(rollup.trigger, colors) : colors.accent;
   const attachmentOnly = !words && quoteItems.length === 0 && files && files.length > 0;
   const warmLook = useWarmChat();
   const surface = warmLook ? warmAssistantSurface(chatInk(theme), rich || hasTrace) : assistantSurfaceStyle(theme, rich || hasTrace);
   const { outer } = bubbleRadii(radius);
   const showHead = Boolean(author) && (showAuthorHeader ?? (!warmLook || Boolean(replyingTo)));
+  if (rollup) {
+    return (
+      <ThreadUpdateRow
+        message={{
+          id: messageId ?? 0,
+          mine: false,
+          event: true,
+          text,
+          time: clockOf(at) ?? "",
+          at: (at ?? "") as string,
+          files: files ? [...files] : undefined,
+          refs: refs ? [...refs] : undefined,
+          rollup,
+          threads: threads ? [...threads] : undefined,
+          blocks: blocks ? [...blocks] : undefined,
+          authorAgentId,
+        }}
+        agents={agents}
+        mentions={mentions}
+        onMentionPress={onMentionPress}
+        onLink={onLink}
+        onOpenThread={onOpenThread}
+        onOpenIssueThread={onOpenIssueThread}
+        onPickDecision={onPickDecision}
+      />
+    );
+  }
   return (
     <View
       testID={authorAgentId ? `assistant-msg-${authorAgentId}` : undefined}
@@ -441,13 +462,6 @@ export const AssistantBubble = memo(function AssistantBubble({
               {clockOf(at)}
             </Text>
           ) : null}
-        </View>
-      ) : null}
-      {rollup ? (
-        <View style={[styles.rollupBadge, { borderColor: badgeColor, backgroundColor: colors.surfaceRaised }]}>
-          <Text variant="caption" weight="600" style={{ color: badgeColor }}>
-            {`Roll-up · ${rollup.key} · ${rollup.trigger}`}
-          </Text>
         </View>
       ) : null}
       {pinned && <PinBadge />}
@@ -597,13 +611,6 @@ const styles = StyleSheet.create({
   mineWarm: { maxWidth: "80%" },
   mineWideWarm: { width: "80%", alignItems: "stretch" },
   mineIncident: { width: "100%", maxWidth: "100%", alignItems: "stretch" },
-  rollupBadge: {
-    alignSelf: "flex-start",
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
   stamp: { paddingTop: 10, paddingBottom: 2 },
   inlineImage: { width: 240, height: 180, borderRadius: 12 },
   pinBadge: { flexDirection: "row", alignItems: "center", gap: 4 },

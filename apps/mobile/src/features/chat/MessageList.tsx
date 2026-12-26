@@ -18,6 +18,7 @@ import type {
   DecisionCardBlock,
   DelegationGroupBlock,
   IncidentReportBlock,
+  Issue,
   Live,
   LiveActivityGroup,
   LiveStep,
@@ -60,6 +61,8 @@ import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBloc
 import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
+import { ThreadUpdateFold, ThreadUpdateRow } from "./ThreadUpdateRow";
+import { isThreadUpdate } from "./threadUpdates";
 import { useWarmChat } from "./warmChat";
 import { Welcome } from "./Welcome";
 import { MAIN_AGENT_ID } from "./liveAgents";
@@ -69,7 +72,8 @@ import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 export type MessageListItem =
   Row | { kind: "pending"; key: "pending" } | { kind: "working"; key: "working" } | { kind: "outcome"; key: "outcome" };
 
-export type MessageListItemType = "user" | "assistant" | "media" | "group_event" | "event_batch" | "pending" | "working" | "outcome";
+export type MessageListItemType =
+  "user" | "assistant" | "media" | "thread_update" | "group_event" | "event_batch" | "pending" | "working" | "outcome";
 
 /** Classifies each chat row into a dedicated FlashList recycling pool. */
 export function getMessageListItemType(item: MessageListItem): MessageListItemType {
@@ -80,11 +84,14 @@ export function getMessageListItemType(item: MessageListItem): MessageListItemTy
       return "working";
     case "outcome":
       return "outcome";
+    case "threadUpdateFold":
+      return "thread_update";
     case "groupEvent":
       return "group_event";
     case "events":
       return "event_batch";
     case "message":
+      if (isThreadUpdate(item.msg)) return "thread_update";
       if ((item.msg.files?.length ?? 0) > 0) return "media";
       return item.msg.mine ? "user" : "assistant";
   }
@@ -185,6 +192,10 @@ export interface MessageListProps {
   onMentionPress?: (meta: MentionMeta) => void;
   /** Configured agents for per-message `authorAgentId` attribution and delegation rollup cards. */
   agents?: readonly AgentRow[];
+  /** Live issues/tasks for hydrating thread update cards with owner, state, and decision buttons. */
+  issues?: readonly Issue[];
+  /** Rooms list for resolving a thread update's own room owner without falling back to the chat lead. */
+  rooms?: readonly RoomRow[];
   /** Current room metadata to distinguish multi-agent Channels from calm 1:1 DMs. */
   roomRow?: Pick<RoomRow, "id" | "kind" | "agents">;
   isDirectDm?: boolean;
@@ -403,7 +414,12 @@ export function MessageList(props: MessageListProps) {
     };
   }, []);
 
-  const rows = useMemo(() => buildRows(chat ?? []), [chat]);
+  const rows = useMemo(() => buildRows(chat ?? [], props.issues), [chat, props.issues]);
+  const dmAgentId = useMemo(() => {
+    if (!props.isDirectDm) return null;
+    const match = (props.agents ?? []).find((a) => (a.dmRoomId ?? a.room) === room);
+    return match?.id ?? (room === 1 ? MAIN_AGENT_ID : null);
+  }, [props.isDirectDm, props.agents, room]);
   const mentionHandles = props.mentionHandles;
   const replyingById = useMemo(() => {
     const out = new Map<number, string>();
@@ -567,6 +583,7 @@ export function MessageList(props: MessageListProps) {
       items.findIndex(
         (it) =>
           (it.kind === "message" && it.msg.id === id) ||
+          (it.kind === "threadUpdateFold" && it.ids.includes(id)) ||
           (it.kind === "groupEvent" && it.msg.id === id) ||
           (it.kind === "events" && it.ids.includes(id)),
       ),
@@ -642,6 +659,8 @@ export function MessageList(props: MessageListProps) {
   const keyExtractor = useCallback((item: MessageListItem) => item.key, []);
   const {
     agents: propsAgents,
+    issues: propsIssues,
+    rooms: propsRooms,
     roomRow: propsRoomRow,
     isDirectDm: propsIsDirectDm,
     onOpenThread: propsOnOpenThread,
@@ -684,6 +703,23 @@ export function MessageList(props: MessageListProps) {
           ) : null;
         case "pending":
           return pending ? <PendingRow pending={pending} onRetry={propsOnRetry} onLink={onLink} onQuote={jump} /> : null;
+        case "threadUpdateFold":
+          return (
+            <View>
+              {item.stamp && <Stamp date={item.stamp} />}
+              <ThreadUpdateFold
+                id={String(item.ids[0] ?? item.key)}
+                msgs={item.msgs}
+                issues={propsIssues}
+                agents={propsAgents}
+                rooms={propsRooms}
+                isDirectDm={propsIsDirectDm}
+                dmAgentId={dmAgentId}
+                onOpenThread={propsOnOpenThread}
+                onOpenIssueThread={propsOnOpenIssueThread}
+              />
+            </View>
+          );
         case "groupEvent":
           return (
             <View>
@@ -719,8 +755,11 @@ export function MessageList(props: MessageListProps) {
               spacingXs={spacing.xs}
               spacingSm={spacing.sm}
               agents={propsAgents}
+              issues={propsIssues}
+              rooms={propsRooms}
               roomRow={propsRoomRow}
               isDirectDm={propsIsDirectDm}
+              dmAgentId={dmAgentId}
               mentions={propsMentions}
               onMentionPress={propsOnMentionPress}
               onOpenThread={propsOnOpenThread}
@@ -773,8 +812,11 @@ export function MessageList(props: MessageListProps) {
       spacing.xs,
       spacing.sm,
       propsAgents,
+      propsIssues,
+      propsRooms,
       propsRoomRow,
       propsIsDirectDm,
+      dmAgentId,
       propsMentions,
       propsOnMentionPress,
       propsOnOpenThread,
@@ -891,10 +933,24 @@ export function MessageList(props: MessageListProps) {
       handedOffId,
       screenFocused,
       away,
+      propsIssues,
+      propsRooms,
       propsOpsReportsByMessage,
       propsServerUnreachable,
     }),
-    [pinnedIds, highlightedId, quickId, liveSplit, handedOffId, screenFocused, away, propsOpsReportsByMessage, propsServerUnreachable],
+    [
+      pinnedIds,
+      highlightedId,
+      quickId,
+      liveSplit,
+      handedOffId,
+      screenFocused,
+      away,
+      propsIssues,
+      propsRooms,
+      propsOpsReportsByMessage,
+      propsServerUnreachable,
+    ],
   );
   const minIndexForVisible = visibleContentAnchor(holdingPosition, ephemeralHeadCount, opening ? 0 : items.length).minIndexForVisible;
   const nativeMaintainVisibleContentPosition = useMemo(() => ({ minIndexForVisible }), [minIndexForVisible]);
@@ -1055,8 +1111,11 @@ const MessageRow = memo(function MessageRow({
   spacingXs,
   spacingSm,
   agents,
+  issues,
+  rooms,
   roomRow,
   isDirectDm,
+  dmAgentId,
   mentions,
   onMentionPress,
   onOpenThread,
@@ -1094,8 +1153,11 @@ const MessageRow = memo(function MessageRow({
   spacingXs: number;
   spacingSm: number;
   agents?: readonly AgentRow[];
+  issues?: readonly Issue[];
+  rooms?: readonly RoomRow[];
   roomRow?: Pick<RoomRow, "id" | "kind" | "agents">;
   isDirectDm?: boolean;
+  dmAgentId?: string | null;
   mentions?: readonly MentionMeta[];
   onMentionPress?: (meta: MentionMeta) => void;
   onOpenThread?: (room: number) => void;
@@ -1145,6 +1207,30 @@ const MessageRow = memo(function MessageRow({
     () => [{ gap: spacingXs }, msg.mine && !warmLook && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacingSm + 2)) }],
     [spacingXs, spacingSm, msg.mine, warmLook],
   );
+  if (isThreadUpdate(msg)) {
+    const baseEnter = isEntering ? makeUpwardSettle(MOTION.settle, reduced) : undefined;
+    return (
+      <Animated.View entering={baseEnter}>
+        <View style={{ gap: spacingXs }}>
+          {stamp && <Stamp date={stamp} />}
+          <ThreadUpdateRow
+            message={msg}
+            issues={issues}
+            agents={agents}
+            rooms={rooms}
+            isDirectDm={isDirectDm}
+            dmAgentId={dmAgentId}
+            mentions={mentions}
+            onMentionPress={onMentionPress}
+            onLink={onLink}
+            onOpenThread={onOpenThread}
+            onOpenIssueThread={onOpenIssueThread}
+            onPickDecision={onPickDecision}
+          />
+        </View>
+      </Animated.View>
+    );
+  }
   const bubble = msg.mine ? (
     <UserBubble
       messageId={msg.id}

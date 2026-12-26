@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import type { AnchorThread, ChatMsg, IncidentReportBlock, Live } from "@/api/types.ts";
 import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
@@ -12,6 +12,9 @@ import type { ConnectionMode, FailedOutgoing, ReplyTarget } from "@/state/worksp
 import { EventBatch } from "./EventBatch.tsx";
 import { GroupEventPill } from "./GroupEventPill.tsx";
 import { buildRows, type Row } from "./eventRows.ts";
+import { isThreadUpdate } from "./threadUpdateDetect.ts";
+
+const LazyThreadUpdateFold = lazy(() => import("./ThreadUpdateRow.tsx").then((m) => ({ default: m.ThreadUpdateFold })));
 import { workedDurationMs } from "./agent/agentSurfaces.ts";
 import { LiveTurnView } from "./LiveTurnView.tsx";
 import { splitLiveTurns, type AttributedLive } from "./agent/workingGroup.ts";
@@ -82,9 +85,10 @@ export interface MessageListProps {
 /** How close to the bottom a scroll back down must come to follow the conversation again. */
 const REPIN_PX = 28;
 
-/** 28px after the user's turns, 24px after the assistant's, tighter after event batches. */
+/** 28px after the user's turns, 24px after the assistant's, tighter after event batches and thread updates. */
 function rowGap(row: Row): string {
   if (row.kind === "events" || row.kind === "groupEvent") return "pb-2.5";
+  if (row.kind === "threadUpdateFold" || (row.kind === "message" && isThreadUpdate(row.msg))) return "pb-3";
   return "pb-[24px]";
 }
 
@@ -158,7 +162,7 @@ export function MessageList({
   const popoverEngagedRef = useRef(false);
   const commentInputRef = useRef<HTMLInputElement | null>(null);
 
-  const rows = useMemo(() => buildRows(messages), [messages]);
+  const rows = useMemo(() => buildRows(messages, issues), [messages, issues]);
   const workedById = useMemo(() => {
     const out = new Map<number, number>();
     messages.forEach((m, i) => {
@@ -171,7 +175,13 @@ export function MessageList({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (idx) => (rows[idx]?.kind === "events" || rows[idx]?.kind === "groupEvent" ? 36 : 116),
+    estimateSize: (idx) => {
+      const row = rows[idx];
+      if (!row) return 116;
+      if (row.kind === "events" || row.kind === "groupEvent") return 36;
+      if (row.kind === "threadUpdateFold") return 44;
+      return 116;
+    },
     initialRect: { width: 780, height: 640 },
     overscan: 6,
     getItemKey: (idx) => rows[idx]?.key ?? idx,
@@ -455,6 +465,20 @@ export function MessageList({
   };
 
   const renderRow = (row: Row) => {
+    if (row.kind === "threadUpdateFold") {
+      return (
+        <Suspense fallback={null}>
+          <LazyThreadUpdateFold
+            id={String(row.ids[0] ?? row.key)}
+            msgs={row.msgs}
+            issues={issues}
+            roomId={roomId}
+            isDirectDm={isDirectDm}
+            onOpenThread={onOpenThread}
+          />
+        </Suspense>
+      );
+    }
     if (row.kind === "groupEvent") {
       return <GroupEventPill block={row.block} fallbackText={row.msg.text} id={row.msg.id} isHighlighted={highlightedId === row.msg.id} />;
     }

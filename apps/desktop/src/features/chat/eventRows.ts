@@ -1,14 +1,16 @@
-import type { ChatMsg, GroupEventBlock } from "@/api/types.ts";
+import type { ChatMsg, GroupEventBlock, Issue } from "@/api/types.ts";
 import { isLegacyRecheckMessage } from "./decisionCards.ts";
 import { getGroupEventBlock } from "./groupInfoModel.ts";
 import { hasIncidentReportBlock } from "./opsBlocks.ts";
+import { isFoldableFinishedUpdate } from "./threadUpdateDetect.ts";
 
 /**
- * Chat timeline row: standalone messages (including structured thread roll-ups),
- * standalone centered GroupEvent pills, or folded runs of consecutive server event notifications.
+ * Chat timeline row: standalone messages (including structured thread roll-ups), folded runs of 3+ bare finished
+ * thread updates, standalone centered GroupEvent pills, or folded runs of consecutive server event notifications.
  */
 export type Row =
   | { kind: "message"; key: string; msg: ChatMsg; stamp: Date | null }
+  | { kind: "threadUpdateFold"; key: string; msgs: ChatMsg[]; ids: number[]; stamp: Date | null }
   | { kind: "groupEvent"; key: string; msg: ChatMsg; block: GroupEventBlock; stamp: Date | null }
   | { kind: "events"; key: string; text: string; ids: number[]; stamp: Date | null };
 
@@ -18,14 +20,26 @@ export interface EventLine {
 }
 
 const GAP_MS = 15 * 60_000;
+const EVENT_LINE_RE = /^- \[(\w+)\] (.*)$/;
+const IGNORED_EVENT_KINDS = new Set(["rollup", "link"]);
 
 /** Whether an event message is a structured child thread roll-up (kept standalone, never batched). */
 export function isRollup(m: ChatMsg): boolean {
   return m.rollup != null || Boolean(m.refs?.some((r) => r.kind === "thread")) || hasIncidentReportBlock(m.blocks);
 }
 
-/** Folds consecutive non-rollup `message.event` rows into collapsible event batches and computes 15m timestamps. */
-export function buildRows(chat: readonly ChatMsg[]): Row[] {
+/** Whether `text` contains at least one structured `- [kind] ...` event line. */
+export function hasStructuredEventLines(text: string): boolean {
+  return text.split(/\r?\n/).some((raw) => EVENT_LINE_RE.test(raw));
+}
+
+/** True when all structured event lines are `rollup`/`link` (already represented by thread update rows). */
+export function isIgnoredEventOnly(text: string): boolean {
+  return hasStructuredEventLines(text) && eventLines(text).length === 0;
+}
+
+/** Folds consecutive non-rollup `message.event` rows into collapsible event batches, folds 3+ bare finished updates, and computes 15m timestamps. */
+export function buildRows(chat: readonly ChatMsg[], issues?: readonly Issue[]): Row[] {
   const out: Row[] = [];
   let last: number | null = null;
   for (const m of chat) {
@@ -40,6 +54,9 @@ export function buildRows(chat: readonly ChatMsg[]): Row[] {
       continue;
     }
     const eventRow = Boolean(m.event) && !isRollup(m);
+    if (eventRow && isIgnoredEventOnly(m.text)) {
+      continue;
+    }
     if (eventRow && prev?.kind === "events") {
       out[out.length - 1] = { ...prev, text: `${prev.text}\n${m.text}`, ids: [...prev.ids, m.id] };
     } else {
@@ -51,14 +68,48 @@ export function buildRows(chat: readonly ChatMsg[]): Row[] {
     }
     if (!Number.isNaN(at)) last = at;
   }
-  return out;
+  return foldFinishedThreadUpdates(out, issues);
 }
 
-/** Parses server event lines formatted as `- [kind] text`, ignoring non-matching continuation lines. */
+function foldFinishedThreadUpdates(rows: Row[], issues?: readonly Issue[]): Row[] {
+  const folded: Row[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i]!;
+    if (row.kind === "message" && isFoldableFinishedUpdate(row.msg, issues)) {
+      let end = i + 1;
+      while (end < rows.length) {
+        const next = rows[end]!;
+        if (next.kind === "message" && isFoldableFinishedUpdate(next.msg, issues)) end += 1;
+        else break;
+      }
+      if (end - i >= 3) {
+        const run = rows.slice(i, end) as Extract<Row, { kind: "message" }>[];
+        folded.push({
+          kind: "threadUpdateFold",
+          key: `fold-${run[0]!.msg.id}`,
+          msgs: run.map((r) => r.msg),
+          ids: run.map((r) => r.msg.id),
+          stamp: run[0]!.stamp,
+        });
+      } else {
+        for (let j = i; j < end; j += 1) folded.push(rows[j]!);
+      }
+      i = end;
+      continue;
+    }
+    folded.push(row);
+    i += 1;
+  }
+  return folded;
+}
+
+/** Parses server event lines formatted as `- [kind] text`, ignoring non-matching lines and `rollup`/`link` entries. */
 export function eventLines(text: string): EventLine[] {
   return text.split(/\r?\n/).flatMap((raw) => {
-    const match = /^- \[(\w+)\] (.*)$/.exec(raw);
-    return match ? [{ kind: match[1]!, text: match[2]! }] : [];
+    const match = EVENT_LINE_RE.exec(raw);
+    if (!match || IGNORED_EVENT_KINDS.has(match[1]!)) return [];
+    return [{ kind: match[1]!, text: match[2]! }];
   });
 }
 

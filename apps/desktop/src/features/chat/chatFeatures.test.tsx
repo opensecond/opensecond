@@ -365,7 +365,7 @@ describe("EventBatch folding, rollup separation & MessageBubble footer", () => {
     expect(screen.queryByTestId("chat-event-batch-details")).not.toBeInTheDocument();
   });
 
-  it("folds consecutive events in MessageList, keeps rollups standalone, and highlights jumped event batches", () => {
+  it("folds consecutive events in MessageList, keeps rollups standalone, and highlights jumped event batches", async () => {
     const messages: ChatMsg[] = [
       { id: 1, mine: false, event: true, time: "09:00", at: "2026-12-03T09:00:00Z", text: "- [messages] First item\nRaw detail" },
       { id: 2, mine: false, event: true, time: "09:01", at: "2026-12-03T09:01:00Z", text: "- [note] Second item" },
@@ -416,8 +416,10 @@ describe("EventBatch folding, rollup separation & MessageBubble footer", () => {
     expect(screen.getByText("Ember noticed · 1 messages · 1 note")).toBeInTheDocument();
     expect(onClearJumpRequest).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByTestId("rollup-badge-3")).toHaveTextContent("Roll-up · E-12 · done");
-    expect(screen.getByText("Completed storage migration cleanly.")).toBeInTheDocument();
+    expect(await screen.findByTestId("thread-update-row-3")).toHaveTextContent("Finished Migrate storage");
+    expect(screen.queryByTestId("rollup-badge-3")).not.toBeInTheDocument();
+    expect(screen.getByTestId("thread-update-result-3")).toHaveTextContent("Completed storage migration cleanly.");
+    expect(screen.queryByText(/Roll-up ·/)).not.toBeInTheDocument();
   });
 
   it("folds the trace into a Worked for recap above the prose and keeps quiet time/copy/quote actions below", () => {

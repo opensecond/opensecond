@@ -83,4 +83,64 @@ describe("eventRows", () => {
     const rows = buildRows([msg(1, 0), msg(2, 10), msg(3, 26), msg(4, null), msg(5, 30)]);
     expect(rows.map((r) => r.stamp !== null)).toEqual([true, false, true, false, false]);
   });
+
+  it("drops rollup and link events while keeping other event kinds", () => {
+    const lines = eventLines(
+      '- [rollup] Thread "Fix cards" finished: Done\n- [link] From thread "Fix cards"\n- [checkin] look at build\n- [note] keep this',
+    );
+    expect(lines).toEqual([
+      { kind: "checkin", text: "look at build" },
+      { kind: "note", text: "keep this" },
+    ]);
+    const rows = buildRows([
+      msg(1, 0, { event: true, text: "- [rollup] done" }),
+      msg(2, 1, { event: true, text: "- [link] cross-link" }),
+      msg(3, 2, { event: true, text: "- [checkin] am" }),
+    ]);
+    expect(rows.map((r) => r.key)).toEqual(["3"]);
+    expect(rows[0]).toMatchObject({ kind: "events", text: "- [checkin] am" });
+  });
+
+  it("folds 3+ consecutive bare finished thread updates, keeps 2 separate, and never folds asks/stuck/stopped/results/files", () => {
+    const done = (id: number, title: string, extra: Partial<ChatMsg> = {}) =>
+      msg(id, id, {
+        event: true,
+        text: `Thread "${title}" finished: Done`,
+        rollup: { room: 100 + id, task: id, key: `K-${id}`, title, trigger: "done" },
+        refs: [{ kind: "thread", label: title, task: id, title, room: 100 + id, trigger: "done" }],
+        ...extra,
+      });
+
+    const threeWithIgnoredRollupEvent = buildRows([
+      done(1, "One"),
+      msg(90, 2, { event: true, text: "- [rollup] ignored" }),
+      done(2, "Two"),
+      done(3, "Three"),
+    ]);
+    expect(threeWithIgnoredRollupEvent).toHaveLength(1);
+    expect(threeWithIgnoredRollupEvent[0]).toMatchObject({ kind: "threadUpdateFold", ids: [1, 2, 3] });
+
+    const two = buildRows([done(1, "One"), done(2, "Two")]);
+    expect(two.map((r) => r.kind)).toEqual(["message", "message"]);
+
+    const neverFolded = buildRows([
+      done(1, "One"),
+      done(2, "Two"),
+      done(3, "Three", { text: 'Thread "Three" finished: Real summary note.' }),
+      done(4, "Four", { files: [{ name: "report.pdf", url: "/u/report.pdf", kind: "file" }] }),
+      done(5, "Five", {
+        text: 'Thread "Five" needs your decision: Which option?',
+        rollup: { room: 105, task: 5, key: "K-5", title: "Five", trigger: "ask" },
+      }),
+      done(6, "Six", {
+        text: 'Thread "Six" is blocked: Sign-in expired.',
+        rollup: { room: 106, task: 6, key: "K-6", title: "Six", trigger: "blocked" },
+      }),
+      done(7, "Seven", {
+        text: 'Thread "Seven" was stopped',
+        rollup: { room: 107, task: 7, key: "K-7", title: "Seven", trigger: "stopped" },
+      }),
+    ]);
+    expect(neverFolded.every((r) => r.kind === "message")).toBe(true);
+  });
 });

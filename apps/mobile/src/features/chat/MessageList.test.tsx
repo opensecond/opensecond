@@ -102,6 +102,12 @@ vi.mock("./Bubbles", () => ({
   UserBubble: ({ text }: { text: string }) => <div data-testid="user-bubble">{text}</div>,
 }));
 vi.mock("./EventBatch", () => ({ EventBatch: ({ text }: { text: string }) => <div>{text}</div> }));
+vi.mock("./ThreadUpdateRow", () => ({
+  ThreadUpdateRow: ({ message }: { message: ChatMsg }) => <div data-testid={`thread-update-${message.id}`}>{message.text}</div>,
+  ThreadUpdateFold: ({ id, msgs }: { id: string; msgs: readonly ChatMsg[] }) => (
+    <div data-testid={`thread-update-fold-${id}`}>{`${msgs.length} finished`}</div>
+  ),
+}));
 vi.mock("./ProposalCards", () => ({ ProposalCards: () => <div data-testid="proposal-cards" /> }));
 vi.mock("./QuickReplies", () => ({
   QuickReplies: ({ replies }: { replies: readonly { label: string }[] }) => (
