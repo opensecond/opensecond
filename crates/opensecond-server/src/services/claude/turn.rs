@@ -1,5 +1,8 @@
 //! Running one turn on a Claude CLI session, including failover, relinking, and recovery.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use opensecond_core::RoomId;
 use opensecond_core::compute::{DEFAULT_MAX_COOLDOWN_MS, QuotaHit};
 use opensecond_core::execution::ExecutionLaneKey;
@@ -20,6 +23,7 @@ use crate::services::session_envelope::{
     self as envelope, COMPACTED_PREFACE, Engine, Prepared, RETIRED_PREFACE, SessionEnvelope,
 };
 use crate::services::talk::{LiveSink, Turn};
+use crate::services::turn_timing::TurnTiming;
 
 struct TurnContext {
     envelope: SessionEnvelope,
@@ -34,6 +38,7 @@ struct TurnContext {
     kept_open: bool,
     afresh: bool,
     pending_failover: Option<PendingFailover>,
+    timing: Arc<TurnTiming>,
 }
 
 struct RelinkAsk<'a> {
@@ -59,6 +64,7 @@ impl ClaudeAssistant {
         live: &LiveSink,
         agent: &agent_room::AgentLaunchSpec,
     ) -> Result<Option<String>, ClaudeError> {
+        live.timing().set_engine("claude");
         let room = turn.room;
         let lane = turn.lane.clone();
         self.state().busy.insert(lane.clone());
@@ -67,7 +73,7 @@ impl ClaudeAssistant {
             lane: lane.clone(),
         };
         self.close_idle_but(Some(&lane));
-        let mut ctx = self.prepare_turn_context(turn, agent).await?;
+        let mut ctx = self.prepare_turn_context(turn, live, agent).await?;
         loop {
             let Some(session) = ctx.session.as_mut() else {
                 return Err(ClaudeError::SessionEnded);
@@ -83,8 +89,9 @@ impl ClaudeAssistant {
                 ctx.kept_open = false;
                 tracing::info!(%room, "the room's agent session had ended; starting it again");
                 let account = ctx.session.take().and_then(|s| s.account);
-                ctx.session = Some(
-                    self.start(
+                let start_at = tokio::time::Instant::now();
+                let restarted = self
+                    .start(
                         room,
                         turn,
                         agent,
@@ -95,8 +102,9 @@ impl ClaudeAssistant {
                         ctx.effort.as_deref(),
                         &mut ctx.kept,
                     )
-                    .await?,
-                );
+                    .await?;
+                ctx.timing.record_session_start(start_at.elapsed(), true);
+                ctx.session = Some(restarted);
                 continue;
             }
             ctx.kept_open = false;
@@ -117,6 +125,7 @@ impl ClaudeAssistant {
     async fn prepare_turn_context(
         &self,
         turn: &Turn,
+        live: &LiveSink,
         agent: &agent_room::AgentLaunchSpec,
     ) -> Result<TurnContext, ClaudeError> {
         let room = turn.room;
@@ -152,6 +161,9 @@ impl ClaudeAssistant {
             )
             .await;
         let model = compute.model.or_else(|| self.config.model.clone());
+        if let Some(model_name) = model.as_deref() {
+            live.timing().set_model(model_name);
+        }
         let target_account = match compute.account {
             Some(account) => Some(account),
             None => {
@@ -182,6 +194,7 @@ impl ClaudeAssistant {
         );
         let kept_open = taken.is_some();
         let mut session = if let Some(session) = taken {
+            live.timing().record_session_start(Duration::ZERO, false);
             session
         } else {
             let current = target_account.as_deref().or(kept.account.as_deref());
@@ -194,18 +207,22 @@ impl ClaudeAssistant {
                     space_id: space_id.get(),
                 });
             }
-            self.start(
-                room,
-                turn,
-                agent,
-                account,
-                provider.clone(),
-                model.as_deref(),
-                permissions.clone(),
-                effort.as_deref(),
-                &mut kept,
-            )
-            .await?
+            let start_at = tokio::time::Instant::now();
+            let started = self
+                .start(
+                    room,
+                    turn,
+                    agent,
+                    account,
+                    provider.clone(),
+                    model.as_deref(),
+                    permissions.clone(),
+                    effort.as_deref(),
+                    &mut kept,
+                )
+                .await?;
+            live.timing().record_session_start(start_at.elapsed(), true);
+            started
         };
         let compacted = std::mem::take(&mut session.compacted);
         let handover = if compacted {
@@ -225,6 +242,7 @@ impl ClaudeAssistant {
                 turn.scope_snapshot.as_deref(),
             )
             .await;
+        live.timing().mark_envelope_done();
         Ok(TurnContext {
             envelope,
             kept,
@@ -238,6 +256,7 @@ impl ClaudeAssistant {
             kept_open,
             afresh: false,
             pending_failover: None,
+            timing: Arc::clone(live.timing()),
         })
     }
 
@@ -447,8 +466,9 @@ impl ClaudeAssistant {
             started_afresh,
         });
         ctx.session = None;
-        ctx.session = Some(
-            self.start(
+        let start_at = tokio::time::Instant::now();
+        let started = self
+            .start(
                 room,
                 turn,
                 agent,
@@ -459,8 +479,9 @@ impl ClaudeAssistant {
                 ctx.effort.as_deref(),
                 &mut ctx.kept,
             )
-            .await?,
-        );
+            .await?;
+        ctx.timing.record_session_start(start_at.elapsed(), true);
+        ctx.session = Some(started);
         if stepped {
             CARRY_ON.clone_into(&mut ctx.prompt);
         }
@@ -556,8 +577,9 @@ impl ClaudeAssistant {
             },
         };
         self.record_failover_event(event).await;
-        ctx.session = Some(
-            self.start(
+        let start_at = tokio::time::Instant::now();
+        let started = self
+            .start(
                 room,
                 turn,
                 agent,
@@ -568,8 +590,9 @@ impl ClaudeAssistant {
                 ctx.effort.as_deref(),
                 &mut ctx.kept,
             )
-            .await?,
-        );
+            .await?;
+        ctx.timing.record_session_start(start_at.elapsed(), true);
+        ctx.session = Some(started);
         let message = if ctx.prompt == CARRY_ON {
             CARRY_ON.to_owned()
         } else {
