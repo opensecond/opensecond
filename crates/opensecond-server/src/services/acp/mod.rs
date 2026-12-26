@@ -411,6 +411,7 @@ impl AcpAssistant {
         envelope: &SessionEnvelope,
         model: Option<&str>,
     ) -> Result<Option<String>, Failed> {
+        live.timing().set_engine("acp");
         let room = turn.room;
         let lane = turn.lane.clone();
         let token = turn
@@ -435,6 +436,7 @@ impl AcpAssistant {
                     && session.made_with == fingerprint(&session.prefix.text, token.as_deref())
                     && !session.pipes.exited.is_cancelled() =>
             {
+                live.timing().record_session_start(Duration::ZERO, false);
                 session
             }
             other => {
@@ -447,9 +449,13 @@ impl AcpAssistant {
                         .map_err(Failed::before)?;
                 }
                 self.make_room(&lane).await;
-                self.start(room, &lane, prefix, envelope, token.as_deref())
+                let start_at = tokio::time::Instant::now();
+                let session = self
+                    .start(room, &lane, prefix, envelope, token.as_deref())
                     .await
-                    .map_err(Failed::before)?
+                    .map_err(Failed::before)?;
+                live.timing().record_session_start(start_at.elapsed(), true);
+                session
             }
         };
         // The turn starts with its envelope: a boot block for a session the ledger doesn't
@@ -473,6 +479,7 @@ impl AcpAssistant {
                 turn.scope_snapshot.as_deref(),
             )
             .await;
+        live.timing().mark_envelope_done();
         let mut prompt_text = envelope::wrap(
             &delivery.text,
             &self.without_cards(turn, handover.is_some()),
@@ -480,6 +487,9 @@ impl AcpAssistant {
         let wanted = model
             .map(str::to_owned)
             .or_else(|| self.config.model.clone());
+        if let Some(resolved_model) = wanted.as_deref().or(session.model.as_deref()) {
+            live.timing().set_model(resolved_model);
+        }
         let mut retried_not_found = false;
         let mut retried_invalid_argument = false;
         let mut acted_before_retry = false;
@@ -488,7 +498,10 @@ impl AcpAssistant {
             if session.model != wanted
                 && let Some(model_name) = &wanted
             {
-                if let Err(error) = session.client.set_model(&session.id, model_name).await {
+                let switch_at = tokio::time::Instant::now();
+                let set_model_result = session.client.set_model(&session.id, model_name).await;
+                live.timing().record_set_model(switch_at.elapsed());
+                if let Err(error) = set_model_result {
                     let err = wire::acp_error("session/set_model", &error);
                     if !retried_not_found && !cancelled && is_not_found_acp_error(&err) {
                         tracing::warn!(
@@ -901,7 +914,9 @@ impl AcpAssistant {
         live.text_start();
         live.doing("Starting a fresh Gemini session");
         self.make_room(lane).await;
+        let start_at = tokio::time::Instant::now();
         let mut session = self.start(room, lane, prefix, envelope, token).await?;
+        live.timing().record_session_start(start_at.elapsed(), true);
         session.lost_kept = false;
         session.retired = false;
         Ok(session)

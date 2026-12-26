@@ -18,6 +18,7 @@ use super::{
     ActiveTurn, OwnRouting, QueueGuard, QueuedEntry, QueuedUserMeta, Slot, Start, Taken,
     TalkService, TurnQueueKind, TurnTicket,
 };
+use crate::services::turn_timing::TurnTiming;
 use crate::services::uploads::{Attachment, describe};
 
 impl TalkService {
@@ -504,6 +505,7 @@ impl TalkService {
     }
 
     async fn run_held(self, room: RoomId, id: QueuedId, _slot: Slot, ticket: TurnTicket) {
+        let timing = Arc::new(TurnTiming::new(room, false));
         let active = match self
             .take_turn(room, TurnQueueKind::Interactive, ticket)
             .await
@@ -522,6 +524,7 @@ impl TalkService {
                 return;
             }
         };
+        timing.mark_dequeued();
         let said = match self
             .inner
             .held
@@ -592,7 +595,7 @@ impl TalkService {
             own_routing,
             scope_snapshot,
         };
-        self.answer_turn(said, files, start, active).await;
+        self.answer_turn(said, files, start, active, timing).await;
     }
 
     async fn loaded(
