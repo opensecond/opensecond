@@ -135,7 +135,7 @@ function BottomBarTabNavigator({ initialRouteName, children, screenOptions }: Bo
 
   const onOpenMain = useCallback(() => {
     if (counts.mainUnread > 0) roomSyncStore.getState().bumpRevealNewest(mainRoomId);
-    rootNav.navigate("Chat", { room: mainRoomId });
+    rootNav.navigate("Chat", { room: mainRoomId, fromTab: true });
   }, [counts.mainUnread, mainRoomId, rootNav]);
 
   return (

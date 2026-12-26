@@ -26,8 +26,8 @@ export type RootStackParamList = {
   /** The opensecond.ai account: sign in, start Ember Lite, or list devices (only in builds with the account on). */
   Account: { reason?: "setupEnvironment" | "startLite" } | undefined;
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
-  /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task); `autoFocus` opens the keyboard once for explicit compose triggers. */
-  Chat: { room?: number; draft?: string; teammateContext?: ChatTeammateContext; autoFocus?: boolean } | undefined;
+  /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task); `autoFocus` opens the keyboard once for explicit compose triggers; `fromTab` opens and closes with a crisp tab-style cross-fade instead of a horizontal stack push. */
+  Chat: { room?: number; draft?: string; teammateContext?: ChatTeammateContext; autoFocus?: boolean; fromTab?: boolean } | undefined;
   /** Profile and quick access to day, tools, settings and account. */
   More: undefined;
   /** A room's threads and context (or the Space's All issues tracker when `mode` is `"issues"`). */
