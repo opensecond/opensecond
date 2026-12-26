@@ -492,6 +492,7 @@ fn the_document_lists_the_slice_s_routes() {
         ("DELETE", paths::THREAD_WORK_RELATION),
         ("POST", paths::THREAD_WORK_REVERT_BEFORE_SHIP),
         ("POST", paths::THREAD_WORK_LINK_PR),
+        ("POST", paths::BUILDS_PROVENANCE),
     ]
     .into_iter()
     .map(|(method, path)| (method.to_owned(), path.to_owned()))

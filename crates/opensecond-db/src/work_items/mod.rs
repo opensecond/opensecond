@@ -11,7 +11,9 @@ mod types;
 
 use sea_orm::DatabaseConnection;
 
-pub(crate) use helpers::{append_event_in_tx, sync_lead_assignment_in_tx};
+pub(crate) use helpers::{
+    append_event_in_tx, record_thread_sync_in_tx, sync_lead_assignment_in_tx,
+};
 pub(crate) use mutations::reconcile_parent_in_tx;
 pub use types::{
     ActivePrBinding, AddRelationInput, LinkPrBindingInput, LinkPrBindingOutcome, NewWorkCheck,

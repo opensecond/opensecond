@@ -75,8 +75,16 @@ impl WorkItemStore {
         else {
             return Ok(None);
         };
+        let tracked_repos = crate::release_builds::tracked_repos_in_tx(&self.read_conn).await?;
         Ok(Some(
-            build_snapshot_in_tx(&self.read_conn, &tw, &rm, build_tracking_enabled).await?,
+            build_snapshot_in_tx(
+                &self.read_conn,
+                &tw,
+                &rm,
+                build_tracking_enabled,
+                &tracked_repos,
+            )
+            .await?,
         ))
     }
 
@@ -103,8 +111,15 @@ impl WorkItemStore {
         else {
             return Ok(None);
         };
-        let snapshot =
-            build_snapshot_in_tx(&self.read_conn, &tw, &rm, build_tracking_enabled).await?;
+        let tracked_repos = crate::release_builds::tracked_repos_in_tx(&self.read_conn).await?;
+        let snapshot = build_snapshot_in_tx(
+            &self.read_conn,
+            &tw,
+            &rm,
+            build_tracking_enabled,
+            &tracked_repos,
+        )
+        .await?;
         let children = hydrate_children_ordered_in_tx(&self.read_conn, thread_id).await?;
         let evidence = load_evidence_in_tx(&self.read_conn, thread_id).await?;
         let checks = load_checks_with_trust_in_tx(&self.read_conn, thread_id, &evidence).await?;
@@ -167,12 +182,19 @@ impl WorkItemStore {
             .all(&self.read_conn)
             .await?;
 
+        let tracked_repos = crate::release_builds::tracked_repos_in_tx(&self.read_conn).await?;
         for tw in tws {
             let Some(rm) = space_rooms.get(&tw.room_id) else {
                 continue;
             };
-            let snap = build_snapshot_in_tx(&self.read_conn, &tw, rm, query.build_tracking_enabled)
-                .await?;
+            let snap = build_snapshot_in_tx(
+                &self.read_conn,
+                &tw,
+                rm,
+                query.build_tracking_enabled,
+                &tracked_repos,
+            )
+            .await?;
             if snap.flags.needs_you
                 && snap.item.stage != WorkStatus::Canceled
                 && (query.include_backlog || snap.item.stage != WorkStatus::Backlog)

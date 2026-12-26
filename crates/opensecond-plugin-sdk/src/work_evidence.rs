@@ -95,6 +95,32 @@ pub struct RevertCommitEvidenceInput {
     pub idempotency_key: String,
 }
 
+/// Release build provenance observation submitted by a verified inbound connector (for example
+/// on a GitHub `release` webhook).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordReleaseBuildInput {
+    /// Connector connection identifier (used by the kernel to enforce Space containment).
+    pub connection_id: String,
+    /// Target platform (`"ios"`, `"mac"`, or `"server"`).
+    pub platform: String,
+    /// Canonical repository slug (`owner/repo`).
+    pub repo: String,
+    /// Build number or release identifier string.
+    pub build_number: String,
+    /// Optional marketing version string.
+    pub version: Option<String>,
+    /// Built commit SHA (40 hex chars).
+    pub commit_sha: String,
+    /// Optional parent/previous release commit SHA.
+    pub parent_commit_sha: Option<String>,
+    /// Additional commit SHAs included in the release (<= 2000 entries, each 40 hex chars).
+    pub commit_shas: Vec<String>,
+    /// Optional release tag name.
+    pub release_tag: Option<String>,
+    /// Publication timestamp in Unix epoch milliseconds.
+    pub published_at_ms: i64,
+}
+
 /// Capability-gated host bridge implemented by the kernel for verified inbound connectors
 /// declaring [`crate::Capability::WriteWorkEvidence`].
 pub trait WorkEvidenceSink: Send + Sync + std::fmt::Debug {
@@ -140,6 +166,26 @@ pub trait WorkEvidenceSink: Send + Sync + std::fmt::Debug {
         &self,
         _input: RevertCommitEvidenceInput,
     ) -> BoxFuture<'_, Result<Vec<RecordedEvidenceResult>, PluginError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Returns the most recently published release tag recorded for `(platform, repo)` (excluding
+    /// `exclude_tag`), if any, so release webhooks can compare against the previous release.
+    fn latest_release_tag<'a>(
+        &'a self,
+        _platform: &'a str,
+        _repo: &'a str,
+        _exclude_tag: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, PluginError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Records release build provenance and attaches `in_build` evidence to matching work items
+    /// strictly within `input.connection_id`'s allowed Spaces. Returns matched thread IDs.
+    fn record_release_build(
+        &self,
+        _input: RecordReleaseBuildInput,
+    ) -> BoxFuture<'_, Result<Vec<RoomId>, PluginError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }

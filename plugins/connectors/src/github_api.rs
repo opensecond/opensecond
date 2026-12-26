@@ -150,6 +150,133 @@ struct GraphQlMergeQueueEntry {
     position: Option<u32>,
 }
 
+#[derive(Debug, Deserialize)]
+struct CommitRefResponse {
+    sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompareCommitsResponse {
+    #[serde(default)]
+    commits: Vec<CommitRefResponse>,
+}
+
+const MAX_GIT_REF_LEN: usize = 128;
+const COMPARE_COMMITS_PER_PAGE: usize = 100;
+const MAX_COMPARE_PAGES: usize = 3;
+const MAX_COMPARE_COMMITS: usize = 250;
+
+/// Validates a git ref against a strict allowlist (max 128 chars, no `..`, no whitespace,
+/// control chars, percent escapes, backslashes, `?`, or `#`) and percent-encodes `/` as `%2F`.
+fn encode_validated_git_ref(git_ref: &str) -> Result<String, String> {
+    if git_ref.is_empty() || git_ref.len() > MAX_GIT_REF_LEN || git_ref.contains("..") {
+        return Err(format!("invalid git ref '{git_ref}'"));
+    }
+    let mut encoded_segments = Vec::new();
+    for segment in git_ref.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment.starts_with('.')
+            || segment.ends_with('.')
+            || !segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+        {
+            return Err(format!("invalid git ref '{git_ref}'"));
+        }
+        encoded_segments.push(segment);
+    }
+    Ok(encoded_segments.join("%2F"))
+}
+
+/// Resolves a git tag or branch ref to its 40-hex commit SHA (strictly read-only).
+pub(crate) async fn fetch_tag_commit_sha(
+    api_base_url: &str,
+    token: Option<&str>,
+    repo: &str,
+    git_ref: &str,
+) -> Result<String, String> {
+    let canonical = canonicalize_github_repo(repo)
+        .ok_or_else(|| format!("invalid GitHub repo slug '{repo}'"))?;
+    let encoded_ref = encode_validated_git_ref(git_ref)?;
+    let client = build_client()?;
+    let url = format!(
+        "{}/repos/{canonical}/commits/{encoded_ref}",
+        api_base_url.trim_end_matches('/')
+    );
+    let resp = apply_headers(client.get(&url), token)
+        .send()
+        .await
+        .map_err(|err| format!("GitHub GET commit {git_ref} failed: {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GitHub GET commit {git_ref} returned HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+    let body: CommitRefResponse = resp
+        .json()
+        .await
+        .map_err(|err| format!("failed decoding GitHub commit {git_ref}: {err}"))?;
+    let sha = body.sha.trim();
+    if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("GitHub returned invalid commit SHA '{sha}'"));
+    }
+    Ok(sha.to_ascii_lowercase())
+}
+
+/// Fetches the bounded commit SHAs between `base_ref` and `head_ref` via paginated GitHub REST
+/// compare (`GET /repos/{owner}/{repo}/compare/{base}...{head}`), collecting up to 250 commits
+/// across at most 3 pages of 100.
+pub(crate) async fn fetch_compare_commits(
+    api_base_url: &str,
+    token: Option<&str>,
+    repo: &str,
+    base_ref: &str,
+    head_ref: &str,
+) -> Result<Vec<String>, String> {
+    let canonical = canonicalize_github_repo(repo)
+        .ok_or_else(|| format!("invalid GitHub repo slug '{repo}'"))?;
+    let base_encoded = encode_validated_git_ref(base_ref)?;
+    let head_encoded = encode_validated_git_ref(head_ref)?;
+    let client = build_client()?;
+    let api_base = api_base_url.trim_end_matches('/');
+    let mut shas = Vec::new();
+    for page in 1..=MAX_COMPARE_PAGES {
+        let url = format!(
+            "{api_base}/repos/{canonical}/compare/{base_encoded}...{head_encoded}?per_page={COMPARE_COMMITS_PER_PAGE}&page={page}"
+        );
+        let resp = apply_headers(client.get(&url), token)
+            .send()
+            .await
+            .map_err(|err| format!("GitHub GET compare page {page} failed: {err}"))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "GitHub GET compare page {page} returned HTTP {}",
+                resp.status().as_u16()
+            ));
+        }
+        let body: CompareCommitsResponse = resp
+            .json()
+            .await
+            .map_err(|err| format!("failed decoding GitHub compare page {page}: {err}"))?;
+        let page_len = body.commits.len();
+        for commit in body.commits {
+            if shas.len() >= MAX_COMPARE_COMMITS {
+                break;
+            }
+            let s = commit.sha.trim();
+            if s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                shas.push(s.to_ascii_lowercase());
+            }
+        }
+        if page_len < COMPARE_COMMITS_PER_PAGE || shas.len() >= MAX_COMPARE_COMMITS {
+            break;
+        }
+    }
+    Ok(shas)
+}
+
 /// Aggregated CI check-suite snapshot fetched from GitHub REST endpoints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AggregatedCommitCi {
@@ -574,5 +701,160 @@ mod tests {
         task.abort();
         sf_task.abort();
         tr_task.abort();
+    }
+
+    #[derive(Default)]
+    struct RefMock {
+        hits: AtomicUsize,
+        compare_total: usize,
+        raw_uris: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "local loopback mock GitHub server in unit test"
+    )]
+    async fn start_ref_mock(
+        state: Arc<RefMock>,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        use axum::http::Uri;
+
+        let app = Router::new()
+            .route(
+                "/repos/{owner}/{repo}/commits/{git_ref}",
+                get(
+                    |State(st): State<Arc<RefMock>>, uri: Uri| async move {
+                        st.hits.fetch_add(1, Ordering::Relaxed);
+                        st.raw_uris.lock().unwrap().push(uri.to_string());
+                        Json(json!({ "sha": VALID_SHA }))
+                    },
+                ),
+            )
+            .route(
+                "/repos/{owner}/{repo}/compare/{basehead}",
+                get(
+                    |State(st): State<Arc<RefMock>>,
+                     uri: Uri,
+                     Query(q): Query<PageQuery>| async move {
+                        st.hits.fetch_add(1, Ordering::Relaxed);
+                        st.raw_uris.lock().unwrap().push(uri.to_string());
+                        let page = q.page.unwrap_or(1);
+                        let start = (page - 1) * 100;
+                        let end = st.compare_total.min(start + 100);
+                        let commits: Vec<serde_json::Value> = (start..end)
+                            .map(|idx| json!({ "sha": format!("{idx:040x}") }))
+                            .collect();
+                        Json(json!({ "commits": commits }))
+                    },
+                ),
+            )
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            drop(axum::serve(listener, app).await);
+        });
+        (addr, task)
+    }
+
+    #[tokio::test]
+    async fn tag_and_compare_refs_enforce_allowlist_encode_slashes_and_paginate() {
+        let state = Arc::new(RefMock {
+            compare_total: 135,
+            ..RefMock::default()
+        });
+        let (addr, task) = start_ref_mock(Arc::clone(&state)).await;
+        let base = format!("http://{addr}");
+
+        let overlong = "a".repeat(129);
+        for bad in [
+            "",
+            "..",
+            "../other",
+            "a..b",
+            "v1%2f0",
+            "v1%2F0",
+            "v1\\0",
+            "v1?a=1",
+            "v1#frag",
+            "v1 0",
+            " v1",
+            "v1\n",
+            "v1\x00",
+            "/v1",
+            "v1/",
+            "a//b",
+            ".",
+            ".v1",
+            "v1.",
+            overlong.as_str(),
+        ] {
+            assert!(
+                fetch_tag_commit_sha(&base, Some("t"), "acme/app", bad)
+                    .await
+                    .is_err(),
+                "expected tag ref rejection for {bad:?}"
+            );
+            assert!(
+                fetch_compare_commits(&base, Some("t"), "acme/app", bad, "v1.0.0")
+                    .await
+                    .is_err(),
+                "expected compare base rejection for {bad:?}"
+            );
+            assert!(
+                fetch_compare_commits(&base, Some("t"), "acme/app", "v1.0.0", bad)
+                    .await
+                    .is_err(),
+                "expected compare head rejection for {bad:?}"
+            );
+        }
+        assert_eq!(state.hits.load(Ordering::Relaxed), 0);
+
+        // Slash tags are percent-encoded as %2F on the wire.
+        let sha = fetch_tag_commit_sha(&base, Some("t"), "acme/app", "ios/v1.9.1")
+            .await
+            .unwrap();
+        assert_eq!(sha, VALID_SHA);
+        assert_eq!(
+            state.raw_uris.lock().unwrap().last().map(String::as_str),
+            Some("/repos/acme/app/commits/ios%2Fv1.9.1")
+        );
+
+        // 135 commits across 2 pages (100 + 35) collects all 135 in 2 requests.
+        state.hits.store(0, Ordering::Relaxed);
+        let commits_135 =
+            fetch_compare_commits(&base, Some("t"), "acme/app", "ios/v1.9.0", "ios/v1.9.1")
+                .await
+                .unwrap();
+        assert_eq!(state.hits.load(Ordering::Relaxed), 2);
+        assert_eq!(commits_135.len(), 135);
+        assert_eq!(commits_135[0], format!("{:040x}", 0));
+        assert_eq!(commits_135[134], format!("{:040x}", 134));
+        assert_eq!(
+            state.raw_uris.lock().unwrap().last().map(String::as_str),
+            Some("/repos/acme/app/compare/ios%2Fv1.9.0...ios%2Fv1.9.1?per_page=100&page=2")
+        );
+
+        // 300 commits across 3 pages caps at MAX_COMPARE_COMMITS (250) in 3 requests.
+        let cap_state = Arc::new(RefMock {
+            compare_total: 300,
+            ..RefMock::default()
+        });
+        let (cap_addr, cap_task) = start_ref_mock(Arc::clone(&cap_state)).await;
+        let commits_cap = fetch_compare_commits(
+            &format!("http://{cap_addr}"),
+            Some("t"),
+            "acme/app",
+            "v1",
+            "v2",
+        )
+        .await
+        .unwrap();
+        assert_eq!(cap_state.hits.load(Ordering::Relaxed), 3);
+        assert_eq!(commits_cap.len(), MAX_COMPARE_COMMITS);
+        assert_eq!(commits_cap[249], format!("{:040x}", 249));
+
+        task.abort();
+        cap_task.abort();
     }
 }

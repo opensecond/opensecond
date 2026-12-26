@@ -219,7 +219,7 @@ function buildFixtureClient() {
       childrenCanceled: 0,
       nextMissingProof: "PR #212 merge pending",
     },
-    statusLine: "PR #212 · Ready to merge",
+    statusLine: "In review",
   });
   const inReviewAccept = makeSummary({
     threadId: 424,
@@ -495,6 +495,7 @@ function buildFixtureClient() {
       removeRelation: vi.fn(),
       revertBeforeShip: vi.fn(),
       linkPr: vi.fn(),
+      recordBuildProvenance: vi.fn(),
     },
     trackIssue: vi.fn(() => Promise.resolve({ ok: true, key: "OS-500", room: 500, task: 500 })),
     sendThreadMessage: vi.fn(() => Promise.resolve({ ok: true })),
@@ -639,6 +640,172 @@ describe("Desktop Issues PR 5 Board, Finish-Line Panel & Older Issues", () => {
       fireEvent.click(screen.getByTestId("issue-close-by-hand-btn"));
     });
     await waitFor(() => expect(screen.getByText("Blocked by proof rules")).toBeInTheDocument());
+  });
+
+  it("renders PR 6 verified GitHub captions, failed CI styling, PR 7 build chips, and zero chip wrapper DOM when untracked", async () => {
+    const fixture = buildFixtureClient();
+    const { client, detailsById, board } = fixture;
+
+    // Verified merged Done issue with build tracking enabled
+    const shippedDone = makeSummary({
+      threadId: 601,
+      key: "OS-601",
+      stage: "done",
+      closureKind: "verified",
+      firstDoneAt: "2026-12-26T10:00:00Z",
+      buildTrackingEnabled: true,
+      buildLabel: "In build 10034",
+      shippedLabel: "In build 10034",
+      statusLine: "PR #212 merged · In build 10034",
+    });
+    // Tracked Done issue not in a build yet
+    const pendingBuildDone = makeSummary({
+      threadId: 602,
+      key: "OS-602",
+      stage: "done",
+      closureKind: "verified",
+      firstDoneAt: "2026-12-26T10:00:00Z",
+      buildTrackingEnabled: true,
+      buildLabel: "Not in a build yet",
+      shippedLabel: null,
+      statusLine: "Done",
+    });
+    // Failed CI In Review issue
+    const failedCiItem = makeSummary({
+      threadId: 603,
+      key: "OS-603",
+      stage: "in_review",
+      proofSummary: {
+        requiredTotal: 1,
+        requiredPassed: 0,
+        requiredFailed: 1,
+        requiredWaived: 0,
+        childrenRequiredTotal: 0,
+        childrenDone: 0,
+        childrenCanceled: 0,
+        nextMissingProof: "Checks failed, 2 of 7",
+      },
+      statusLine: "PR #88 · Checks failed, 2 of 7",
+    });
+    // Non-code Done issue with buildTrackingEnabled === false (zero wrapper DOM!)
+    const untrackedDone = makeSummary({
+      threadId: 604,
+      key: "OS-604",
+      stage: "done",
+      closureKind: "verified",
+      buildTrackingEnabled: false,
+      buildLabel: null,
+      shippedLabel: null,
+      statusLine: "Done",
+    });
+
+    board.columns.inReview.push(failedCiItem);
+    board.columns.done.push(shippedDone, pendingBuildDone, untrackedDone);
+
+    detailsById[601] = makeDetail(601, "Shipped push fix", {
+      ...shippedDone,
+      children: [],
+      proofChecks: [],
+      evidence: [
+        {
+          id: 501,
+          kind: "pr",
+          externalUri: "https://github.com/acme/app/pull/212",
+          externalId: "github:acme/app#212",
+          state: "merged",
+          trustLevel: "verified_external",
+          sourcePlugin: "jisr",
+          observedAt: "2026-12-26T10:00:00Z",
+          updatedAt: "2026-12-26T10:00:00Z",
+          pr: { repo: "acme/app", number: 212, mergeState: "merged", confirmedBy: "github" },
+        },
+      ],
+      regressionLinks: [],
+      statusHistory: [],
+    });
+    detailsById[602] = makeDetail(602, "Pending build fix", {
+      ...pendingBuildDone,
+      children: [],
+      proofChecks: [],
+      evidence: [],
+      regressionLinks: [],
+      statusHistory: [],
+    });
+    detailsById[603] = makeDetail(603, "Broken CI PR", {
+      ...failedCiItem,
+      children: [],
+      proofChecks: [],
+      evidence: [
+        {
+          id: 502,
+          kind: "pr",
+          externalUri: "https://github.com/acme/app/pull/88",
+          externalId: "github:acme/app#88",
+          state: "open",
+          trustLevel: "verified_external",
+          sourcePlugin: "jisr",
+          observedAt: "2026-12-26T10:00:00Z",
+          updatedAt: "2026-12-26T10:00:00Z",
+          pr: { repo: "acme/app", number: 88, mergeState: "checks_failed", confirmedBy: "github" },
+        },
+        {
+          id: 503,
+          kind: "ci_suite",
+          externalUri: "https://github.com/acme/app/pull/88/checks",
+          externalId: "github:acme/app#88",
+          state: "failed",
+          trustLevel: "verified_external",
+          sourcePlugin: "jisr",
+          observedAt: "2026-12-26T10:00:00Z",
+          updatedAt: "2026-12-26T10:00:00Z",
+          ci: { repo: "acme/app", headSha: "abc", passedCount: 5, failedCount: 2, pendingCount: 0, totalCount: 7 },
+        },
+      ],
+      regressionLinks: [],
+      statusHistory: [],
+    });
+    detailsById[604] = makeDetail(604, "Untracked non-code issue", {
+      ...untrackedDone,
+      children: [],
+      proofChecks: [],
+      evidence: [],
+      regressionLinks: [],
+      statusHistory: [],
+    });
+
+    renderIssuesRoom(client);
+
+    // Board corners: shipped build wins on 601, regression wins on 398, pending build stays OS-602 on card
+    await waitFor(() => expect(screen.getByTestId("issue-card-corner-601")).toHaveTextContent("In build 10034"));
+    expect(screen.getByTestId("issue-card-corner-601")).toHaveAttribute("data-corner-kind", "build");
+    expect(screen.getByTestId("issue-card-corner-398")).toHaveTextContent("Regression found");
+    expect(screen.getByTestId("issue-card-corner-398")).toHaveAttribute("data-corner-kind", "regression");
+    expect(screen.getByTestId("issue-card-corner-602")).toHaveTextContent("OS-602");
+    expect(screen.getByTestId("issue-board-card-603")).toHaveTextContent("Checks failed, 2 of 7");
+
+    // Detail 601: Confirmed by GitHub + In build 10034 chip
+    fireEvent.click(screen.getByTestId("issue-board-card-601"));
+    await waitFor(() => expect(screen.getByTestId("issue-build-chip")).toHaveTextContent("In build 10034"));
+    expect(screen.getByTestId("issue-build-chip")).toHaveAttribute("data-shipped", "true");
+    expect(screen.getByTestId("issue-parent-github-caption")).toHaveTextContent("Confirmed by GitHub");
+
+    // Detail 602: Not in a build yet chip
+    fireEvent.click(screen.getByTestId("issue-board-card-602"));
+    await waitFor(() => expect(screen.getByTestId("issue-build-chip")).toHaveTextContent("Not in a build yet"));
+    expect(screen.getByTestId("issue-build-chip")).toHaveAttribute("data-shipped", "false");
+
+    // Detail 603: GitHub confirms these + bad glyph + no build chip
+    fireEvent.click(screen.getByTestId("issue-board-card-603"));
+    await waitFor(() => expect(screen.getByTestId("issue-parent-github-caption")).toHaveTextContent("GitHub confirms these"));
+    expect(screen.getByTestId("issue-detail-panel").querySelector("[data-glyph='bad']")).not.toBeNull();
+    expect(screen.queryByTestId("issue-build-chip")).not.toBeInTheDocument();
+
+    // Detail 604: ZERO chip wrapper DOM when buildTrackingEnabled === false and no regression
+    fireEvent.click(screen.getByTestId("issue-board-card-604"));
+    await waitFor(() => expect(screen.getByTestId("issue-detail-panel")).toHaveTextContent("OS-604"));
+    expect(screen.queryByTestId("issue-detail-chips")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("issue-build-chip")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("issue-parent-github-caption")).not.toBeInTheDocument();
   });
 
   it("opens OlderIssuesPanel from Done showing older Done and cancelled pre-search, then searches all issues", async () => {

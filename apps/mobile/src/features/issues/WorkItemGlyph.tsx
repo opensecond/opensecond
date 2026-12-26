@@ -7,6 +7,7 @@ import { useTheme } from "@/theme";
 /**
  * 16px/22px/28px PR 5 work-item status glyph matching Doop `pufMUVMvao`:
  * - `ok`: filled green circle + checkmark (proven)
+ * - `bad`: filled red circle + X cross (failed CI)
  * - `hand`: filled grey circle + checkmark (closed by hand or before proof was saved)
  * - `go`: green ring + dot (agent working)
  * - `need`: solid amber dot (needs you)
@@ -28,6 +29,11 @@ export function WorkItemGlyph({ state, size = 16, hollowColor }: { state: Pr5Gly
         <>
           <Circle cx="8" cy="8" r="7.5" fill={okColor} />
           <Path d="M4.8 8.3l2.2 2.2 4.3-4.7" stroke={colors.background} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : state === "bad" ? (
+        <>
+          <Circle cx="8" cy="8" r="7.5" fill={colors.danger} />
+          <Path d="M5.4 5.4l5.2 5.2M10.6 5.4l-5.2 5.2" stroke={colors.background} strokeWidth="1.8" strokeLinecap="round" />
         </>
       ) : state === "go" ? (
         <>

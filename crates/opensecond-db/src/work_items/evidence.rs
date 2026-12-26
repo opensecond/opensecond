@@ -137,6 +137,7 @@ impl WorkItemStore {
 
         let txn = begin_write(&self.conn).await?;
         let (tw, _rm) = load_work_item_row(&txn, input.thread_id).await?;
+        let parent_thread_id = tw.parent_thread_id.map(opensecond_core::RoomId::new);
         let current_stage = stage_from_row(&tw)?;
         if input.kind == EvidenceKind::Pr
             && input.state == EvidenceState::Reverted
@@ -452,6 +453,15 @@ impl WorkItemStore {
                 active.decide_by = Set(None);
                 active.updated = Set(updated_ms);
                 active.update(&txn).await?;
+                let _ = Box::pin(
+                    crate::release_builds::propagate_child_builds_to_parent_in_tx(
+                        &txn,
+                        input.thread_id,
+                        ActorKind::System,
+                        now,
+                    ),
+                )
+                .await?;
                 append_event_in_tx(
                     &txn,
                     &NewWorkEvent {
@@ -545,7 +555,37 @@ impl WorkItemStore {
             if transitioned_to.is_some()
                 && let Some(parent_id) = parent
             {
-                reconciled_parents = reconcile_parent_in_tx(&txn, parent_id, now, 0).await?;
+                reconciled_parents =
+                    Box::pin(reconcile_parent_in_tx(&txn, parent_id, now, 0)).await?;
+            }
+        }
+
+        if input.trust_level != EvidenceTrustLevel::UnverifiedClaim
+            && ((input.kind == EvidenceKind::Pr && input.state == EvidenceState::Merged)
+                || (input.kind == EvidenceKind::Commit && input.state == EvidenceState::Passed))
+            && let Some(ref commit_sha) = evidence.commit_sha
+            && let Some(repo) = crate::release_builds::repo_from_evidence_fields(
+                evidence.kind,
+                evidence.external_id.as_deref(),
+                &evidence.external_uri,
+                &evidence.payload_json,
+            )
+        {
+            let propagated = Box::pin(
+                crate::release_builds::attach_existing_builds_for_commit_in_tx(
+                    &txn,
+                    input.thread_id,
+                    parent_thread_id,
+                    &repo,
+                    commit_sha,
+                    now,
+                ),
+            )
+            .await?;
+            for pid in propagated {
+                if !reconciled_parents.contains(&pid) {
+                    reconciled_parents.push(pid);
+                }
             }
         }
 

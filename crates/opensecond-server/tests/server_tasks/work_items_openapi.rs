@@ -817,6 +817,73 @@ pub(crate) async fn work_item_routes_cover_all_documented_statuses() {
         409
     );
 
+    // Build provenance: 401 (anonymous), 403 (execution token), 400 (bad input), 200 (ok), 409 (conflict).
+    let sha_a = "1111111111111111111111111111111111111111";
+    let sha_b = "2222222222222222222222222222222222222222";
+    let build_body = json!({
+        "platform": "mac",
+        "repo": "acme/app",
+        "buildNumber": "10034",
+        "version": "1.2.3",
+        "commitSha": sha_a,
+        "commitShas": [sha_a],
+        "releaseTag": "v1.2.3",
+        "publishedAt": "2026-12-26T12:00:00Z"
+    });
+    assert_eq!(
+        app.call(Call::post(paths::BUILDS_PROVENANCE).json(&build_body))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        app.call(bearer(
+            Call::post(paths::BUILDS_PROVENANCE).json(&build_body),
+            &peer_tok
+        ))
+        .await
+        .status,
+        403
+    );
+    assert_eq!(
+        app.call(
+            Call::post(paths::BUILDS_PROVENANCE)
+                .token(&session)
+                .json(&json!({
+                    "platform": "mac",
+                    "repo": "bad-repo",
+                    "buildNumber": "10034",
+                    "commitSha": sha_a,
+                    "publishedAt": "2026-12-26T12:00:00Z"
+                }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post(paths::BUILDS_PROVENANCE)
+                .token(&session)
+                .json(&build_body)
+        )
+        .await
+        .status,
+        200
+    );
+    let mut conflict_body = build_body.clone();
+    conflict_body["commitSha"] = json!(sha_b);
+    assert_eq!(
+        app.call(
+            Call::post(paths::BUILDS_PROVENANCE)
+                .token(&session)
+                .json(&conflict_body)
+        )
+        .await
+        .status,
+        409
+    );
+
     // Keep unused imports clean by exercising check & evidence types in shipped check verification.
     let _ = (
         CheckKind::OwnerAccepted,

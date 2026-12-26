@@ -231,6 +231,7 @@ vi.mock("@/theme", () => ({
         text: tones.text,
         textSecondary: tones.textSecondary,
         textTertiary: tones.textTertiary,
+        danger: tones.statusError,
         statusWarningBg: tones.statusWarningBg,
       },
       warm,
@@ -781,6 +782,134 @@ describe("Mobile Issues PR 5 Board, Finish-Line Detail & Older Issues", () => {
     );
     expect(canceledHtml).toContain('aria-label="Cancelled"');
     expect(canceledHtml).not.toContain("Stage undefined");
+  });
+
+  it("renders PR 6 GitHub captions, failed CI bad glyph, PR 7 build chip, and zero chip wrapper when untracked", () => {
+    const shippedSummary = makeSummary({
+      threadId: 801,
+      key: "OS-801",
+      stage: "done",
+      closureKind: "verified",
+      buildTrackingEnabled: true,
+      buildLabel: "In build 10034",
+      shippedLabel: "In build 10034",
+      statusLine: "PR #212 merged · In build 10034",
+    });
+    mockStateMap.detailById[801] = {
+      ...makeThread(801, "Shipped fix", shippedSummary),
+      workItemDetail: {
+        ...shippedSummary,
+        children: [],
+        proofChecks: [],
+        evidence: [
+          {
+            id: 901,
+            kind: "pr",
+            externalUri: "https://github.com/acme/app/pull/212",
+            externalId: "github:acme/app#212",
+            state: "merged",
+            trustLevel: "verified_external",
+            sourcePlugin: "jisr",
+            observedAt: "2026-12-26T10:00:00Z",
+            updatedAt: "2026-12-26T10:00:00Z",
+            pr: { repo: "acme/app", number: 212, mergeState: "merged", confirmedBy: "github" },
+          },
+        ],
+        regressionLinks: [],
+        statusHistory: [],
+      },
+    };
+    const shippedHtml = renderToStaticMarkup(
+      <IssueDetailScreen
+        route={{ key: "r801", name: "IssueDetail", params: { threadId: 801, key: "OS-801", spaceId: 1 } }}
+        navigation={{ goBack: vi.fn(), navigate: vi.fn(), push: vi.fn() } as never}
+      />,
+    );
+    expect(shippedHtml).toContain('data-testid="mobile-issue-build-chip"');
+    expect(shippedHtml).toContain("In build 10034");
+    expect(shippedHtml).toContain("Confirmed by GitHub");
+
+    const untrackedSummary = makeSummary({
+      threadId: 802,
+      key: "OS-802",
+      stage: "done",
+      closureKind: "verified",
+      buildTrackingEnabled: false,
+      buildLabel: null,
+      shippedLabel: null,
+    });
+    mockStateMap.detailById[802] = {
+      ...makeThread(802, "Untracked done", untrackedSummary),
+      workItemDetail: {
+        ...untrackedSummary,
+        children: [],
+        proofChecks: [],
+        evidence: [],
+        regressionLinks: [],
+        statusHistory: [],
+      },
+    };
+    const untrackedHtml = renderToStaticMarkup(
+      <IssueDetailScreen
+        route={{ key: "r802", name: "IssueDetail", params: { threadId: 802, key: "OS-802", spaceId: 1 } }}
+        navigation={{ goBack: vi.fn(), navigate: vi.fn(), push: vi.fn() } as never}
+      />,
+    );
+    expect(untrackedHtml).not.toContain('data-testid="mobile-issue-detail-chips"');
+    expect(untrackedHtml).not.toContain('data-testid="mobile-issue-build-chip"');
+    expect(untrackedHtml).not.toContain("Confirmed by GitHub");
+    expect(untrackedHtml).not.toContain("Not in a build yet");
+
+    const failedSummary = makeSummary({
+      threadId: 803,
+      key: "OS-803",
+      stage: "in_review",
+      proofSummary: {
+        requiredTotal: 1,
+        requiredPassed: 0,
+        requiredFailed: 1,
+        requiredWaived: 0,
+        childrenRequiredTotal: 0,
+        childrenDone: 0,
+        childrenCanceled: 0,
+        nextMissingProof: "Checks failed, 1 of 7",
+      },
+      statusLine: "PR #88 · Checks failed, 1 of 7",
+    });
+    mockStateMap.detailById[803] = {
+      ...makeThread(803, "Failed CI", failedSummary),
+      workItemDetail: {
+        ...failedSummary,
+        children: [],
+        proofChecks: [],
+        evidence: [
+          {
+            id: 902,
+            kind: "ci_suite",
+            externalUri: "https://github.com/acme/app/pull/88/checks",
+            externalId: "github:acme/app#88",
+            state: "failed",
+            trustLevel: "verified_external",
+            sourcePlugin: "jisr",
+            observedAt: "2026-12-26T10:00:00Z",
+            updatedAt: "2026-12-26T10:00:00Z",
+            ci: { repo: "acme/app", headSha: "abc", passedCount: 6, failedCount: 1, pendingCount: 0, totalCount: 7 },
+          },
+        ],
+        regressionLinks: [],
+        statusHistory: [],
+      },
+    };
+    const failedHtml = renderToStaticMarkup(
+      <IssueDetailScreen
+        route={{ key: "r803", name: "IssueDetail", params: { threadId: 803, key: "OS-803", spaceId: 1 } }}
+        navigation={{ goBack: vi.fn(), navigate: vi.fn(), push: vi.fn() } as never}
+      />,
+    );
+    expect(failedHtml).toContain("Checks failed, 1 of 7");
+    expect(failedHtml).toContain("GitHub confirms this");
+    expect(failedHtml).toContain("work-item-glyph-bad");
+    expect(failedHtml).not.toContain('data-testid="mobile-issue-build-chip"');
   });
 
   it("targets child threadId in updateCheck (invalidating parent+child) and skips transitionStage on working addWork", async () => {

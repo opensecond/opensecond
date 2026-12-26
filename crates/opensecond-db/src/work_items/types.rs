@@ -302,6 +302,8 @@ pub struct WorkItemSnapshot {
     pub latest_status_event: Option<StoredWorkEvent>,
     /// Deterministic single-line status summary composed by `opensecond-core`.
     pub status_line: String,
+    /// Whether release-build provenance tracking is enabled for this item's target repo(s).
+    pub build_tracking_enabled: bool,
 }
 
 /// Finish-line child projection with topological dependencies and checks.
@@ -317,6 +319,8 @@ pub struct WorkItemChildSnapshot {
     pub depends_on_child_ids: Vec<RoomId>,
     /// Checks attached to this child.
     pub checks: Vec<StoredWorkCheck>,
+    /// Evidence rows attached directly to this child.
+    pub evidence: Vec<StoredWorkEvidence>,
 }
 
 /// Full detail projection for one work item including finish-line children, checks, evidence,

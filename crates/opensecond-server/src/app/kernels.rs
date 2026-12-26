@@ -119,6 +119,7 @@ pub(crate) struct ChatKernel {
 pub(crate) struct ThreadWorkKernel {
     pub(super) tasks: TaskService,
     pub(super) work_items: opensecond_db::WorkItemStore,
+    pub(super) release_builds: opensecond_db::ReleaseBuildStore,
     pub(super) task_threads: TaskThreadService,
     pub(super) proposals: crate::services::proposals::ProposalService,
     pub(super) nodes: NodeService,

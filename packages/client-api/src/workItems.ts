@@ -9,6 +9,8 @@ import type {
   IssuesBoardResponse,
   LinkPrEvidenceRequest,
   LinkPrEvidenceResponse,
+  RecordBuildProvenanceRequest,
+  RecordBuildProvenanceResponse,
   RevertBeforeShipRequest,
   RevertBeforeShipResponse,
   ThreadDetail,
@@ -40,6 +42,9 @@ export interface WorkItemRequestOptions {
 
 /** Route for fetching the Space issues board projection (`GET /api/issues/board`). */
 export const ISSUES_BOARD_PATH = "/api/issues/board";
+
+/** Route for recording repository- and commit-scoped release build provenance (`POST /api/builds/provenance`). */
+export const BUILDS_PROVENANCE_PATH = "/api/builds/provenance";
 
 /** Machine-readable refusal codes emitted by the server's work-item lifecycle routes. */
 export const WORK_ITEM_ERROR_CODES = {
@@ -287,6 +292,15 @@ export function linkWorkItemPr(
   return http.post<LinkPrEvidenceResponse>(threadWorkLinkPrPath(threadRef), request, buildRequestOptions(options));
 }
 
+/** Records repository- and commit-scoped release build provenance (`POST /api/builds/provenance`). */
+export function recordBuildProvenance(
+  http: WorkItemsHttp,
+  request: RecordBuildProvenanceRequest,
+  options?: WorkItemRequestOptions,
+): Promise<RecordBuildProvenanceResponse> {
+  return http.post<RecordBuildProvenanceResponse>(BUILDS_PROVENANCE_PATH, request, buildRequestOptions(options));
+}
+
 /** Creates a typed client facade bound to `http` covering all work-item lifecycle endpoints. */
 export function createWorkItemsClient(http: WorkItemsHttp) {
   return {
@@ -314,6 +328,8 @@ export function createWorkItemsClient(http: WorkItemsHttp) {
       revertWorkItemBeforeShip(http, threadRef, request, options),
     linkPr: (threadRef: string | number, request: LinkPrEvidenceRequest, options?: WorkItemRequestOptions) =>
       linkWorkItemPr(http, threadRef, request, options),
+    recordBuildProvenance: (request: RecordBuildProvenanceRequest, options?: WorkItemRequestOptions) =>
+      recordBuildProvenance(http, request, options),
   };
 }
 

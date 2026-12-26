@@ -1,7 +1,14 @@
 // License: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it } from "vitest";
-import type { WorkAssignment, WorkItemChildView, WorkItemDetail, WorkItemSummary } from "@opensecond/api-types";
+import type {
+  ProofCheckView,
+  WorkAssignment,
+  WorkEvidenceView,
+  WorkItemChildView,
+  WorkItemDetail,
+  WorkItemSummary,
+} from "@opensecond/api-types";
 import {
   buildWorkItemMetaIndex,
   computePr5BoardCounts,
@@ -93,20 +100,18 @@ function makeDetail(overrides: Partial<WorkItemDetail> = {}): WorkItemDetail {
   };
 }
 
-function assertNoPr5ForbiddenStrings(text: string) {
-  expect(text).not.toMatch(/PR #\d+/i);
+function assertNoUnverifiedLeaks(text: string) {
   expect(text).not.toMatch(/Confirmed by GitHub/i);
   expect(text).not.toMatch(/GitHub confirms/i);
+  expect(text).not.toMatch(/PR #\d+/i);
   expect(text).not.toMatch(/Checks passed/i);
   expect(text).not.toMatch(/Checks failed/i);
   expect(text).not.toMatch(/merge queue/i);
-  expect(text).not.toMatch(/Ready to merge/i);
   expect(text).not.toMatch(/In build \d+/i);
   expect(text).not.toMatch(/Not in a build yet/i);
-  expect(text).not.toMatch(/reverted before it shipped/i);
 }
 
-describe("workItemPresentation (PR 5 strict templates)", () => {
+describe("workItemPresentation (PR 6/7 truthful GitHub & build provenance gating)", () => {
   it("exports exactly the four visible board stages without Backlog", () => {
     expect(PR5_BOARD_STAGES).toEqual(["todo", "working", "in_review", "done"]);
     expect(PR5_EMPTY_STAGE_COPY).toEqual({
@@ -117,10 +122,10 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
     });
   });
 
-  it("never leaks PR numbers, CI counts, GitHub labels, merge queue, or build chips in PR 5 cards or detail", () => {
+  it("surfaces verified GitHub PR/CI badges and captions while hiding unverified claims and untracked build chips", () => {
     const summary = makeSummary({
       stage: "in_review",
-      buildTrackingEnabled: true,
+      buildTrackingEnabled: false,
       buildLabel: "In build 10034",
       shippedLabel: "In build 10034",
       proofSummary: {
@@ -133,7 +138,7 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
         childrenCanceled: 0,
         nextMissingProof: "PR #212 merge pending",
       },
-      statusLine: "PR #212 · Ready to merge · 2nd in merge queue · 5 of 7 checks passed",
+      statusLine: "PR #212, 2nd in merge queue · Checks pass, 7 of 7",
     });
     const card = projectPr5BoardCard(
       summary,
@@ -150,12 +155,13 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
       { nowMs: NOW_MS },
     );
 
-    expect(card.statusText).toBe("Merge not confirmed");
+    expect(card.statusText).toBe("PR #212, 2nd in merge queue · Checks pass, 7 of 7");
     expect(card.glyph).toBe("hollow");
+    expect(card.isFailed).toBe(false);
     expect(card.cornerLabel).toBe("OS-419");
-    assertNoPr5ForbiddenStrings(JSON.stringify(card));
+    expect(card.isBuildCorner).toBe(false);
 
-    const childWithPr: WorkItemChildView = {
+    const childWithVerifiedPr: WorkItemChildView = {
       threadId: 1001,
       key: "OS-1001",
       title: "Refresh the push token nightly",
@@ -164,8 +170,40 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
       lead: theo,
       dependsOnChildIds: [],
       proofChecks: [
-        { id: 11, kind: "ci_green", label: "CI", required: true, status: "passed" },
-        { id: 12, kind: "pr_merged", label: "PR #212", required: true, status: "pending" },
+        { id: 11, kind: "ci_green", label: "CI", required: true, status: "passed", targetRef: "github:org/repo#212" },
+        { id: 12, kind: "pr_merged", label: "PR #212", required: true, status: "pending", targetRef: "github:org/repo#212" },
+      ],
+      evidence: [
+        {
+          id: 50,
+          kind: "pr",
+          externalUri: "https://github.com/org/repo/pull/212",
+          externalId: "github:org/repo#212",
+          state: "open",
+          trustLevel: "verified_external",
+          sourcePlugin: "jisr",
+          observedAt: "2026-12-26T09:12:00Z",
+          updatedAt: "2026-12-26T09:12:00Z",
+          pr: {
+            repo: "org/repo",
+            number: 212,
+            mergeState: "in_merge_queue",
+            mergeQueuePosition: 2,
+            confirmedBy: "github",
+          },
+        },
+        {
+          id: 51,
+          kind: "ci_suite",
+          externalUri: "https://github.com/org/repo/pull/212/checks",
+          externalId: "github:org/repo#212",
+          state: "passed",
+          trustLevel: "verified_external",
+          sourcePlugin: "jisr",
+          observedAt: "2026-12-26T09:12:00Z",
+          updatedAt: "2026-12-26T09:12:00Z",
+          ci: { repo: "org/repo", headSha: "abc", passedCount: 7, failedCount: 0, pendingCount: 0, totalCount: 7 },
+        },
       ],
     };
     const childWithReport: WorkItemChildView = {
@@ -184,48 +222,228 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
       buildTrackingEnabled: true,
       buildLabel: "In build 10035",
       shippedLabel: "In build 10035",
-      children: [childWithPr, childWithReport],
-      proofChecks: [{ id: 12, kind: "pr_merged", label: "PR #212", required: true, status: "pending" }],
-      evidence: [
-        {
-          id: 50,
-          kind: "pr",
-          externalUri: "https://github.com/org/repo/pull/212",
-          state: "open",
-          trustLevel: "verified_external",
-          sourcePlugin: "jisr",
-          observedAt: "2026-12-26T09:12:00Z",
-          updatedAt: "2026-12-26T09:12:00Z",
-          pr: {
-            repo: "org/repo",
-            number: 212,
-            mergeState: "in_merge_queue",
-            mergeQueuePosition: 2,
-            confirmedBy: "github",
-          },
-        },
-        {
-          id: 51,
-          kind: "ci_suite",
-          externalUri: "https://github.com/org/repo/actions/runs/9",
-          state: "passed",
-          trustLevel: "verified_external",
-          sourcePlugin: "jisr",
-          observedAt: "2026-12-26T09:12:00Z",
-          updatedAt: "2026-12-26T09:12:00Z",
-          ci: { repo: "org/repo", headSha: "abc", passedCount: 7, failedCount: 0, pendingCount: 0, totalCount: 7 },
-        },
-      ],
+      children: [childWithVerifiedPr, childWithReport],
+      proofChecks: [],
+      evidence: [],
     });
 
     const view = projectPr5IssueDetail(detail, undefined, { nowMs: NOW_MS });
-    expect(view.sentence).toEqual({ bold: "Finished, but not done.", rest: "The merge is not confirmed." });
-    expect(view.finishRow.subtitle).toBe("The merge is confirmed");
+    expect(view.sentence).toEqual({ bold: "Finished, but not done.", rest: "PR #212 is not merged yet." });
+    expect(view.buildChip).toBeNull(); // Never show build chip while in_review
     const prChild = view.parts.find((p) => p.threadId === 1001)!;
-    expect(prChild.proofRows).toEqual([expect.objectContaining({ label: "Merge not confirmed", glyph: "hollow" })]);
-    // Parts have no saved dependency -> strictly no connector line between them
+    expect(prChild.proofRows.map((r) => ({ label: r.label, glyph: r.glyph }))).toEqual([
+      { label: "PR #212, 2nd in merge queue", glyph: "hollow" },
+      { label: "Checks passed, 7 of 7", glyph: "ok" },
+    ]);
+    expect(prChild.githubCaption).toBe("GitHub confirms these");
     expect(view.parts.every((p) => p.connectsToNext === null)).toBe(true);
-    assertNoPr5ForbiddenStrings(JSON.stringify(view));
+
+    // Unverified claim NEVER renders GitHub attribution, PR number, or queue ordinal.
+    const unverifiedView = projectPr5IssueDetail(
+      makeDetail({
+        stage: "in_review",
+        buildTrackingEnabled: false,
+        proofChecks: [{ id: 20, kind: "pr_merged", label: "PR #999", required: true, status: "pending", targetRef: "github:org/repo#999" }],
+        evidence: [
+          {
+            id: 90,
+            kind: "pr",
+            externalUri: "https://github.com/org/repo/pull/999",
+            externalId: "github:org/repo#999",
+            state: "open",
+            trustLevel: "unverified_claim",
+            sourcePlugin: "agent",
+            observedAt: "2026-12-26T09:12:00Z",
+            updatedAt: "2026-12-26T09:12:00Z",
+            pr: {
+              repo: "org/repo",
+              number: 999,
+              mergeState: "in_merge_queue",
+              mergeQueuePosition: 1,
+              confirmedBy: "agent",
+            },
+          },
+        ],
+      }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(unverifiedView.parentGithubCaption).toBeNull();
+    expect(unverifiedView.parentProofRows).toEqual([expect.objectContaining({ label: "Merge not confirmed", glyph: "hollow" })]);
+    assertNoUnverifiedLeaks(JSON.stringify(unverifiedView));
+
+    // Null mergeQueuePosition NEVER fabricates an ordinal.
+    const noQueuePosView = projectPr5IssueDetail(
+      makeDetail({
+        stage: "in_review",
+        evidence: [
+          {
+            id: 91,
+            kind: "pr",
+            externalUri: "https://github.com/org/repo/pull/77",
+            externalId: "github:org/repo#77",
+            state: "open",
+            trustLevel: "verified_external",
+            sourcePlugin: "jisr",
+            observedAt: "2026-12-26T09:12:00Z",
+            updatedAt: "2026-12-26T09:12:00Z",
+            pr: {
+              repo: "org/repo",
+              number: 77,
+              mergeState: "in_merge_queue",
+              mergeQueuePosition: null,
+              confirmedBy: "github",
+            },
+          },
+        ],
+      }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(noQueuePosView.parentProofRows[0]?.label).toBe("PR #77, in merge queue");
+    expect(noQueuePosView.parentGithubCaption).toBe("GitHub confirms this");
+  });
+
+  it("gates build chips strictly on Done + buildTrackingEnabled and prioritizes Regression found over build on card corner", () => {
+    const doneShipped = makeSummary({
+      threadId: 500,
+      key: "OS-500",
+      stage: "done",
+      closureKind: "verified",
+      firstDoneAt: "2026-12-26T10:00:00Z",
+      buildTrackingEnabled: true,
+      buildLabel: "In build 10034",
+      shippedLabel: "In build 10034",
+      statusLine: "PR #212 merged · In build 10034",
+    });
+    const shippedCard = projectPr5BoardCard(doneShipped, undefined, { nowMs: NOW_MS });
+    expect(shippedCard.cornerLabel).toBe("In build 10034");
+    expect(shippedCard.isBuildCorner).toBe(true);
+    expect(shippedCard.isRegressionCorner).toBe(false);
+    expect(shippedCard.statusText).toMatch(/^Merged /);
+
+    const shippedDetail = projectPr5IssueDetail(
+      {
+        ...doneShipped,
+        children: [],
+        proofChecks: [],
+        evidence: [
+          {
+            id: 60,
+            kind: "pr",
+            externalUri: "https://github.com/org/repo/pull/212",
+            externalId: "github:org/repo#212",
+            state: "merged",
+            trustLevel: "verified_external",
+            sourcePlugin: "jisr",
+            observedAt: "2026-12-26T10:00:00Z",
+            updatedAt: "2026-12-26T10:00:00Z",
+            pr: { repo: "org/repo", number: 212, mergeState: "merged", confirmedBy: "github" },
+          },
+        ],
+        regressionLinks: [],
+        statusHistory: [],
+      },
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(shippedDetail.buildChip).toEqual({ label: "In build 10034", isShipped: true });
+    expect(shippedDetail.parentGithubCaption).toBe("Confirmed by GitHub");
+    expect(shippedDetail.sentence?.rest).toContain("PR #212 was merged");
+    expect(shippedDetail.lastMoveLine).toBe("Set by the merge, not by an agent");
+
+    // Tracked repo not yet shipped: detail shows "Not in a build yet", card corner stays OS-501.
+    const donePendingBuild = makeSummary({
+      threadId: 501,
+      key: "OS-501",
+      stage: "done",
+      closureKind: "verified",
+      buildTrackingEnabled: true,
+      buildLabel: "Not in a build yet",
+      shippedLabel: null,
+    });
+    expect(projectPr5BoardCard(donePendingBuild, undefined, { nowMs: NOW_MS }).cornerLabel).toBe("OS-501");
+    expect(
+      projectPr5IssueDetail(
+        { ...donePendingBuild, children: [], proofChecks: [], evidence: [], regressionLinks: [], statusHistory: [] },
+        undefined,
+        {
+          nowMs: NOW_MS,
+        },
+      ).buildChip,
+    ).toEqual({ label: "Not in a build yet", isShipped: false });
+
+    // Untracked repo: buildChip is strictly null even if stale labels exist.
+    const doneUntracked = makeSummary({
+      threadId: 502,
+      key: "OS-502",
+      stage: "done",
+      closureKind: "verified",
+      buildTrackingEnabled: false,
+      buildLabel: "Not in a build yet",
+      shippedLabel: "In build 999",
+    });
+    expect(projectPr5BoardCard(doneUntracked, undefined, { nowMs: NOW_MS }).cornerLabel).toBe("OS-502");
+    expect(
+      projectPr5IssueDetail(
+        { ...doneUntracked, children: [], proofChecks: [], evidence: [], regressionLinks: [], statusHistory: [] },
+        undefined,
+        {
+          nowMs: NOW_MS,
+        },
+      ).buildChip,
+    ).toBeNull();
+  });
+
+  it("shows failed CI as bad glyph and marks card isFailed", () => {
+    const failedSummary = makeSummary({
+      threadId: 505,
+      key: "OS-505",
+      stage: "in_review",
+      proofSummary: {
+        requiredTotal: 1,
+        requiredPassed: 0,
+        requiredFailed: 1,
+        requiredWaived: 0,
+        childrenRequiredTotal: 0,
+        childrenDone: 0,
+        childrenCanceled: 0,
+        nextMissingProof: "Checks failed, 2 of 7",
+      },
+      statusLine: "PR #88 · Checks failed, 2 of 7",
+    });
+    const failedCard = projectPr5BoardCard(failedSummary, undefined, { nowMs: NOW_MS });
+    expect(failedCard.isFailed).toBe(true);
+    expect(failedCard.glyph).toBe("bad");
+    expect(failedCard.statusText).toBe("Checks failed, 2 of 7");
+
+    const failedDetail = projectPr5IssueDetail(
+      {
+        ...failedSummary,
+        children: [],
+        proofChecks: [],
+        evidence: [
+          {
+            id: 70,
+            kind: "ci_suite",
+            externalUri: "https://github.com/org/repo/pull/88/checks",
+            externalId: "github:org/repo#88",
+            state: "failed",
+            trustLevel: "verified_external",
+            sourcePlugin: "jisr",
+            observedAt: "2026-12-26T10:00:00Z",
+            updatedAt: "2026-12-26T10:00:00Z",
+            ci: { repo: "org/repo", headSha: "def", passedCount: 5, failedCount: 2, pendingCount: 0, totalCount: 7 },
+          },
+        ],
+        regressionLinks: [],
+        statusHistory: [],
+      },
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(failedDetail.parentProofRows[0]).toMatchObject({ glyph: "bad", label: "Checks failed, 2 of 7" });
+    expect(failedDetail.parentGithubCaption).toBe("GitHub confirms this");
   });
 
   it("distinguishes verified green ticks, explicit manual close grey ticks, and pre-evidence grey ticks", () => {
@@ -420,7 +638,7 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
     expect(emptyWorking.finishRow.subtitle).toBe("Sam or you close it");
   });
 
-  it("shows Regression found corner label and links without any build chip", () => {
+  it("shows Regression found corner label over build chip and keeps buildChip when tracked", () => {
     const doneWithReg = makeSummary({
       threadId: 398,
       key: "OS-398",
@@ -428,6 +646,7 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
       closureKind: "verified",
       buildTrackingEnabled: true,
       buildLabel: "In build 10029",
+      shippedLabel: "In build 10029",
       regressionFound: true,
       regressions: [
         {
@@ -444,7 +663,7 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
     const card = projectPr5BoardCard(doneWithReg, undefined, { nowMs: NOW_MS });
     expect(card.cornerLabel).toBe("Regression found");
     expect(card.isRegressionCorner).toBe(true);
-    assertNoPr5ForbiddenStrings(JSON.stringify(card));
+    expect(card.isBuildCorner).toBe(false);
 
     const detail = projectPr5IssueDetail(
       { ...doneWithReg, children: [], proofChecks: [], evidence: [], regressionLinks: [], statusHistory: [] },
@@ -452,7 +671,7 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
       { nowMs: NOW_MS },
     );
     expect(detail.regressionChip).toEqual({ kind: "found", label: "Regression found: OS-433", targetThreadId: 433, targetKey: "OS-433" });
-    assertNoPr5ForbiddenStrings(JSON.stringify(detail));
+    expect(detail.buildChip).toEqual({ label: "In build 10029", isShipped: true });
   });
 
   it("projects older issues cleanly without PR/merge wording and computes real stage counts", () => {
@@ -504,7 +723,7 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
     expect(preSearch.map((r) => r.key)).toEqual(["OS-368", "OS-361"]);
     expect(preSearch[0]!.subtitle).toBe("Cancelled December 8");
     expect(preSearch[1]!.subtitle).toBe("Closed by hand December 5");
-    assertNoPr5ForbiddenStrings(JSON.stringify(preSearch));
+    assertNoUnverifiedLeaks(JSON.stringify(preSearch));
 
     const board = projectIssuesBoard([], { spaceId: 1, includeBacklog: false, doneWindowDays: 14, nowMs: NOW_MS });
     expect(computePr5BoardCounts(board)).toEqual({ todo: 0, working: 0, inReview: 0, done: 0, openTotal: 0, needsYouCount: 0 });
@@ -576,7 +795,7 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
     expect(withArtifactAndCustom.parentProofRows[0]?.waivable).toBe(true);
     expect(withArtifactAndCustom.parentProofRows[2]?.waivable).toBe(false);
     expect(withArtifactAndCustom.showRuleBeforeFinish).toBe(true);
-    assertNoPr5ForbiddenStrings(JSON.stringify(withArtifactAndCustom));
+    assertNoUnverifiedLeaks(JSON.stringify(withArtifactAndCustom));
 
     // When child parts exist, parent code check does NOT duplicate "Merge not confirmed" onto parentProofRows.
     const withChild = projectPr5IssueDetail(
@@ -857,5 +1076,120 @@ describe("workItemPresentation (PR 5 strict templates)", () => {
       { spaceId: 1, query: "Recent match", doneWindowDays: 14, nowMs: NOW_MS },
     );
     expect(searched.map((r) => r.threadId)).toEqual([902]);
+  });
+
+  it("filters stale CiSuite evidence on SHA advance, force-merge, reset pending check, and code-only child", () => {
+    const sha1 = "1111111111111111111111111111111111111111";
+    const sha2 = "2222222222222222222222222222222222222222";
+    const ciSha1: WorkEvidenceView = {
+      id: 201,
+      kind: "ci_suite",
+      externalUri: "https://github.com/org/repo/pull/55/checks",
+      externalId: "github:org/repo#55",
+      state: "passed",
+      trustLevel: "verified_external",
+      sourcePlugin: "jisr",
+      observedAt: "2026-12-26T09:10:00Z",
+      updatedAt: "2026-12-26T09:10:00Z",
+      ci: { repo: "org/repo", headSha: sha1, passedCount: 7, failedCount: 0, pendingCount: 0, totalCount: 7 },
+    };
+    const prSha2Open: WorkEvidenceView = {
+      id: 202,
+      kind: "pr",
+      externalUri: "https://github.com/org/repo/pull/55",
+      externalId: "github:org/repo#55",
+      state: "open",
+      trustLevel: "verified_external",
+      sourcePlugin: "jisr",
+      observedAt: "2026-12-26T09:12:00Z",
+      updatedAt: "2026-12-26T09:12:00Z",
+      pr: { repo: "org/repo", number: 55, headSha: sha2, mergeState: "open", confirmedBy: "github" },
+    };
+    const prSha2Merged: WorkEvidenceView = {
+      ...prSha2Open,
+      id: 203,
+      state: "merged",
+      pr: { repo: "org/repo", number: 55, headSha: sha2, mergeState: "merged", confirmedBy: "github" },
+    };
+    const pendingCiCheck: ProofCheckView = {
+      id: 301,
+      kind: "ci_green",
+      label: "CI",
+      required: true,
+      status: "pending",
+      targetRef: "github:org/repo#55",
+      satisfiedByEvidenceId: null,
+    };
+
+    // 1. sha1 green CI -> sha2 push: NO "Checks passed", caption is "GitHub confirms this".
+    const pushed = projectPr5IssueDetail(
+      makeDetail({ stage: "in_review", proofChecks: [pendingCiCheck], evidence: [ciSha1, prSha2Open] }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(pushed.parentProofRows.some((r) => r.label.includes("Checks passed"))).toBe(false);
+    expect(pushed.parentGithubCaption).toBe("GitHub confirms this");
+
+    // 2. sha1 green CI -> force-merge at sha2: NO "Checks passed".
+    const forceMerged = projectPr5IssueDetail(
+      makeDetail({ stage: "in_review", proofChecks: [pendingCiCheck], evidence: [ciSha1, prSha2Merged] }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(forceMerged.parentProofRows.some((r) => r.label.includes("Checks passed"))).toBe(false);
+    expect(forceMerged.parentProofRows.map((r) => r.label)).toEqual(["PR #55 merged"]);
+
+    // 3. Case-insensitive matching SHA2 with passed check renders "Checks passed, 7 of 7".
+    const matchedCi: WorkEvidenceView = {
+      ...ciSha1,
+      id: 204,
+      ci: { ...ciSha1.ci!, headSha: sha2.toUpperCase() },
+    };
+    const matched = projectPr5IssueDetail(
+      makeDetail({
+        stage: "in_review",
+        proofChecks: [{ ...pendingCiCheck, status: "passed", satisfiedByEvidenceId: 204 }],
+        evidence: [matchedCi, prSha2Open],
+      }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(matched.parentProofRows.some((r) => r.label === "Checks passed, 7 of 7")).toBe(true);
+
+    // 4. Reset pending ci_green (satisfiedByEvidenceId == null) filters passed CI even without pr.headSha.
+    const prNoSha: WorkEvidenceView = {
+      ...prSha2Open,
+      id: 205,
+      pr: { repo: "org/repo", number: 55, mergeState: "open", confirmedBy: "github" },
+    };
+    const resetPending = projectPr5IssueDetail(
+      makeDetail({ stage: "in_review", proofChecks: [pendingCiCheck], evidence: [ciSha1, prNoSha] }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(resetPending.parentProofRows.some((r) => r.label.includes("Checks passed"))).toBe(false);
+
+    // 5. Code-only child with stale passed CI and unmerged PR at sha2 does NOT appear verified green.
+    const childDetail = projectPr5IssueDetail(
+      makeDetail({
+        stage: "in_review",
+        children: [
+          {
+            threadId: 909,
+            key: "OS-909",
+            title: "Code part",
+            stage: "done",
+            childRequired: true,
+            lead: theo,
+            dependsOnChildIds: [],
+            proofChecks: [pendingCiCheck],
+            evidence: [ciSha1, prSha2Open],
+          },
+        ],
+      }),
+      undefined,
+      { nowMs: NOW_MS },
+    );
+    expect(childDetail.parts[0]?.faceTone).toBe("hand");
   });
 });

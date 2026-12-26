@@ -527,6 +527,9 @@ pub struct WorkItemChildView {
     /// Checks attached to this child.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proof_checks: Vec<ProofCheckView>,
+    /// Evidence records attached directly to this child deliverable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<WorkEvidenceView>,
 }
 
 /// Compact projection attached as `ThreadSummary.workItem`.

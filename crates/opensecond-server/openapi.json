@@ -10205,6 +10205,83 @@
         ]
       }
     },
+    "/api/builds/provenance": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Records a repository- and commit-scoped release build and links matching merged work-item\ncommits as verified `in_build` provenance (post-Done news; never gates `Done`).",
+        "description": "Requires either the server's program key (CI release token) or a signed-in human device\nsession; agent/MCP/runner execution tokens are always rejected with `403`.",
+        "operationId": "provenance",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordBuildProvenanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded build provenance and linked matching work items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordBuildProvenanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid platform, repo, SHA, timestamp, or request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Neither a signed-in human device nor the program key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agent/MCP execution tokens cannot record release build provenance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Build number already recorded for a different commit SHA",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/threads/{id}/delegate": {
       "post": {
         "tags": [
@@ -61299,6 +61376,15 @@
           }
         }
       },
+      "ProvenancePlatform": {
+        "type": "string",
+        "description": "Platform supported by release build provenance records.",
+        "enum": [
+          "ios",
+          "mac",
+          "server"
+        ]
+      },
       "ProviderAuth": {
         "type": "string",
         "description": "One of: authenticated, unauthenticated, unknown. A newer server may send another word; clients keep it as it is.",
@@ -63136,6 +63222,107 @@
           "stop"
         ]
       },
+      "RecordBuildProvenanceRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/builds/provenance`.",
+        "required": [
+          "platform",
+          "repo",
+          "buildNumber",
+          "commitSha",
+          "publishedAt"
+        ],
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/ProvenancePlatform",
+            "description": "Target platform (`ios`, `mac`, or `server`)."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository slug (`owner/repo`)."
+          },
+          "buildNumber": {
+            "type": "string",
+            "description": "Build number or identifier string."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional marketing version string."
+          },
+          "commitSha": {
+            "type": "string",
+            "description": "Built commit SHA (40 hex chars)."
+          },
+          "parentCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional previous/parent release commit SHA (40 hex chars)."
+          },
+          "commitShas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Commit SHAs included since the previous release (each 40 hex chars, max 2000)."
+          },
+          "releaseTag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional git release tag."
+          },
+          "publishedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Build publication timestamp (RFC 3339)."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional provenance source identifier."
+          }
+        }
+      },
+      "RecordBuildProvenanceResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/builds/provenance`.",
+        "required": [
+          "build",
+          "created",
+          "matchedThreadIds",
+          "linkedEvidenceCount"
+        ],
+        "properties": {
+          "build": {
+            "$ref": "#/components/schemas/ReleaseBuildView",
+            "description": "Recorded release build provenance row."
+          },
+          "created": {
+            "type": "boolean",
+            "description": "True when a new build row was created; false on idempotent replay."
+          },
+          "matchedThreadIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoomId"
+            },
+            "description": "Work item thread IDs (including propagated parents) linked to this build."
+          },
+          "linkedEvidenceCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of `in_build` evidence rows inserted or updated.",
+            "minimum": 0
+          }
+        }
+      },
       "RecordCallReply": {
         "type": "object",
         "description": "`POST /api/calls/record`'s answer.",
@@ -63446,6 +63633,78 @@
           "duplicates",
           "relates_to"
         ]
+      },
+      "ReleaseBuildView": {
+        "type": "object",
+        "description": "Persisted release build provenance record returned by `POST /api/builds/provenance`.",
+        "required": [
+          "id",
+          "platform",
+          "repo",
+          "buildNumber",
+          "commitSha",
+          "publishedAt",
+          "source",
+          "commitCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Row identifier."
+          },
+          "platform": {
+            "$ref": "#/components/schemas/ProvenancePlatform",
+            "description": "Target platform."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Canonical lowercase repository slug (`owner/repo`)."
+          },
+          "buildNumber": {
+            "type": "string",
+            "description": "Build number or identifier string."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional marketing version string."
+          },
+          "commitSha": {
+            "type": "string",
+            "description": "Built commit SHA (40 lowercase hex chars)."
+          },
+          "parentCommitSha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional previous/parent release commit SHA."
+          },
+          "releaseTag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional git release tag."
+          },
+          "publishedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Publication timestamp."
+          },
+          "source": {
+            "type": "string",
+            "description": "Source identifier."
+          },
+          "commitCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of unique commit SHAs indexed for this build.",
+            "minimum": 0
+          }
+        }
       },
       "RenameTask": {
         "type": "object",
@@ -77060,6 +77319,13 @@
               "$ref": "#/components/schemas/ProofCheckView"
             },
             "description": "Checks attached to this child."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkEvidenceView"
+            },
+            "description": "Evidence records attached directly to this child deliverable."
           }
         }
       },

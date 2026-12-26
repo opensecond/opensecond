@@ -1805,6 +1805,41 @@ const COVERED: &[Covered] = &[
         name: "work_item_routes_cover_all_documented_statuses",
         test: crate::work_items_openapi::work_item_routes_cover_all_documented_statuses,
     },
+    Covered {
+        method: "POST",
+        path: paths::BUILDS_PROVENANCE,
+        status: 200,
+        name: "work_item_routes_cover_all_documented_statuses",
+        test: crate::work_items_openapi::work_item_routes_cover_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: paths::BUILDS_PROVENANCE,
+        status: 400,
+        name: "work_item_routes_cover_all_documented_statuses",
+        test: crate::work_items_openapi::work_item_routes_cover_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: paths::BUILDS_PROVENANCE,
+        status: 401,
+        name: "work_item_routes_cover_all_documented_statuses",
+        test: crate::work_items_openapi::work_item_routes_cover_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: paths::BUILDS_PROVENANCE,
+        status: 403,
+        name: "work_item_routes_cover_all_documented_statuses",
+        test: crate::work_items_openapi::work_item_routes_cover_all_documented_statuses,
+    },
+    Covered {
+        method: "POST",
+        path: paths::BUILDS_PROVENANCE,
+        status: 409,
+        name: "work_item_routes_cover_all_documented_statuses",
+        test: crate::work_items_openapi::work_item_routes_cover_all_documented_statuses,
+    },
 ];
 
 #[test]

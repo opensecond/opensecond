@@ -11,6 +11,7 @@ import {
   projectPr5IssueDetail,
   type Pr5AmberBoxButton,
   type Pr5FinishLinePartView,
+  type Pr5ProofRowView,
 } from "@opensecond/client-sync/workItemPresentation";
 import { Button, CastTile, DropdownMenu, Icon, IconButton, Input, cn, useToast, type MenuEntry } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
@@ -48,16 +49,91 @@ function errorText(err: unknown): string {
   return "Could not update this issue.";
 }
 
+function EditorForm({
+  label,
+  submitLabel,
+  disabled,
+  onCancel,
+  onSubmit,
+  children,
+}: {
+  label: string;
+  submitLabel: string;
+  disabled: boolean;
+  onCancel: () => void;
+  onSubmit: (e: FormEvent) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <form onSubmit={onSubmit} className="mt-3 flex flex-col gap-2 rounded-[14px] border border-[var(--iss-card-border)] p-3">
+      <label className="text-caption font-semibold text-[var(--iss-faint)]">{label}</label>
+      {children}
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" type="button" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button size="sm" variant="primary" type="submit" disabled={disabled}>
+          {submitLabel}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ProofRowList({
+  rows,
+  targetThreadId,
+  githubCaption,
+  captionTestId,
+  rowGapClass,
+  onWaive,
+}: {
+  rows: readonly Pr5ProofRowView[];
+  targetThreadId: number;
+  githubCaption: string | null;
+  captionTestId: string;
+  rowGapClass?: string;
+  onWaive: (targetThreadId: number, checkId: number, label: string) => void;
+}) {
+  return (
+    <>
+      {rows.map((row) => (
+        <div key={row.id} className={cn("flex items-center gap-1.5 text-list leading-[18px] text-[var(--eh-text-muted)]", rowGapClass)}>
+          <WorkItemGlyph state={row.glyph} size={14} />
+          <span className={cn("min-w-0 flex-1", row.glyph === "bad" && "font-semibold text-[var(--iss-bad)]")}>{row.label}</span>
+          {row.waivable && row.checkId != null && (
+            <button
+              type="button"
+              data-testid={`issue-waive-check-${targetThreadId}-${row.checkId}`}
+              onClick={() => onWaive(targetThreadId, row.checkId!, row.label)}
+              className="text-caption text-[var(--iss-faint)] hover:text-[var(--eh-text)]"
+            >
+              Skip
+            </button>
+          )}
+        </div>
+      ))}
+      {githubCaption && (
+        <div data-testid={captionTestId} className="mt-1 text-micro leading-[15px] text-[var(--iss-faint)]">
+          {githubCaption}
+        </div>
+      )}
+    </>
+  );
+}
+
 function PartNode({ part }: { part: Pr5FinishLinePartView }) {
   const dashed = part.faceTone === "todo" || part.faceTone === "x";
   const ringCls =
     part.faceTone === "done" || part.faceTone === "go"
       ? "iss-part-node-ok"
-      : part.faceTone === "hand"
-        ? "iss-part-node-hand"
-        : part.faceTone === "need"
-          ? "iss-part-node-need"
-          : "";
+      : part.faceTone === "bad"
+        ? "iss-part-node-bad"
+        : part.faceTone === "hand"
+          ? "iss-part-node-hand"
+          : part.faceTone === "need"
+            ? "iss-part-node-need"
+            : "";
   return (
     <span className={cn("iss-part-node", dashed && "iss-part-node-dashed", ringCls)}>
       <span className={cn("flex items-center justify-center", dashed && "opacity-50")}>
@@ -234,6 +310,11 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
     }
   };
 
+  const openWaive = (targetThreadId: number, checkId: number, label: string) => {
+    setTextInput("");
+    setEditor({ kind: "waive_check", targetThreadId, checkId, label });
+  };
+
   const handleSubmitMessage = (e: FormEvent) => {
     e.preventDefault();
     const text = messageText.trim();
@@ -404,7 +485,11 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
 
             {/* Inline editors */}
             {editor?.kind === "ask_changes" && (
-              <form
+              <EditorForm
+                label="What should change?"
+                submitLabel="Send back"
+                disabled={!textInput.trim() || busy}
+                onCancel={() => setEditor(null)}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const reason = textInput.trim();
@@ -414,9 +499,7 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                     return res.workItem;
                   }, "Sent back to Working").catch(() => undefined);
                 }}
-                className="mt-3 flex flex-col gap-2 rounded-[14px] border border-[var(--iss-card-border)] p-3"
               >
-                <label className="text-caption font-semibold text-[var(--iss-faint)]">What should change?</label>
                 <Input
                   value={textInput}
                   onChange={(e) => setTextInput(e.target.value)}
@@ -424,29 +507,21 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                   data-testid="issue-ask-changes-input"
                   autoFocus
                 />
-                <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="ghost" type="button" onClick={() => setEditor(null)}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" variant="primary" type="submit" disabled={!textInput.trim() || busy}>
-                    Send back
-                  </Button>
-                </div>
-              </form>
+              </EditorForm>
             )}
 
             {editor?.kind === "add_work" && (
-              <form
+              <EditorForm
+                label="What should be added?"
+                submitLabel="Add part"
+                disabled={!textInput.trim() || busy}
+                onCancel={() => setEditor(null)}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const title = textInput.trim();
                   if (!title) return;
                   runMutation(async (c) => {
-                    await c.createThread({
-                      channelId: hostRoomId,
-                      parentThreadId: threadId,
-                      title,
-                    });
+                    await c.createThread({ channelId: hostRoomId, parentThreadId: threadId, title });
                     if (detail?.stage !== "working") {
                       const res = await c.workItems.transitionStage(threadId, { stage: "working", reason: `Added work: ${title}` });
                       return res.workItem;
@@ -455,9 +530,7 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                     return refreshed.workItemDetail ?? undefined;
                   }, "Work added").catch(() => undefined);
                 }}
-                className="mt-3 flex flex-col gap-2 rounded-[14px] border border-[var(--iss-card-border)] p-3"
               >
-                <label className="text-caption font-semibold text-[var(--iss-faint)]">What should be added?</label>
                 <Input
                   value={textInput}
                   onChange={(e) => setTextInput(e.target.value)}
@@ -465,19 +538,15 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                   data-testid="issue-add-work-input"
                   autoFocus
                 />
-                <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="ghost" type="button" onClick={() => setEditor(null)}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" variant="primary" type="submit" disabled={!textInput.trim() || busy}>
-                    Add part
-                  </Button>
-                </div>
-              </form>
+              </EditorForm>
             )}
 
             {editor?.kind === "assign" && (
-              <form
+              <EditorForm
+                label="Assign lead or helper"
+                submitLabel="Save"
+                disabled={!assignAgentId || busy}
+                onCancel={() => setEditor(null)}
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!assignAgentId) return;
@@ -490,9 +559,7 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                     return res.workItem;
                   }, "Assignee updated").catch(() => undefined);
                 }}
-                className="mt-3 flex flex-col gap-2 rounded-[14px] border border-[var(--iss-card-border)] p-3"
               >
-                <label className="text-caption font-semibold text-[var(--iss-faint)]">Assign lead or helper</label>
                 <div className="flex gap-2">
                   <select
                     value={assignAgentId}
@@ -536,19 +603,15 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                     ))}
                   </div>
                 )}
-                <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="ghost" type="button" onClick={() => setEditor(null)}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" variant="primary" type="submit" disabled={!assignAgentId || busy}>
-                    Save
-                  </Button>
-                </div>
-              </form>
+              </EditorForm>
             )}
 
             {editor?.kind === "add_check" && (
-              <form
+              <EditorForm
+                label="Add proof check"
+                submitLabel="Add"
+                disabled={!checkLabel.trim() || busy}
+                onCancel={() => setEditor(null)}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const label = checkLabel.trim();
@@ -558,9 +621,7 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                     return res.workItem;
                   }, "Check added").catch(() => undefined);
                 }}
-                className="mt-3 flex flex-col gap-2 rounded-[14px] border border-[var(--iss-card-border)] p-3"
               >
-                <label className="text-caption font-semibold text-[var(--iss-faint)]">Add proof check</label>
                 <select
                   value={checkKind}
                   onChange={(e) => setCheckKind(e.target.value as CheckKind)}
@@ -577,19 +638,15 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                   placeholder="e.g. Test report"
                   data-testid="issue-add-check-label"
                 />
-                <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="ghost" type="button" onClick={() => setEditor(null)}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" variant="primary" type="submit" disabled={!checkLabel.trim() || busy}>
-                    Add
-                  </Button>
-                </div>
-              </form>
+              </EditorForm>
             )}
 
             {editor?.kind === "waive_check" && (
-              <form
+              <EditorForm
+                label={`Skip “${editor.label}” — reason required`}
+                submitLabel="Skip check"
+                disabled={!textInput.trim() || busy}
+                onCancel={() => setEditor(null)}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const waiveReason = textInput.trim();
@@ -599,25 +656,17 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                     return editor.targetThreadId === threadId ? res.workItem : undefined;
                   }, "Check skipped").catch(() => undefined);
                 }}
-                className="mt-3 flex flex-col gap-2 rounded-[14px] border border-[var(--iss-card-border)] p-3"
               >
-                <label className="text-caption font-semibold text-[var(--iss-faint)]">
-                  Skip &ldquo;{editor.label}&rdquo; — reason required
-                </label>
                 <Input value={textInput} onChange={(e) => setTextInput(e.target.value)} placeholder="Why skip this check?" autoFocus />
-                <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="ghost" type="button" onClick={() => setEditor(null)}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" variant="primary" type="submit" disabled={!textInput.trim() || busy}>
-                    Skip check
-                  </Button>
-                </div>
-              </form>
+              </EditorForm>
             )}
 
             {editor?.kind === "add_relation" && (
-              <form
+              <EditorForm
+                label="Link issue"
+                submitLabel="Save link"
+                disabled={!relationTarget.trim() || busy}
+                onCancel={() => setEditor(null)}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const targetNum = Number(relationTarget.replace(/\D/g, ""));
@@ -627,9 +676,7 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                     return res.workItem;
                   }, "Link saved").catch(() => undefined);
                 }}
-                className="mt-3 flex flex-col gap-2 rounded-[14px] border border-[var(--iss-card-border)] p-3"
               >
-                <label className="text-caption font-semibold text-[var(--iss-faint)]">Link issue</label>
                 <select
                   value={relationKind}
                   onChange={(e) => setRelationKind(e.target.value as "depends_on" | "regression_of")}
@@ -644,15 +691,7 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                   onChange={(e) => setRelationTarget(e.target.value)}
                   placeholder="Target thread ID (e.g. 431)"
                 />
-                <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="ghost" type="button" onClick={() => setEditor(null)}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" variant="primary" type="submit" disabled={!relationTarget.trim() || busy}>
-                    Save link
-                  </Button>
-                </div>
-              </form>
+              </EditorForm>
             )}
 
             {/* Finish-line parts (strictly connecting ONLY when next part depends on current part) */}
@@ -688,60 +727,27 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
                       {part.title}
                     </div>
                     <small className="mt-0.5 block text-list leading-[18px] text-[var(--eh-text-muted)]">{part.subtitle}</small>
-                    {part.proofRows.map((row) => (
-                      <div key={row.id} className="mt-[5px] flex items-center gap-1.5 text-list leading-[18px] text-[var(--eh-text-muted)]">
-                        <WorkItemGlyph state={row.glyph} size={14} />
-                        <span className="min-w-0 flex-1">{row.label}</span>
-                        {row.waivable && row.checkId != null && (
-                          <button
-                            type="button"
-                            data-testid={`issue-waive-check-${part.threadId}-${row.checkId}`}
-                            onClick={() => {
-                              setTextInput("");
-                              setEditor({
-                                kind: "waive_check",
-                                targetThreadId: part.threadId,
-                                checkId: row.checkId!,
-                                label: row.label,
-                              });
-                            }}
-                            className="text-caption text-[var(--iss-faint)] hover:text-[var(--eh-text)]"
-                          >
-                            Skip
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                    <ProofRowList
+                      rows={part.proofRows}
+                      targetThreadId={part.threadId}
+                      githubCaption={part.githubCaption}
+                      captionTestId={`issue-part-github-caption-${part.threadId}`}
+                      rowGapClass="mt-[5px]"
+                      onWaive={openWaive}
+                    />
                   </div>
                 </div>
               ))}
 
               {view.parentProofRows.length > 0 && (
                 <div data-testid="issue-parent-proof-rows" className="mb-4 flex flex-col gap-[5px]">
-                  {view.parentProofRows.map((row) => (
-                    <div key={row.id} className="flex items-center gap-1.5 text-list leading-[18px] text-[var(--eh-text-muted)]">
-                      <WorkItemGlyph state={row.glyph} size={14} />
-                      <span className="min-w-0 flex-1">{row.label}</span>
-                      {row.waivable && row.checkId != null && (
-                        <button
-                          type="button"
-                          data-testid={`issue-waive-check-${threadId}-${row.checkId}`}
-                          onClick={() => {
-                            setTextInput("");
-                            setEditor({
-                              kind: "waive_check",
-                              targetThreadId: threadId,
-                              checkId: row.checkId!,
-                              label: row.label,
-                            });
-                          }}
-                          className="text-caption text-[var(--iss-faint)] hover:text-[var(--eh-text)]"
-                        >
-                          Skip
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                  <ProofRowList
+                    rows={view.parentProofRows}
+                    targetThreadId={threadId}
+                    githubCaption={view.parentGithubCaption}
+                    captionTestId="issue-parent-github-caption"
+                    onWaive={openWaive}
+                  />
                 </div>
               )}
 
@@ -796,18 +802,32 @@ export function IssueDetailPanel({ threadId, hostRoomId, onSelectThread, onClose
               </div>
             </div>
 
-            {/* Regression chip ONLY (never any build chip at PR 5) */}
-            {view.regressionChip && (
-              <div className="mt-3">
-                <button
-                  type="button"
-                  data-testid="issue-regression-chip"
-                  onClick={() => onSelectThread(view.regressionChip!.targetThreadId)}
-                  className="inline-flex h-[26px] items-center gap-1 rounded-full border border-[var(--iss-card-border)] px-2.5 text-caption font-semibold text-[var(--eh-text)] hover:border-[var(--eh-border-heavy)]"
-                >
-                  {view.regressionChip.label}
-                  <Icon name="chevron-right" className="h-3 w-3" />
-                </button>
+            {/* Build and regression chips — zero wrapper DOM when both are absent */}
+            {(view.buildChip || view.regressionChip) && (
+              <div data-testid="issue-detail-chips" className="mt-3 flex flex-wrap gap-2">
+                {view.buildChip && (
+                  <span
+                    data-testid="issue-build-chip"
+                    data-shipped={view.buildChip.isShipped ? "true" : "false"}
+                    className={cn(
+                      "inline-flex h-[26px] items-center rounded-full border border-[var(--iss-card-border)] px-2.5 text-caption whitespace-nowrap",
+                      view.buildChip.isShipped ? "font-semibold text-[var(--eh-text)]" : "font-medium text-[var(--iss-faint)]",
+                    )}
+                  >
+                    {view.buildChip.label}
+                  </span>
+                )}
+                {view.regressionChip && (
+                  <button
+                    type="button"
+                    data-testid="issue-regression-chip"
+                    onClick={() => onSelectThread(view.regressionChip!.targetThreadId)}
+                    className="inline-flex h-[26px] items-center gap-1 rounded-full border border-[var(--iss-card-border)] px-2.5 text-caption font-semibold text-[var(--eh-text)] hover:border-[var(--eh-border-heavy)]"
+                  >
+                    {view.regressionChip.label}
+                    <Icon name="chevron-right" className="h-3 w-3" />
+                  </button>
+                )}
               </div>
             )}
 

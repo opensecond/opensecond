@@ -74,8 +74,8 @@ pub use tools::{
     PluginToolRegistrar, RegisteredPluginTool, ToolScope,
 };
 pub use work_evidence::{
-    ActivePrBinding, PrBindingLookup, RecordEvidenceInput, RecordedEvidenceResult,
-    RevertCommitEvidenceInput, WorkEvidenceSink,
+    ActivePrBinding, PrBindingLookup, RecordEvidenceInput, RecordReleaseBuildInput,
+    RecordedEvidenceResult, RevertCommitEvidenceInput, WorkEvidenceSink,
 };
 
 /// Formats an instant as the wire contract's UTC millisecond RFC 3339 string.

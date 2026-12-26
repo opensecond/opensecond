@@ -618,13 +618,18 @@ async fn end_to_end_pr_ci_merge_queue_sha_reset_idempotency_and_sse_cascade() {
         200
     );
     let d5 = fetch_detail(&h, child_id).await;
-    assert_eq!(
-        d5.proof_checks
-            .iter()
-            .find(|c| c.kind == ApiCheckKind::CiGreen)
-            .unwrap()
-            .status,
-        ApiCheckStatus::Pending
+    let d5_ci = d5
+        .proof_checks
+        .iter()
+        .find(|c| c.kind == ApiCheckKind::CiGreen)
+        .unwrap();
+    assert_eq!(d5_ci.status, ApiCheckStatus::Pending);
+    assert_eq!(d5_ci.satisfied_by_evidence_id, None);
+    assert!(d5_ci.evidence.is_none());
+    assert!(
+        !d5.summary.status_line.contains("Checks pass"),
+        "stale CI leaked into status_line: {}",
+        d5.summary.status_line
     );
 
     // 6. Failed CI 6/7 on sha2 -> Failed, then re-run green 7/7 -> Passed.
@@ -1761,6 +1766,114 @@ async fn audit_blockers_dedup_space_refusal_skewed_revert_wildcard_and_force_mer
         EvidenceTrustLevel::VerifiedExternal
     );
     assert_eq!(linked73.ci_green_check.status, ApiCheckStatus::Passed);
+
+    mock_task.abort();
+    h.state.plugins().shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn force_merge_after_sha_advance_keeps_item_in_review_and_hides_stale_green_ci() {
+    let h = setup_app().await;
+    let mock = Arc::new(MockGitHubState::default());
+    let (addr, mock_task) = start_mock_github(Arc::clone(&mock)).await;
+    let secret = "unit-webhook-secret";
+    configure_jisr(&h, addr, secret).await;
+
+    let (_, child_id) = create_task_thread(&h, "Force-merge guard", None, None).await;
+    let (st, body) = post_json(
+        &h.router,
+        &format!("/api/threads/{}/work/evidence/link-pr", child_id.get()),
+        &h.bearer,
+        json!({ "repo": "acme/app", "number": 88 }),
+    )
+    .await;
+    assert_eq!(st, 200, "link-pr failed: {body}");
+
+    let sha1 = "1111111111111111111111111111111111111111";
+    let sha2 = "2222222222222222222222222222222222222222";
+    let merge_sha = "3333333333333333333333333333333333333333";
+
+    // Green CI passes on sha1.
+    mock.check_runs.lock().unwrap().insert(
+        sha1.to_owned(),
+        check_runs_json(7, 0, 0, "2026-12-06T12:01:00Z"),
+    );
+    let ci_sha1 = serde_json::to_vec(&json!({
+        "action": "completed",
+        "repository": { "full_name": "acme/app" },
+        "check_run": {
+            "id": 8801,
+            "name": "ci",
+            "head_sha": sha1,
+            "status": "completed",
+            "conclusion": "success",
+            "completed_at": "2026-12-06T12:01:00Z",
+            "pull_requests": [{ "number": 88 }]
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        post_signed_webhook(
+            &h.router,
+            "gh-main",
+            secret,
+            "check_run",
+            "fm-ci-1",
+            &ci_sha1
+        )
+        .await
+        .0,
+        200
+    );
+
+    // PR is force-merged at sha2 with NO CI suite recorded for sha2.
+    let force_merged = serde_json::to_vec(&json!({
+        "action": "closed",
+        "repository": { "full_name": "acme/app", "default_branch": "main" },
+        "pull_request": {
+            "id": 8800,
+            "number": 88,
+            "title": "Force merge",
+            "state": "closed",
+            "draft": false,
+            "merged": true,
+            "merged_at": "2026-12-06T12:05:00Z",
+            "merge_commit_sha": merge_sha,
+            "html_url": "https://github.com/acme/app/pull/88",
+            "head": { "ref": "feat/88", "sha": sha2 },
+            "updated_at": "2026-12-06T12:05:00Z"
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        post_signed_webhook(
+            &h.router,
+            "gh-main",
+            secret,
+            "pull_request",
+            "fm-pr-2",
+            &force_merged
+        )
+        .await
+        .0,
+        200
+    );
+
+    let detail = fetch_detail(&h, child_id).await;
+    assert_eq!(detail.summary.stage, WorkStatus::InReview);
+    let ci_check = detail
+        .proof_checks
+        .iter()
+        .find(|c| c.kind == ApiCheckKind::CiGreen)
+        .unwrap();
+    assert_eq!(ci_check.status, ApiCheckStatus::Pending);
+    assert_eq!(ci_check.satisfied_by_evidence_id, None);
+    assert!(ci_check.evidence.is_none());
+    assert!(
+        !detail.summary.status_line.contains("Checks pass"),
+        "stale CI leaked into status_line: {}",
+        detail.summary.status_line
+    );
 
     mock_task.abort();
     h.state.plugins().shutdown(Duration::from_secs(2)).await;

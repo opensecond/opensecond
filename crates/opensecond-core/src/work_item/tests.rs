@@ -2037,3 +2037,178 @@ fn resolve_pr_merge_state_honors_precedence_and_queue_position() {
         MergeState::Open
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers push, force-merge, case-insensitive SHA match, and missing head_sha"
+)]
+fn latest_verified_ci_requires_matching_pr_head_sha() {
+    let sha1 = "1111111111111111111111111111111111111111";
+    let sha2 = "2222222222222222222222222222222222222222";
+    let ci_check = check(1, CheckKind::CiGreen, true, CheckStatus::Failed);
+    let stale_passed_ci = evidence(
+        1,
+        EvidenceKind::CiSuite,
+        EvidenceState::Passed,
+        EvidenceTrustLevel::VerifiedExternal,
+        100,
+        EvidenceDetail::CiSuite(CiSuiteEvidenceInfo {
+            head_sha: sha1.to_owned(),
+            passed_count: 7,
+            failed_count: 0,
+            pending_count: 0,
+            total_count: 7,
+        }),
+    );
+
+    // Push to sha2: stale sha1 green CI is omitted from status_line.
+    let pr_sha2_open = evidence(
+        2,
+        EvidenceKind::Pr,
+        EvidenceState::Open,
+        EvidenceTrustLevel::VerifiedExternal,
+        200,
+        EvidenceDetail::Pr(PrEvidenceInfo {
+            repo: "acme/app".to_owned(),
+            number: 42,
+            head_sha: Some(sha2.to_owned()),
+            merge_commit_sha: None,
+            merge_state: MergeState::Open,
+            merge_queue_position: None,
+        }),
+    );
+    let ev_push = [stale_passed_ci.clone(), pr_sha2_open];
+    let flags_push = derive_flags(&base_flags_input(
+        WorkStatus::InReview,
+        std::slice::from_ref(&ci_check),
+        &[],
+        &ev_push,
+        &[],
+    ));
+    assert_eq!(
+        compose_status_line(&StatusLineInput {
+            stage: WorkStatus::InReview,
+            closure_kind: None,
+            flags: &flags_push,
+            proof: &ProofSummary::default(),
+            checks: std::slice::from_ref(&ci_check),
+            children: &[],
+            evidence: &ev_push,
+        }),
+        "ci_green · PR #42, waiting for review"
+    );
+
+    // Force-merge at sha2: stale sha1 green CI is still omitted.
+    let pr_sha2_merged = evidence(
+        3,
+        EvidenceKind::Pr,
+        EvidenceState::Merged,
+        EvidenceTrustLevel::VerifiedExternal,
+        300,
+        EvidenceDetail::Pr(PrEvidenceInfo {
+            repo: "acme/app".to_owned(),
+            number: 42,
+            head_sha: Some(sha2.to_owned()),
+            merge_commit_sha: Some("3333333333333333333333333333333333333333".to_owned()),
+            merge_state: MergeState::Merged,
+            merge_queue_position: None,
+        }),
+    );
+    let ev_force = [stale_passed_ci.clone(), pr_sha2_merged];
+    let proof_force = summarize_proof(std::slice::from_ref(&ci_check), &[], &ev_force);
+    assert_eq!(
+        proof_force.next_missing_proof.as_deref(),
+        Some("ci_green failed")
+    );
+    let flags_force = derive_flags(&base_flags_input(
+        WorkStatus::InReview,
+        std::slice::from_ref(&ci_check),
+        &[],
+        &ev_force,
+        &[],
+    ));
+    assert_eq!(
+        compose_status_line(&StatusLineInput {
+            stage: WorkStatus::InReview,
+            closure_kind: None,
+            flags: &flags_force,
+            proof: &proof_force,
+            checks: std::slice::from_ref(&ci_check),
+            children: &[],
+            evidence: &ev_force,
+        }),
+        "ci_green · PR #42 merged"
+    );
+
+    // Case-insensitive match (uppercase SHA2 vs lowercase sha2) surfaces CI status.
+    let ci_sha2_upper = evidence(
+        4,
+        EvidenceKind::CiSuite,
+        EvidenceState::Failed,
+        EvidenceTrustLevel::VerifiedExternal,
+        310,
+        EvidenceDetail::CiSuite(CiSuiteEvidenceInfo {
+            head_sha: sha2.to_ascii_uppercase(),
+            passed_count: 5,
+            failed_count: 2,
+            pending_count: 0,
+            total_count: 7,
+        }),
+    );
+    let ev_match = [ci_sha2_upper, ev_force[1].clone()];
+    let proof_match = summarize_proof(std::slice::from_ref(&ci_check), &[], &ev_match);
+    assert_eq!(
+        proof_match.next_missing_proof.as_deref(),
+        Some("Checks failed, 2 of 7")
+    );
+    assert_eq!(
+        compose_status_line(&StatusLineInput {
+            stage: WorkStatus::InReview,
+            closure_kind: None,
+            flags: &flags_force,
+            proof: &proof_match,
+            checks: std::slice::from_ref(&ci_check),
+            children: &[],
+            evidence: &ev_match,
+        }),
+        "ci_green · PR #42 merged · Checks failed, 2 of 7"
+    );
+
+    // When PR head_sha is None, existing CI behavior is preserved.
+    let pr_no_sha = evidence(
+        5,
+        EvidenceKind::Pr,
+        EvidenceState::Open,
+        EvidenceTrustLevel::VerifiedExternal,
+        400,
+        EvidenceDetail::Pr(PrEvidenceInfo {
+            repo: "acme/app".to_owned(),
+            number: 42,
+            head_sha: None,
+            merge_commit_sha: None,
+            merge_state: MergeState::Open,
+            merge_queue_position: None,
+        }),
+    );
+    let ev_none = [stale_passed_ci, pr_no_sha];
+    let flags_none = derive_flags(&base_flags_input(
+        WorkStatus::InReview,
+        &[],
+        &[],
+        &ev_none,
+        &[],
+    ));
+    assert_eq!(
+        compose_status_line(&StatusLineInput {
+            stage: WorkStatus::InReview,
+            closure_kind: None,
+            flags: &flags_none,
+            proof: &ProofSummary::default(),
+            checks: &[],
+            children: &[],
+            evidence: &ev_none,
+        }),
+        "PR #42, waiting for review · Checks pass, 7 of 7"
+    );
+}

@@ -96,6 +96,8 @@ pub(crate) mod provider_pool;
 pub(crate) mod pull;
 pub(crate) mod push_device;
 pub(crate) mod queued_message;
+pub(crate) mod release_build;
+pub(crate) mod release_build_commit;
 pub(crate) mod room;
 pub(crate) mod room_card;
 pub(crate) mod room_context_usage;

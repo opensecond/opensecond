@@ -282,11 +282,22 @@ fn latest_verified_pr(evidence: &[WorkEvidence]) -> Option<(&WorkEvidence, &PrEv
 }
 
 fn latest_verified_ci(evidence: &[WorkEvidence]) -> Option<&CiSuiteEvidenceInfo> {
+    let expected_head_sha = latest_verified_pr(evidence)
+        .and_then(|(_, pr)| pr.head_sha.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     evidence
         .iter()
         .filter(|ev| {
             ev.trust_level == EvidenceTrustLevel::VerifiedExternal
                 && ev.kind == EvidenceKind::CiSuite
+        })
+        .filter(|ev| match (expected_head_sha, &ev.detail) {
+            (Some(pr_sha), EvidenceDetail::CiSuite(ci)) => {
+                ci.head_sha.trim().eq_ignore_ascii_case(pr_sha)
+            }
+            (Some(_), _) => false,
+            (None, _) => true,
         })
         .max_by_key(|ev| (ev.observed_at_ms, ev.id))
         .and_then(|ev| match &ev.detail {
@@ -535,6 +546,41 @@ fn push_blocker_if_present(parts: &mut Vec<String>, flags: &DerivedFlags) {
     }
 }
 
+fn verified_pr_merge_counts(evidence: &[WorkEvidence]) -> Option<(usize, usize)> {
+    let mut latest_by_pr: std::collections::BTreeMap<(String, u64), &WorkEvidence> =
+        std::collections::BTreeMap::new();
+    for ev in evidence {
+        if ev.trust_level != EvidenceTrustLevel::VerifiedExternal || ev.kind != EvidenceKind::Pr {
+            continue;
+        }
+        let EvidenceDetail::Pr(info) = &ev.detail else {
+            continue;
+        };
+        let key = (info.repo.trim().to_ascii_lowercase(), info.number);
+        let replace = latest_by_pr
+            .get(&key)
+            .is_none_or(|prev| (ev.observed_at_ms, ev.id) >= (prev.observed_at_ms, prev.id));
+        if replace {
+            latest_by_pr.insert(key, ev);
+        }
+    }
+    let mut total = 0usize;
+    let mut merged = 0usize;
+    for ev in latest_by_pr.into_values() {
+        let EvidenceDetail::Pr(info) = &ev.detail else {
+            continue;
+        };
+        if ev.state == EvidenceState::Reverted || info.merge_state == MergeState::Reverted {
+            continue;
+        }
+        total += 1;
+        if ev.state == EvidenceState::Merged || info.merge_state == MergeState::Merged {
+            merged += 1;
+        }
+    }
+    (total > 1).then_some((merged, total))
+}
+
 fn compose_done_status(
     input: &StatusLineInput<'_>,
     pr: Option<(&WorkEvidence, &PrEvidenceInfo)>,
@@ -542,6 +588,10 @@ fn compose_done_status(
 ) {
     let base = if input.closure_kind == Some(ClosureKind::Manual) {
         "Closed manually".to_owned()
+    } else if let Some((merged, total)) = verified_pr_merge_counts(input.evidence)
+        && merged > 0
+    {
+        format!("{merged} of {total} merged")
     } else if let Some((ev, info)) = pr
         && (ev.state == EvidenceState::Merged || info.merge_state == MergeState::Merged)
     {
@@ -580,6 +630,9 @@ fn compose_active_status(
 
     match input.stage {
         WorkStatus::InReview => {
+            if let Some((merged, total)) = verified_pr_merge_counts(input.evidence) {
+                push_unique(parts, format!("{merged} of {total} merged"));
+            }
             push_verified_pr_and_ci(parts, pr, ci);
             if let Some(missing) = input.proof.next_missing_proof.as_deref()
                 && (parts.is_empty() || missing == "Waiting for owner acceptance")

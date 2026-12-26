@@ -582,6 +582,12 @@ impl AppState {
         &self.inner.threads.work_items
     }
 
+    /// Repository- and commit-scoped release build provenance store.
+    #[must_use]
+    pub fn release_builds_store(&self) -> &opensecond_db::ReleaseBuildStore {
+        &self.inner.threads.release_builds
+    }
+
     /// Canonical work-item lifecycle HTTP/MCP service (`/api/issues/board`, `/api/threads/{id}/work/*`).
     #[must_use]
     pub fn work_items(&self) -> crate::services::work_items::WorkItemService {

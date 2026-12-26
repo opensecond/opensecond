@@ -1309,6 +1309,9 @@ pub fn thread_work_revert_before_ship(id: &str) -> String {
     format!("{THREADS}/{id}/work/revert-before-ship")
 }
 
+/// `POST`: record a repository- and commit-scoped release build provenance entry.
+pub const BUILDS_PROVENANCE: &str = "/api/builds/provenance";
+
 /// [`THREAD_WORK_LINK_PR`] for thread reference `id`.
 #[must_use]
 pub fn thread_work_link_pr(id: &str) -> String {

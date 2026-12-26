@@ -409,7 +409,12 @@ impl WorkItemService {
         let names = NameBook::load(&self.app).await;
         let ev_view = map_evidence(&outcome.evidence);
         let ev_map = [(ev_view.id, ev_view.clone())].into_iter().collect();
-        let check = map_check(&outcome.check, &names, &ev_map);
+        let check = map_check(
+            &outcome.check,
+            &names,
+            &ev_map,
+            std::slice::from_ref(&ev_view),
+        );
         let work_item = self.require_detail(thread_id, &names).await?;
         Ok(AcceptWorkItemResponse {
             evidence: ev_view,
@@ -470,7 +475,7 @@ impl WorkItemService {
         self.cascade_publish(&publish_ids, "check").await;
 
         let names = NameBook::load(&self.app).await;
-        let check = map_check(&stored, &names, &HashMap::new());
+        let check = map_check(&stored, &names, &HashMap::new(), &[]);
         let work_item = self.require_detail(thread_id, &names).await?;
         Ok(WorkCheckResponse { check, work_item })
     }
@@ -534,7 +539,7 @@ impl WorkItemService {
             .iter()
             .find(|c| c.id == updated.id)
             .cloned()
-            .unwrap_or_else(|| map_check(&updated, &names, &HashMap::new()));
+            .unwrap_or_else(|| map_check(&updated, &names, &HashMap::new(), &[]));
         Ok(WorkCheckResponse { check, work_item })
     }
 
@@ -1031,19 +1036,33 @@ impl WorkItemService {
                 .iter()
                 .find(|c| c.id == outcome.pr_merged_check.id)
                 .cloned()
-                .unwrap_or_else(|| map_check(&outcome.pr_merged_check, &names, &HashMap::new()));
+                .unwrap_or_else(|| {
+                    map_check(&outcome.pr_merged_check, &names, &HashMap::new(), &[])
+                });
             let ci_check = work_item
                 .proof_checks
                 .iter()
                 .find(|c| c.id == outcome.ci_green_check.id)
                 .cloned()
-                .unwrap_or_else(|| map_check(&outcome.ci_green_check, &names, &HashMap::new()));
+                .unwrap_or_else(|| {
+                    map_check(&outcome.ci_green_check, &names, &HashMap::new(), &[])
+                });
             (ev, pr_check, ci_check)
         } else {
             let ev = map_evidence(&outcome.evidence);
             let ev_map = [(ev.id, ev.clone())].into_iter().collect();
-            let pr_check = map_check(&outcome.pr_merged_check, &names, &ev_map);
-            let ci_check = map_check(&outcome.ci_green_check, &names, &ev_map);
+            let pr_check = map_check(
+                &outcome.pr_merged_check,
+                &names,
+                &ev_map,
+                std::slice::from_ref(&ev),
+            );
+            let ci_check = map_check(
+                &outcome.ci_green_check,
+                &names,
+                &ev_map,
+                std::slice::from_ref(&ev),
+            );
             (ev, pr_check, ci_check)
         };
         Ok(LinkPrEvidenceResponse {

@@ -374,7 +374,12 @@ pub(super) fn map_check(
     c: &StoredWorkCheck,
     names: &NameBook,
     evidence_map: &HashMap<i64, WorkEvidenceView>,
+    evidence_list: &[WorkEvidenceView],
 ) -> ProofCheckView {
+    let linked_evidence = c
+        .satisfied_by_evidence_id
+        .and_then(|eid| evidence_map.get(&eid).cloned())
+        .or_else(|| find_matching_pending_evidence(c, evidence_list));
     ProofCheckView {
         id: c.id,
         kind: map_check_kind(c.kind),
@@ -388,10 +393,100 @@ pub(super) fn map_check(
             .map(|kind| names.principal(kind, c.satisfied_by_actor_id.as_deref())),
         satisfied_at: c.satisfied_at.map(timestamp_to_api),
         waive_reason: c.waive_reason.clone(),
-        evidence: c
-            .satisfied_by_evidence_id
-            .and_then(|eid| evidence_map.get(&eid).cloned()),
+        evidence: linked_evidence,
     }
+}
+
+fn target_ref_matches(expected: Option<&str>, actual: Option<&str>) -> bool {
+    let Some(expected) = expected.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let Some(actual) = actual.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    if actual == expected {
+        return true;
+    }
+    match (
+        opensecond_core::work_item::parse_pr_target_ref(expected),
+        opensecond_core::work_item::parse_pr_target_ref(actual),
+    ) {
+        (Some(exp_pr), Some(act_pr)) => exp_pr == act_pr,
+        _ => false,
+    }
+}
+
+fn matching_verified_pr_head_sha<'a>(
+    c: &StoredWorkCheck,
+    ci_ev: &WorkEvidenceView,
+    evidence_list: &'a [WorkEvidenceView],
+) -> Option<&'a str> {
+    let ref_key = c
+        .target_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            ci_ev
+                .external_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let parsed_key = ref_key.and_then(opensecond_core::work_item::parse_pr_target_ref);
+    evidence_list
+        .iter()
+        .filter(|ev| {
+            ev.kind == ApiEvidenceKind::Pr
+                && ev.trust_level == ApiEvidenceTrustLevel::VerifiedExternal
+        })
+        .filter_map(|ev| {
+            let pr = ev.pr.as_ref()?;
+            let matches_ref = target_ref_matches(ref_key, ev.external_id.as_deref())
+                || parsed_key.as_ref().is_some_and(|(repo, num)| {
+                    pr.repo.trim().eq_ignore_ascii_case(repo) && pr.number == *num
+                });
+            matches_ref.then_some((ev, pr))
+        })
+        .max_by_key(|(ev, _)| (ev.observed_at.as_str(), ev.id))
+        .and_then(|(_, pr)| pr.head_sha.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn find_matching_pending_evidence(
+    c: &StoredWorkCheck,
+    evidence_list: &[WorkEvidenceView],
+) -> Option<WorkEvidenceView> {
+    let expected_kind = match c.kind {
+        CheckKind::PrMerged => ApiEvidenceKind::Pr,
+        CheckKind::CiGreen => ApiEvidenceKind::CiSuite,
+        _ => return None,
+    };
+    evidence_list
+        .iter()
+        .filter(|ev| ev.kind == expected_kind)
+        .filter(|ev| target_ref_matches(c.target_ref.as_deref(), ev.external_id.as_deref()))
+        .filter(|ev| {
+            if c.kind != CheckKind::CiGreen {
+                return true;
+            }
+            if c.status == CheckStatus::Pending && ev.state == ApiEvidenceState::Passed {
+                return false;
+            }
+            if let Some(pr_sha) = matching_verified_pr_head_sha(c, ev, evidence_list) {
+                return ev
+                    .ci
+                    .as_ref()
+                    .is_some_and(|ci| ci.head_sha.trim().eq_ignore_ascii_case(pr_sha));
+            }
+            true
+        })
+        .max_by_key(|ev| {
+            let trust_rank = u8::from(ev.trust_level == ApiEvidenceTrustLevel::VerifiedExternal);
+            (trust_rank, ev.observed_at.as_str(), ev.id)
+        })
+        .cloned()
 }
 
 pub(super) fn map_event(ev: &StoredWorkEvent, names: &NameBook) -> WorkEventView {
@@ -559,7 +654,7 @@ pub(super) async fn project_summary(
             .blocked_since_ms
             .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
             .map(timestamp_to_api),
-        build_tracking_enabled: false,
+        build_tracking_enabled: snap.build_tracking_enabled,
         build_label: snap.flags.build_label.clone(),
         shipped_label: snap.flags.shipped_label.clone(),
         regression_found: snap.flags.regression_found,
@@ -590,18 +685,12 @@ pub(super) async fn project_summary(
 
 async fn project_child(
     app: &AppState,
-    store: &WorkItemStore,
     child: &WorkItemChildSnapshot,
     names: &NameBook,
 ) -> WorkItemChildView {
-    let evidence_rows = store
-        .list_evidence(child.item.thread_id)
-        .await
-        .unwrap_or_default();
-    let evidence_map: HashMap<i64, WorkEvidenceView> = evidence_rows
-        .iter()
-        .map(|ev| (ev.id, map_evidence(ev)))
-        .collect();
+    let evidence: Vec<WorkEvidenceView> = child.evidence.iter().map(map_evidence).collect();
+    let evidence_map: HashMap<i64, WorkEvidenceView> =
+        evidence.iter().map(|ev| (ev.id, ev.clone())).collect();
     let plan: Option<PlanSummary> = if app.task_plans() {
         app.tasks()
             .store()
@@ -632,8 +721,9 @@ async fn project_child(
         proof_checks: child
             .checks
             .iter()
-            .map(|c| map_check(c, names, &evidence_map))
+            .map(|c| map_check(c, names, &evidence_map, &evidence))
             .collect(),
+        evidence,
     }
 }
 
@@ -658,11 +748,11 @@ pub(super) async fn project_detail(
     let proof_checks: Vec<ProofCheckView> = record
         .checks
         .iter()
-        .map(|c| map_check(c, names, &evidence_map))
+        .map(|c| map_check(c, names, &evidence_map, &evidence))
         .collect();
     let mut children = Vec::with_capacity(record.children.len());
     for child in &record.children {
-        children.push(project_child(app, store, child, names).await);
+        children.push(project_child(app, child, names).await);
     }
     let status_history: Vec<WorkEventView> = record
         .events
@@ -731,5 +821,128 @@ pub(super) async fn project_board(
         canceled_count: data.canceled_count,
         older_done_count: data.older_done_count,
         sync_seq,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensecond_api::time::Timestamp as ApiTimestamp;
+
+    const SHA1: &str = "1111111111111111111111111111111111111111";
+    const SHA2: &str = "2222222222222222222222222222222222222222";
+
+    fn ci_check(status: CheckStatus) -> StoredWorkCheck {
+        let now = "2026-12-26T12:00:00Z".parse().unwrap();
+        StoredWorkCheck {
+            id: 1,
+            thread_id: RoomId::new(10),
+            kind: CheckKind::CiGreen,
+            label: "CI green".to_owned(),
+            target_ref: Some("github:acme/app#42".to_owned()),
+            required: true,
+            status,
+            satisfied_by_evidence_id: None,
+            satisfied_trust_level: None,
+            satisfied_by_actor_kind: None,
+            satisfied_by_actor_id: None,
+            satisfied_at: None,
+            waive_reason: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn pr_ev(id: i64, head_sha: Option<&str>, observed_at: &str) -> WorkEvidenceView {
+        WorkEvidenceView {
+            id,
+            kind: ApiEvidenceKind::Pr,
+            external_uri: "https://github.com/acme/app/pull/42".to_owned(),
+            external_id: Some("github:acme/app#42".to_owned()),
+            commit_sha: head_sha.map(str::to_owned),
+            state: ApiEvidenceState::Open,
+            trust_level: ApiEvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "jisr".to_owned(),
+            observed_at: ApiTimestamp::new(observed_at),
+            updated_at: ApiTimestamp::new(observed_at),
+            pr: Some(PrEvidenceMeta {
+                repo: "acme/app".to_owned(),
+                number: 42,
+                head_sha: head_sha.map(str::to_owned),
+                merge_commit_sha: None,
+                merge_state: ApiMergeState::Open,
+                merge_queue_position: None,
+                merged_at: None,
+                confirmed_by: "github".to_owned(),
+            }),
+            ci: None,
+            build: None,
+        }
+    }
+
+    fn ci_ev(
+        id: i64,
+        head_sha: &str,
+        state: ApiEvidenceState,
+        observed_at: &str,
+    ) -> WorkEvidenceView {
+        WorkEvidenceView {
+            id,
+            kind: ApiEvidenceKind::CiSuite,
+            external_uri: "https://github.com/acme/app/pull/42/checks".to_owned(),
+            external_id: Some("github:acme/app#42".to_owned()),
+            commit_sha: Some(head_sha.to_owned()),
+            state,
+            trust_level: ApiEvidenceTrustLevel::VerifiedExternal,
+            source_plugin: "jisr".to_owned(),
+            observed_at: ApiTimestamp::new(observed_at),
+            updated_at: ApiTimestamp::new(observed_at),
+            pr: None,
+            ci: Some(CiSuiteEvidenceMeta {
+                repo: "acme/app".to_owned(),
+                head_sha: head_sha.to_owned(),
+                passed_count: u32::from(state == ApiEvidenceState::Passed),
+                failed_count: u32::from(state == ApiEvidenceState::Failed),
+                pending_count: u32::from(state == ApiEvidenceState::Pending),
+                total_count: 1,
+            }),
+            build: None,
+        }
+    }
+
+    #[test]
+    fn find_matching_pending_evidence_rejects_stale_ci_sha_and_passed_on_pending_check() {
+        let pending_check = ci_check(CheckStatus::Pending);
+        let failed_check = ci_check(CheckStatus::Failed);
+
+        // SHA mismatch returns None even for Pending/Failed CI.
+        let pr_sha2 = pr_ev(1, Some(SHA2), "2026-12-26T12:05:00Z");
+        for state in [
+            ApiEvidenceState::Pending,
+            ApiEvidenceState::Failed,
+            ApiEvidenceState::Passed,
+        ] {
+            let stale_ci = ci_ev(2, SHA1, state, "2026-12-26T12:04:00Z");
+            let list = vec![pr_sha2.clone(), stale_ci];
+            assert!(find_matching_pending_evidence(&pending_check, &list).is_none());
+            assert!(find_matching_pending_evidence(&failed_check, &list).is_none());
+        }
+
+        // Stale Passed CiSuite is never attached to a reset Pending ci_green check even if pr.head_sha is None.
+        let pr_no_sha = pr_ev(3, None, "2026-12-26T12:05:00Z");
+        let passed_ci = ci_ev(4, SHA1, ApiEvidenceState::Passed, "2026-12-26T12:04:00Z");
+        assert!(find_matching_pending_evidence(&pending_check, &[pr_no_sha, passed_ci]).is_none());
+
+        // Case-insensitive matching SHA + Pending CI attaches cleanly.
+        let upper_sha2 = SHA2.to_ascii_uppercase();
+        let matching_pending = ci_ev(
+            5,
+            &upper_sha2,
+            ApiEvidenceState::Pending,
+            "2026-12-26T12:06:00Z",
+        );
+        let matched =
+            find_matching_pending_evidence(&pending_check, &[pr_sha2, matching_pending]).unwrap();
+        assert_eq!(matched.id, 5);
     }
 }
