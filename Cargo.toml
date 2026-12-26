@@ -100,7 +100,7 @@ hmac = "0.13.0"
 http = "1.5.0"
 http-body-util = "0.1.5"
 jiff = { version = "1.0.3", default-features = false }
-jsonschema = { version = "0.63.1", default-features = false }
+jsonschema = { version = "0.67.0", default-features = false }
 # The account directory checks Clerk's tokens (ADR 0007), with the rust_crypto backend.
 jsonwebtoken = { version = "12.0.0", default-features = false }
 log = "0.4.28"
