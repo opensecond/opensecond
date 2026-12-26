@@ -76,6 +76,7 @@ mod threads;
 mod trace;
 mod uploads;
 mod waitlist;
+mod work_items;
 
 /// The name of the bearer security scheme the protected routes name.
 const BEARER: &str = "bearer";
@@ -150,6 +151,50 @@ const BEARER: &str = "bearer";
         opensecond_api::issues::IssueListItem,
         opensecond_api::issues::IssueListBlock,
         opensecond_api::issues::IssueDuplicateBlock,
+        opensecond_api::work_items::WorkStatus,
+        opensecond_api::work_items::WorkKind,
+        opensecond_api::work_items::ClosureKind,
+        opensecond_api::work_items::AssignmentRole,
+        opensecond_api::work_items::CheckKind,
+        opensecond_api::work_items::CheckStatus,
+        opensecond_api::work_items::EvidenceKind,
+        opensecond_api::work_items::EvidenceState,
+        opensecond_api::work_items::EvidenceTrustLevel,
+        opensecond_api::work_items::RelationKind,
+        opensecond_api::work_items::WorkEventKind,
+        opensecond_api::work_items::ActorKind,
+        opensecond_api::work_items::MergeState,
+        opensecond_api::work_items::WorkPrincipal,
+        opensecond_api::work_items::WorkAssignment,
+        opensecond_api::work_items::PrEvidenceMeta,
+        opensecond_api::work_items::CiSuiteEvidenceMeta,
+        opensecond_api::work_items::BuildEvidenceMeta,
+        opensecond_api::work_items::WorkEvidenceView,
+        opensecond_api::work_items::ProofCheckView,
+        opensecond_api::work_items::ProofSummary,
+        opensecond_api::work_items::WorkRelationRef,
+        opensecond_api::work_items::WorkEventView,
+        opensecond_api::work_items::WorkItemChildView,
+        opensecond_api::work_items::WorkItemSummary,
+        opensecond_api::work_items::WorkItemDetail,
+        opensecond_api::work_items::IssuesBoardColumns,
+        opensecond_api::work_items::IssuesBoardResponse,
+        opensecond_api::work_items::IssuesBoardQuery,
+        opensecond_api::work_items::TransitionWorkStageRequest,
+        opensecond_api::work_items::TransitionWorkStageResponse,
+        opensecond_api::work_items::AcceptWorkItemRequest,
+        opensecond_api::work_items::AcceptWorkItemResponse,
+        opensecond_api::work_items::AddWorkCheckRequest,
+        opensecond_api::work_items::UpdateWorkCheckRequest,
+        opensecond_api::work_items::WorkCheckResponse,
+        opensecond_api::work_items::UpsertWorkAssignmentRequest,
+        opensecond_api::work_items::WorkAssignmentResponse,
+        opensecond_api::work_items::AddWorkRelationRequest,
+        opensecond_api::work_items::WorkRelationResponse,
+        opensecond_api::work_items::RevertBeforeShipRequest,
+        opensecond_api::work_items::RevertBeforeShipResponse,
+        opensecond_api::work_items::LinkPrEvidenceRequest,
+        opensecond_api::work_items::LinkPrEvidenceResponse,
     )),
     tags(
         (name = "auth", description = "Pairing a device and renewing its session"),
@@ -385,10 +430,21 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(canonical_threads::reply))
         .routes(routes!(canonical_threads::update_work))
         .routes(routes!(canonical_threads::assign))
+        .routes(routes!(work_items::stage))
+        .routes(routes!(work_items::accept))
+        .routes(routes!(work_items::add_check))
+        .routes(routes!(work_items::update_check, work_items::delete_check))
+        .routes(routes!(work_items::upsert_assignment))
+        .routes(routes!(work_items::remove_assignment))
+        .routes(routes!(work_items::add_relation))
+        .routes(routes!(work_items::remove_relation))
+        .routes(routes!(work_items::revert_before_ship))
+        .routes(routes!(work_items::link_pr))
         .routes(routes!(delegation::delegate))
         .routes(routes!(delegation::list))
         .routes(routes!(delegation::cancel))
         .routes(routes!(tasks::list, tasks::create))
+        .routes(routes!(issues::board))
         .routes(routes!(issues::ensure_channel))
         .routes(routes!(issues::check_duplicate))
         .routes(routes!(issues::track))

@@ -102,23 +102,70 @@ impl TaskService {
     ///
     /// [`TaskError`].
     pub async fn todo_done(&self, id: TaskId, done: bool) -> Result<(), TaskError> {
-        let status = if done { Status::Done } else { Status::Todo };
-        let task = self
-            .update(id, TaskChange::status(status), Who::Person, None)
-            .await?;
-        if task.status == Status::Done {
-            self.tell_about(
-                &task,
-                "plan",
-                format!(
-                    "The person did {}: {}. Line up what's next for that goal if it helps.",
-                    task.key(),
-                    task.title
-                ),
-                "was marked done by the owner",
-                None,
-            )
-            .await?;
+        let room_id = self.scope_of(id).await?;
+        let now = self.now();
+        let item = self
+            .work_items
+            .get(room_id)
+            .await
+            .map_err(|e| TaskError::refused(e.to_string()))?;
+        let is_personal = item
+            .as_ref()
+            .is_some_and(|i| i.work_kind == opensecond_core::work_item::WorkKind::PersonalTodo);
+        let stage = item.as_ref().map(|i| i.stage);
+        if done {
+            if stage != Some(opensecond_core::work_item::WorkStatus::Done) {
+                self.work_items
+                    .transition_stage(
+                        opensecond_db::TransitionStageInput {
+                            thread_id: room_id,
+                            to: opensecond_core::work_item::WorkStatus::Done,
+                            actor: opensecond_core::work_item::WorkActor::human_owner("owner"),
+                            reason: None,
+                            manual_close: true,
+                            idempotency_key: None,
+                        },
+                        now,
+                    )
+                    .await
+                    .map_err(|e| TaskError::refused(e.to_string()))?;
+            }
+            let task = self
+                .tasks
+                .update(id, TaskChange::status(Status::Done), Who::Person, None, now)
+                .await?;
+            if task.status == Status::Done {
+                self.tell_about(
+                    &task,
+                    "plan",
+                    format!(
+                        "The person did {}: {}. Line up what's next for that goal if it helps.",
+                        task.key(),
+                        task.title
+                    ),
+                    "was marked done by the owner",
+                    None,
+                )
+                .await?;
+            }
+        } else if !is_personal && stage == Some(opensecond_core::work_item::WorkStatus::Done) {
+            self.work_items
+                .revert_before_ship(
+                    opensecond_db::RevertBeforeShipInput {
+                        thread_id: room_id,
+                        actor: opensecond_core::work_item::WorkActor::human_owner("owner"),
+                        reason: Some("Unchecked by owner".to_owned()),
+                        reverted_pr_uri: None,
+                        idempotency_key: None,
+                    },
+                    now,
+                )
+                .await
+                .map_err(|e| TaskError::refused(e.to_string()))?;
+        } else {
+            let _ = self
+                .update(id, TaskChange::status(Status::Todo), Who::Person, None)
+                .await?;
         }
         self.emit_task_live_snapshot(id).await;
         Ok(())
@@ -647,6 +694,10 @@ impl TaskService {
     /// # Errors
     ///
     /// [`TaskError`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "records posted reply artifact, verified evidence, and optional zero-check closure"
+    )]
     pub async fn x_posted(&self, artifact: ArtifactId, option: usize) -> Result<(), TaskError> {
         let Some(found) = self.artifacts.get(artifact).await? else {
             return Ok(());
@@ -686,13 +737,70 @@ impl TaskService {
         )
         .await?;
         if self.task(found.task).await?.status != Status::Done {
-            self.update(
-                found.task,
-                TaskChange::status(Status::Done),
-                Who::Person,
-                None,
-            )
-            .await?;
+            let room_id = self.scope_of(found.task).await?;
+            let now = self.now();
+            let ev_outcome = self
+                .work_items
+                .record_evidence(
+                    opensecond_db::RecordEvidenceInput {
+                        thread_id: room_id,
+                        kind: opensecond_core::work_item::EvidenceKind::Artifact,
+                        external_uri: x.post_url.clone(),
+                        external_id: Some(format!("x_reply:{artifact}")),
+                        commit_sha: None,
+                        state: opensecond_core::work_item::EvidenceState::Passed,
+                        trust_level: opensecond_core::work_item::EvidenceTrustLevel::KernelObserved,
+                        source_plugin: "kernel".to_owned(),
+                        payload_json: serde_json::json!({
+                            "artifactId": artifact.get(),
+                            "option": option,
+                        }),
+                        observed_at: now,
+                        idempotency_key: Some(format!("x_reply:{artifact}:{option}")),
+                        auto_advance: true,
+                    },
+                    now,
+                )
+                .await
+                .map_err(|e| TaskError::refused(e.to_string()))?;
+            if ev_outcome.transitioned_to != Some(opensecond_core::work_item::WorkStatus::Done) {
+                let checks = self
+                    .work_items
+                    .list_checks(room_id)
+                    .await
+                    .map_err(|e| TaskError::refused(e.to_string()))?;
+                let has_required = checks.iter().any(|c| c.required);
+                if !has_required
+                    && let Err(err) = self
+                        .work_items
+                        .transition_stage(
+                            opensecond_db::TransitionStageInput {
+                                thread_id: room_id,
+                                to: opensecond_core::work_item::WorkStatus::Done,
+                                actor: opensecond_core::work_item::WorkActor::human_owner("owner"),
+                                reason: Some("Posted X reply artifact".to_owned()),
+                                manual_close: true,
+                                idempotency_key: None,
+                            },
+                            now,
+                        )
+                        .await
+                {
+                    tracing::warn!(%err, %room_id, "failed to close zero-check X reply task");
+                }
+            }
+            if self.task(found.task).await?.status == Status::Done {
+                let _ = self
+                    .tasks
+                    .update(
+                        found.task,
+                        TaskChange::status(Status::Done),
+                        Who::Person,
+                        None,
+                        now,
+                    )
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -871,7 +979,9 @@ impl TaskService {
             )));
         }
         let title = title.ok_or_else(|| TaskError::refused("a new finding needs a title"))?;
-        let made = self
+        let landed_val = f.landed.unwrap_or(Landed::Unchecked);
+        let now = self.now();
+        let mut made = self
             .tasks
             .create(
                 NewTask {
@@ -879,14 +989,30 @@ impl TaskService {
                     body: f.body.clone(),
                     parent: Some(scan),
                     finding: true,
-                    landed: Some(f.landed.unwrap_or(Landed::Unchecked)),
+                    landed: Some(Landed::Unchecked),
                     fixed_by: f.fixed_by,
                     ..NewTask::default()
                 },
                 by,
-                self.now(),
+                now,
             )
             .await?;
+        if landed_val != Landed::Unchecked {
+            made = self
+                .tasks
+                .update(
+                    made.id,
+                    TaskChange {
+                        landed: Some(landed_val),
+                        status: Some(Status::Todo),
+                        ..TaskChange::default()
+                    },
+                    by,
+                    None,
+                    now,
+                )
+                .await?;
+        }
         let note = format!(
             "{} filed ({})",
             made.key(),

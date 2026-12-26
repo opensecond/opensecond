@@ -295,6 +295,10 @@ pub(crate) struct RunnerDoneArgs {
     /// A short plain summary of the result.
     #[garde(length(min = 1, max = 20_000))]
     summary: String,
+    /// Explicit opt-in for 0-check manual close by the assigned lead agent.
+    #[serde(default, alias = "manualClose")]
+    #[garde(skip)]
+    manual_close: bool,
 }
 
 /// The session's task is finished.
@@ -309,22 +313,36 @@ impl Tool for RunnerDone {
     }
 
     fn description(&self) -> &'static str {
-        "Your task is finished and needs nothing from the owner: a short plain summary of the \
-         result goes to its history and it is done. task: its number or key (T-12), left out \
-         for the task you work on."
+        "Record completion summary and evaluate Definition-of-Done checks; demotes to in_review \
+         when required checks are unmet. task: its number or key (T-12), left out for the task \
+         you work on."
     }
 
     async fn call(&self, ctx: &ToolContext, a: RunnerDoneArgs) -> Result<ToolOutput, ToolError> {
         let task = task_of(ctx, a.task.as_ref(), true).await?;
-        ctx.app
+        let room_id = super::work_items::authorize_task_mutation(ctx, self.name(), task).await?;
+        let actor = super::work_items::mcp_work_actor(ctx);
+        let outcome = ctx
+            .app
             .tasks()
-            .done(task, &a.summary, Who::Assistant)
+            .done_with_actor(task, &a.summary, Who::Assistant, actor, a.manual_close)
             .await?;
-        ctx.app
-            .guard()
-            .outward_ended(task)
-            .await
-            .map_err(ToolError::failed)?;
-        Ok(ToolOutput::text(format!("{} is done.", task.key())))
+        if matches!(
+            outcome,
+            crate::services::tasks::TaskDoneOutcome::Closed { .. }
+        ) {
+            ctx.app
+                .guard()
+                .outward_ended(task)
+                .await
+                .map_err(ToolError::failed)?;
+        }
+        super::work_items::format_done_outcome(
+            ctx,
+            room_id,
+            outcome,
+            format!("{} is done.", task.key()),
+        )
+        .await
     }
 }

@@ -744,7 +744,7 @@ async fn on_task_event_syncs_frames_and_dominance_dag_rollup() {
         .unwrap();
     state
         .tasks()
-        .done(child.id, "All verified", Who::Assistant)
+        .done(child.id, "All verified", Who::Person)
         .await
         .unwrap();
 
@@ -1972,7 +1972,7 @@ async fn terminal_tasks_are_pruned_from_focus_return_stack_via_bayt_durable() {
     // Closing t1 (Done) and canceling t2 (Canceled) prunes both from active & return_stack.
     state
         .tasks()
-        .done(t1, "All done", Who::Assistant)
+        .done(t1, "All done", Who::Person)
         .await
         .unwrap();
     state

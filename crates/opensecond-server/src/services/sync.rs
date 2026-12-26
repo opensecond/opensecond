@@ -720,6 +720,11 @@ impl SyncService {
             .unwrap_or(0)
     }
 
+    /// Returns the current global monotonic `sync_changes` watermark.
+    pub async fn latest_global_seq(&self) -> u64 {
+        self.db.sync_changes().head_seq().await.unwrap_or(0)
+    }
+
     /// Computes the weak `ETag` for a sync response without baking `since` into the tag so a
     /// full bootstrap response's `ETag` matches a subsequent `since=<head_seq>` poll.
     #[must_use]
@@ -1239,6 +1244,18 @@ impl SyncService {
 
     /// Publishes a `thread_updated` live event after canonical Thread mutations.
     pub async fn publish_thread(&self, thread_id: RoomId, deleted: bool) {
+        self.publish_thread_with_kind(thread_id, deleted, None)
+            .await;
+    }
+
+    /// Publishes a `thread_updated` live event annotated with an optional `change_kind`
+    /// (`status`, `evidence`, `check`, `assignment`, `relation`, `build`).
+    pub async fn publish_thread_with_kind(
+        &self,
+        thread_id: RoomId,
+        deleted: bool,
+        change_kind: Option<&str>,
+    ) {
         let seq = self
             .latest_seq(SyncEntityKind::Thread, &thread_id.get().to_string())
             .await;
@@ -1270,6 +1287,7 @@ impl SyncService {
                 thread_id: room_to_api(thread_id),
                 deleted,
                 thread,
+                change_kind: change_kind.map(str::to_owned),
             }),
         });
     }
@@ -2553,6 +2571,7 @@ impl SyncService {
                         thread_id: room_to_api(tid),
                         deleted: deleted || thread.is_none(),
                         thread,
+                        change_kind: None,
                     }),
                 }))
             }
@@ -2933,6 +2952,7 @@ mod tests {
             updated_at: opensecond_api::time::Timestamp::new(updated_at),
             work: None,
             execution: None,
+            work_item: None,
         }
     }
 

@@ -121,7 +121,7 @@ async fn tasks_are_made_changed_noted_and_finished_with_the_tools() {
         progress["changed"],
         json!([format!("{KEY_PREFIX}2"), format!("{KEY_PREFIX}3")])
     );
-    assert_eq!(progress["rollup"]["done"], 1);
+    assert_eq!(progress["rollup"]["done"], 0);
 
     let overview = say(&app, "tasks", json!({})).await;
     assert!(
@@ -149,11 +149,42 @@ async fn tasks_are_made_changed_noted_and_finished_with_the_tools() {
     assert_eq!(projects[0]["name"], "Example");
     assert_eq!(projects[0]["health"], "late");
 
+    for sub_id in [2, 3] {
+        let sub_room = app
+            .state
+            .tasks()
+            .scope_of(TaskId::new(sub_id))
+            .await
+            .unwrap();
+        app.state
+            .work_items_store()
+            .upsert_assignment(
+                opensecond_db::UpsertAssignmentInput {
+                    thread_id: sub_room,
+                    principal_kind: opensecond_core::work_item::PrincipalKind::Agent,
+                    agent_id: Some(opensecond_core::agents::AgentId::MAIN),
+                    role: opensecond_core::work_item::AssignmentRole::Lead,
+                    assigned_by: Some("owner".to_owned()),
+                },
+                app.clock_now(),
+            )
+            .await
+            .unwrap();
+    }
     assert_eq!(
         say(
             &app,
             "task_done",
-            json!({ "id": 3, "summary": "Both parts are in" })
+            json!({ "id": 2, "summary": "Part one done", "manualClose": true })
+        )
+        .await,
+        "Done."
+    );
+    assert_eq!(
+        say(
+            &app,
+            "task_done",
+            json!({ "id": 3, "summary": "Both parts are in", "manualClose": true })
         )
         .await,
         "Done."
@@ -239,7 +270,27 @@ async fn a_worker_is_started_and_stopped_with_the_tools() {
     );
 
     // A task with no worker: nothing to stop, and a done task stays done.
-    say(&app, "task_done", json!({ "id": 2, "summary": "Written" })).await;
+    let task2_room = app.state.tasks().scope_of(TaskId::new(2)).await.unwrap();
+    app.state
+        .work_items_store()
+        .upsert_assignment(
+            opensecond_db::UpsertAssignmentInput {
+                thread_id: task2_room,
+                principal_kind: opensecond_core::work_item::PrincipalKind::Agent,
+                agent_id: Some(opensecond_core::agents::AgentId::MAIN),
+                role: opensecond_core::work_item::AssignmentRole::Lead,
+                assigned_by: Some("owner".to_owned()),
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    say(
+        &app,
+        "task_done",
+        json!({ "id": 2, "summary": "Written", "manualClose": true }),
+    )
+    .await;
     assert_eq!(say(&app, "task_stop", json!({ "id": 2 })).await, "Stopped.");
     assert_eq!(*app.task_workers.stopped.lock().unwrap(), vec![2]);
     let done = tasks.issue(TaskId::new(2)).await.unwrap().unwrap();

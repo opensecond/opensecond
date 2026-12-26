@@ -740,6 +740,7 @@ pub(super) fn assemble_inner(
         },
         threads: ThreadWorkKernel {
             tasks: f.core.tasks,
+            work_items: db.work_items(),
             task_threads,
             proposals,
             nodes: ui.node_service,

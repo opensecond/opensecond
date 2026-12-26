@@ -495,12 +495,7 @@ async fn the_state_shows_the_board_the_plan_and_the_report() {
         .await
         .unwrap();
     tasks
-        .update(
-            done.id,
-            TaskChange::status(Status::Done),
-            Who::Assistant,
-            None,
-        )
+        .update(done.id, TaskChange::status(Status::Done), Who::Person, None)
         .await
         .unwrap();
     plan.set_focus(FocusChange {
@@ -700,7 +695,7 @@ async fn the_tick_rechecks_stale_asks_and_brings_paused_projects_back_and_runs_a
         Some("STATUS: done")
     );
     tasks
-        .update(t.id, TaskChange::status(Status::Done), Who::Worker, None)
+        .update(t.id, TaskChange::status(Status::Done), Who::Person, None)
         .await
         .unwrap();
 }

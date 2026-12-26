@@ -829,7 +829,7 @@ async fn hooks_before_turn_context_task_event_and_signal_event() {
         .done(
             TaskId::new(prep_task_id),
             "Prepared talking points",
-            Who::Assistant,
+            Who::Person,
         )
         .await
         .unwrap();

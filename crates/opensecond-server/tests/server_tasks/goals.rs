@@ -269,7 +269,11 @@ pub(crate) async fn tasks_belong_to_spaces_and_channels() {
         .await;
     assert_eq!(refused.is_error, Some(true));
     let updated = app
-        .call_tool("task_update", json!({ "id": made.id.get(), "space_id": 1 }))
+        .call_tool_in(
+            launch,
+            "task_update",
+            json!({ "id": made.id.get(), "space_id": 1 }),
+        )
         .await;
     assert_ne!(updated.is_error, Some(true), "{}", text(&updated));
     let after = app.state.tasks().issue(made.id).await.unwrap().unwrap();

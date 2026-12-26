@@ -442,7 +442,7 @@ async fn verified_inbound_sender_bypasses_non_fixed_core_but_fixed_core_stays_ow
                 status: Some(opensecond_core::task::Status::Done),
                 ..TaskChange::default()
             },
-            Who::Assistant,
+            Who::Person,
             None,
         )
         .await

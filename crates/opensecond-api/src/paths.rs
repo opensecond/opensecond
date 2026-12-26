@@ -1221,6 +1221,89 @@ pub const THREAD_DELEGATIONS: &str = "/api/threads/{id}/delegations";
 /// `POST`: cancel delegated work under `{id}` (`single` or `cascade`).
 pub const THREAD_CANCEL_DELEGATION: &str = "/api/threads/{id}/delegation/cancel";
 
+/// `GET`: Space issues board projection (`spaceId`, `includeBacklog`, `doneWindowDays`).
+pub const ISSUES_BOARD: &str = "/api/issues/board";
+/// `POST`: transition a work item's canonical lifecycle stage.
+pub const THREAD_WORK_STAGE: &str = "/api/threads/{id}/work/stage";
+/// `POST`: record verified human-owner acceptance on a work item.
+pub const THREAD_WORK_ACCEPT: &str = "/api/threads/{id}/work/accept";
+/// `POST`: add a Definition-of-Done check to a work item.
+pub const THREAD_WORK_CHECKS: &str = "/api/threads/{id}/work/checks";
+/// `PATCH` / `DELETE`: update or remove a Definition-of-Done check on a work item.
+pub const THREAD_WORK_CHECK: &str = "/api/threads/{id}/work/checks/{check_id}";
+/// `POST`: insert or replace a role assignment on a work item.
+pub const THREAD_WORK_ASSIGNMENTS: &str = "/api/threads/{id}/work/assignments";
+/// `DELETE`: remove a non-lead role assignment on a work item.
+pub const THREAD_WORK_ASSIGNMENT: &str = "/api/threads/{id}/work/assignments/{assignment_id}";
+/// `POST`: add a directed relation edge between work items.
+pub const THREAD_WORK_RELATIONS: &str = "/api/threads/{id}/work/relations";
+/// `DELETE`: remove a directed relation edge touching a work item.
+pub const THREAD_WORK_RELATION: &str = "/api/threads/{id}/work/relations/{relation_id}";
+/// `POST`: revert an unshipped `Done` work item back to `InReview`.
+pub const THREAD_WORK_REVERT_BEFORE_SHIP: &str = "/api/threads/{id}/work/revert-before-ship";
+/// `POST`: bind a pull request as an unverified claim with pending checks.
+pub const THREAD_WORK_LINK_PR: &str = "/api/threads/{id}/work/evidence/link-pr";
+
+/// [`THREAD_WORK_STAGE`] for thread reference `id`.
+#[must_use]
+pub fn thread_work_stage(id: &str) -> String {
+    format!("{THREADS}/{id}/work/stage")
+}
+
+/// [`THREAD_WORK_ACCEPT`] for thread reference `id`.
+#[must_use]
+pub fn thread_work_accept(id: &str) -> String {
+    format!("{THREADS}/{id}/work/accept")
+}
+
+/// [`THREAD_WORK_CHECKS`] for thread reference `id`.
+#[must_use]
+pub fn thread_work_checks(id: &str) -> String {
+    format!("{THREADS}/{id}/work/checks")
+}
+
+/// [`THREAD_WORK_CHECK`] for thread reference `id` and `check_id`.
+#[must_use]
+pub fn thread_work_check(id: &str, check_id: i64) -> String {
+    format!("{THREADS}/{id}/work/checks/{check_id}")
+}
+
+/// [`THREAD_WORK_ASSIGNMENTS`] for thread reference `id`.
+#[must_use]
+pub fn thread_work_assignments(id: &str) -> String {
+    format!("{THREADS}/{id}/work/assignments")
+}
+
+/// [`THREAD_WORK_ASSIGNMENT`] for thread reference `id` and `assignment_id`.
+#[must_use]
+pub fn thread_work_assignment(id: &str, assignment_id: i64) -> String {
+    format!("{THREADS}/{id}/work/assignments/{assignment_id}")
+}
+
+/// [`THREAD_WORK_RELATIONS`] for thread reference `id`.
+#[must_use]
+pub fn thread_work_relations(id: &str) -> String {
+    format!("{THREADS}/{id}/work/relations")
+}
+
+/// [`THREAD_WORK_RELATION`] for thread reference `id` and `relation_id`.
+#[must_use]
+pub fn thread_work_relation(id: &str, relation_id: i64) -> String {
+    format!("{THREADS}/{id}/work/relations/{relation_id}")
+}
+
+/// [`THREAD_WORK_REVERT_BEFORE_SHIP`] for thread reference `id`.
+#[must_use]
+pub fn thread_work_revert_before_ship(id: &str) -> String {
+    format!("{THREADS}/{id}/work/revert-before-ship")
+}
+
+/// [`THREAD_WORK_LINK_PR`] for thread reference `id`.
+#[must_use]
+pub fn thread_work_link_pr(id: &str) -> String {
+    format!("{THREADS}/{id}/work/evidence/link-pr")
+}
+
 /// `GET` / `PUT`: resolved and configured target channel for **Report to Ops**.
 pub const OPS_CONFIG: &str = "/api/plugins/ops/config";
 /// `POST` / `GET`: submit or list structured incident reports.

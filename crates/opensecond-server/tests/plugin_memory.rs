@@ -734,7 +734,7 @@ async fn after_turn_task_event_signal_event_without_duplicate_corrections() {
         .unwrap();
     state
         .tasks()
-        .done(task.id, "Checksums matched", Who::Assistant)
+        .done(task.id, "Checksums matched", Who::Person)
         .await
         .unwrap();
 

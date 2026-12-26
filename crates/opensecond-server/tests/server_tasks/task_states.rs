@@ -593,7 +593,7 @@ pub(crate) async fn only_the_assistants_own_work_wakes_it_on_a_stall() {
     let done = working_task(&app, "done, its turn open").await;
     turn_starts(&app, done, "r-done", 1).await;
     tasks
-        .update(done, TaskChange::status(Status::Done), Who::Assistant, None)
+        .update(done, TaskChange::status(Status::Done), Who::Person, None)
         .await
         .unwrap();
 

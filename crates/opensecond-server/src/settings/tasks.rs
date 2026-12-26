@@ -308,11 +308,7 @@ impl Action for XPosted {
         let Ok(option) = usize::try_from(option) else {
             return Ok(());
         };
-        Ok(ctx
-            .app
-            .tasks()
-            .x_posted(ArtifactId::new(artifact), option)
-            .await?)
+        Ok(Box::pin(ctx.app.tasks().x_posted(ArtifactId::new(artifact), option)).await?)
     }
 }
 

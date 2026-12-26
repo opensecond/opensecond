@@ -118,7 +118,7 @@ async fn steer_and_talk_route_to_runner_session_and_interrupt_clears_live_withou
     let secret = format!("ghp_{}", "a".repeat(36));
     app.state
         .tasks()
-        .done(task, &format!("Done; rotated {secret}"), Who::Assistant)
+        .done(task, &format!("Done; rotated {secret}"), Who::Person)
         .await
         .unwrap();
     let done_state: State = app

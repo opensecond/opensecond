@@ -393,6 +393,9 @@ pub struct ThreadUpdatedEvent {
     /// Updated thread summary, when not deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadSummary>,
+    /// Optional work-item mutation category (`status`, `evidence`, `check`, `assignment`, `relation`, `build`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_kind: Option<String>,
 }
 
 /// Typed `event: approval_updated` SSE `v=5` payload.

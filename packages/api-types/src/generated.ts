@@ -2054,6 +2054,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Returns the Space issues board grouped by canonical lifecycle stage (`to do`, `working`,
+         *     `in review`, `done`, plus optional `backlog`), excluding subtasks, findings, personal todos,
+         *     and session tasks.
+         */
+        get: operations["board"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/channel": {
         parameters: {
             query?: never;
@@ -5862,6 +5883,177 @@ export interface paths {
         patch: operations["update_work"];
         trace?: never;
     };
+    "/api/threads/{id}/work/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Records verified human-owner acceptance (`verified_human` evidence + `owner_accepted` check). */
+        post: operations["accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/work/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inserts or replaces a role assignment on a work item. */
+        post: operations["upsert_assignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/work/assignments/{assignment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a non-lead role assignment from a work item. */
+        delete: operations["remove_assignment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/work/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adds a Definition-of-Done check row to a work item. */
+        post: operations["add_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/work/checks/{check_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a Definition-of-Done check row (required checks require the human owner). */
+        delete: operations["delete_check"];
+        options?: never;
+        head?: never;
+        /** Updates a Definition-of-Done check row (waivers and `owner_accepted` require the human owner). */
+        patch: operations["update_check"];
+        trace?: never;
+    };
+    "/api/threads/{id}/work/evidence/link-pr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Binds a pull request as an unverified claim plus pending `pr_merged` and `ci_green` checks. */
+        post: operations["link_pr"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/work/relations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adds a directed relation edge between same-Space work items. */
+        post: operations["add_relation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/work/relations/{relation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a directed relation edge touching the thread. */
+        delete: operations["remove_relation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/work/revert-before-ship": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reverts an unshipped `done` work item back to `in_review`, preserving `firstDoneAt`. */
+        post: operations["revert_before_ship"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{id}/work/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Transitions a work item's canonical lifecycle stage. */
+        post: operations["stage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/transcribe": {
         parameters: {
             query?: never;
@@ -6536,6 +6728,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Request body for `POST /api/threads/{id}/work/accept`. */
+        AcceptWorkItemRequest: {
+            /** @description Optional acceptance note. */
+            note?: string | null;
+        };
+        /** @description Response body for `POST /api/threads/{id}/work/accept`. */
+        AcceptWorkItemResponse: {
+            /** @description Satisfied `owner_accepted` check row. */
+            check: components["schemas"]["ProofCheckView"];
+            event?: components["schemas"]["WorkEventView"] | null;
+            /** @description Recorded `verified_human` approval evidence. */
+            evidence: components["schemas"]["WorkEvidenceView"];
+            /** @description Updated work-item detail projection. */
+            workItem: components["schemas"]["WorkItemDetail"];
+        };
         /**
          * @description One of: supervised, auto-edits, auto, full. A newer server may send another word; clients keep it as it is.
          * @example supervised
@@ -6742,6 +6949,11 @@ export interface components {
             /** @description Its kind, in the app's word: `user_message`, `assistant_message`, a tool's step... */
             type: string;
         };
+        /**
+         * @description Kind of actor performing a work-item action.
+         * @enum {string}
+         */
+        ActorKind: "human" | "agent" | "plugin" | "system";
         /** @description Who is requesting compute. */
         ActorKindDto: {
             /** @description Persistent agent identifier. */
@@ -6789,6 +7001,26 @@ export interface components {
             mode?: components["schemas"]["AgentMode"] | null;
             /** @description Past-history sharing setting for `agentId`. */
             sharePastMessages?: boolean | null;
+        };
+        /** @description Request body for `POST /api/threads/{id}/work/checks`. */
+        AddWorkCheckRequest: {
+            /** @description Check kind. */
+            kind: components["schemas"]["CheckKind"];
+            /** @description Short human-readable label. */
+            label: string;
+            /** @description Whether this check gates `done` (defaults to `true`). */
+            required?: boolean | null;
+            /** @description Optional target reference (for example `github:owner/repo#42`). */
+            targetRef?: string | null;
+        };
+        /** @description Request body for `POST /api/threads/{id}/work/relations`. */
+        AddWorkRelationRequest: {
+            /** @description Relation semantics. */
+            kind: components["schemas"]["RelationKind"];
+            /** @description Optional handoff or context note. */
+            note?: string | null;
+            /** @description Target work item thread room identifier. */
+            toThreadId: components["schemas"]["RoomId"];
         };
         /** @description An agent, as lists show it. */
         Agent: {
@@ -7942,6 +8174,11 @@ export interface components {
          * @example do
          */
         AskKind: string;
+        /**
+         * @description Role held by an assigned principal on a work item.
+         * @enum {string}
+         */
+        AssignmentRole: "lead" | "contributor" | "reviewer" | "approver";
         /** @description Request body for `POST /api/threads/{id}/assign`. */
         AssignThreadRequest: {
             assigneeAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
@@ -8105,12 +8342,17 @@ export interface components {
             room?: components["schemas"]["RoomId"] | null;
             startedAt?: components["schemas"]["Timestamp"] | null;
             /** @description `running` while it runs; the tools' own word once it ended. */
-            status?: components["schemas"]["WorkStatus"];
+            status?: components["schemas"]["BackgroundWorkStatus"];
             /** @description What it came to. */
             summary?: string | null;
             /** @description Its kind, as the tools name it (an agent, a shell command); shown as it is. */
             type?: string;
         };
+        /**
+         * @description One of: running. A newer server may send another word; clients keep it as it is.
+         * @example running
+         */
+        BackgroundWorkStatus: string;
         /** @description A battery. */
         Battery: {
             /**
@@ -8598,6 +8840,21 @@ export interface components {
          * @enum {string}
          */
         BudgetBrakeStatus: "ok" | "soft_warn" | "hard_brake";
+        /** @description Build or deployment provenance embedded in a [`WorkEvidenceView`]. */
+        BuildEvidenceMeta: {
+            /** @description Build number or identifier. */
+            buildNumber: string;
+            /** @description Built commit SHA. */
+            commitSha: string;
+            /** @description Platform (`ios`, `mac`, or `server`). */
+            platform: string;
+            /** @description Build publication timestamp. */
+            publishedAt: components["schemas"]["Timestamp"];
+            /** @description Optional release tag. */
+            releaseTag?: string | null;
+            /** @description Optional marketing version. */
+            version?: string | null;
+        };
         /**
          * @description A platform builds are reported for.
          * @enum {string}
@@ -9055,6 +9312,16 @@ export interface components {
             why: string;
         };
         /**
+         * @description Kind of Definition-of-Done check gating completion.
+         * @enum {string}
+         */
+        CheckKind: "children_done" | "pr_merged" | "ci_green" | "owner_accepted" | "artifact_attached" | "custom";
+        /**
+         * @description Evaluation state of a single Definition-of-Done check.
+         * @enum {string}
+         */
+        CheckStatus: "pending" | "passed" | "failed" | "waived";
+        /**
          * @description One option of a decision as a card to read and compare. A plain answer beside the cards
          *     ("More ideas") is one with only its `label`. Only the fields it has are sent.
          */
@@ -9250,6 +9517,33 @@ export interface components {
             ok: boolean;
             pairing?: components["schemas"]["ChromePairing"] | null;
         };
+        /** @description Aggregated CI suite counts embedded in a [`WorkEvidenceView`]. */
+        CiSuiteEvidenceMeta: {
+            /**
+             * Format: int32
+             * @description Failed check runs.
+             */
+            failedCount: number;
+            /** @description Commit SHA evaluated. */
+            headSha: string;
+            /**
+             * Format: int32
+             * @description Passed check runs.
+             */
+            passedCount: number;
+            /**
+             * Format: int32
+             * @description Pending check runs.
+             */
+            pendingCount: number;
+            /** @description Repository slug (`owner/repo`). */
+            repo: string;
+            /**
+             * Format: int32
+             * @description Total check runs.
+             */
+            totalCount: number;
+        };
         /** @description One Claude account. */
         ClaudeAccount: {
             checked?: components["schemas"]["Timestamp"] | null;
@@ -9338,6 +9632,11 @@ export interface components {
             /** @description Final session snapshot. */
             session: components["schemas"]["ScreenSessionSnapshot"];
         };
+        /**
+         * @description How a completed work item reached `done`.
+         * @enum {string}
+         */
+        ClosureKind: "verified" | "manual";
         /** @description Response for wake, sleep, and activity actions on a cloud VM. */
         CloudVmActionResponse: {
             /** @description Transition details produced by `VmSleepMachine`. */
@@ -11875,6 +12174,21 @@ export interface components {
              */
             text?: string | null;
         };
+        /**
+         * @description Type of proof or provenance record attached to a work item.
+         * @enum {string}
+         */
+        EvidenceKind: "pr" | "ci_suite" | "commit" | "in_build" | "deployed" | "approval" | "artifact";
+        /**
+         * @description Observed state of an evidence record.
+         * @enum {string}
+         */
+        EvidenceState: "open" | "pending" | "passed" | "failed" | "merged" | "closed" | "reverted";
+        /**
+         * @description Trust provenance attached to an evidence record.
+         * @enum {string}
+         */
+        EvidenceTrustLevel: "verified_external" | "verified_human" | "kernel_observed" | "unverified_claim";
         /** @description One piece of work going on, waiting on the person, or just finished. */
         Execution: {
             /** @description Branch lead whose team drawer hosts this item when tucked. Left out by older servers. */
@@ -14368,6 +14682,66 @@ export interface components {
             /** @description Issue title. */
             title: string;
         };
+        /** @description Board columns returned by `GET /api/issues/board`. */
+        IssuesBoardColumns: {
+            /** @description Untriaged intake column (empty unless `includeBacklog=true`). */
+            backlog: components["schemas"]["WorkItemSummary"][];
+            /** @description Recent `Done` column bounded by `doneWindowDays`. */
+            done: components["schemas"]["WorkItemSummary"][];
+            /** @description `In review` column. */
+            inReview: components["schemas"]["WorkItemSummary"][];
+            /** @description `To do` column. */
+            todo: components["schemas"]["WorkItemSummary"][];
+            /** @description `Working` column. */
+            working: components["schemas"]["WorkItemSummary"][];
+        };
+        /** @description Query parameters for `GET /api/issues/board`. */
+        IssuesBoardQuery: {
+            /**
+             * Format: int32
+             * @description Number of trailing days shown in `columns.done` (defaults to `14`).
+             */
+            doneWindowDays?: number | null;
+            /** @description Whether to populate `columns.backlog` (defaults to `false`). */
+            includeBacklog?: boolean | null;
+            /**
+             * Format: int64
+             * @description Space identifier (defaults to the personal Space `1`).
+             */
+            spaceId?: number | null;
+        };
+        /** @description Response body for `GET /api/issues/board`. */
+        IssuesBoardResponse: {
+            /**
+             * Format: int32
+             * @description Count of top-level issues in `canceled`.
+             */
+            canceledCount: number;
+            /** @description Stage columns for top-level `work_kind == "issue"` items. */
+            columns: components["schemas"]["IssuesBoardColumns"];
+            /**
+             * Format: int32
+             * @description Effective recency window applied to the `Done` column.
+             */
+            doneWindowDays: number;
+            /** @description Active items pinned to the attention banner. */
+            needsYou: components["schemas"]["WorkItemSummary"][];
+            /**
+             * Format: int32
+             * @description Count of top-level issues in `done` older than `doneWindowDays`.
+             */
+            olderDoneCount: number;
+            /**
+             * Format: int64
+             * @description Requested Space identifier.
+             */
+            spaceId: number;
+            /**
+             * Format: int64
+             * @description Current monotonic `sync_changes` sequence watermark.
+             */
+            syncSeq: number;
+        };
         /** @description Capability flags advertised by an underlying `opensecond-connector-core` connector manifest. */
         JisrCapabilitiesView: {
             /** @description Always `false`: inbound-only enforcement prohibits outbound actions. */
@@ -15598,6 +15972,29 @@ export interface components {
          * @example chat
          */
         LinkKind: string;
+        /** @description Request body for `POST /api/threads/{id}/work/evidence/link-pr`. */
+        LinkPrEvidenceRequest: {
+            /** @description Optional canonical PR URI. */
+            externalUri?: string | null;
+            /**
+             * Format: int64
+             * @description Pull request number.
+             */
+            number: number;
+            /** @description Repository slug (`owner/repo`). */
+            repo: string;
+        };
+        /** @description Response body for `POST /api/threads/{id}/work/evidence/link-pr`. */
+        LinkPrEvidenceResponse: {
+            /** @description Pending (or pre-existing) `ci_green` check. */
+            ciGreenCheck: components["schemas"]["ProofCheckView"];
+            /** @description Unverified placeholder (or pre-existing verified) PR evidence row. */
+            evidence: components["schemas"]["WorkEvidenceView"];
+            /** @description Pending (or pre-existing) `pr_merged` check. */
+            prMergedCheck: components["schemas"]["ProofCheckView"];
+            /** @description Updated work-item detail projection. */
+            workItem: components["schemas"]["WorkItemDetail"];
+        };
         /**
          * @description `POST /api/connect/link-statement`: which account the machine should sign a link statement
          *     for, at which relay.
@@ -17218,6 +17615,11 @@ export interface components {
             /** @description Owning Space display name. */
             spaceName: string;
         };
+        /**
+         * @description Pull request merge state reported in PR evidence metadata.
+         * @enum {string}
+         */
+        MergeState: "draft" | "open" | "checks_running" | "checks_failed" | "approved" | "auto_merge_enabled" | "in_merge_queue" | "merged" | "closed" | "reverted";
         /** @description Typed interactive card attached to a chat message (plus unknown fallback) */
         MessageBlock: {
             /** @enum {string} */
@@ -19442,6 +19844,30 @@ export interface components {
             /** @description A short description for pickers. */
             tagline?: string | null;
         };
+        /** @description Pull request metadata embedded in a [`WorkEvidenceView`]. */
+        PrEvidenceMeta: {
+            /** @description Provider or source confirming this state. */
+            confirmedBy: string;
+            /** @description Latest observed head commit SHA. */
+            headSha?: string | null;
+            /** @description Merge commit SHA once merged. */
+            mergeCommitSha?: string | null;
+            mergedAt?: components["schemas"]["Timestamp"] | null;
+            /**
+             * Format: int32
+             * @description Position inside the merge queue, only when reported by the host.
+             */
+            mergeQueuePosition?: number | null;
+            /** @description Current merge state. */
+            mergeState: components["schemas"]["MergeState"];
+            /**
+             * Format: int64
+             * @description Pull request number.
+             */
+            number: number;
+            /** @description Repository slug (`owner/repo`). */
+            repo: string;
+        };
         /**
          * @description `GET /api/connect/probe`'s answer: the machine's signature over the device's nonce and kind,
          *     and over how, where and as what it was reached.
@@ -19560,6 +19986,74 @@ export interface components {
          * @example done
          */
         ProjectStatus: string;
+        /** @description Serialized Definition-of-Done check row. */
+        ProofCheckView: {
+            evidence?: components["schemas"]["WorkEvidenceView"] | null;
+            /**
+             * Format: int64
+             * @description Row identifier.
+             */
+            id: number;
+            /** @description Check kind. */
+            kind: components["schemas"]["CheckKind"];
+            /** @description Human-readable label. */
+            label: string;
+            /** @description Whether this check gates `done`. */
+            required: boolean;
+            satisfiedAt?: components["schemas"]["Timestamp"] | null;
+            satisfiedBy?: components["schemas"]["WorkPrincipal"] | null;
+            /**
+             * Format: int64
+             * @description Linked evidence row id, if any.
+             */
+            satisfiedByEvidenceId?: number | null;
+            /** @description Current evaluation status. */
+            status: components["schemas"]["CheckStatus"];
+            /** @description Optional target reference (`github:owner/repo#42`). */
+            targetRef?: string | null;
+            /** @description Mandatory reason when waived. */
+            waiveReason?: string | null;
+        };
+        /** @description Rollup summary of required checks and required children. */
+        ProofSummary: {
+            /**
+             * Format: int32
+             * @description Required children in `canceled`.
+             */
+            childrenCanceled: number;
+            /**
+             * Format: int32
+             * @description Required children in `done`.
+             */
+            childrenDone: number;
+            /**
+             * Format: int32
+             * @description Total required children.
+             */
+            childrenRequiredTotal: number;
+            /** @description Deterministic description of the next missing proof, if any. */
+            nextMissingProof?: string | null;
+            /**
+             * Format: int32
+             * @description Failed required checks.
+             */
+            requiredFailed: number;
+            /**
+             * Format: int32
+             * @description Passed required checks.
+             */
+            requiredPassed: number;
+            /**
+             * Format: int32
+             * @description Total required checks.
+             */
+            requiredTotal: number;
+            /**
+             * Format: int32
+             * @description Waived required checks.
+             */
+            requiredWaived: number;
+        };
         /**
          * Format: int64
          * @description A task the assistant proposed under one of its answers.
@@ -20448,6 +20942,11 @@ export interface components {
             /** @description Target version to pin; when omitted uses the latest version from the registry. */
             version?: string | null;
         };
+        /**
+         * @description Semantics of a directed edge between two work items.
+         * @enum {string}
+         */
+        RelationKind: "blocks" | "depends_on" | "regression_of" | "duplicates" | "relates_to";
         /** @description `PATCH /api/tasks/{id}`'s body: each field given changes. */
         RenameTask: {
             channelId?: components["schemas"]["RoomId"] | null;
@@ -20577,6 +21076,24 @@ export interface components {
             action: components["schemas"]["DuplicateResolutionAction"];
             /** @description Message id carrying the `issue_duplicate` block. */
             messageId: components["schemas"]["MessageId"];
+        };
+        /** @description Request body for `POST /api/threads/{id}/work/revert-before-ship`. */
+        RevertBeforeShipRequest: {
+            /** @description Optional revert reason. */
+            reason?: string | null;
+            /** @description Optional PR evidence URI to mark `reverted` and fail its matching `pr_merged` check. */
+            revertedPrUri?: string | null;
+        };
+        /** @description Response body for `POST /api/threads/{id}/work/revert-before-ship`. */
+        RevertBeforeShipResponse: {
+            event?: components["schemas"]["WorkEventView"] | null;
+            /**
+             * Format: int64
+             * @description Evidence row marked `reverted`, when matched.
+             */
+            revertedEvidenceId?: number | null;
+            /** @description Updated work-item detail projection now in `in_review`. */
+            workItem: components["schemas"]["WorkItemDetail"];
         };
         /**
          * @description A parent's subtasks at a glance: how many are done (archived ones don't count), which wait on
@@ -23414,6 +23931,7 @@ export interface components {
             runs?: components["schemas"]["Run"][];
             /** @description Child sub-threads under this thread. */
             subThreads?: components["schemas"]["ThreadSummary"][];
+            workItemDetail?: components["schemas"]["WorkItemDetail"] | null;
         };
         /** @description Optional active execution lease attached to a unified Thread. */
         ThreadExecutionLease: {
@@ -23613,10 +24131,13 @@ export interface components {
             /** @description When the thread or its work facet last changed. */
             updatedAt: components["schemas"]["Timestamp"];
             work?: components["schemas"]["ThreadWorkFacet"] | null;
+            workItem?: components["schemas"]["WorkItemSummary"] | null;
             workState?: components["schemas"]["SuperviseWorkState"] | null;
         };
         /** @description Typed `event: thread_updated` SSE `v=5` payload. */
         ThreadUpdatedEvent: {
+            /** @description Optional work-item mutation category (`status`, `evidence`, `check`, `assignment`, `relation`, `build`). */
+            changeKind?: string | null;
             /** @description `true` when the thread was deleted. */
             deleted?: boolean;
             /**
@@ -23995,6 +24516,21 @@ export interface components {
             sourceMachineId?: string | null;
             /** @description Reachable URL of the source server for pulling the sealed bundle. */
             sourceUrl: string;
+        };
+        /** @description Request body for `POST /api/threads/{id}/work/stage`. */
+        TransitionWorkStageRequest: {
+            /** @description Explicit opt-in for 0-check manual close by lead or human owner. */
+            manualClose?: boolean;
+            /** @description Optional reason recorded in the audit event. */
+            reason?: string | null;
+            /** @description Target canonical lifecycle stage. */
+            stage: components["schemas"]["WorkStatus"];
+        };
+        /** @description Response body for `POST /api/threads/{id}/work/stage`. */
+        TransitionWorkStageResponse: {
+            event?: components["schemas"]["WorkEventView"] | null;
+            /** @description Updated work-item detail projection. */
+            workItem: components["schemas"]["WorkItemDetail"];
         };
         /**
          * @description A task in an area's tree: its own status, where it stands rolled up from its leaves, and its
@@ -24417,6 +24953,14 @@ export interface components {
             /** @description Updated progress unit. */
             unit?: string | null;
         };
+        /** @description Request body for `PATCH /api/threads/{id}/work/checks/{check_id}`. */
+        UpdateWorkCheckRequest: {
+            /** @description Optional updated `required` flag (human owner only). */
+            required?: boolean | null;
+            status?: components["schemas"]["CheckStatus"] | null;
+            /** @description Mandatory non-blank reason when setting `status = "waived"`. */
+            waiveReason?: string | null;
+        };
         /** @description `409 Conflict` body returned when a chunk's `offset` does not match the server's stored offset. */
         UploadChunkConflict: {
             /** @description Human-readable error message. */
@@ -24466,6 +25010,14 @@ export interface components {
             file: components["schemas"]["ChatFile"];
             /** @description Always `true`: a refusal is an error body. */
             ok: boolean;
+        };
+        /** @description Request body for `POST /api/threads/{id}/work/assignments`. */
+        UpsertWorkAssignmentRequest: {
+            agentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Principal kind (`human` or `agent`). */
+            principalKind: components["schemas"]["ActorKind"];
+            /** @description Role held on the work item. */
+            role: components["schemas"]["AssignmentRole"];
         };
         /**
          * @description One of: quiet, soon, now. A newer server may send another word; clients keep it as it is.
@@ -25445,19 +25997,227 @@ export interface components {
             /** @description Why, if given. */
             reason?: string | null;
         };
+        /** @description Role assignment view for a work item. */
+        WorkAssignment: {
+            agentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Assignment timestamp. */
+            assignedAt: components["schemas"]["Timestamp"];
+            /** @description Display name. */
+            displayName: string;
+            /**
+             * Format: int64
+             * @description Row identifier.
+             */
+            id: number;
+            /** @description Principal kind (`human` or `agent`). */
+            principalKind: components["schemas"]["ActorKind"];
+            /** @description Assigned role. */
+            role: components["schemas"]["AssignmentRole"];
+        };
+        /** @description Response body for `POST /api/threads/{id}/work/assignments`. */
+        WorkAssignmentResponse: {
+            /** @description Created or updated role assignment. */
+            assignment: components["schemas"]["WorkAssignment"];
+            /** @description Updated work-item detail projection. */
+            workItem: components["schemas"]["WorkItemDetail"];
+        };
+        /** @description Response body for check create and update routes. */
+        WorkCheckResponse: {
+            /** @description Created or updated check row. */
+            check: components["schemas"]["ProofCheckView"];
+            /** @description Updated work-item detail projection. */
+            workItem: components["schemas"]["WorkItemDetail"];
+        };
         /**
          * @description Workload profile for stateless Task Workers.
          * @enum {string}
          */
         WorkerProfileDto: "coding" | "analysis" | "research" | "ops";
+        /**
+         * @description Kind of immutable audit event recorded in `work_item_events`.
+         * @enum {string}
+         */
+        WorkEventKind: "created" | "status_changed" | "manual_close" | "reverted_before_ship" | "regression_linked" | "assignee_changed" | "check_updated" | "check_waived" | "owner_accepted" | "evidence_recorded";
+        /** @description Immutable audit event view. */
+        WorkEventView: {
+            /** @description Actor performing the event. */
+            actor: components["schemas"]["WorkPrincipal"];
+            /** @description Event timestamp. */
+            at: components["schemas"]["Timestamp"];
+            /**
+             * Format: int64
+             * @description Optional linked evidence row identifier.
+             */
+            evidenceId?: number | null;
+            fromStatus?: components["schemas"]["WorkStatus"] | null;
+            /**
+             * Format: int64
+             * @description Event row identifier.
+             */
+            id: number;
+            /** @description Event kind. */
+            kind: components["schemas"]["WorkEventKind"];
+            /** @description Optional reason text. */
+            reason?: string | null;
+            toStatus?: components["schemas"]["WorkStatus"] | null;
+        };
+        /** @description Serialized evidence row attached to a work item. */
+        WorkEvidenceView: {
+            build?: components["schemas"]["BuildEvidenceMeta"] | null;
+            ci?: components["schemas"]["CiSuiteEvidenceMeta"] | null;
+            /** @description Optional commit SHA. */
+            commitSha?: string | null;
+            /** @description Optional external reference key (`github:owner/repo#42`). */
+            externalId?: string | null;
+            /** @description Canonical URI identifying the proof object. */
+            externalUri: string;
+            /**
+             * Format: int64
+             * @description Row identifier.
+             */
+            id: number;
+            /** @description Evidence kind. */
+            kind: components["schemas"]["EvidenceKind"];
+            /** @description Observation timestamp. */
+            observedAt: components["schemas"]["Timestamp"];
+            pr?: components["schemas"]["PrEvidenceMeta"] | null;
+            /** @description Source plugin or subsystem identifier. */
+            sourcePlugin: string;
+            /** @description Observed state. */
+            state: components["schemas"]["EvidenceState"];
+            /** @description Trust provenance stamped by the server or connector. */
+            trustLevel: components["schemas"]["EvidenceTrustLevel"];
+            /** @description Last update timestamp. */
+            updatedAt: components["schemas"]["Timestamp"];
+        };
         /** @description A row of work in flight (`working` in the state): a task's or a thread's. */
         WorkId: string;
+        /** @description Finish-line child projection inside [`WorkItemDetail`]. */
+        WorkItemChildView: {
+            /** @description Whether this child gates its parent's completion. */
+            childRequired: boolean;
+            /** @description Direct sibling thread identifiers this child depends on. */
+            dependsOnChildIds?: components["schemas"]["RoomId"][];
+            /** @description Optional handoff note from a sibling dependency edge. */
+            handoffNote?: string | null;
+            /** @description Display key. */
+            key: string;
+            lead?: components["schemas"]["WorkAssignment"] | null;
+            plan?: components["schemas"]["PlanSummary"] | null;
+            /** @description Checks attached to this child. */
+            proofChecks?: components["schemas"]["ProofCheckView"][];
+            /** @description Child lifecycle stage. */
+            stage: components["schemas"]["WorkStatus"];
+            /** @description Child thread room identifier. */
+            threadId: components["schemas"]["RoomId"];
+            /** @description Child title. */
+            title: string;
+        };
+        /** @description Full finish-line payload attached as `ThreadDetail.workItemDetail`. */
+        WorkItemDetail: components["schemas"]["WorkItemSummary"] & {
+            /** @description Direct child deliverables topologically sorted by dependency edges. */
+            children: components["schemas"]["WorkItemChildView"][];
+            /** @description All evidence records attached to this item. */
+            evidence: components["schemas"]["WorkEvidenceView"][];
+            /** @description All checks attached to this item. */
+            proofChecks: components["schemas"]["ProofCheckView"][];
+            /** @description All regression relations touching this item. */
+            regressionLinks: components["schemas"]["WorkRelationRef"][];
+            /** @description Immutable chronological status and audit history. */
+            statusHistory: components["schemas"]["WorkEventView"][];
+        };
+        /** @description Compact projection attached as `ThreadSummary.workItem`. */
+        WorkItemSummary: {
+            /** @description Derived blocked flag. */
+            blocked: boolean;
+            /** @description Optional deterministic reason when `blocked` is true. */
+            blockedReason?: string | null;
+            blockedSince?: components["schemas"]["Timestamp"] | null;
+            /** @description Related items blocked by this item. */
+            blocks?: components["schemas"]["WorkRelationRef"][];
+            /** @description Optional derived build label. */
+            buildLabel?: string | null;
+            /** @description Whether release-build provenance tracking is enabled for this item. */
+            buildTrackingEnabled: boolean;
+            /** @description Whether this item gates its parent when nested. */
+            childRequired: boolean;
+            closureKind?: components["schemas"]["ClosureKind"] | null;
+            firstDoneAt?: components["schemas"]["Timestamp"] | null;
+            /** @description Helper assignments (`contributor`, `reviewer`, `approver`). */
+            helpers?: components["schemas"]["WorkAssignment"][];
+            /** @description Display key. */
+            key: string;
+            latestStatusEvent?: components["schemas"]["WorkEventView"] | null;
+            lead?: components["schemas"]["WorkAssignment"] | null;
+            /** @description Derived decision flag (for example all required children canceled). */
+            needsDecision: boolean;
+            /** @description Optional machine-readable reason when `needsDecision` is true. */
+            needsDecisionReason?: string | null;
+            /** @description Derived attention flag. */
+            needsYou: boolean;
+            /** @description Rollup proof summary counts. */
+            proofSummary: components["schemas"]["ProofSummary"];
+            /** @description Derived flag set when at least one `regression_of` item targets this item. */
+            regressionFound: boolean;
+            regressionOf?: components["schemas"]["WorkRelationRef"] | null;
+            /** @description Incoming regression items targeting this item. */
+            regressions?: components["schemas"]["WorkRelationRef"][];
+            /** @description Optional derived shipped label. */
+            shippedLabel?: string | null;
+            /** @description Canonical lifecycle stage. */
+            stage: components["schemas"]["WorkStatus"];
+            /** @description Related items this item starts after. */
+            startsAfter?: components["schemas"]["WorkRelationRef"][];
+            /** @description Deterministic single-line status summary composed on the server. */
+            statusLine: string;
+            /** @description Backing thread room identifier. */
+            threadId: components["schemas"]["RoomId"];
+            /** @description Work-item classification. */
+            workKind: components["schemas"]["WorkKind"];
+        };
         /**
-         * @description One of: task, thread. A newer server may send another word; clients keep it as it is.
-         * @example task
-         * @example thread
+         * @description Classification separating top-level board issues from internal work items.
+         * @enum {string}
          */
-        WorkKind: string;
+        WorkKind: "issue" | "subtask" | "personal_todo" | "finding" | "session_task";
+        /** @description Principal identity displayed on checks and audit events. */
+        WorkPrincipal: {
+            /** @description Human-readable display name. */
+            displayName: string;
+            /** @description Optional identifier (`agent_id`, device label, plugin id). */
+            id?: string | null;
+            /** @description Principal kind. */
+            kind: components["schemas"]["ActorKind"];
+        };
+        /** @description Enriched reference to a related work item. */
+        WorkRelationRef: {
+            /** @description Creation timestamp. */
+            createdAt: components["schemas"]["Timestamp"];
+            /**
+             * Format: int64
+             * @description Relation row identifier.
+             */
+            id: number;
+            /** @description Display key (for example `T-42`). */
+            key: string;
+            /** @description Relation kind. */
+            kind: components["schemas"]["RelationKind"];
+            /** @description Optional handoff or context note. */
+            note?: string | null;
+            /** @description Related item lifecycle stage. */
+            stage: components["schemas"]["WorkStatus"];
+            /** @description Related thread room identifier. */
+            threadId: components["schemas"]["RoomId"];
+            /** @description Related item title. */
+            title: string;
+        };
+        /** @description Response body for `POST /api/threads/{id}/work/relations`. */
+        WorkRelationResponse: {
+            /** @description Created or updated relation reference. */
+            relation: components["schemas"]["WorkRelationRef"];
+            /** @description Updated work-item detail projection. */
+            workItem: components["schemas"]["WorkItemDetail"];
+        };
         /**
          * @description One piece of work in flight: a task (worked, or waiting on the person) or a thread with no
          *     task. A row that waits on the person adds `Waiting`'s fields; `paused` is sent only when
@@ -25484,7 +26244,7 @@ export interface components {
             /** @description Its id. */
             id: components["schemas"]["WorkId"];
             /** @description A task's or a thread's. */
-            kind: components["schemas"]["WorkKind"];
+            kind: components["schemas"]["WorkRowKind"];
             /** @description The last thing it said. */
             last?: string | null;
             /** @description Its latest line. */
@@ -25510,6 +26270,12 @@ export interface components {
             /** @description Who works it. */
             who: string;
         };
+        /**
+         * @description One of: task, thread. A newer server may send another word; clients keep it as it is.
+         * @example task
+         * @example thread
+         */
+        WorkRowKind: string;
         /**
          * @description `POST /api/workspace/export`: authenticate either with a domain-separated `redeemToken`
          *     (derived from the transfer code so the AEAD key never crosses the wire), the raw `code`, or
@@ -25693,10 +26459,10 @@ export interface components {
          */
         WorkState: string;
         /**
-         * @description One of: running. A newer server may send another word; clients keep it as it is.
-         * @example running
+         * @description Canonical 6-state lifecycle stage of a work item.
+         * @enum {string}
          */
-        WorkStatus: string;
+        WorkStatus: "backlog" | "todo" | "working" | "in_review" | "done" | "canceled";
         /** @description How a post is doing. */
         XMetrics: {
             /**
@@ -31968,6 +32734,60 @@ export interface operations {
             };
             /** @description Sign-in is enforced and there is no session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    board: {
+        parameters: {
+            query?: {
+                /** @description Number of trailing days shown in `columns.done` (defaults to `14`). */
+                doneWindowDays?: number;
+                /** @description Whether to populate `columns.backlog` (defaults to `false`). */
+                includeBacklog?: boolean;
+                /** @description Space identifier (defaults to the personal Space `1`). */
+                spaceId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grouped issues board projection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuesBoardResponse"];
+                };
+            };
+            /** @description Invalid query parameter or scope header */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space access denied or execution token refused */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -42778,6 +43598,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Unmet required checks or shipped item cannot revert */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     assign: {
@@ -43217,6 +44046,749 @@ export interface operations {
             };
             /** @description Thread not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unmet required checks or shipped item cannot revert */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptWorkItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded human acceptance and updated work item detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptWorkItemResponse"];
+                };
+            };
+            /** @description Invalid thread id or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Human device session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Execution tokens and cross-Space callers are forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    upsert_assignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertWorkAssignmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Created or updated assignment and work item detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkAssignmentResponse"];
+                };
+            };
+            /** @description Invalid thread id or assignment payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space, disabled agent, or non-lead access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item or target agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_assignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Assignment row identifier */
+                assignment_id: number;
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated work item detail after assignment removal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid thread or assignment id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space, guest, or non-lead access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item or assignment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cannot remove current lead without replacement */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddWorkCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Created check and updated work item detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkCheckResponse"];
+                };
+            };
+            /** @description Invalid thread id or check payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space, guest, or non-lead access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Check row identifier */
+                check_id: number;
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated work item detail after check removal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid thread or check id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Owner or lead authorization required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item or check not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Check row identifier */
+                check_id: number;
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated check and work item detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkCheckResponse"];
+                };
+            };
+            /** @description Invalid parameter or missing waive reason */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Owner or lead authorization required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item or check not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Check cannot be satisfied without verified evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    link_pr: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkPrEvidenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Placeholder PR binding and pending checks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkPrEvidenceResponse"];
+                };
+            };
+            /** @description Invalid thread id or repo/number payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space, guest, or unassigned agent denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_relation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical source thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddWorkRelationRequest"];
+            };
+        };
+        responses: {
+            /** @description Created relation and updated source work item detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRelationResponse"];
+                };
+            };
+            /** @description Invalid thread id, self-link, or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space, guest, or non-lead access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Source or target work item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Relation cycle detected */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_relation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+                /** @description Relation row identifier */
+                relation_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated work item detail after relation removal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid thread or relation id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space, guest, or non-lead access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item or relation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revert_before_ship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertBeforeShipRequest"];
+            };
+        };
+        responses: {
+            /** @description Reverted work item detail and audit event */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevertBeforeShipResponse"];
+                };
+            };
+            /** @description Invalid thread id or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space, guest, or non-lead access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item is not done or has already shipped in a build/deploy */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransitionWorkStageRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated work item detail and audit event */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransitionWorkStageResponse"];
+                };
+            };
+            /** @description Invalid thread id or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No valid device session or execution token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cross-Space, guest, or non-lead access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Work item thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Illegal transition, unmet checks, or manual close required */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

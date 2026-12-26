@@ -258,6 +258,7 @@ pub(crate) async fn the_runner_sessions_token_reaches_only_its_task_s_tools() {
             "thread_ask",
             "thread_update",
             "thread_read",
+            "thread_link_pr",
             "task",
             "plan_set",
             "plan_step",
@@ -498,12 +499,27 @@ pub(crate) async fn a_runner_session_notes_asks_and_finishes_its_task() {
     let full = app.state.tasks().task_json(mine).await.unwrap();
     assert_eq!(full["action"], "Sign in to the registry", "{full}");
 
+    let mine_room = app.state.tasks().scope_of(mine).await.unwrap();
+    app.state
+        .work_items_store()
+        .upsert_assignment(
+            opensecond_db::UpsertAssignmentInput {
+                thread_id: mine_room,
+                principal_kind: opensecond_core::work_item::PrincipalKind::Agent,
+                agent_id: Some(opensecond_core::agents::AgentId::MAIN),
+                role: opensecond_core::work_item::AssignmentRole::Lead,
+                assigned_by: Some("owner".to_owned()),
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
     let done = as_runner(
         &app,
         &token,
         Some("r-1e8"),
         "task_done",
-        json!({ "summary": "The lexer reads every token." }),
+        json!({ "summary": "The lexer reads every token.", "manualClose": true }),
     )
     .await;
     assert_eq!(ok(&done), format!("{} is done.", mine.key()));

@@ -186,12 +186,61 @@ impl PersonalTasks {
         evidence: &str,
         done_at: Timestamp,
     ) -> Result<(), WalkTaskError> {
+        let room_id = self.tasks.scope_of(id).await.map_err(walk_error)?;
+        let wi = self.tasks.work_items();
+        let item = wi.get(room_id).await.map_err(walk_error)?;
+        if !matches!(
+            item.as_ref().map(|i| i.work_kind),
+            Some(
+                opensecond_core::work_item::WorkKind::PersonalTodo
+                    | opensecond_core::work_item::WorkKind::SessionTask
+            )
+        ) {
+            return Err(walk_error(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "health walk may only auto-close personal_todo or session_task work items",
+            )));
+        }
         self.tasks
             .note(id, Who::Assistant, evidence, false)
             .await
             .map_err(walk_error)?;
+        let _ = wi
+            .record_evidence(
+                opensecond_db::RecordEvidenceInput {
+                    thread_id: room_id,
+                    kind: opensecond_core::work_item::EvidenceKind::Artifact,
+                    external_uri: format!("opensecond://health_walk/{}", id.get()),
+                    external_id: Some(format!("health_walk:{}", id.get())),
+                    commit_sha: None,
+                    state: opensecond_core::work_item::EvidenceState::Passed,
+                    trust_level: opensecond_core::work_item::EvidenceTrustLevel::KernelObserved,
+                    source_plugin: "health_walk".to_owned(),
+                    payload_json: serde_json::json!({ "evidence": evidence }),
+                    observed_at: done_at,
+                    idempotency_key: Some(format!("health_walk:done:{}", id.get())),
+                    auto_advance: true,
+                },
+                done_at,
+            )
+            .await
+            .map_err(walk_error)?;
+        let _ = wi
+            .transition_stage(
+                opensecond_db::TransitionStageInput {
+                    thread_id: room_id,
+                    to: opensecond_core::work_item::WorkStatus::Done,
+                    actor: opensecond_core::work_item::WorkActor::human_owner("kernel"),
+                    reason: Some(evidence.to_owned()),
+                    manual_close: true,
+                    idempotency_key: None,
+                },
+                done_at,
+            )
+            .await
+            .map_err(walk_error)?;
         self.tasks
-            .update(id, TaskChange::status(Status::Done), Who::Assistant, None)
+            .update(id, TaskChange::status(Status::Done), Who::Person, None)
             .await
             .map_err(walk_error)?;
         self.tasks.done_on(id, done_at).await.map_err(walk_error)?;
@@ -232,7 +281,7 @@ impl WalkTasks for PersonalTasks {
         evidence: String,
         done_at: Timestamp,
     ) -> BoxFuture<'_, Result<(), WalkTaskError>> {
-        Box::pin(async move { self.finish(TaskId::new(task), &evidence, done_at).await })
+        Box::pin(async move { Box::pin(self.finish(TaskId::new(task), &evidence, done_at)).await })
     }
 
     fn log(
@@ -255,7 +304,7 @@ impl WalkTasks for PersonalTasks {
                 .create(new, Who::Assistant)
                 .await
                 .map_err(walk_error)?;
-            self.finish(made.id, &evidence, done_at).await?;
+            Box::pin(self.finish(made.id, &evidence, done_at)).await?;
             Ok(made.id.get())
         })
     }

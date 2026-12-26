@@ -46,7 +46,7 @@ mod needs;
 mod outline;
 mod parse;
 mod places;
-mod plan;
+pub(crate) mod plan;
 pub mod rooms;
 mod session_tasks;
 mod sessions;
@@ -56,7 +56,7 @@ mod stalls;
 mod views;
 pub mod working;
 
-pub use asks::{AskInput, MessageFile};
+pub use asks::{AskInput, MessageFile, TaskDoneOutcome};
 pub use changes::{FindingsItem, ProgressItem, QuickAdd, reply_posts};
 pub use files::{ArtifactFiles, Ffmpeg, Thumbnailer};
 pub(crate) use needs::{ask_of, needs_count};
@@ -387,6 +387,7 @@ type Kept<T> = Arc<std::sync::Mutex<Option<(Timestamp, Vec<T>)>>>;
 #[derive(Clone, Debug)]
 pub struct TaskService {
     tasks: TaskStore,
+    work_items: opensecond_db::WorkItemStore,
     agents: AgentStore,
     projects: ProjectStore,
     areas: AreaStore,
@@ -644,6 +645,7 @@ impl TaskService {
         let (live_events, _) = tokio::sync::broadcast::channel(256);
         Self {
             tasks: db.tasks(),
+            work_items: db.work_items(),
             agents: db.agents(),
             projects: db.projects(),
             areas: db.areas(),
@@ -695,6 +697,11 @@ impl TaskService {
     /// Settings store handle used by companion Needs You digest scheduling.
     pub(crate) fn settings(&self) -> &SettingStore {
         &self.settings
+    }
+
+    /// Backing work-item lifecycle store.
+    pub(crate) fn work_items(&self) -> &opensecond_db::WorkItemStore {
+        &self.work_items
     }
 
     /// Clock handle reused by companion Needs You digest scheduling.
@@ -2610,6 +2617,10 @@ impl TaskService {
 
     /// Changes a task, as `by` asked.
     ///
+    /// Neutralizes legacy unguarded auto-Done paths (`Status::Done` direct writes,
+    /// `progress >= total` auto-Done, and finding `Landed | Superseded` auto-Done) by routing
+    /// completion requests through [`opensecond_db::WorkItemStore`].
+    ///
     /// # Errors
     ///
     /// [`TaskError`].
@@ -2620,11 +2631,160 @@ impl TaskService {
         by: Who,
         said: Option<&str>,
     ) -> Result<Task, TaskError> {
+        self.update_with_actor(id, change, by, said, None).await
+    }
+
+    /// Applies `change` with an optional explicit [`WorkActor`](opensecond_core::work_item::WorkActor)
+    /// for `DoD` audit attribution (`is_lead` and non-person `is_human_owner` flags are always
+    /// cleared so callers can never self-elevate).
+    ///
+    /// # Errors
+    ///
+    /// [`TaskError`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates task changes, neutralizes legacy auto-Done paths, guards done exits, and routes Done through WorkItemStore"
+    )]
+    pub async fn update_with_actor(
+        &self,
+        id: TaskId,
+        mut change: TaskChange,
+        by: Who,
+        said: Option<&str>,
+        actor: Option<opensecond_core::work_item::WorkActor>,
+    ) -> Result<Task, TaskError> {
         opensecond_core::task::check_lengths(
             change.title.as_deref(),
             change.body.as_ref().and_then(Option::as_deref),
         )?;
-        let before_status = self.tasks.get(id).await?.map(|task| task.status);
+        let before = self.tasks.get(id).await?;
+        let before_status = before.as_ref().map(|task| task.status);
+
+        // Site 4: neutralize `settle_change()` `progress >= total` auto-Done.
+        if change.status.is_none()
+            && let Some(ref b) = before
+            && let Some(progress) = change.progress
+            && let Some(total) = change.total.or(b.total)
+            && total != 0
+            && progress >= total
+        {
+            change.status = Some(if b.status == Status::Todo {
+                Status::Working
+            } else {
+                b.status
+            });
+        }
+
+        // Site 5: neutralize `settle_change()` finding `Landed | Superseded` auto-Done.
+        if change.status.is_none()
+            && let Some(ref b) = before
+            && b.finding
+            && matches!(
+                change.landed,
+                Some(
+                    opensecond_core::task::Landed::Landed
+                        | opensecond_core::task::Landed::Superseded
+                )
+            )
+        {
+            change.status = Some(b.status);
+        }
+
+        // Guard direct `Done -> !Done` mutations on non-personal_todo work items.
+        let leaving_done = before.as_ref().is_some_and(|b| {
+            b.status == Status::Done
+                && (change.status.is_some_and(|s| s != Status::Done)
+                    || matches!(&change.action, Some(Some(a)) if !a.trim().is_empty())
+                    || (b.finding
+                        && change.status.is_none()
+                        && change.landed.is_some_and(|l| l.status() != Status::Done)))
+        });
+        if leaving_done {
+            let room_id = self.scope_of(id).await?;
+            let is_personal = self
+                .work_items
+                .get(room_id)
+                .await
+                .map_err(|e| TaskError::refused(e.to_string()))?
+                .is_some_and(|item| {
+                    item.work_kind == opensecond_core::work_item::WorkKind::PersonalTodo
+                });
+            if !is_personal {
+                return Err(TaskError::refused(
+                    "cannot reopen or cancel a done work item directly; use revert-before-ship for unshipped items",
+                ));
+            }
+        }
+
+        // Site 2: route `Status::Done` through `WorkItemStore` DoD guards.
+        if change.status == Some(Status::Done)
+            && before_status != Some(Status::Done)
+            && let Ok(room_id) = self.scope_of(id).await
+        {
+            let now = self.now();
+            if by == Who::Person
+                && actor
+                    .as_ref()
+                    .is_none_or(opensecond_core::work_item::WorkActor::is_verified_human_owner)
+            {
+                let resolved_actor = actor
+                    .unwrap_or_else(|| opensecond_core::work_item::WorkActor::human_owner("owner"));
+                self.work_items
+                    .transition_stage(
+                        opensecond_db::TransitionStageInput {
+                            thread_id: room_id,
+                            to: opensecond_core::work_item::WorkStatus::Done,
+                            actor: resolved_actor,
+                            reason: said.map(str::to_owned),
+                            manual_close: true,
+                            idempotency_key: None,
+                        },
+                        now,
+                    )
+                    .await
+                    .map_err(|e| TaskError::refused(e.to_string()))?;
+            } else {
+                let resolved_actor = match actor {
+                    Some(explicit) => opensecond_core::work_item::WorkActor {
+                        is_human_owner: false,
+                        is_lead: false,
+                        ..explicit
+                    },
+                    None => opensecond_core::work_item::WorkActor::system(),
+                };
+                let resolution = self
+                    .work_items
+                    .resolve_done(
+                        opensecond_db::ResolveDoneInput {
+                            thread_id: room_id,
+                            actor: resolved_actor,
+                            manual_close: false,
+                            reason: said.map(str::to_owned),
+                            idempotency_key: None,
+                        },
+                        now,
+                    )
+                    .await
+                    .map_err(|e| TaskError::refused(e.to_string()))?;
+                if let opensecond_db::ResolveDoneOutcome::DemotedToInReview { .. } = resolution {
+                    change.status = None;
+                    if change.is_empty() {
+                        return self
+                            .tasks
+                            .get(id)
+                            .await?
+                            .ok_or_else(|| TaskError::from(TaskRefusal::NoTask(id)));
+                    }
+                    let current_status = self
+                        .tasks
+                        .get(id)
+                        .await?
+                        .map_or(Status::Working, |t| t.status);
+                    change.status = Some(current_status);
+                }
+            }
+        }
+
         let updated = self.tasks.update(id, change, by, said, self.now()).await?;
         if before_status != Some(Status::Done) && updated.status == Status::Done {
             let hint = updated.last.as_deref().unwrap_or(&updated.title);

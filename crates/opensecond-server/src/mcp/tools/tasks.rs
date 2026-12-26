@@ -819,13 +819,20 @@ impl Tool for TaskUpdate {
          everything under it. A finding's landed and fixed_by. progress reaching total finishes it."
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "maps task update arguments through placement and DoD-guarded completion"
+    )]
     async fn call(&self, ctx: &ToolContext, a: TaskUpdateArgs) -> Result<ToolOutput, ToolError> {
+        super::ensure_not_guest_or_revoked(ctx, self.name()).await?;
         let tasks = ctx.app.tasks();
         let id = TaskId::new(a.id);
         let mut change = a.change(tasks.zone())?;
         if tasks.issue(id).await?.is_none() {
             return Err(ToolError::refused(format!("No task {}", id.key())));
         }
+        let room_id = super::work_items::authorize_task_mutation(ctx, self.name(), id).await?;
+        let actor = super::work_items::mcp_work_actor(ctx);
         tasks
             .place_change(
                 &mut change,
@@ -866,7 +873,29 @@ impl Tool for TaskUpdate {
             .await
             .map_err(|error| ToolError::refused(error.to_string()))?;
         let hand = change.action.clone().flatten();
-        let task = tasks.update(id, change, Who::Assistant, None).await?;
+        if change.status == Some(Status::Done) {
+            let mut non_status = change;
+            non_status.status = None;
+            if !non_status.is_empty() {
+                let _ = tasks
+                    .update_with_actor(id, non_status, Who::Assistant, None, Some(actor.clone()))
+                    .await?;
+            }
+            let outcome = tasks
+                .done_with_actor(id, "", Who::Assistant, actor, false)
+                .await?;
+            tasks.worked_on(&[id]);
+            return super::work_items::format_done_outcome(
+                ctx,
+                room_id,
+                outcome,
+                format!("{}: done.", id.key()),
+            )
+            .await;
+        }
+        let task = tasks
+            .update_with_actor(id, change, Who::Assistant, None, Some(actor))
+            .await?;
         tasks.worked_on(&[id]);
         let kept = match &gated {
             Some(wait) => keep_gate(ctx, id, wait, hand).await?,
@@ -1391,6 +1420,10 @@ pub(crate) struct TaskDoneArgs {
     /// A short plain summary of the result.
     #[garde(length(min = 1, max = 20_000))]
     summary: String,
+    /// Explicit opt-in for 0-check manual close by the assigned lead agent.
+    #[serde(default, alias = "manualClose")]
+    #[garde(skip)]
+    manual_close: bool,
 }
 
 impl Tool for TaskDone {
@@ -1401,16 +1434,20 @@ impl Tool for TaskDone {
     }
 
     fn description(&self) -> &'static str {
-        "Legacy alias for thread_update (status done + summary). A task is finished and needs nothing from the user: a short plain summary of the result \
-         goes to its history and it is done. A worker finishes its own task with it."
+        "Legacy alias for thread_update (status done + summary). Records the summary and evaluates \
+         Definition-of-Done checks; demotes to in_review when required checks are unmet."
     }
 
     async fn call(&self, ctx: &ToolContext, a: TaskDoneArgs) -> Result<ToolOutput, ToolError> {
-        ctx.app
+        let task_id = TaskId::new(a.id);
+        let room_id = super::work_items::authorize_task_mutation(ctx, self.name(), task_id).await?;
+        let actor = super::work_items::mcp_work_actor(ctx);
+        let outcome = ctx
+            .app
             .tasks()
-            .done(TaskId::new(a.id), &a.summary, Who::Worker)
+            .done_with_actor(task_id, &a.summary, Who::Worker, actor, a.manual_close)
             .await?;
-        Ok(ToolOutput::text("Done."))
+        super::work_items::format_done_outcome(ctx, room_id, outcome, "Done.".to_owned()).await
     }
 }
 

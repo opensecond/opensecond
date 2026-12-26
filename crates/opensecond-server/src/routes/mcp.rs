@@ -540,7 +540,7 @@ pub(super) async fn mcp_hut(
 /// Verifies live room membership and guest confinement on every MCP endpoint (`mcp_room`,
 /// `mcp_hut`, `mcp_runner`). Fails closed with `403 membership_revoked` whenever a removed or
 /// non-member actor presents a still-cached token, and treats `is_guest` monotonically.
-async fn verify_mcp_membership(
+pub(super) async fn verify_mcp_membership(
     app: &AppState,
     identity: &opensecond_core::execution::ExecutionIdentity,
 ) -> Result<bool, Box<Response>> {

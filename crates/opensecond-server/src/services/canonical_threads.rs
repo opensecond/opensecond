@@ -643,6 +643,7 @@ impl CanonicalThreadService {
             updated_at: timestamp_to_api(updated_at),
             work,
             execution,
+            work_item: None,
         }
     }
 
@@ -738,6 +739,21 @@ impl CanonicalThreadService {
             .map_or(DEFAULT_LIMIT, |n| usize::try_from(n).unwrap_or(MAX_LIMIT))
             .clamp(1, MAX_LIMIT);
         rows.truncate(limit);
+        let work_thread_ids: Vec<RoomId> = rows
+            .iter()
+            .filter(|row| row.work.is_some())
+            .map(|row| room_from_api(row.id))
+            .collect();
+        let mut work_summaries = self
+            .app
+            .work_items()
+            .summaries_for_threads(&work_thread_ids)
+            .await;
+        for row in &mut rows {
+            if row.work.is_some() {
+                row.work_item = work_summaries.remove(&room_from_api(row.id));
+            }
+        }
         Ok(ThreadListResponse {
             threads: rows,
             total,
@@ -1283,7 +1299,11 @@ impl CanonicalThreadService {
             })
             .collect();
 
-        let can_report = self.app.state().ops_host().can_report_room(&room).await;
+        let work_items_svc = self.app.work_items();
+        let work_item_fut = work_items_svc.detail_for_thread(room.id);
+        let can_report_fut = self.app.state().ops_host().can_report_room(&room);
+        let (work_item_detail, can_report) = tokio::join!(work_item_fut, can_report_fut);
+        summary.work_item = work_item_detail.as_ref().map(|d| d.summary.clone());
 
         Ok(ThreadDetail {
             summary,
@@ -1303,6 +1323,7 @@ impl CanonicalThreadService {
             sub_threads,
             history: task_page.map_or_default(|p| p.history),
             can_report,
+            work_item_detail,
         })
     }
 
@@ -1385,8 +1406,129 @@ impl CanonicalThreadService {
         {
             return Err(CanonicalThreadError::Refused(error.to_string()));
         }
-        Box::pin(self.app.sync().publish_thread(room.id, false)).await;
+        Box::pin(
+            self.app
+                .work_items()
+                .cascade_publish_after_task(room.id, "status"),
+        )
+        .await;
         Box::pin(self.detail(&room.id.get().to_string(), caller_scope)).await
+    }
+
+    async fn guard_human_done_transition(
+        &self,
+        room_id: RoomId,
+    ) -> Result<(), CanonicalThreadError> {
+        let now = self.now();
+        let current = self
+            .app
+            .work_items_store()
+            .get(room_id)
+            .await
+            .map_err(
+                |e| match crate::services::work_items::WorkItemServiceError::from(e) {
+                    crate::services::work_items::WorkItemServiceError::NotFound(_) => {
+                        CanonicalThreadError::NotFound
+                    }
+                    crate::services::work_items::WorkItemServiceError::Forbidden {
+                        message,
+                        ..
+                    } => CanonicalThreadError::Forbidden(message),
+                    crate::services::work_items::WorkItemServiceError::Conflict {
+                        message,
+                        code,
+                    } => CanonicalThreadError::Conflict { message, code },
+                    crate::services::work_items::WorkItemServiceError::Invalid(msg) => {
+                        CanonicalThreadError::Refused(msg)
+                    }
+                    crate::services::work_items::WorkItemServiceError::Database(db) => {
+                        CanonicalThreadError::Database(db)
+                    }
+                },
+            )?;
+        if let Some(item) = current
+            && item.stage != opensecond_core::work_item::WorkStatus::Done
+        {
+            self.app
+                .work_items_store()
+                .transition_stage(
+                    opensecond_db::TransitionStageInput {
+                        thread_id: room_id,
+                        to: opensecond_core::work_item::WorkStatus::Done,
+                        actor: opensecond_core::work_item::WorkActor::human_owner("owner"),
+                        reason: None,
+                        manual_close: true,
+                        idempotency_key: None,
+                    },
+                    now,
+                )
+                .await
+                .map_err(
+                    |e| match crate::services::work_items::WorkItemServiceError::from(e) {
+                        crate::services::work_items::WorkItemServiceError::NotFound(_) => {
+                            CanonicalThreadError::NotFound
+                        }
+                        crate::services::work_items::WorkItemServiceError::Forbidden {
+                            message,
+                            ..
+                        } => CanonicalThreadError::Forbidden(message),
+                        crate::services::work_items::WorkItemServiceError::Conflict {
+                            message,
+                            code,
+                        } => CanonicalThreadError::Conflict { message, code },
+                        crate::services::work_items::WorkItemServiceError::Invalid(msg) => {
+                            CanonicalThreadError::Refused(msg)
+                        }
+                        crate::services::work_items::WorkItemServiceError::Database(db) => {
+                            CanonicalThreadError::Database(db)
+                        }
+                    },
+                )?;
+        }
+        Ok(())
+    }
+
+    async fn guard_reopen_from_done(&self, room_id: RoomId) -> Result<(), CanonicalThreadError> {
+        let now = self.now();
+        if let Ok(Some(item)) = self.app.work_items_store().get(room_id).await
+            && item.stage == opensecond_core::work_item::WorkStatus::Done
+        {
+            self.app
+                .work_items_store()
+                .revert_before_ship(
+                    opensecond_db::RevertBeforeShipInput {
+                        thread_id: room_id,
+                        actor: opensecond_core::work_item::WorkActor::human_owner("owner"),
+                        reason: Some("Reopened via thread update".to_owned()),
+                        reverted_pr_uri: None,
+                        idempotency_key: None,
+                    },
+                    now,
+                )
+                .await
+                .map_err(
+                    |e| match crate::services::work_items::WorkItemServiceError::from(e) {
+                        crate::services::work_items::WorkItemServiceError::NotFound(_) => {
+                            CanonicalThreadError::NotFound
+                        }
+                        crate::services::work_items::WorkItemServiceError::Forbidden {
+                            message,
+                            ..
+                        } => CanonicalThreadError::Forbidden(message),
+                        crate::services::work_items::WorkItemServiceError::Conflict {
+                            message,
+                            code,
+                        } => CanonicalThreadError::Conflict { message, code },
+                        crate::services::work_items::WorkItemServiceError::Invalid(msg) => {
+                            CanonicalThreadError::Refused(msg)
+                        }
+                        crate::services::work_items::WorkItemServiceError::Database(db) => {
+                            CanonicalThreadError::Database(db)
+                        }
+                    },
+                )?;
+        }
+        Ok(())
     }
 
     async fn apply_thread_status_update(
@@ -1405,6 +1547,27 @@ impl CanonicalThreadService {
                 )));
             }
         };
+        let is_done = if let Some(tid) = room.task {
+            self.app
+                .work_items_store()
+                .get(room.id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|item| item.stage == opensecond_core::work_item::WorkStatus::Done)
+                || self.app.tasks().status_of(tid).await? == Some(Status::Done)
+        } else {
+            false
+        };
+        match status {
+            "done" if room.task.is_some() => {
+                self.guard_human_done_transition(room.id).await?;
+            }
+            "needs_you" | "active" if is_done => {
+                self.guard_reopen_from_done(room.id).await?;
+            }
+            _ => {}
+        }
         self.app
             .rooms()
             .set_archived_state(room.id, archived_at)
@@ -1415,7 +1578,7 @@ impl CanonicalThreadService {
                 if let Err(error) = self.app.task_threads().interrupt_thread(room.id).await {
                     tracing::warn!(room = %room.id, %error, "could not interrupt thread on archive");
                 }
-                if room.task.is_some() {
+                if room.task.is_some() && !is_done {
                     task_change.status = Some(Status::Canceled);
                 }
             }
@@ -1446,9 +1609,10 @@ impl CanonicalThreadService {
             }
             "active" => {
                 task_change.parked_until = Some(None);
-                if let Some(tid) = room.task
+                if !is_done
+                    && let Some(tid) = room.task
                     && let Some(current) = self.app.tasks().status_of(tid).await?
-                    && matches!(current, Status::Done | Status::Canceled | Status::Waiting)
+                    && matches!(current, Status::Canceled | Status::Waiting)
                 {
                     task_change.status = Some(Status::Todo);
                 }
@@ -1489,6 +1653,11 @@ impl CanonicalThreadService {
         if let Some(task_status) = req.task_status.as_ref() {
             let parsed = Status::parse(task_status.as_str())
                 .ok_or_else(|| CanonicalThreadError::Refused("unknown task status".to_owned()))?;
+            if parsed == Status::Done {
+                self.guard_human_done_transition(room.id).await?;
+            } else {
+                self.guard_reopen_from_done(room.id).await?;
+            }
             change.status = Some(parsed);
         } else if let Some(status) = req.status.as_ref() {
             self.apply_work_status(room.id, status.as_str(), &mut change)
@@ -1500,7 +1669,10 @@ impl CanonicalThreadService {
                 .update(task_id, change, Who::Person, None)
                 .await?;
         }
-        Box::pin(self.app.sync().publish_thread(room.id, false)).await;
+        self.app
+            .work_items()
+            .cascade_publish_after_task(room.id, "status")
+            .await;
         Box::pin(self.detail(&room.id.get().to_string(), caller_scope)).await
     }
 
@@ -1510,6 +1682,14 @@ impl CanonicalThreadService {
         status: &str,
         change: &mut TaskChange,
     ) -> Result<(), CanonicalThreadError> {
+        let is_done = self
+            .app
+            .work_items_store()
+            .get(room_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|item| item.stage == opensecond_core::work_item::WorkStatus::Done);
         match status {
             "archived" => {
                 self.app
@@ -1520,13 +1700,19 @@ impl CanonicalThreadService {
                 if let Err(error) = self.app.task_threads().interrupt_thread(room_id).await {
                     tracing::warn!(room = %room_id, %error, "could not interrupt thread on archive");
                 }
-                change.status = Some(Status::Canceled);
+                if !is_done {
+                    change.status = Some(Status::Canceled);
+                }
             }
             "done" => {
+                self.guard_human_done_transition(room_id).await?;
                 change.status = Some(Status::Done);
                 change.parked_until = Some(None);
             }
             "needs_you" => {
+                if is_done {
+                    self.guard_reopen_from_done(room_id).await?;
+                }
                 change.status = Some(Status::Waiting);
                 if change.action.is_none() {
                     change.action = Some(Some("Needs your reply".to_owned()));
@@ -1538,9 +1724,13 @@ impl CanonicalThreadService {
                 }
             }
             "active" => {
+                if is_done {
+                    self.guard_reopen_from_done(room_id).await?;
+                } else {
+                    change.status = Some(Status::Todo);
+                }
                 self.app.rooms().store().set_archived(room_id, None).await?;
                 change.parked_until = Some(None);
-                change.status = Some(Status::Todo);
             }
             other => {
                 return Err(CanonicalThreadError::Refused(format!(
@@ -1793,7 +1983,12 @@ impl CanonicalThreadService {
             previous_agent_id.as_ref(),
             new_fence,
         );
-        Box::pin(self.app.sync().publish_thread(room.id, false)).await;
+        Box::pin(
+            self.app
+                .work_items()
+                .cascade_publish_after_task(room.id, "assignment"),
+        )
+        .await;
         Ok(AssignThreadResponse {
             thread_id: room_to_api(room.id),
             assignee_kind,

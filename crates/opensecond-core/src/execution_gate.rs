@@ -70,6 +70,10 @@ pub const GUEST_STRIPPED_TOOLS: &[&str] = &[
     "thread_read",
     "thread_reply",
     "thread_update",
+    "thread_link_pr",
+    "thread_add_check",
+    "thread_link_relation",
+    "thread_assign_helper",
     "node_read",
     "card_set",
     "link_set",
@@ -99,6 +103,10 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "thread_reply",
             "thread_read",
             "thread_assign",
+            "thread_link_pr",
+            "thread_add_check",
+            "thread_link_relation",
+            "thread_assign_helper",
             "thread_delegate",
             "approval_request",
             "approval_status",
@@ -123,6 +131,7 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "thread_reply",
             "thread_read",
             "thread_assign",
+            "thread_link_pr",
             "thread_delegate",
             "approval_request",
             "approval_status",
@@ -165,6 +174,10 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "thread_list",
             "thread_propose",
             "thread_assign",
+            "thread_link_pr",
+            "thread_add_check",
+            "thread_link_relation",
+            "thread_assign_helper",
             "thread_delegate",
             "plan_set",
             "plan_step",
@@ -202,6 +215,10 @@ pub fn policy_tools(policy: ExecutionPolicy, runtime_kind: RuntimeKind) -> BTree
             "thread_list",
             "thread_propose",
             "thread_assign",
+            "thread_link_pr",
+            "thread_add_check",
+            "thread_link_relation",
+            "thread_assign_helper",
             "thread_delegate",
             "plan_set",
             "plan_step",
@@ -615,6 +632,10 @@ mod tests {
             "thread_reply",
             "thread_read",
             "thread_assign",
+            "thread_link_pr",
+            "thread_add_check",
+            "thread_link_relation",
+            "thread_assign_helper",
             "thread_delegate",
             "approval_request",
             "facts",
@@ -761,6 +782,82 @@ mod tests {
                     assert!(spent < limit && spent.saturating_add(est) > limit);
                 }
                 Err(other) => panic!("unexpected refusal: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn work_item_tools_policy_and_guest_matrix() {
+        let all_four = [
+            "thread_link_pr",
+            "thread_add_check",
+            "thread_link_relation",
+            "thread_assign_helper",
+        ];
+        let universe = tools(&all_four);
+
+        for (policy, runtime) in [
+            (ExecutionPolicy::Guarded, RuntimeKind::GuardedWorker),
+            (ExecutionPolicy::Guarded, RuntimeKind::ChatTurn),
+            (ExecutionPolicy::Interactive, RuntimeKind::ChatTurn),
+            (ExecutionPolicy::Interactive, RuntimeKind::GuardedWorker),
+            (ExecutionPolicy::Coding, RuntimeKind::GuardedWorker),
+        ] {
+            let eff = narrow_tools(&universe, policy, runtime, false);
+            for tool in all_four {
+                assert!(
+                    eff.contains(tool),
+                    "expected {tool} allowed for ({policy:?}, {runtime:?})"
+                );
+            }
+        }
+
+        for runtime in [RuntimeKind::CodingRunner, RuntimeKind::CloudVm] {
+            let eff = narrow_tools(&universe, ExecutionPolicy::Coding, runtime, false);
+            assert!(
+                eff.contains("thread_link_pr"),
+                "expected thread_link_pr allowed for (Coding, {runtime:?})"
+            );
+            for denied in [
+                "thread_add_check",
+                "thread_link_relation",
+                "thread_assign_helper",
+            ] {
+                assert!(
+                    !eff.contains(denied),
+                    "expected {denied} denied for (Coding, {runtime:?})"
+                );
+            }
+        }
+
+        for runtime in [
+            RuntimeKind::ChatTurn,
+            RuntimeKind::GuardedWorker,
+            RuntimeKind::CodingRunner,
+            RuntimeKind::CloudVm,
+        ] {
+            assert!(
+                narrow_tools(&universe, ExecutionPolicy::Direct, runtime, false).is_empty(),
+                "expected Direct policy to deny all work-item tools for {runtime:?}"
+            );
+        }
+
+        for policy in [
+            ExecutionPolicy::Interactive,
+            ExecutionPolicy::Guarded,
+            ExecutionPolicy::Coding,
+            ExecutionPolicy::Direct,
+        ] {
+            for runtime in [
+                RuntimeKind::ChatTurn,
+                RuntimeKind::GuardedWorker,
+                RuntimeKind::CodingRunner,
+                RuntimeKind::CloudVm,
+            ] {
+                assert!(
+                    narrow_tools(&universe, policy, runtime, true).is_empty(),
+                    "expected guest stripping for ({policy:?}, {runtime:?})"
+                );
             }
         }
     }

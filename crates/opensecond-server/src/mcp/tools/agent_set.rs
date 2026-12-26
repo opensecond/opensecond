@@ -15,11 +15,11 @@ use opensecond_core::task::TaskId;
 
 use super::{
     AnyTool, ToolContext, ToolError, ToolSet, agent_memory, agent_tasks, agents, approvals,
-    delegation, room_tools, rooms, task_plan, thread_ops, tool,
+    delegation, room_tools, rooms, task_plan, thread_ops, tool, work_items,
 };
 
 /// Every configured agent's own tools, whatever it lists.
-pub(crate) const AGENT_TOOLS: [&str; 15] = [
+pub(crate) const AGENT_TOOLS: [&str; 19] = [
     "approval_request",
     "approval_status",
     "approval_withdraw",
@@ -34,6 +34,10 @@ pub(crate) const AGENT_TOOLS: [&str; 15] = [
     "room_send",
     "thread_ask",
     "thread_assign",
+    "thread_link_pr",
+    "thread_add_check",
+    "thread_link_relation",
+    "thread_assign_helper",
     "thread_delegate",
 ];
 
@@ -126,6 +130,10 @@ fn own() -> Vec<Box<dyn AnyTool>> {
         tool(rooms::RoomSend),
         tool(thread_ops::ThreadAsk),
         tool(thread_ops::ThreadAssign),
+        tool(work_items::ThreadLinkPr),
+        tool(work_items::ThreadAddCheck),
+        tool(work_items::ThreadLinkRelation),
+        tool(work_items::ThreadAssignHelper),
         tool(delegation::ThreadDelegate),
     ]
 }
