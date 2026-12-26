@@ -11,6 +11,7 @@ import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Line } from "react-native-svg";
 import type { AssignmentRole, CheckKind } from "@/api";
 import { isIssuesChannel } from "@/features/chat/issuesChannel";
 import { Composer } from "@/features/chat/Composer";
@@ -315,13 +316,11 @@ export function IssueDetailScreen({ route, navigation }: RootScreenProps<"IssueD
                 <View style={styles.partRow}>
                   <View style={styles.partRail}>
                     <WorkItemGlyph state={view.ownerAcceptedRow.glyph} size={22} />
-                    <View
-                      style={[
-                        styles.connector,
-                        view.ownerAcceptedRow.connectsToFinish === "solid_ok"
-                          ? { borderLeftColor: okColor, borderStyle: "solid" }
-                          : { borderLeftColor: colors.borderHeavy, borderStyle: "dashed" },
-                      ]}
+                    <DependencyConnector
+                      testID="mobile-issue-owner-connector"
+                      kind={view.ownerAcceptedRow.connectsToFinish}
+                      solidColor={okColor}
+                      dashedColor={colors.borderHeavy}
                     />
                   </View>
                   <View style={styles.partBody}>
@@ -682,6 +681,38 @@ export function IssueDetailScreen({ route, navigation }: RootScreenProps<"IssueD
   );
 }
 
+function DependencyConnector({
+  kind,
+  solidColor,
+  dashedColor,
+  testID,
+}: {
+  kind: "solid_ok" | "dashed";
+  solidColor: string;
+  dashedColor: string;
+  testID?: string;
+}) {
+  const [height, setHeight] = useState(0);
+  if (kind === "solid_ok") {
+    return <View testID={testID} style={[styles.connector, { backgroundColor: solidColor }]} />;
+  }
+  const svgHeight = height > 0 ? height : "100%";
+  return (
+    <View
+      testID={testID}
+      style={styles.connector}
+      onLayout={(e) => {
+        const next = Math.round(e.nativeEvent.layout.height);
+        if (next > 0 && next !== height) setHeight(next);
+      }}
+    >
+      <Svg width={2} height={svgHeight} style={styles.connectorSvg}>
+        <Line x1={1} y1={0} x2={1} y2={svgHeight} stroke={dashedColor} strokeWidth={2} strokeDasharray="4 4" />
+      </Svg>
+    </View>
+  );
+}
+
 function MobilePartRow({
   part,
   okColor,
@@ -720,20 +751,20 @@ function MobilePartRow({
             )}
           </View>
           {part.cornerGlyph && (
-            <View style={[styles.cornerBadge, { backgroundColor: colors.background, borderColor: colors.background }]}>
-              <WorkItemGlyph state={part.cornerGlyph} size={13} />
+            <View
+              testID={`mobile-issue-corner-badge-${part.threadId}`}
+              style={[styles.cornerBadge, { backgroundColor: colors.background, borderColor: colors.background }]}
+            >
+              <WorkItemGlyph state={part.cornerGlyph} size={13} hollowColor={colors.textTertiary} />
             </View>
           )}
         </View>
         {part.connectsToNext && (
-          <View
+          <DependencyConnector
             testID={`mobile-issue-connector-${part.threadId}`}
-            style={[
-              styles.connector,
-              part.connectsToNext === "solid_ok"
-                ? { borderLeftColor: okColor, borderStyle: "solid" }
-                : { borderLeftColor: colors.borderHeavy, borderStyle: "dashed" },
-            ]}
+            kind={part.connectsToNext}
+            solidColor={okColor}
+            dashedColor={colors.borderHeavy}
           />
         )}
       </View>
@@ -794,7 +825,8 @@ const styles = StyleSheet.create({
   partRail: { width: 38, alignItems: "center" },
   partNode: { width: 38, height: 38, borderRadius: 19, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   cornerBadge: { position: "absolute", right: -5, bottom: -5, borderWidth: 2, borderRadius: 999 },
-  connector: { flex: 1, minHeight: 14, width: 0, borderLeftWidth: 2, marginVertical: 3 },
+  connector: { flex: 1, minHeight: 14, width: 2, marginVertical: 3 },
+  connectorSvg: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
   partBody: { flex: 1, minWidth: 0, paddingBottom: 18 },
   partBodyFinal: { flex: 1, minWidth: 0 },
   partTitle: { fontSize: 15, lineHeight: 20, fontWeight: "500" },

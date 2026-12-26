@@ -1,22 +1,45 @@
 // License: PolyForm-Noncommercial-1.0.0
 
 import { createRequire } from "node:module";
-import type { ReactElement, ReactNode } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Issue, IssuesBoardResponse, ThreadDetail, ThreadSummary, WorkAssignment, WorkItemDetail, WorkItemSummary } from "@/api";
+import { contrast } from "@/theme/colors";
+import { EVENING, MORNING, warmChrome } from "@/theme/warm";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
 };
 
-type Props = { children?: ReactNode; testID?: string; onPress?: () => void } & Record<string, unknown>;
+type Props = { children?: ReactNode; testID?: string; onPress?: () => void; style?: unknown } & Record<string, unknown>;
 const pressMap = new Map<string, () => void>();
+let mockScheme: "dark" | "light" = "dark";
 let mockStateMap: {
   boardRes: IssuesBoardResponse | null;
   detailById: Record<number, ThreadDetail>;
   threads: ThreadSummary[];
   searchQuery: string;
 } = { boardRes: null, detailById: {}, threads: [], searchQuery: "" };
+
+function flattenStyle(style: unknown): Record<string, unknown> {
+  if (!style) return {};
+  if (Array.isArray(style)) {
+    return style.reduce<Record<string, unknown>>((acc, item) => Object.assign(acc, flattenStyle(item)), {});
+  }
+  return typeof style === "object" ? (style as Record<string, unknown>) : {};
+}
+
+function toDomStyle(style: unknown): CSSProperties | undefined {
+  const flat = flattenStyle(style);
+  const picked: CSSProperties = {};
+  if (typeof flat.backgroundColor === "string") picked.backgroundColor = flat.backgroundColor;
+  if (typeof flat.borderColor === "string") picked.borderColor = flat.borderColor;
+  if (typeof flat.borderLeftWidth === "number") picked.borderLeftWidth = flat.borderLeftWidth;
+  if (typeof flat.borderStyle === "string") picked.borderStyle = flat.borderStyle as CSSProperties["borderStyle"];
+  if (typeof flat.color === "string") picked.color = flat.color;
+  if (typeof flat.fontWeight === "string") picked.fontWeight = flat.fontWeight as CSSProperties["fontWeight"];
+  return Object.keys(picked).length > 0 ? picked : undefined;
+}
 
 const mockMutations = {
   accept: { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false },
@@ -44,16 +67,25 @@ vi.mock("react-native", () => ({
   Alert: { alert: vi.fn() },
   RefreshControl: () => null,
   ScrollView: ({ children, testID }: Props) => <div data-testid={testID}>{children}</div>,
-  View: ({ children, testID, accessibilityLabel }: Props) => (
-    <div data-testid={testID} aria-label={typeof accessibilityLabel === "string" ? accessibilityLabel : undefined}>
+  View: ({ children, testID, accessibilityLabel, style }: Props) => (
+    <div
+      data-testid={testID}
+      aria-label={typeof accessibilityLabel === "string" ? accessibilityLabel : undefined}
+      style={toDomStyle(style)}
+    >
       {children}
     </div>
   ),
   TextInput: ({ testID, placeholder }: Props) => <input data-testid={testID} placeholder={String(placeholder ?? "")} />,
-  Pressable: ({ children, testID, onPress }: Props) => {
+  Pressable: ({ children, testID, onPress, style }: Props) => {
     if (testID && onPress) pressMap.set(testID, onPress);
+    const resolvedStyle = typeof style === "function" ? (style as (s: { pressed: boolean }) => unknown)({ pressed: false }) : style;
     const body = typeof children === "function" ? (children as (s: { pressed: boolean }) => ReactNode)({ pressed: false }) : children;
-    return <button data-testid={testID}>{body}</button>;
+    return (
+      <button data-testid={testID} style={toDomStyle(resolvedStyle)}>
+        {body}
+      </button>
+    );
   },
 }));
 
@@ -66,9 +98,31 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 
 vi.mock("react-native-svg", () => ({
-  default: ({ children, testID }: Props) => <svg data-testid={testID}>{children}</svg>,
-  Circle: () => <circle />,
+  default: ({ children, testID, width, height }: Props) => (
+    <svg data-testid={testID} width={width as string | number | undefined} height={height as string | number | undefined}>
+      {children}
+    </svg>
+  ),
+  Circle: ({ stroke, strokeWidth, strokeDasharray, fill }: Props) => (
+    <circle
+      stroke={stroke as string | undefined}
+      strokeWidth={strokeWidth as string | number | undefined}
+      strokeDasharray={strokeDasharray as string | undefined}
+      fill={fill as string | undefined}
+    />
+  ),
   Path: () => <path />,
+  Line: ({ x1, y1, x2, y2, stroke, strokeWidth, strokeDasharray }: Props) => (
+    <line
+      x1={x1 as string | number | undefined}
+      y1={y1 as string | number | undefined}
+      x2={x2 as string | number | undefined}
+      y2={y2 as string | number | undefined}
+      stroke={stroke as string | undefined}
+      strokeWidth={strokeWidth as string | number | undefined}
+      strokeDasharray={strokeDasharray as string | undefined}
+    />
+  ),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -162,31 +216,26 @@ vi.mock("@/features/chat/Composer", () => ({
 }));
 
 vi.mock("@/theme", () => ({
-  useTheme: () => ({
-    colors: {
-      background: "#0D0D0D",
-      surface: "#161616",
-      surfaceRaised: "#212121",
-      surfaceL3: "#212121",
-      border: "#2A2A2A",
-      borderHeavy: "#444444",
-      text: "#F5F2EC",
-      textSecondary: "#B0ACA6",
-      textTertiary: "#94908A",
-    },
-    warm: {
-      sun: "#FFB84D",
-      sunInk: "#1B1712",
-      sunFill: "#231B0E",
-      sunLine: "rgba(255,184,77,0.36)",
-      chipSelectedInk: "#FFC872",
-      ringNeeds: "#FFB84D",
-      ringMoving: "#5FC48D",
-      okDot: "#5FC48D",
-      circle: 44,
-      capsule: 44,
-    },
-  }),
+  useTheme: () => {
+    const tones = mockScheme === "dark" ? EVENING : MORNING;
+    const warm = warmChrome(mockScheme);
+    return {
+      scheme: mockScheme,
+      colors: {
+        background: tones.background,
+        surface: tones.surface,
+        surfaceRaised: tones.surfaceL3,
+        surfaceL3: tones.surfaceL3,
+        border: tones.borderDefault,
+        borderHeavy: tones.borderHeavy,
+        text: tones.text,
+        textSecondary: tones.textSecondary,
+        textTertiary: tones.textTertiary,
+        statusWarningBg: tones.statusWarningBg,
+      },
+      warm,
+    };
+  },
 }));
 
 vi.mock("@/ui", () => ({
@@ -208,7 +257,11 @@ vi.mock("@/ui", () => ({
   Screen: ({ children }: Props) => <div>{children}</div>,
   Sheet: () => null,
   TeammateAvatar: ({ name }: { name: string }) => <span data-avatar={name} />,
-  Text: ({ children, testID }: Props) => <span data-testid={testID}>{children}</span>,
+  Text: ({ children, testID, style }: Props) => (
+    <span data-testid={testID} style={toDomStyle(style)}>
+      {children}
+    </span>
+  ),
   TextField: () => <input />,
   castRoleFor: ({ id }: { id: string }) => (id === "main" ? "lead" : "coder"),
   floatingBarBottom: (top: number, circle: number) => top + 4 + circle,
@@ -310,6 +363,7 @@ function assertNoPr5Leaks(html: string) {
 
 beforeEach(() => {
   pressMap.clear();
+  mockScheme = "dark";
   vi.clearAllMocks();
 
   const workingItem = makeSummary({ threadId: 431, key: "OS-431", stage: "working" });
@@ -529,6 +583,113 @@ describe("Mobile Issues PR 5 Board, Finish-Line Detail & Older Issues", () => {
     expect(html).toContain('data-testid="mobile-issue-connector-2"');
     expect(html).toContain("Message Theo");
     assertNoPr5Leaks(html);
+  });
+
+  it("draws dashed dependency connectors with SVG Line and solid connectors without Line", () => {
+    const dashedHtml = renderToStaticMarkup(
+      <IssueDetailScreen
+        route={{ key: "r1-svg", name: "IssueDetail", params: { threadId: 419, key: "OS-419", spaceId: 1 } }}
+        navigation={{ goBack: vi.fn(), navigate: vi.fn(), push: vi.fn() } as never}
+      />,
+    );
+    const conn2Match = dashedHtml.match(/<div data-testid="mobile-issue-connector-2"[^>]*>.*?<\/div>/);
+    expect(conn2Match?.[0]).toContain("<svg");
+    expect(conn2Match?.[0]).toContain("<line");
+    expect(conn2Match?.[0]).toContain('stroke-dasharray="4 4"');
+    expect(conn2Match?.[0]).toContain('stroke-width="2"');
+    expect(conn2Match?.[0]).not.toContain("border-style:dashed");
+    expect(conn2Match?.[0]).not.toContain("border-left-width");
+
+    // Pending owner_accepted check connector also uses SVG dashed Line
+    const ownerBase = mockStateMap.detailById[419]!.workItemDetail!;
+    mockStateMap.detailById[702] = {
+      ...makeThread(702, "Owner accepted connector", makeSummary({ threadId: 702, key: "OS-702", stage: "in_review" })),
+      workItemDetail: {
+        ...ownerBase,
+        threadId: 702,
+        key: "OS-702",
+        children: [
+          {
+            threadId: 11,
+            key: "OS-11",
+            title: "Finished prerequisite",
+            stage: "done",
+            childRequired: true,
+            lead: elena,
+            dependsOnChildIds: [],
+            proofChecks: [{ id: 1, kind: "artifact_attached", label: "Report", required: true, status: "passed" }],
+          },
+          {
+            threadId: 12,
+            key: "OS-12",
+            title: "Dependent follow-up",
+            stage: "working",
+            childRequired: true,
+            lead: theo,
+            dependsOnChildIds: [11],
+          },
+        ],
+        proofChecks: [{ id: 90, kind: "owner_accepted", label: "Accepted by you", required: true, status: "pending" }],
+      },
+    };
+    const mixedHtml = renderToStaticMarkup(
+      <IssueDetailScreen
+        route={{ key: "r1-mixed", name: "IssueDetail", params: { threadId: 702, key: "OS-702", spaceId: 1 } }}
+        navigation={{ goBack: vi.fn(), navigate: vi.fn(), push: vi.fn() } as never}
+      />,
+    );
+    const solidConnMatch = mixedHtml.match(/<div data-testid="mobile-issue-connector-11"[^>]*>.*?<\/div>/);
+    expect(solidConnMatch?.[0]).toContain(`background-color:${warmChrome("dark").ringMoving}`);
+    expect(solidConnMatch?.[0]).not.toContain("<line");
+
+    const ownerConnMatch = mixedHtml.match(/<div data-testid="mobile-issue-owner-connector"[^>]*>.*?<\/div>/);
+    expect(ownerConnMatch?.[0]).toContain("<line");
+    expect(ownerConnMatch?.[0]).toContain('stroke-dasharray="4 4"');
+  });
+
+  it("applies amber surface tint and border to isAmberCard cards while keeping amber status text in both schemes", () => {
+    for (const scheme of ["dark", "light"] as const) {
+      mockScheme = scheme;
+      const tones = scheme === "dark" ? EVENING : MORNING;
+      const warm = warmChrome(scheme);
+      const expectedBg = scheme === "dark" ? tones.statusWarningBg : warm.sunFill;
+      const html = renderToStaticMarkup(
+        <IssuesBoardView roomId={21} spaceId={1} topInset={64} bottomInset={80} onOpenIssue={vi.fn()} onOpenOlderIssues={vi.fn()} />,
+      );
+
+      const amberCard = html.match(/<button data-testid="mobile-issue-card-412"[^>]*>.*?<\/button>/)?.[0] ?? "";
+      expect(amberCard).toContain(`background-color:${expectedBg}`);
+      expect(amberCard).toContain(`border-color:${warm.sunLine}`);
+      expect(amberCard).toContain(`color:${warm.chipSelectedInk}`);
+      expect(amberCard).toContain("font-weight:600");
+
+      const normalCard = html.match(/<button data-testid="mobile-issue-card-431"[^>]*>.*?<\/button>/)?.[0] ?? "";
+      expect(normalCard).toContain(`background-color:${tones.surface}`);
+      expect(normalCard).toContain(`border-color:${tones.borderDefault}`);
+    }
+  });
+
+  it("renders hollow corner badge with >= 3:1 contrast token in both Evening Dark and Morning Light", () => {
+    for (const scheme of ["dark", "light"] as const) {
+      mockScheme = scheme;
+      const tones = scheme === "dark" ? EVENING : MORNING;
+      const html = renderToStaticMarkup(
+        <IssueDetailScreen
+          route={{ key: `r-badge-${scheme}`, name: "IssueDetail", params: { threadId: 419, key: "OS-419", spaceId: 1 } }}
+          navigation={{ goBack: vi.fn(), navigate: vi.fn(), push: vi.fn() } as never}
+        />,
+      );
+
+      const badge = html.match(/<div data-testid="mobile-issue-corner-badge-2"[^>]*>.*?<\/div>/)?.[0] ?? "";
+      expect(badge).toContain(`stroke="${tones.textTertiary}"`);
+      expect(badge).toContain('stroke-dasharray="2.6 2.6"');
+      expect(badge).not.toContain(`stroke="${tones.borderHeavy}"`);
+    }
+
+    expect(contrast(EVENING.textTertiary, EVENING.background)).toBeGreaterThanOrEqual(3);
+    expect(contrast(EVENING.textTertiary, EVENING.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrast(MORNING.textTertiary, MORNING.background)).toBeGreaterThanOrEqual(3);
+    expect(contrast(MORNING.textTertiary, MORNING.surface)).toBeGreaterThanOrEqual(3);
   });
 
   it("renders equal-weight Cancel issue and Add work when all parts are cancelled with no lead", () => {

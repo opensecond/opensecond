@@ -15,11 +15,11 @@ import { useTheme } from "@/theme";
  * - `q`: grey circle + question mark (unknown / no lead yet)
  * - `hollow`: dashed muted circle (not started or proof missing)
  */
-export function WorkItemGlyph({ state, size = 16 }: { state: Pr5GlyphKind; size?: number }) {
+export function WorkItemGlyph({ state, size = 16, hollowColor }: { state: Pr5GlyphKind; size?: number; hollowColor?: string }) {
   const { colors, warm } = useTheme();
   const okColor = warm.ringMoving ?? warm.okDot;
   const faintColor = colors.textTertiary;
-  const offColor = colors.borderHeavy;
+  const offColor = hollowColor ?? colors.borderHeavy;
   const sunColor = warm.ringNeeds ?? warm.sun;
 
   return (
