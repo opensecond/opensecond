@@ -2,16 +2,23 @@ import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import type { ChatFile } from "@opensecond/api-types";
 import { describe, expect, it, vi } from "vitest";
 import {
+  AGENT_UPDATED_EVENT,
+  APPROVAL_UPDATED_EVENT,
   ASSISTANT,
   CHUNK_UPLOAD_THRESHOLD_BYTES,
   CLIENT_API_VERSION,
   CONTRACT_TASK_KEY_PREFIX,
+  GROUP_INFO_UPDATED_EVENT,
+  HOME_ENTITY_SSE_EVENTS,
   LINK_SCHEME,
   LIVE_FOCUS_PATH,
   MIN_SERVER_API_VERSION,
   OWNER,
   PUSH_CHANNEL,
+  ROOM_UPDATED_EVENT,
+  SPACE_UPDATED_EVENT,
   SSE_EVENTS,
+  THREAD_UPDATED_EVENT,
   ZSTD_SSE_EVENT,
   ApiError,
   OpenSecondHttp,
@@ -20,6 +27,7 @@ import {
   checkCompatibility,
   createOpenSecondHttp,
   errorCodeOf,
+  extractRoomId,
   failureKindOf,
   formatTaskKey,
   hasFeature,
@@ -33,6 +41,7 @@ import {
   normalizeBaseUrl,
   normalizeWirePath,
   parseSse,
+  parseSseSeq,
   readJson,
   reasonOf,
   setLiveFocus,
@@ -180,6 +189,47 @@ describe("wire constants and normalization", () => {
     expect(normalizeBaseUrl(" https://home.example/// ")).toBe("https://home.example");
     expect(normalizeWirePath("api/state")).toBe("/api/state");
     expect(normalizeWirePath("")).toBe("/");
+  });
+
+  it("exports SSE v5 entity constants and parses monotonic seq and room IDs", () => {
+    expect(AGENT_UPDATED_EVENT).toBe("agent_updated");
+    expect(ROOM_UPDATED_EVENT).toBe("room_updated");
+    expect(GROUP_INFO_UPDATED_EVENT).toBe("group_info_updated");
+    expect(THREAD_UPDATED_EVENT).toBe("thread_updated");
+    expect(APPROVAL_UPDATED_EVENT).toBe("approval_updated");
+    expect(SPACE_UPDATED_EVENT).toBe("space_updated");
+    expect(HOME_ENTITY_SSE_EVENTS).toEqual({
+      CHAT_MESSAGE: SSE_EVENTS.CHAT_MESSAGE,
+      AGENT_UPDATED: AGENT_UPDATED_EVENT,
+      ROOM_UPDATED: ROOM_UPDATED_EVENT,
+      GROUP_INFO_UPDATED: GROUP_INFO_UPDATED_EVENT,
+      THREAD_UPDATED: THREAD_UPDATED_EVENT,
+      APPROVAL_UPDATED: APPROVAL_UPDATED_EVENT,
+      SPACE_UPDATED: SPACE_UPDATED_EVENT,
+    });
+
+    expect(parseSseSeq("12", 15)).toBe(15);
+    expect(parseSseSeq(" 12 ", 0)).toBe(12);
+    expect(parseSseSeq("12", -3)).toBe(12);
+    expect(parseSseSeq("12", 1.5)).toBe(12);
+    expect(parseSseSeq("12", Number.NaN)).toBe(12);
+    expect(parseSseSeq("12", Number.POSITIVE_INFINITY)).toBe(12);
+    expect(parseSseSeq("12", "15")).toBe(12);
+    expect(parseSseSeq("0")).toBeNull();
+    expect(parseSseSeq("-4")).toBeNull();
+    expect(parseSseSeq("2.5")).toBeNull();
+    expect(parseSseSeq("abc")).toBeNull();
+    expect(parseSseSeq("   ")).toBeNull();
+    expect(parseSseSeq(null, undefined)).toBeNull();
+    expect(parseSseSeq(undefined, null)).toBeNull();
+
+    expect(extractRoomId({ roomId: 4, room: 9 }, 2)).toBe(4);
+    expect(extractRoomId({ roomId: 0, room: 9 }, 2)).toBe(0);
+    expect(extractRoomId({ roomId: Number.NaN, room: 9 }, 2)).toBe(9);
+    expect(extractRoomId({ roomId: "4", room: Number.POSITIVE_INFINITY }, 2)).toBe(2);
+    expect(extractRoomId({}, 0)).toBe(0);
+    expect(extractRoomId({}, Number.NaN)).toBeNull();
+    expect(extractRoomId({})).toBeNull();
   });
 });
 

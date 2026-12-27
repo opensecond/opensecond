@@ -135,24 +135,14 @@ export interface GroupBriefConflict {
   at: string;
 }
 
-/** Parses a strictly positive integer monotonic `seq` from SSE `id:` or JSON payload `seq`. */
-export function parseSseSeq(idHeader?: string | null, bodySeq?: unknown): number | null {
-  if (typeof bodySeq === "number" && Number.isInteger(bodySeq) && bodySeq > 0) {
-    return bodySeq;
-  }
-  if (typeof idHeader === "string" && idHeader.trim() !== "") {
-    const parsed = Number(idHeader.trim());
-    if (Number.isInteger(parsed) && parsed > 0) {
-      return parsed;
-    }
-  }
-  return null;
-}
-
-/** Extracts an optional room ID from wire payloads using `room`, `roomId`, or `fallback`. */
-export function extractRoomId(value: Record<string, unknown>, fallback?: number): number | null {
-  if (typeof value.roomId === "number" && Number.isFinite(value.roomId)) return value.roomId;
-  if (typeof value.room === "number" && Number.isFinite(value.room)) return value.room;
-  if (fallback !== undefined && Number.isFinite(fallback)) return fallback;
-  return null;
-}
+export {
+  AGENT_UPDATED_EVENT,
+  APPROVAL_UPDATED_EVENT,
+  GROUP_INFO_UPDATED_EVENT,
+  HOME_ENTITY_SSE_EVENTS,
+  ROOM_UPDATED_EVENT,
+  SPACE_UPDATED_EVENT,
+  THREAD_UPDATED_EVENT,
+  extractRoomId,
+  parseSseSeq,
+} from "@opensecond/client-api/wire";

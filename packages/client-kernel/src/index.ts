@@ -25,3 +25,16 @@ export {
   type ClientSlotLoader,
   type LifecycleDispatchResult,
 } from "./registry";
+export {
+  DEFAULT_PERF_BUFFER_CAPACITY,
+  createClientPerfBuffer,
+  type ClientPerfBuffer,
+  type ClientPerfBufferOptions,
+  type ClientPerfMeta,
+  type ClientPerfMetaValue,
+  type ClientPerfSample,
+  type ClientPerfSnapshot,
+  type ClientPerfSpanEnd,
+  type ClientPerfSpanKind,
+  type ClientPerfSummary,
+} from "./perf";
