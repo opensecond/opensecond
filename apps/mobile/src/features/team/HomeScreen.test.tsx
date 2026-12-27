@@ -17,6 +17,7 @@ const world = vi.hoisted(() => ({
   refetch: vi.fn(async () => undefined),
   spacesRefetch: vi.fn(async () => undefined),
   probeInternetConnectivity: vi.fn(async () => false),
+  prioritizeVisibleRooms: vi.fn(),
   pullRefetch: null as (() => Promise<unknown>) | null,
   flashListProps: null as Record<string, unknown> | null,
   press: new Map<string, () => void>(),
@@ -98,7 +99,10 @@ vi.mock("@/state/hooks", () => ({
   useServerKey: () => "server https://home.example.com 1",
   useSession: (pick: (s: unknown) => unknown) => pick(world.session),
 }));
-vi.mock("@/state/queries", () => ({ useOpenSecondState: () => ({ data: world.state, refetch: world.refetch }) }));
+vi.mock("@/state/queries", () => ({
+  useOpenSecondState: () => ({ data: world.state, refetch: world.refetch }),
+  usePrioritizeVisibleRooms: world.prioritizeVisibleRooms,
+}));
 vi.mock("@/state/spaces", () => ({
   useSpaces: () => ({ data: world.spaces, refetch: world.spacesRefetch }),
   useCreateSpace: () => ({ isPending: false, mutateAsync: vi.fn() }),
@@ -175,6 +179,7 @@ beforeEach(() => {
   world.refetch.mockClear();
   world.spacesRefetch.mockClear();
   world.probeInternetConnectivity.mockClear();
+  world.prioritizeVisibleRooms.mockClear();
   world.diagnosis = "online";
   world.pullRefetch = null;
   world.flashListProps = null;
@@ -249,6 +254,19 @@ describe("Chats screen before data arrives", () => {
     expect(html).toContain('data-testid="home-list"');
     expect(html).not.toContain("asleep");
     expectChrome(html);
+    expect(world.prioritizeVisibleRooms).toHaveBeenCalledWith(expect.any(Array), false);
+  });
+
+  it("prioritizes visible rooms when ready and online", () => {
+    world.state = {
+      rooms: [
+        { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 },
+        { id: 12, name: "Design", active: true, busy: false, needs: 0, project: 12, unread: 0, space: 1 },
+      ],
+      agents: [],
+    };
+    draw();
+    expect(world.prioritizeVisibleRooms).toHaveBeenCalledWith(expect.arrayContaining([12]), true);
   });
 
   it("refetches both state and spaces in parallel on pull-to-refresh", async () => {

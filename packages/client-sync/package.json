@@ -22,6 +22,7 @@
     "./syncEndpoint": "./src/syncEndpoint.ts",
     "./outbox": "./src/outbox.ts",
     "./idlePrefetch": "./src/idlePrefetch.ts",
+    "./syncEngine": "./src/syncEngine.ts",
     "./workItemSelectors": "./src/workItemSelectors.ts",
     "./workItemPresentation": "./src/workItemPresentation.ts"
   },
@@ -39,7 +40,9 @@
   "dependencies": {
     "@noble/hashes": "^2.4.0",
     "@opensecond/api-types": "workspace:*",
-    "@opensecond/client-api": "workspace:*"
+    "@opensecond/client-api": "workspace:*",
+    "@opensecond/client-live": "workspace:*",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",

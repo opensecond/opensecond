@@ -32,6 +32,7 @@
     "@opensecond/bot-icons": "workspace:*",
     "@opensecond/client-api": "workspace:*",
     "@opensecond/client-kernel": "workspace:*",
+    "@opensecond/client-live": "workspace:*",
     "@opensecond/client-sync": "workspace:*",
     "@opensecond/connect": "workspace:*",
     "@opensecond/content-core": "workspace:*",

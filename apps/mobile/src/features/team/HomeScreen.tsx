@@ -32,7 +32,7 @@ import {
   useSession,
 } from "@/state/hooks";
 import { runOptimisticDecisionResponse } from "@/state/optimisticMutations";
-import { useOpenSecondState } from "@/state/queries";
+import { useOpenSecondState, usePrioritizeVisibleRooms } from "@/state/queries";
 import { queryClient } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { useCreateSpace, useSpaces } from "@/state/spaces";
@@ -169,6 +169,8 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
 
   const importSlug = teammateImportSlug(query);
   const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline, noInternet, slowConnecting });
+  const visibleRoomIds = useMemo(() => listResult.entries.map((entry) => entry.row.room), [listResult.entries]);
+  usePrioritizeVisibleRooms(visibleRoomIds, stage === "ready" && !offline && !noInternet && !slowConnecting);
   const refetchState = state.refetch;
 
   const scrollToTop = useCallback(() => {

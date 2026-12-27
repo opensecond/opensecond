@@ -388,6 +388,9 @@ importers:
       '@opensecond/client-kernel':
         specifier: workspace:*
         version: link:../../packages/client-kernel
+      '@opensecond/client-live':
+        specifier: workspace:*
+        version: link:../../packages/client-live
       '@opensecond/client-sync':
         specifier: workspace:*
         version: link:../../packages/client-sync
@@ -763,6 +766,12 @@ importers:
       '@opensecond/client-api':
         specifier: workspace:*
         version: link:../client-api
+      '@opensecond/client-live':
+        specifier: workspace:*
+        version: link:../client-live
+      zustand:
+        specifier: ^5.1.0
+        version: 5.1.0(@types/react@19.3.0)(react@19.3.0)(use-sync-external-store@1.7.0(react@19.3.0))
     devDependencies:
       '@eslint-community/eslint-plugin-eslint-comments':
         specifier: ^4.8.1

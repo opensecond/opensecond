@@ -2,6 +2,8 @@ export {
   planStage2RoomBatches,
   STAGE1_MESSAGES_PER_ROOM,
   STAGE1_ROOMS_LIMIT,
+  STAGE1_ROOMS_LIMIT_CELLULAR,
+  STAGE1_ROOMS_LIMIT_SLOW,
   STAGE2_BATCH_SIZE,
   STAGE2_MAX_ROOMS_CELLULAR,
   STAGE2_MAX_ROOMS_FAST,
@@ -82,11 +84,14 @@ export {
   extractInlineImagePaths,
   isMetadataFresh,
   isRoomCacheFresh,
+  isRoomChatStale,
+  latestSaidMessage,
   resolveNetworkPrefetchBudget,
   selectPrefetchRoomIds,
   type NetworkPrefetchBudget,
   type PrefetchNetworkTier,
   type ResolvePrefetchBudgetInput,
+  type RoomPreviewLike,
 } from "./prefetchPolicy";
 export {
   ensureMessagesFts,
@@ -154,6 +159,23 @@ export {
   type SyncFetchResult,
   type SyncHttp,
 } from "./syncEndpoint";
+export {
+  applyOptimisticMarkReadToState,
+  createSyncEngine,
+  quotesToWire,
+  type CachedRoomChat,
+  type LegacySnapshotAdapter,
+  type MirrorStoreState,
+  type SyncEngine,
+  type SyncEngineApi,
+  type SyncEngineChatStore,
+  type SyncEngineChatStoreState,
+  type SyncEngineDeps,
+  type SyncEngineDraftTarget,
+  type SyncPendingMessage,
+  type SyncPushPreHydrationResult,
+  type SyncQueryBridge,
+} from "./syncEngine";
 export {
   extractRoomId,
   parseSseSeq,
