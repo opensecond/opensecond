@@ -100,18 +100,26 @@ async fn an_agent_room_is_served_its_own_tools_and_never_the_owners() {
         .await;
     assert!(is_error(&refused) && text(&refused).contains("not found"));
 
-    // The default agent's rooms keep every tool, and get the agents' and approvals' too.
+    // The default agent's rooms keep every tool (with non-allowlisted plugin tools such as
+    // `slack_send` disclosed lazily via `more_tools`), and get the agents' and approvals' too.
     let main = desk.tool_names(RoomId::MAIN).await;
     for name in [
-        "slack_send",
         "recall",
         "agents",
         "approval_request",
         "agent_reply",
         "agent_thread",
+        "more_tools",
     ] {
         assert!(main.contains(&name.to_owned()), "{name} missing in Main");
     }
+    let more = desk
+        .call_in(RoomId::MAIN, "more_tools", json!({ "name": "slack_send" }))
+        .await;
+    assert!(
+        !is_error(&more) && text(&more).contains("slack_send"),
+        "slack_send missing from Main's more_tools: {more:?}"
+    );
 }
 
 #[tokio::test]
