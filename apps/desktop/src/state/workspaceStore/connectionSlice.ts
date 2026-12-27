@@ -16,6 +16,7 @@ import type { SessionTokens } from "@/shared/ipc.ts";
 import { clearServerOfflineCache, hydrateWorkspaceFromMirrorOrCache } from "../offlineCache.ts";
 import { extractRoomNotificationsMap, revokeAllAttachments } from "./helpers.ts";
 import { rememberLastServer } from "./preferences.ts";
+import { pruneStoreRooms } from "./roomMemoryLru.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
 
 type ConnectionSlice = Pick<
@@ -218,6 +219,7 @@ export function createConnectionSlice(
       rt.seenNeedTaskIds.clear();
       rt.seenApprovalIds.clear();
       rt.notifiedMsgIds.clear();
+      rt.roomLruOrder = [];
       revokeAllAttachments(get().attachments);
       set({
         primaryUrl: ctrl.getPrimaryClient().getBaseUrl(),
@@ -255,21 +257,36 @@ export function createConnectionSlice(
       hydrateWorkspaceFromMirrorOrCache(normalizedCacheUrl, room)
         .then((hydrated) => {
           if (myConnectGen !== rt.connectGeneration || rt.liveStateArrived) return;
-          if (!hydrated.workspace && !hydrated.room) return;
+          if (!hydrated.workspace && !hydrated.room && !hydrated.roomMessagesByRoom) return;
           set((prev) => {
             if (myConnectGen !== rt.connectGeneration || rt.liveStateArrived) return prev;
             const hydratedState = hydrated.workspace?.state ?? prev.state;
             const hydratedMessages = hydrated.room?.messages ?? hydratedState?.chat ?? prev.roomMessages[room] ?? [];
             const hydratedPinned = hydrated.room?.pinned ?? hydratedState?.pinned ?? prev.pinnedByRoom[room] ?? [];
             const hydratedContext = hydratedState?.roomContext;
+            const mergedRoomMessages = {
+              ...prev.roomMessages,
+              ...(hydrated.roomMessagesByRoom ?? {}),
+              ...(hydratedMessages.length > 0 ? { [room]: hydratedMessages } : {}),
+            };
+            const mergedRoomHasEarlier = {
+              ...prev.roomHasEarlier,
+              ...(hydrated.roomHasEarlierByRoom ?? {}),
+              ...(hydrated.hasEarlier !== undefined ? { [room]: hydrated.hasEarlier } : {}),
+            };
+            const mergedPinnedByRoom = {
+              ...prev.pinnedByRoom,
+              ...(hydratedPinned.length > 0 ? { [room]: hydratedPinned } : {}),
+            };
+            const pruned = pruneStoreRooms(rt, prev, mergedRoomMessages, mergedRoomHasEarlier, mergedPinnedByRoom, room);
             return {
               ...(hydratedState ? { state: hydratedState, roomNotificationsByRoom: extractRoomNotificationsMap(hydratedState) } : {}),
               ...(hydratedContext !== undefined
                 ? { roomContextByRoom: { ...prev.roomContextByRoom, [room]: hydratedContext ?? null } }
                 : {}),
-              ...(hydratedMessages.length > 0 ? { roomMessages: { ...prev.roomMessages, [room]: hydratedMessages } } : {}),
-              ...(hydrated.hasEarlier !== undefined ? { roomHasEarlier: { ...prev.roomHasEarlier, [room]: hydrated.hasEarlier } } : {}),
-              ...(hydratedPinned.length > 0 ? { pinnedByRoom: { ...prev.pinnedByRoom, [room]: hydratedPinned } } : {}),
+              ...(Object.keys(pruned.roomMessages).length > 0 ? { roomMessages: pruned.roomMessages } : {}),
+              ...(Object.keys(pruned.roomHasEarlier).length > 0 ? { roomHasEarlier: pruned.roomHasEarlier } : {}),
+              ...(Object.keys(pruned.pinnedByRoom).length > 0 ? { pinnedByRoom: pruned.pinnedByRoom } : {}),
               ...(!prev.spacesLoaded && hydrated.spaces && hydrated.spaces.length > 0
                 ? { spaces: hydrated.spaces, spacesLoaded: true }
                 : {}),
@@ -362,6 +379,7 @@ export function createConnectionSlice(
       rt.failoverCtrl?.stop();
       rt.failoverCtrl = null;
       rt.client = null;
+      rt.roomLruOrder = [];
       set({ opsOutboxByMessage: {} });
       get().enablePreviewDemo(null);
     },
@@ -444,6 +462,7 @@ export function createConnectionSlice(
         const mainId =
           nextRooms?.find((r) => r.id === 1)?.id ?? nextRooms?.find((r) => r.project === null || r.project === undefined)?.id ?? 1;
         if (viewingDeleted) switchToMain = mainId;
+        rt.roomLruOrder = rt.roomLruOrder.filter((id) => !removed.has(id));
 
         return {
           state: nextState,

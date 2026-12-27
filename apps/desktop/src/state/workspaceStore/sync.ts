@@ -6,6 +6,7 @@ import { agentDmRoomId, isDirectDmRoom } from "@/features/shell/sidebarRooms.ts"
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { reconcilePolledState } from "../liveStore.ts";
 import {
+  hasMirrorPersistence,
   persistRoomSnapshot,
   persistWorkspaceSnapshot,
   reconcileHydratedRoomMessages,
@@ -15,6 +16,7 @@ import {
 import { isWithinQuietHours } from "../quietHours.ts";
 import { evaluateRoomNotification } from "../roomNotifications.ts";
 import { extractRoomNotificationsMap, mergeMessagesById, syncMessagePinFlags } from "./helpers.ts";
+import { pruneStoreRooms } from "./roomMemoryLru.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceSyncController } from "./types.ts";
 
 function isPreloadBlockedMode(mode: string): boolean {
@@ -233,33 +235,41 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
 
     const nextHasEarlier =
       existing.length > reconciled.chat.length ? (prev.roomHasEarlier[room] ?? reconciled.earlier) : reconciled.earlier;
+    const pruned = pruneStoreRooms(
+      rt,
+      prev,
+      { ...prev.roomMessages, [room]: syncedChat },
+      { ...prev.roomHasEarlier, [room]: nextHasEarlier },
+      { ...prev.pinnedByRoom, [room]: serverPinned },
+      room,
+    );
     set({
       state: nextState,
       busySendMode: busyMode,
       showContextIndicator,
       roomContextByRoom: { ...prev.roomContextByRoom, [room]: roomContext },
-      roomMessages: { ...prev.roomMessages, [room]: syncedChat },
-      roomHasEarlier: {
-        ...prev.roomHasEarlier,
-        [room]: nextHasEarlier,
-      },
-      pinnedByRoom: { ...prev.pinnedByRoom, [room]: serverPinned },
+      ...pruned,
       queuedByRoom: { ...prev.queuedByRoom, [room]: nextQueued },
       roomNotificationsByRoom: { ...prev.roomNotificationsByRoom, ...nextRoomNotifications },
-      liveTurn: rt.liveStore.getState().byRoom[prev.activeRoom] ?? null,
+      liveTurn: liveState.byRoom[prev.activeRoom] ?? null,
     });
 
     if (prev.connectionMode !== "preview" && prev.primaryUrl) {
       const bridge = getDesktopBridge();
-      if (matchesActiveRoom) {
-        persistWorkspaceSnapshot(prev.primaryUrl, room, nextState);
-        const sanitizedState = sanitizeStateForCache({ ...nextState, chat: syncedChat, earlier: nextHasEarlier, pinned: serverPinned });
-        bridge.mirror?.ingestLegacyState?.(prev.primaryUrl, room, sanitizedState).catch(() => undefined);
+      if (hasMirrorPersistence(bridge)) {
+        if (matchesActiveRoom) {
+          const sanitizedState = sanitizeStateForCache({ ...nextState, chat: syncedChat, earlier: nextHasEarlier, pinned: serverPinned });
+          bridge.mirror.ingestLegacyState(prev.primaryUrl, room, sanitizedState).catch(() => undefined);
+        } else {
+          const sanitizedMsgs = sanitizeMessagesForCache(syncedChat);
+          bridge.mirror.upsertRoomMessages(prev.primaryUrl, room, sanitizedMsgs, { hasEarlier: nextHasEarlier }).catch(() => undefined);
+        }
       } else {
-        const sanitizedMsgs = sanitizeMessagesForCache(syncedChat);
-        bridge.mirror?.upsertRoomMessages?.(prev.primaryUrl, room, sanitizedMsgs, { hasEarlier: nextHasEarlier }).catch(() => undefined);
+        if (matchesActiveRoom) {
+          persistWorkspaceSnapshot(prev.primaryUrl, room, nextState);
+        }
+        persistRoomSnapshot(prev.primaryUrl, room, syncedChat, serverPinned);
       }
-      persistRoomSnapshot(prev.primaryUrl, room, syncedChat, serverPinned);
     }
 
     if (!matchesActiveRoom && rt.client && prev.connectionMode !== "preview") {
@@ -410,17 +420,27 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
               set((prev) => {
                 const list = prev.roomMessages[room] ?? [];
                 const merged = mergeMessagesById(list, [msg]);
+                const pruned = pruneStoreRooms(
+                  rt,
+                  prev,
+                  { ...prev.roomMessages, [room]: merged },
+                  prev.roomHasEarlier,
+                  prev.pinnedByRoom,
+                  room,
+                );
                 if (prev.connectionMode !== "preview" && prev.primaryUrl) {
-                  persistRoomSnapshot(prev.primaryUrl, room, merged, prev.pinnedByRoom[room]);
-                  const sanitizedMsg = sanitizeMessagesForCache([msg]);
-                  if (sanitizedMsg.length > 0) {
-                    getDesktopBridge()
-                      .mirror?.upsertRoomMessages?.(prev.primaryUrl, room, sanitizedMsg)
-                      .catch(() => undefined);
+                  const bridge = getDesktopBridge();
+                  if (hasMirrorPersistence(bridge)) {
+                    const sanitizedMsg = sanitizeMessagesForCache([msg]);
+                    if (sanitizedMsg.length > 0) {
+                      bridge.mirror.upsertRoomMessages(prev.primaryUrl, room, sanitizedMsg).catch(() => undefined);
+                    }
+                  } else {
+                    persistRoomSnapshot(prev.primaryUrl, room, merged, prev.pinnedByRoom[room]);
                   }
                 }
                 return {
-                  roomMessages: { ...prev.roomMessages, [room]: merged },
+                  ...pruned,
                   state:
                     prev.state && prev.state.room === room
                       ? { ...prev.state, chat: mergeMessagesById(prev.state.chat, [msg]) }

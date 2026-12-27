@@ -13,6 +13,7 @@ import {
 import { isW1Demo, w1MessagesByRoom } from "../w1Fixtures.ts";
 import { emptyEarlier, extractRoomNotificationsMap, revokeAllAttachments } from "./helpers.ts";
 import { writeDeveloperMode, writeShowAllSidebarSections, writeSidebarOpen } from "./preferences.ts";
+import { pruneStoreRooms } from "./roomMemoryLru.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
 
 type NavigationSlice = Pick<
@@ -155,11 +156,19 @@ export function createNavigationSlice(
       const targetRoom = prev.state?.rooms?.find((r) => r.id === roomId);
       const roomSpace = targetRoom?.space;
       const syncSpace = roomSpace != null && prev.spaces.some((s) => s.id === roomSpace && s.kind !== "agent") ? roomSpace : undefined;
-      set({
-        activeRoom: roomId,
-        route: { kind: "room", roomId },
-        liveTurn: rt.liveStore.getState().byRoom[roomId] ?? null,
-        ...(syncSpace !== undefined ? { activeSpaceId: syncSpace } : {}),
+      set((s) => {
+        const liveState = rt.liveStore.getState();
+        const pruned =
+          prev.connectionMode === "preview"
+            ? null
+            : pruneStoreRooms(rt, s, s.roomMessages, s.roomHasEarlier, s.pinnedByRoom, roomId, roomId);
+        return {
+          activeRoom: roomId,
+          route: { kind: "room", roomId },
+          liveTurn: liveState.byRoom[roomId] ?? null,
+          ...(syncSpace !== undefined ? { activeSpaceId: syncSpace } : {}),
+          ...pruned,
+        };
       });
 
       if (prev.connectionMode === "preview") {
@@ -187,13 +196,16 @@ export function createNavigationSlice(
               if (myConnectGen !== rt.connectGeneration || cachedRoom.messages.length === 0) return;
               const cur = get();
               if (cur.primaryUrl !== primaryForCache || (cur.roomMessages[roomId]?.length ?? 0) > 0) return;
-              set((s) => ({
-                roomMessages: { ...s.roomMessages, [roomId]: cachedRoom.messages },
-                ...(cachedRoom.hasEarlier !== undefined
-                  ? { roomHasEarlier: { ...s.roomHasEarlier, [roomId]: cachedRoom.hasEarlier } }
-                  : {}),
-                ...(cachedRoom.pinned ? { pinnedByRoom: { ...s.pinnedByRoom, [roomId]: cachedRoom.pinned } } : {}),
-              }));
+              set((s) =>
+                pruneStoreRooms(
+                  rt,
+                  s,
+                  { ...s.roomMessages, [roomId]: cachedRoom.messages },
+                  cachedRoom.hasEarlier !== undefined ? { ...s.roomHasEarlier, [roomId]: cachedRoom.hasEarlier } : s.roomHasEarlier,
+                  cachedRoom.pinned ? { ...s.pinnedByRoom, [roomId]: cachedRoom.pinned } : s.pinnedByRoom,
+                  roomId,
+                ),
+              );
             })
             .catch(() => undefined);
         }
@@ -216,6 +228,7 @@ export function createNavigationSlice(
       rt.failoverCtrl = null;
       rt.client = null;
       rt.previewHistoryPage = 0;
+      rt.roomLruOrder = [];
       revokeAllAttachments(get().attachments);
       if (isRightSidebarDemo(demoMode)) {
         initRoomSidebarForDemo(demoMode, 1);

@@ -5,6 +5,7 @@ import { HISTORY_PAGE_SIZE } from "@/api/wire.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { reconcileHydratedRoomMessages, sanitizeMessagesForCache } from "../offlineCache.ts";
 import { syncMessagePinFlags } from "./helpers.ts";
+import { pruneStoreRooms } from "./roomMemoryLru.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet } from "./types.ts";
 
 const PRELOAD_MESSAGE_LIMIT = 50;
@@ -202,10 +203,14 @@ export async function runRoomPreload({ rt, set, get, signal, connectGen, spaceId
         set((prev) => {
           if (shouldStop() || (prev.roomMessages[roomId]?.length ?? 0) > 0) return prev;
           const synced = syncMessagePinFlags(mirrorMsgs, prev.pinnedByRoom[roomId] ?? []);
-          return {
-            roomMessages: { ...prev.roomMessages, [roomId]: synced },
-            ...(mirrorRoom ? { roomHasEarlier: { ...prev.roomHasEarlier, [roomId]: mirrorRoom.hasEarlier } } : {}),
-          };
+          return pruneStoreRooms(
+            rt,
+            prev,
+            { ...prev.roomMessages, [roomId]: synced },
+            mirrorRoom ? { ...prev.roomHasEarlier, [roomId]: mirrorRoom.hasEarlier } : prev.roomHasEarlier,
+            prev.pinnedByRoom,
+            roomId,
+          );
         });
       }
 
@@ -234,10 +239,14 @@ export async function runRoomPreload({ rt, set, get, signal, connectGen, spaceId
           if (shouldStop()) return prev;
           const merged = reconcileHydratedRoomMessages(prev.roomMessages[roomId] ?? [], page.chat);
           const synced = syncMessagePinFlags(merged, prev.pinnedByRoom[roomId] ?? []);
-          return {
-            roomMessages: { ...prev.roomMessages, [roomId]: synced },
-            ...(hasEarlier !== undefined ? { roomHasEarlier: { ...prev.roomHasEarlier, [roomId]: hasEarlier } } : {}),
-          };
+          return pruneStoreRooms(
+            rt,
+            prev,
+            { ...prev.roomMessages, [roomId]: synced },
+            hasEarlier !== undefined ? { ...prev.roomHasEarlier, [roomId]: hasEarlier } : prev.roomHasEarlier,
+            prev.pinnedByRoom,
+            roomId,
+          );
         });
         bridge.mirror
           ?.upsertRoomMessages?.(

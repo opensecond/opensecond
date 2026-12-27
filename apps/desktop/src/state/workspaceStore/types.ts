@@ -332,6 +332,7 @@ export interface WorkspaceRuntime {
   liveStateArrived: boolean;
   roomRefreshSeq: Map<number, number>;
   reconciledRoomWatermarks: Map<number, string>;
+  roomLruOrder: number[];
   lastThemeSyncCallback: ((page: ThemePage) => void) | null;
   lastSeenThemeAt: string | null;
   initialThemeFetchInFlight: boolean;

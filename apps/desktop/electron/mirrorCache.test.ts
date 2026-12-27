@@ -7,7 +7,8 @@ import type { OpenSecondState, RoomRow } from "@opensecond/api-types";
 import { projectOpenSecondState } from "@opensecond/client-sync/mappers";
 import { MESSAGES_FTS_TABLE, MIRROR_TABLES } from "@opensecond/client-sync/schema";
 import { afterEach, describe, expect, it } from "vitest";
-import { DesktopMirrorHost, isValidMirrorServerUrl, normalizeMirrorServerUrl } from "./mirrorCache.ts";
+import { IPC_CHANNELS } from "../src/shared/ipc.ts";
+import { DesktopMirrorHost, handleMirrorIpc, isValidMirrorServerUrl, normalizeMirrorServerUrl } from "./mirrorCache.ts";
 import { folderForServer } from "./snapshotCache.ts";
 
 const activeHosts: DesktopMirrorHost[] = [];
@@ -410,6 +411,89 @@ describe("DesktopMirrorHost (Electron node:sqlite mirror)", () => {
     for (const badLimit of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => host.hydrateColdState(valid, 1, badLimit)).toThrow(/messageLimit/);
       expect(() => host.listRoomMessages(valid, 1, badLimit)).toThrow(/messageLimit/);
+      expect(() => host.hydrateTopRooms(valid, 1, { maxRooms: badLimit })).toThrow(/maxRooms/);
+      expect(() => host.hydrateTopRooms(valid, 1, { messagesPerRoom: badLimit })).toThrow(/messageLimit/);
+      expect(() => host.hydrateTopRooms(valid, 1, { activeMessageLimit: badLimit })).toThrow(/messageLimit/);
     }
+  });
+
+  it("hydrates top-N most recently active non-archived rooms in one call via hydrateTopRooms and handleMirrorIpc", () => {
+    const { root, host } = makeHost(() => "2026-12-27T12:00:00.000Z");
+    const serverUrl = "https://toprooms.example.com";
+
+    // Missing DB returns null without creating files on disk.
+    expect(host.hydrateTopRooms(serverUrl, 1)).toBeNull();
+    expect(fs.existsSync(path.join(root, folderForServer(serverUrl)))).toBe(false);
+
+    const rooms: RoomRow[] = [
+      makeRoom(1, { name: "Active 1", lastId: 100, lastAt: "2026-12-27T11:00:00Z" }),
+      makeRoom(2, { name: "Most Recent", lastId: 205, lastAt: "2026-12-27T11:55:00Z" }),
+      makeRoom(3, { name: "Second Recent", lastId: 302, lastAt: "2026-12-27T11:40:00Z" }),
+      makeRoom(4, { name: "Oldest Non-Archived", lastId: 401, lastAt: "2026-12-27T09:00:00Z" }),
+      makeRoom(5, { name: "Archived Recent", active: false, lastId: 501, lastAt: "2026-12-27T11:59:00Z" }),
+    ];
+
+    host.applySyncEnvelope(serverUrl, {
+      seq: 7,
+      reset: true,
+      rooms,
+      messagesByRoom: {
+        "1": Array.from({ length: 6 }, (_, i) => ({
+          id: 95 + i,
+          text: `active-${i}`,
+          mine: i % 2 === 0,
+          at: `2026-12-27T10:5${i}:00Z`,
+          time: `10:5${i}`,
+        })),
+        "2": Array.from({ length: 5 }, (_, i) => ({
+          id: 201 + i,
+          text: `r2-${i}`,
+          mine: false,
+          at: `2026-12-27T11:5${i}:00Z`,
+          time: `11:5${i}`,
+        })),
+        "3": [
+          { id: 301, text: "r3-0", mine: true, at: "2026-12-27T11:39:00Z", time: "11:39" },
+          { id: 302, text: "r3-1", mine: false, at: "2026-12-27T11:40:00Z", time: "11:40" },
+        ],
+        "4": [{ id: 401, text: "r4-0", mine: false, at: "2026-12-27T09:00:00Z", time: "09:00" }],
+        "5": [{ id: 501, text: "r5-archived", mine: false, at: "2026-12-27T11:59:00Z", time: "11:59" }],
+      },
+    });
+
+    const top = host.hydrateTopRooms(serverUrl, 1, {
+      maxRooms: 3,
+      messagesPerRoom: 3,
+      activeMessageLimit: 4,
+    });
+    expect(top).not.toBeNull();
+    expect(top?.activeMessages.map((m) => m.id)).toEqual([97, 98, 99, 100]);
+    // Top 3 non-archived rooms by recency: 2 (11:55), 3 (11:40), 1 (11:00). Archived room 5 and older room 4 are excluded.
+    expect(
+      Object.keys(top?.roomMessagesByRoom ?? {})
+        .map(Number)
+        .sort((a, b) => a - b),
+    ).toEqual([1, 2, 3]);
+    expect(top?.roomMessagesByRoom[1]?.map((m) => m.id)).toEqual([97, 98, 99, 100]);
+    expect(top?.roomMessagesByRoom[2]?.map((m) => m.id)).toEqual([203, 204, 205]);
+    expect(top?.roomHasEarlierByRoom[2]).toBe(true);
+    expect(top?.roomMessagesByRoom[3]?.map((m) => m.id)).toEqual([301, 302]);
+    expect(top?.roomHasEarlierByRoom[3]).toBe(false);
+    expect(top?.roomMessagesByRoom[4]).toBeUndefined();
+    expect(top?.roomMessagesByRoom[5]).toBeUndefined();
+
+    // IPC dispatch validates and returns the same bulk shape.
+    expect(handleMirrorIpc(host, IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS, null)).toBeNull();
+    expect(handleMirrorIpc(host, IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS, { serverUrl, activeRoomId: 0 })).toBeNull();
+    expect(handleMirrorIpc(host, IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS, { serverUrl, activeRoomId: 1, maxRooms: -2 })).toBeNull();
+    const viaIpc = handleMirrorIpc(host, IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS, {
+      serverUrl,
+      activeRoomId: 1,
+      maxRooms: 999,
+      messagesPerRoom: 2000,
+    }) as ReturnType<DesktopMirrorHost["hydrateTopRooms"]>;
+    expect(viaIpc?.roomMessagesByRoom[4]?.map((m) => m.id)).toEqual([401]);
+    expect(viaIpc?.roomMessagesByRoom[5]).toBeUndefined();
+    expect(viaIpc?.roomMessagesByRoom[2]).toHaveLength(5);
   });
 });

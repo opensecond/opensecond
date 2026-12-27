@@ -114,6 +114,8 @@ const bridge: OpenSecondBridge = {
   mirror: {
     hydrateColdState: (serverUrl, activeRoomId, messageLimit) =>
       ipcRenderer.invoke(IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE, { serverUrl, activeRoomId, messageLimit }),
+    hydrateTopRooms: (serverUrl, activeRoomId, options) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS, { serverUrl, activeRoomId, ...options }),
     listRoomMessages: (serverUrl, roomId, limit) =>
       ipcRenderer.invoke(IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES, { serverUrl, roomId, limit }),
     getRoom: (serverUrl, roomId) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_GET_ROOM, { serverUrl, roomId }),

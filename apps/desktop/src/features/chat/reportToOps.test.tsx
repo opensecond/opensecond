@@ -759,6 +759,7 @@ describe("Desktop Report to Ops", () => {
         connSseAbort: null,
         pollTimer: null,
         notifiedMsgIds: new Set<number>(),
+        roomLruOrder: [],
       } as unknown as WorkspaceRuntime;
       const sync = createSyncController(rt, store.setState, store.getState);
       sync.startRoomStream(mockClient, 14);
