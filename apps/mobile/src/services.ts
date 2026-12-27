@@ -52,6 +52,7 @@ import { createRelayStore } from "@/connect/relayStore";
 import { createServerImageLoader } from "@/features/files/serverImageLoader";
 import { createActionsStore } from "@/state/actions";
 import { createChatStore } from "@/state/chat";
+import { mobilePerf } from "@/state/clientPerf";
 import { connectionDiagnosis, createConnectionStore, isNoInternet, isSlowConnecting } from "@/state/connection";
 import { createSqliteDraftStore } from "@/state/drafts";
 import { createFallbackStore } from "@/state/fallback";
@@ -73,6 +74,7 @@ import { createSyncEngine } from "@/sync";
 import { createExpoPushPreHydrationStorage } from "@/sync/expoPushPreHydrationStorage";
 
 // The app's one set of services, built from the native pieces. Tests build their own from the same factories.
+const endColdBootSpan = mobilePerf.startSpan("cold_boot");
 
 const storage: SecureStorage = {
   getItem: (key) => SecureStore.getItemAsync(key),
@@ -443,6 +445,7 @@ async function restoreState(): Promise<void> {
     await syncEngine.drainPushPreHydration(sid, room).catch(() => undefined);
   }
   stateSnapshot.ready.setState({ ready: true });
+  endColdBootSpan({ signedIn: sid !== null, hydrated: sid !== null && syncEngine.mirrorStore.getState().hydrated });
 
   if (sid !== null) {
     inBackground(

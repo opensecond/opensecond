@@ -1,3 +1,4 @@
+import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createSyncEngine as createCoreSyncEngine,
@@ -11,6 +12,7 @@ import {
 } from "@opensecond/client-sync/syncEngine";
 import type { OpenSecondState } from "@/api";
 import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
+import { mobilePerf } from "@/state/clientPerf";
 import { queryKeys } from "@/state/query";
 import { drainPushPreHydration, type DrainPushPreHydrationResult, type PreHydrationStorageAdapter } from "./pushPreHydration";
 
@@ -22,6 +24,7 @@ export type SyncEngineDeps = Omit<CoreSyncEngineDeps<DrainPushPreHydrationResult
   queryClient: QueryClient;
   queryBridge?: SyncQueryBridge;
   pushPreHydrationStorage?: PreHydrationStorageAdapter;
+  perf?: ClientPerfBuffer;
 };
 
 /** Adapts React Query's `QueryClient` to the framework-neutral `SyncQueryBridge` interface. */
@@ -61,8 +64,8 @@ export function createReactQuerySyncBridge(queryClient: QueryClient): SyncQueryB
 
 /** Thin Mobile adapter binding `@opensecond/client-sync`'s `createSyncEngine` to React Query, native Zstd, and push pre-hydration. */
 export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
-  const { queryClient, queryBridge, pushPreHydrationStorage, decompressZstd, ...rest } = deps;
-  return createCoreSyncEngine<DrainPushPreHydrationResult>({
+  const { queryClient, queryBridge, pushPreHydrationStorage, decompressZstd, perf = mobilePerf, ...rest } = deps;
+  const engine = createCoreSyncEngine<DrainPushPreHydrationResult>({
     ...rest,
     queryBridge: queryBridge ?? createReactQuerySyncBridge(queryClient),
     decompressZstd: decompressZstd ?? ((data) => getNativeCryptoBackend().decompressZstd(data)),
@@ -76,4 +79,26 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
           })
       : undefined,
   });
+
+  let hadHomeConnection = engine.mirrorStore.getState().homeFollowing;
+  const unsubscribePerf = engine.mirrorStore.subscribe((now, before) => {
+    if (now.serverId !== before.serverId) {
+      hadHomeConnection = now.homeFollowing;
+      return;
+    }
+    if (!before.homeFollowing && now.homeFollowing) {
+      if (hadHomeConnection) {
+        perf.incrementCounter("sse_reconnect");
+      }
+      hadHomeConnection = true;
+    }
+  });
+
+  return {
+    ...engine,
+    dispose() {
+      unsubscribePerf();
+      engine.dispose();
+    },
+  };
 }

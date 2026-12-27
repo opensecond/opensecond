@@ -1,5 +1,7 @@
+import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import { createStore } from "zustand/vanilla";
 import type { ChatMsg, DecisionCardBlock, OpenSecondApi } from "@/api";
+import { mobilePerf } from "./clientPerf";
 
 /** The server's page size for /api/history and the state's chat. */
 export const pageSize = 60;
@@ -49,9 +51,11 @@ export interface ChatState {
 export interface CreateChatStoreOptions {
   readLocalEarlier?: (room: number, beforeId: number, limit: number) => ChatMsg[];
   onFetchedEarlier?: (room: number, messages: readonly ChatMsg[], hasEarlier: boolean) => void;
+  perf?: ClientPerfBuffer;
 }
 
 export function createChatStore(api: OpenSecondApi, options?: CreateChatStoreOptions) {
+  const perf = options?.perf ?? mobilePerf;
   const loading = new Map<number, Promise<void>>();
   return createStore<ChatState>()((set, get) => ({
     chats: {},
@@ -161,19 +165,30 @@ export function createChatStore(api: OpenSecondApi, options?: CreateChatStoreOpt
       load = (async () => {
         const before = get().chats[room]?.[0]?.id;
         if (before === undefined || get().complete[room]) return;
-        const local = options?.readLocalEarlier?.(room, before, pageSize) ?? [];
-        const localOlder = local.filter((m) => m.id > 0 && m.id < before);
-        if (localOlder.length > 0) {
-          set((s) => {
-            const held = s.chats[room] ?? [];
-            const first = held[0]?.id ?? before;
-            const older = localOlder.filter((m) => m.id < first);
-            if (older.length === 0) return s;
-            return { chats: { ...s.chats, [room]: [...older, ...held] } };
-          });
-          return;
+        if (options?.readLocalEarlier) {
+          const localStart = Date.now();
+          const local = options.readLocalEarlier(room, before, pageSize);
+          const localOlder = local.filter((m) => m.id > 0 && m.id < before);
+          if (localOlder.length > 0) {
+            set((s) => {
+              const held = s.chats[room] ?? [];
+              const first = held[0]?.id ?? before;
+              const older = localOlder.filter((m) => m.id < first);
+              if (older.length === 0) return s;
+              return { chats: { ...s.chats, [room]: [...older, ...held] } };
+            });
+            perf.recordSpan("pagination_local", Date.now() - localStart, { room, count: localOlder.length });
+            return;
+          }
         }
-        const page = await api.chat.history(room, { before });
+        const endNetworkSpan = perf.startSpan("pagination_network", { room });
+        let page: Awaited<ReturnType<OpenSecondApi["chat"]["history"]>>;
+        try {
+          page = await api.chat.history(room, { before });
+        } catch (err) {
+          endNetworkSpan({ ok: false });
+          throw err;
+        }
         const hasEarlier = page.chat.length >= pageSize;
         set((s) => {
           const held = s.chats[room] ?? [];
@@ -183,6 +198,7 @@ export function createChatStore(api: OpenSecondApi, options?: CreateChatStoreOpt
           return { chats: { ...s.chats, [room]: [...older, ...held] }, complete: { ...s.complete, [room]: !hasEarlier } };
         });
         options?.onFetchedEarlier?.(room, page.chat, hasEarlier);
+        endNetworkSpan({ ok: true, count: page.chat.length, hasEarlier });
       })().finally(() => {
         if (loading.get(room) === load) loading.delete(room);
       });

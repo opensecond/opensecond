@@ -1,4 +1,5 @@
 import { diagnoseConnectivity, type ConnectivityDiagnosis, type InternetReachability, type ServerFailureKind } from "@opensecond/connect";
+import { NO_INTERNET_ERROR, SLOW_CONNECTION_ERROR } from "@opensecond/connect/failover";
 import { createStore } from "zustand/vanilla";
 
 export type { ConnectivityDiagnosis, InternetReachability, ServerFailureKind } from "@opensecond/connect";
@@ -6,8 +7,8 @@ export type { ConnectivityDiagnosis, InternetReachability, ServerFailureKind } f
 /** A blip or slow cellular RTT shows nothing; only sustained failures past this window transition state. */
 export const quietMs = 10_000;
 
-export const NO_INTERNET_MESSAGE = "No internet connection";
-export const SLOW_CONNECTION_MESSAGE = "Slow connection · Reconnecting…";
+export const NO_INTERNET_MESSAGE = NO_INTERNET_ERROR;
+export const SLOW_CONNECTION_MESSAGE = SLOW_CONNECTION_ERROR;
 
 export interface FailureDetails {
   failureKind?: ServerFailureKind;
