@@ -1,3 +1,4 @@
+import { createRoomNotificationsClient } from "@opensecond/client-api/endpoints/roomNotifications";
 import { parseSse } from "../sse.ts";
 import type {
   BrowserInfo,
@@ -23,8 +24,6 @@ import type {
   OnboardingStepId,
   OpenSecondState,
   Reply,
-  RoomNotificationPage,
-  RoomNotificationPatch,
   RoomTargetChange,
   RoomTargetPage,
   ScheduledPage,
@@ -37,10 +36,12 @@ import type {
   WhatsAppState,
   WhatsAppSwitched,
 } from "../types.ts";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T30, T60, enc } from "./types.ts";
 
 export function createSettingsEndpoints(t: ApiTransport) {
+  const roomNotifications = createRoomNotificationsClient(toOpenSecondHttp(t));
   return {
     applySettings(change: SettingsChange): Promise<Reply & OpenSecondState> {
       return t.post<Reply & OpenSecondState>("settings", change, T30);
@@ -62,13 +63,8 @@ export function createSettingsEndpoints(t: ApiTransport) {
       return t.post<RoomTargetPage>(`rooms/${room}/target`, change);
     },
 
-    getRoomNotifications(room: number, signal?: AbortSignal): Promise<RoomNotificationPage> {
-      return t.get<RoomNotificationPage>(`rooms/${room}/notifications`, undefined, { signal });
-    },
-
-    patchRoomNotifications(room: number, patch: RoomNotificationPatch): Promise<RoomNotificationPage> {
-      return t.patch<RoomNotificationPage>(`rooms/${room}/notifications`, patch);
-    },
+    getRoomNotifications: roomNotifications.get,
+    patchRoomNotifications: roomNotifications.patch,
 
     getSwitches(signal?: AbortSignal): Promise<SwitchPage> {
       return t.get<SwitchPage>("switches", undefined, { signal });

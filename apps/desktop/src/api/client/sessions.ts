@@ -1,9 +1,5 @@
+import { createApprovalsClient } from "@opensecond/client-api/endpoints/approvals";
 import type {
-  Approval,
-  ApprovalDecision,
-  ApprovalReply,
-  ApprovalsPage,
-  ApprovalsQuery,
   Branches,
   ChatFile,
   FolderListing,
@@ -27,10 +23,12 @@ import type {
   TrackSessionRequest,
 } from "../types.ts";
 import { SESSION_TASK_ROUTE } from "../wire.ts";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T30, T60, enc, filesFor } from "./types.ts";
 
 export function createSessionsEndpoints(t: ApiTransport) {
+  const approvals = createApprovalsClient(toOpenSecondHttp(t));
   return {
     async listSessions(filter: { task?: number; room?: number; direct?: boolean } = {}): Promise<RunnerSession[]> {
       const page = await t.get<{ sessions: RunnerSession[] }>("runner/sessions", {
@@ -81,29 +79,10 @@ export function createSessionsEndpoints(t: ApiTransport) {
       return t.get<Branches>("runner/branches", { machine, cwd }, T30);
     },
 
-    async listApprovals(query: ApprovalsQuery = {}, signal?: AbortSignal): Promise<Approval[]> {
-      const page = await t.get<ApprovalsPage>("approvals", { state: query.state, agent: query.agent }, { signal });
-      return page.approvals;
-    },
-
-    async getApproval(id: number, signal?: AbortSignal): Promise<Approval> {
-      const reply = await t.get<ApprovalReply>(`approvals/${id}`, undefined, { signal });
-      return reply.approval;
-    },
-
-    async decideApproval(id: number, decision: ApprovalDecision, payloadHash: string, reason?: string): Promise<Approval> {
-      const reply = await t.post<ApprovalReply>(`approvals/${id}/decision`, {
-        decision,
-        payloadHash,
-        ...(reason ? { reason } : {}),
-      });
-      return reply.approval;
-    },
-
-    async withdrawApproval(id: number, reason?: string): Promise<Approval> {
-      const reply = await t.post<ApprovalReply>(`approvals/${id}/withdraw`, reason ? { reason } : {});
-      return reply.approval;
-    },
+    listApprovals: approvals.list,
+    getApproval: approvals.get,
+    decideApproval: approvals.decide,
+    withdrawApproval: approvals.withdraw,
 
     listMachines(signal?: AbortSignal, options: { history?: boolean } = {}): Promise<MachinesPage> {
       return t.get<MachinesPage>("machines", options.history === false ? { history: 0 } : undefined, { signal });

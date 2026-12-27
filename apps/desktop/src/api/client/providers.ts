@@ -1,3 +1,4 @@
+import { createSpacesClient } from "@opensecond/client-api/endpoints/spaces";
 import type {
   AcpRegistryPage,
   AgentBrainView,
@@ -21,17 +22,13 @@ import type {
   RegistryInstallReply,
   RegistryInstallRequest,
   RegistryUpdateRequest,
-  SpaceComputeView,
-  SpaceComputeWrite,
-  SpacePatch,
-  SpaceView,
-  SpaceWrite,
-  SpacesPage,
 } from "../types.ts";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T120, enc, providerPath } from "./types.ts";
 
 export function createProvidersEndpoints(t: ApiTransport) {
+  const spaces = createSpacesClient(toOpenSecondHttp(t));
   return {
     /** Every provider instance on every device, with its health, and the drivers the server knows. */
     getProviders(signal?: AbortSignal): Promise<ProvidersPage> {
@@ -123,21 +120,10 @@ export function createProvidersEndpoints(t: ApiTransport) {
       return t.put<ProviderPreferences>("providers/preferences", prefs);
     },
 
-    listSpaces(signal?: AbortSignal): Promise<SpacesPage> {
-      return t.get<SpacesPage>("spaces", undefined, signal);
-    },
-
-    createSpace(request: SpaceWrite): Promise<SpaceView> {
-      return t.post<SpaceView>("spaces", request);
-    },
-
-    patchSpace(id: number, patch: SpacePatch): Promise<SpaceView> {
-      return t.patch<SpaceView>(`spaces/${enc(id)}`, patch);
-    },
-
-    deleteSpace(id: number): Promise<void> {
-      return t.del<void>(`spaces/${enc(id)}`);
-    },
+    listSpaces: spaces.list,
+    createSpace: spaces.create,
+    patchSpace: spaces.patch,
+    deleteSpace: spaces.delete,
 
     listComputePolicies(signal?: AbortSignal): Promise<ComputePoliciesPage> {
       return t.get<ComputePoliciesPage>("compute/policies", undefined, signal);
@@ -159,13 +145,8 @@ export function createProvidersEndpoints(t: ApiTransport) {
       return t.post<ComputePreviewResponse>("compute/preview", request, signal);
     },
 
-    getSpaceCompute(spaceId: number, signal?: AbortSignal): Promise<SpaceComputeView> {
-      return t.get<SpaceComputeView>(`spaces/${enc(spaceId)}/compute`, undefined, signal);
-    },
-
-    putSpaceCompute(spaceId: number, body: SpaceComputeWrite): Promise<SpaceComputeView> {
-      return t.put<SpaceComputeView>(`spaces/${enc(spaceId)}/compute`, body);
-    },
+    getSpaceCompute: spaces.getCompute,
+    putSpaceCompute: spaces.setCompute,
 
     getAgentBrain(agentId: string, signal?: AbortSignal): Promise<AgentBrainView> {
       return t.get<AgentBrainView>(`agents/${enc(agentId)}/brain`, undefined, signal);
