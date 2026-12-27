@@ -18,7 +18,13 @@
     "./http": "./src/http.ts",
     "./chunkedUpload": "./src/chunkedUpload.ts",
     "./liveFocus": "./src/liveFocus.ts",
-    "./workItems": "./src/workItems.ts"
+    "./workItems": "./src/workItems.ts",
+    "./endpoints": "./src/endpoints/index.ts",
+    "./endpoints/ops": "./src/endpoints/ops.ts",
+    "./endpoints/issues": "./src/endpoints/issues.ts",
+    "./endpoints/approvals": "./src/endpoints/approvals.ts",
+    "./endpoints/spaces": "./src/endpoints/spaces.ts",
+    "./endpoints/roomNotifications": "./src/endpoints/roomNotifications.ts"
   },
   "engines": {
     "node": "^22.18.0"
