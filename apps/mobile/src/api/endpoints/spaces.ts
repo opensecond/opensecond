@@ -1,3 +1,4 @@
+import { createSpacesClient } from "@opensecond/client-api/endpoints/spaces";
 import { ApiError } from "../errors";
 import type { OpenSecondHttp } from "../http";
 import type {
@@ -9,7 +10,6 @@ import type {
   InboundMemoryConfig,
   PrivacyIntake,
   SpaceComputeView,
-  SpaceComputeWrite,
   SpacesPage,
   SpaceView,
   SpaceWrite,
@@ -40,20 +40,25 @@ export const SPACES_CREATE_UNSUPPORTED = "This server can't create Spaces yet. U
 
 /** Spaces, the apps connected in them, what stays on your computer, and shared teammates. */
 export function spaceEndpoints(http: OpenSecondHttp) {
+  const spaces = createSpacesClient(http);
   return {
     /** GET /api/spaces: every Space, the Personal Space first; null from a server without Spaces. */
     list(signal?: AbortSignal): Promise<SpacesPage | null> {
-      return orMissing(http.get<SpacesPage>("/api/spaces", undefined, { signal }));
+      return orMissing(spaces.list(signal));
     },
     /** POST /api/spaces: creates a new shared Space. */
     async create(write: SpaceWrite): Promise<SpaceView> {
       try {
-        return await http.post<SpaceView>("/api/spaces", write);
+        return await spaces.create(write);
       } catch (error) {
         if (isMissingRoute(error)) throw new ApiError((error as ApiError).status, SPACES_CREATE_UNSUPPORTED, (error as ApiError).body);
         throw error;
       }
     },
+    /** PATCH /api/spaces/{id}: updates a Space's fields; empty string clears optional ones. */
+    patch: spaces.patch,
+    /** DELETE /api/spaces/{id}: deletes a Space and its bindings. */
+    delete: spaces.delete,
     /** GET /api/connections: every app account (with `space`, only those usable there); null from an older server. */
     connections(query: { space?: number; kind?: string } = {}, signal?: AbortSignal): Promise<ConnectionsPage | null> {
       const params: Record<string, string> = {};
@@ -83,12 +88,10 @@ export function spaceEndpoints(http: OpenSecondHttp) {
     },
     /** GET /api/spaces/{id}/compute: a Space's explicit and effective compute grants; null from an older server. */
     compute(spaceId: number, signal?: AbortSignal): Promise<SpaceComputeView | null> {
-      return orMissing(http.get<SpaceComputeView>(`/api/spaces/${encodeURIComponent(String(spaceId))}/compute`, undefined, { signal }));
+      return orMissing(spaces.getCompute(spaceId, signal));
     },
     /** PUT /api/spaces/{id}/compute: updates a Space's explicit compute grants and policy mappings. */
-    setCompute(spaceId: number, write: SpaceComputeWrite): Promise<SpaceComputeView> {
-      return http.put<SpaceComputeView>(`/api/spaces/${encodeURIComponent(String(spaceId))}/compute`, write);
-    },
+    setCompute: spaces.setCompute,
     /** PATCH /api/connections/{id}: updates a connection's label, pause state, policies, or Space bindings. */
     patchConnection(id: string, patch: ConnectionPatch): Promise<ConnectionView> {
       return http.patch<ConnectionView>(`/api/connections/${encodeURIComponent(id)}`, patch);
