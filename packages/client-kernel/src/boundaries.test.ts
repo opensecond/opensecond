@@ -18,6 +18,19 @@ const PURE_PACKAGES = [
   "tool-lines",
 ] as const;
 
+const LAYER0_PACKAGES = ["api-types", "bot-icons", "content-core", "tool-lines"] as const;
+const LAYER1_PACKAGES = ["client-api", "connect", "client-kernel"] as const;
+const LAYER2_PACKAGES = ["client-live", "client-sync"] as const;
+const ADAPTER_PACKAGES = ["client-sync-node"] as const;
+
+const LAYER1_IMPORTS = LAYER1_PACKAGES.map((pkg) => `@opensecond/${pkg}`);
+const LAYER2_IMPORTS = LAYER2_PACKAGES.map((pkg) => `@opensecond/${pkg}`);
+const ADAPTER_IMPORTS = ADAPTER_PACKAGES.map((pkg) => `@opensecond/${pkg}`);
+
+function matchesPackage(spec: string, pkgName: string): boolean {
+  return spec === pkgName || spec.startsWith(`${pkgName}/`);
+}
+
 const FORBIDDEN_PURE_NODE_IMPORTS = new Set([
   "node:fs",
   "fs",
@@ -202,8 +215,10 @@ describe("client workspace microkernel boundaries (ADR 0049)", () => {
 
   it("restricts @opensecond/client-sync-node imports strictly to node:sqlite, @opensecond/client-sync, and local relative modules", () => {
     const srcDir = path.join(REPO_ROOT, "packages", "client-sync-node", "src");
+    const files = walkSourceFiles(srcDir);
+    expect(files.length).toBeGreaterThan(0);
     const violations: string[] = [];
-    for (const file of walkSourceFiles(srcDir)) {
+    for (const file of files) {
       const rel = path.relative(REPO_ROOT, file);
       const content = readFileSync(file, "utf8");
       for (const spec of extractImportSpecifiers(content)) {
@@ -241,5 +256,94 @@ describe("client workspace microkernel boundaries (ADR 0049)", () => {
     }
     expect(checkedCount).toBeGreaterThan(0);
     expect(missing).toEqual([]);
+  });
+});
+
+describe("4-layer client package DAG boundaries (ADR 0050)", () => {
+  it("prevents Layer 0 packages from importing Layer 1, Layer 2, or adapter packages", () => {
+    const forbidden = [...LAYER1_IMPORTS, ...LAYER2_IMPORTS, ...ADAPTER_IMPORTS];
+    const violations: string[] = [];
+    for (const pkg of LAYER0_PACKAGES) {
+      const files = walkSourceFiles(path.join(REPO_ROOT, "packages", pkg, "src"));
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) {
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (forbidden.some((target) => matchesPackage(spec, target))) {
+            violations.push(`${rel} -> ${spec}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("prevents Layer 1 packages from importing Layer 2 or adapter packages", () => {
+    const forbidden = [...LAYER2_IMPORTS, ...ADAPTER_IMPORTS];
+    const violations: string[] = [];
+    for (const pkg of LAYER1_PACKAGES) {
+      const files = walkSourceFiles(path.join(REPO_ROOT, "packages", pkg, "src"));
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) {
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (forbidden.some((target) => matchesPackage(spec, target))) {
+            violations.push(`${rel} -> ${spec}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("keeps Layer 2 acyclic: @opensecond/client-live never imports @opensecond/client-sync or @opensecond/client-sync-node", () => {
+    const forbidden = ["@opensecond/client-sync", "@opensecond/client-sync-node"];
+    const files = walkSourceFiles(path.join(REPO_ROOT, "packages", "client-live", "src"));
+    expect(files.length).toBeGreaterThan(0);
+    const violations: string[] = [];
+    for (const file of files) {
+      const rel = path.relative(REPO_ROOT, file);
+      const content = readFileSync(file, "utf8");
+      for (const spec of extractImportSpecifiers(content)) {
+        if (forbidden.some((target) => matchesPackage(spec, target))) {
+          violations.push(`${rel} -> ${spec}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("prevents pure packages and Mobile production sources from importing @opensecond/client-sync-node", () => {
+    const violations: string[] = [];
+    for (const pkg of PURE_PACKAGES) {
+      for (const file of walkSourceFiles(path.join(REPO_ROOT, "packages", pkg, "src"))) {
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (matchesPackage(spec, "@opensecond/client-sync-node")) {
+            violations.push(`${rel} -> ${spec}`);
+          }
+        }
+      }
+    }
+
+    const mobileFiles = walkSourceFiles(path.join(REPO_ROOT, "apps", "mobile", "src"));
+    expect(mobileFiles.length).toBeGreaterThan(0);
+    const devShimPath = "apps/mobile/src/mirror/nodeSqliteAdapter.ts";
+    const devShimImportRe = /(?:^|\/)nodeSqliteAdapter(?:\.[cm]?[jt]sx?)?$/;
+    for (const file of mobileFiles) {
+      const rel = path.relative(REPO_ROOT, file);
+      const relPosix = rel.split(path.sep).join("/");
+      if (relPosix === devShimPath) continue;
+      const content = readFileSync(file, "utf8");
+      for (const spec of extractImportSpecifiers(content)) {
+        if (matchesPackage(spec, "@opensecond/client-sync-node") || devShimImportRe.test(spec)) {
+          violations.push(`${rel} -> ${spec}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
   });
 });

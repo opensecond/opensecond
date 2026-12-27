@@ -53,3 +53,4 @@ accepted ADR are allowed; a changed decision still needs a new ADR. Format:
 | [0047](0047-compute-routing-and-space-scoped-agents.md) | Compute routing and Space-scoped Agents: Team Leads, unified Task Workers, opensecond-compute and quota-aware swarming | Proposed |
 | [0048](0048-local-first-mirror-and-5g-transport.md) | Local-First Client Mirror, Cursor Delta Sync, and 5G Transport Architecture | Proposed |
 | [0049](0049-client-microkernel-and-modular-packages.md) | Client Microkernel and Modular TypeScript Packages | Proposed |
+| [0050](0050-client-engine-modularization.md) | Client Engine Modularization: 4-Layer DAG, Port Interfaces, Lazy Chunking, and Preloading | Accepted |
