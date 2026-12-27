@@ -247,8 +247,9 @@ describe("desktopPerf passive instrumentation", () => {
     expect(JSON.stringify(span?.meta)).not.toContain("budget");
   });
 
-  it("increments sse_reconnect on unexpected disconnect and ignores intentional dispose/room-switch aborts", async () => {
+  it("increments sse_reconnect on unexpected disconnect and ignores intentional dispose/room-switch focus updates", async () => {
     const encoder = new TextEncoder();
+    const focusBodies: { streamId: string; room: number | null }[] = [];
     let liveCall = 0;
     const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -256,6 +257,11 @@ describe("desktopPerf passive instrumentation", () => {
       if (url.pathname === "/api/state") {
         const room = Number(url.searchParams.get("room") ?? 1);
         return Promise.resolve(json(200, makeRoomState(room, `r-${room}`, room)));
+      }
+      if (url.pathname === "/api/live/focus" && init?.method === "PUT") {
+        const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as { streamId: string; room: number | null };
+        focusBodies.push(body);
+        return Promise.resolve(json(200, { ok: true, room: body.room, fullEphemeral: true }));
       }
       if (url.pathname === "/api/live") {
         liveCall += 1;
@@ -269,7 +275,7 @@ describe("desktopPerf passive instrumentation", () => {
           });
           return Promise.resolve(new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
         }
-        // Subsequent stream stays open until intentionally aborted by room switch or dispose.
+        // Subsequent stream stays open across room focus updates until intentionally aborted by dispose.
         const stream = new ReadableStream<Uint8Array>({
           start(ctrl) {
             ctrl.enqueue(encoder.encode("event: message\ndata: null\n\n"));
@@ -294,7 +300,7 @@ describe("desktopPerf passive instrumentation", () => {
       expect(getDesktopPerfSnapshot().counters.sse_reconnect).toBe(1);
     });
 
-    // Wait for second stream to establish (default retryMs is 2000ms), then switch rooms and dispose — must NOT increment sse_reconnect.
+    // Wait for second stream to establish (default retryMs is 2000ms), then switch room focus and dispose — must NOT reopen /api/live or increment sse_reconnect.
     await vi.waitFor(
       () => {
         expect(liveCall).toBeGreaterThanOrEqual(2);
@@ -304,9 +310,11 @@ describe("desktopPerf passive instrumentation", () => {
     );
     store.getState().selectRoom(2);
     await vi.waitFor(() => {
-      expect(liveCall).toBeGreaterThanOrEqual(3);
-      expect(store.getState().sseConnected).toBe(true);
+      expect(focusBodies).toHaveLength(1);
+      expect(focusBodies[0]?.room).toBe(2);
     });
+    expect(liveCall).toBe(2);
+    expect(store.getState().sseConnected).toBe(true);
     store.getState().dispose();
     expect(getDesktopPerfSnapshot().counters.sse_reconnect).toBe(1);
   });

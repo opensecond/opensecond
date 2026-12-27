@@ -250,6 +250,19 @@ export default defineConfig({
           if (/[\\/]packages[\\/]content-core[\\/]src[\\/]thumbHash\.ts$/.test(id)) {
             return "thumbhash-lazy";
           }
+          if (
+            /[\\/]src[\\/]api[\\/]client[\\/]homeLiveLazy\.ts$/.test(id) ||
+            /[\\/]packages[\\/]client-live[\\/]src[\\/]homeLive\.ts$/.test(id) ||
+            /[\\/]packages[\\/]client-api[\\/]src[\\/](?:liveFocus|http)\.ts$/.test(id)
+          ) {
+            return "home-live-lazy";
+          }
+          if (
+            /[\\/]src[\\/]plugins[\\/]kernel\.ts$/.test(id) ||
+            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle)\.ts$/.test(id)
+          ) {
+            return "desktop-kernel-lazy";
+          }
           return undefined;
         },
       },

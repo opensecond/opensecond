@@ -217,10 +217,13 @@ describe("multi-quote desktop helpers and store actions", () => {
       { messageId: 10, excerpt: "First quote" },
       { messageId: 10, excerpt: "Second quote" },
     ];
-    expect(talkCalls[0]?.body).toEqual({
+    const firstTalkBody = talkCalls[0]?.body as Record<string, unknown> | undefined;
+    expect(typeof firstTalkBody?.clientId).toBe("string");
+    expect(firstTalkBody).toEqual({
       room: 1,
       text: "Multi reply",
       files: [],
+      clientId: firstTalkBody?.clientId,
       replyTo: 10,
       replyQuote: "First quote",
       quotes: expectedQuotes,
@@ -253,12 +256,15 @@ describe("multi-quote desktop helpers and store actions", () => {
       expect(ok).toBe(true);
     });
     // A Task's thread posts like any Channel: the server routes it to the Task's own turn (or its run).
+    const thirdTalkBody = talkCalls[2]?.body as Record<string, unknown> | undefined;
+    expect(typeof thirdTalkBody?.clientId).toBe("string");
     expect(talkCalls[2]).toEqual({
       path: "/api/talk",
       body: {
         room: 9,
         text: "Steer reply",
         files: [],
+        clientId: thirdTalkBody?.clientId,
         replyTo: 10,
         replyQuote: "Thread clause",
         quotes: [{ messageId: 10, excerpt: "Thread clause" }, { messageId: 11 }],

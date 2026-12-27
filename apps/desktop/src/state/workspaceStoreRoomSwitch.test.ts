@@ -169,10 +169,12 @@ afterEach(async () => {
 });
 
 describe("workspaceStore room switching and stale-response guards", () => {
-  it("fetches the destination room and switches SSE when navigating to another room", async () => {
+  it("fetches the destination room and updates live focus without reopening SSE when navigating to another room", async () => {
     const stateRequests: number[] = [];
-    const liveRequests: number[] = [];
-    const fetchImpl = vi.fn((input: RequestInfo | URL) => {
+    const liveUrls: URL[] = [];
+    const focusBodies: { streamId: string; room: number | null }[] = [];
+    const encoder = new TextEncoder();
+    const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
       if (url.pathname === "/health") return Promise.resolve(json(200, { ok: true }));
       if (url.pathname === "/api/state") {
@@ -181,23 +183,42 @@ describe("workspaceStore room switching and stale-response guards", () => {
         return Promise.resolve(json(200, makeRoomState(room, `msg-${room}`, room * 10)));
       }
       if (url.pathname === "/api/live") {
-        liveRequests.push(Number(url.searchParams.get("room") ?? 1));
-        return new Promise<Response>(() => undefined);
+        liveUrls.push(url);
+        const stream = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            ctrl.enqueue(encoder.encode(": connected\n\n"));
+            init?.signal?.addEventListener("abort", () => {
+              try {
+                ctrl.close();
+              } catch {
+                // Already closed
+              }
+            });
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+      }
+      if (url.pathname === "/api/live/focus" && init?.method === "PUT") {
+        const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as { streamId: string; room: number | null };
+        focusBodies.push(body);
+        return Promise.resolve(json(200, { ok: true, room: body.room, fullEphemeral: true }));
       }
       return Promise.resolve(json(200, { ok: true }));
     }) as unknown as typeof fetch;
 
     const store = createWorkspaceStore({ fetchImpl, demoMode: null });
     await store.getState().connect({ primaryUrl: HUT, accessToken: "tok" });
+    await vi.waitFor(() => expect(liveUrls).toHaveLength(1));
+    const streamId = liveUrls[0]?.searchParams.get("streamId");
     stateRequests.length = 0;
-    liveRequests.length = 0;
 
     store.getState().navigate({ kind: "room", roomId: 2 });
 
     await vi.waitFor(() => {
       expect(stateRequests).toContain(2);
-      expect(liveRequests).toContain(2);
+      expect(focusBodies).toEqual([{ streamId, room: 2 }]);
     });
+    expect(liveUrls).toHaveLength(1);
     expect(store.getState().activeRoom).toBe(2);
     expect(store.getState().route).toEqual({ kind: "room", roomId: 2 });
     store.getState().dispose();

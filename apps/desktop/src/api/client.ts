@@ -18,6 +18,8 @@ import type { ApiClientBase, ApiClientConfig } from "./client/types.ts";
 import type { AnchorThread } from "./types.ts";
 
 export { ApiError, apiErrorCode, isMissingRoute } from "./client/errors.ts";
+export type { SetLiveFocusResult } from "@opensecond/client-api/liveFocus";
+export type { DesktopFollowHomeLiveOptions } from "./client/homeLiveLazy.ts";
 export {
   fileForSend,
   type ApiClientConfig,

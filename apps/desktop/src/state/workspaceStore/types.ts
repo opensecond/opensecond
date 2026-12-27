@@ -59,6 +59,8 @@ export interface ComposerAttachment {
 
 export interface FailedOutgoing {
   localId: string;
+  clientId?: string;
+  retryable?: boolean;
   room: number;
   text: string;
   files: ChatFile[];
@@ -69,6 +71,15 @@ export interface FailedOutgoing {
   mode?: BusySendMode;
   error: string;
   at: string;
+}
+
+export interface OptimisticMessageMeta {
+  clientId: string;
+  roomId: number;
+  text: string;
+  fileCount: number;
+  baseMaxRealId: number;
+  queued: boolean;
 }
 
 export interface OpenReportState {
@@ -319,6 +330,13 @@ export interface WorkspaceRuntime {
   failoverCtrl: FailoverController | null;
   netCleanup: (() => void) | null;
   sseAbort: AbortController | null;
+  homeSseAbort: AbortController | null;
+  homeStreamId: string | null;
+  homeStreamSupported: boolean;
+  homeStreamClient: OpenSecondApiClient | null;
+  homeLastSeq: number;
+  homeFocusSyncSeq: number;
+  homeFocusRoom: number | null;
   connSseAbort: AbortController | null;
   reportAbort: AbortController | null;
   prefetchAbort: AbortController | null;
@@ -333,6 +351,9 @@ export interface WorkspaceRuntime {
   roomRefreshSeq: Map<number, number>;
   reconciledRoomWatermarks: Map<number, string>;
   roomLruOrder: number[];
+  nextOptimisticId: number;
+  optimisticMeta: Map<number, OptimisticMessageMeta>;
+  autoRetryInFlight: boolean;
   lastThemeSyncCallback: ((page: ThemePage) => void) | null;
   lastSeenThemeAt: string | null;
   initialThemeFetchInFlight: boolean;
@@ -350,10 +371,15 @@ export interface WorkspaceNotifyRoomOptions {
 
 export interface WorkspaceSyncController {
   notifyRoomOs: (opts: WorkspaceNotifyRoomOptions) => void;
+  stopHomeStream: () => void;
   stopRoomStream: () => void;
   stopStreams: () => void;
   startConnectionsStream: (activeClient: OpenSecondApiClient) => void;
   applyServerState: (rawState: OpenSecondState) => void;
+  startHomeStream: (activeClient: OpenSecondApiClient) => void;
   startRoomStream: (activeClient: OpenSecondApiClient, room: number) => void;
+  startLiveStream: (activeClient: OpenSecondApiClient, room: number) => void;
+  focusLiveRoom: (room: number) => void;
+  retryPendingFailedSends: () => Promise<void>;
   preloadTopRooms: (options?: { spaceId?: number }) => Promise<void>;
 }

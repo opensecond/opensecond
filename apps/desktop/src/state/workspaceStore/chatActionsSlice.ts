@@ -1,5 +1,7 @@
 import { isLoopbackUrl } from "@opensecond/connect/reachability";
-import type { BusySendMode, ChatMsg, PinnedMessage, TalkRequest } from "@/api/types.ts";
+import { ApiError } from "@/api/client.ts";
+import { isTransportFailure } from "@/api/failover.ts";
+import type { BusySendMode, ChatMsg, PinnedMessage, QueuedMessage, TalkRequest } from "@/api/types.ts";
 import { prepareMentionTextForSend, type MentionTagEntry } from "@/features/chat/mentionTags.ts";
 import {
   clearDesktopOpsOutbox,
@@ -10,10 +12,17 @@ import {
 import { hasQuoteComment, queuedPreviewOf, replyTargetsToChatQuotes, replyTargetsToQuoteInputs } from "@/features/chat/quoteTargets.ts";
 import { roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
+import { desktopPerf } from "../clientPerf.ts";
 import { persistWorkspaceSnapshot } from "../offlineCache.ts";
 import { PREVIEW_LIVE_TURN } from "../previewFixtures.ts";
 import { mergeMessagesById, revokeAttachmentList, syncMessagePinFlags } from "./helpers.ts";
 import type { FailedOutgoing, WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
+
+function isRetryableSendFailure(err: unknown, offlineNow: boolean): boolean {
+  if (offlineNow) return true;
+  if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408) return false;
+  return isTransportFailure(err);
+}
 
 type ChatActionsSlice = Pick<
   WorkspaceState,
@@ -125,20 +134,114 @@ export function createChatActionsSlice(
         return true;
       }
 
+      const sendStartedAt = Date.now();
+      const queueBehind = isWorkingNow && (mode ?? "queue") === "queue";
+      const optimisticId = rt.nextOptimisticId;
+      rt.nextOptimisticId -= 1;
+      const clientId = `desktop-${sendStartedAt.toString(36)}-${Math.abs(optimisticId).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const baseMaxRealId = (s.roomMessages[roomId] ?? []).reduce((max, m) => (m.id > max ? m.id : max), 0);
+      rt.optimisticMeta.set(optimisticId, {
+        clientId,
+        roomId,
+        text,
+        fileCount: readyFiles.length,
+        baseMaxRealId,
+        queued: queueBehind,
+      });
+
+      const chatQuotes = replyTargetsToChatQuotes(targets);
+      const sentAtIso = new Date(sendStartedAt).toISOString();
+      const reqWithClientId: TalkRequest = { ...req, clientId };
+
+      if (queueBehind) {
+        const queuedText = queuedPreviewOf(text, chatQuotes, readyFiles);
+        const optimisticQueued = { id: optimisticId, text: queuedText, fullText: text, at: sentAtIso };
+        set((cur) => {
+          const nextQueued = [...(cur.queuedByRoom[roomId] ?? []), optimisticQueued];
+          return {
+            queuedByRoom: { ...cur.queuedByRoom, [roomId]: nextQueued },
+            state: cur.state && cur.state.room === roomId ? { ...cur.state, queued: nextQueued } : cur.state,
+          };
+        });
+      } else {
+        const optimisticMsg: ChatMsg = {
+          id: optimisticId,
+          mine: true,
+          time: "Now",
+          at: sentAtIso,
+          text,
+          files: readyFiles.length > 0 ? readyFiles : undefined,
+          reply: chatQuotes[0],
+          quotes: chatQuotes.length > 0 ? chatQuotes : undefined,
+        };
+        set((cur) => {
+          const nextMsgs = mergeMessagesById(cur.roomMessages[roomId] ?? [], [optimisticMsg]);
+          return {
+            roomMessages: { ...cur.roomMessages, [roomId]: nextMsgs },
+            state: cur.state && cur.state.room === roomId ? { ...cur.state, chat: nextMsgs } : cur.state,
+          };
+        });
+      }
+
+      desktopPerf.recordSpan("send_optimistic", Date.now() - sendStartedAt, { roomId, queued: queueBehind });
+      const endSendAck = desktopPerf.startSpan("send_ack", { roomId, queued: queueBehind });
+
       try {
         // One way in for every room, Task Scopes included: the server answers a Task's own chat like any Channel's
         // (and an older server still hands a thread's message to its run).
-        await rt.client.postTalk(req);
-        await get().refreshRoomState(roomId);
+        const reply = await rt.client.postTalk(reqWithClientId);
+        endSendAck({ ok: true, ...(reply?.id != null ? { messageId: reply.id } : {}) });
+
+        if (!queueBehind && typeof reply?.id === "number" && reply.id > 0) {
+          const serverId = reply.id;
+          rt.optimisticMeta.delete(optimisticId);
+          set((cur) => {
+            const promote = (msgs: readonly ChatMsg[]): ChatMsg[] => {
+              const hasReal = msgs.some((m) => m.id === serverId);
+              const updated = hasReal
+                ? msgs.filter((m) => m.id !== optimisticId)
+                : msgs.map((m) => (m.id === optimisticId ? { ...m, id: serverId } : m));
+              return mergeMessagesById([], updated);
+            };
+            const nextMsgs = promote(cur.roomMessages[roomId] ?? []);
+            return {
+              roomMessages: { ...cur.roomMessages, [roomId]: nextMsgs },
+              state: cur.state && cur.state.room === roomId ? { ...cur.state, chat: promote(cur.state.chat) } : cur.state,
+            };
+          });
+        } else if (queueBehind && typeof reply?.queued === "number" && reply.queued > 0) {
+          const serverQueuedId = reply.queued;
+          rt.optimisticMeta.delete(optimisticId);
+          set((cur) => {
+            const promoteQueued = (list: readonly QueuedMessage[]): QueuedMessage[] => {
+              const hasReal = list.some((q) => q.id === serverQueuedId);
+              return hasReal
+                ? list.filter((q) => q.id !== optimisticId)
+                : list.map((q) => (q.id === optimisticId ? { ...q, id: serverQueuedId } : q));
+            };
+            const nextQueued = promoteQueued(cur.queuedByRoom[roomId] ?? []);
+            return {
+              queuedByRoom: { ...cur.queuedByRoom, [roomId]: nextQueued },
+              state: cur.state && cur.state.room === roomId ? { ...cur.state, queued: nextQueued } : cur.state,
+            };
+          });
+        }
+
         set((cur) => ({ sendingRooms: { ...cur.sendingRooms, [roomId]: false } }));
+        await get().refreshRoomState(roomId);
         return true;
       } catch (err) {
+        endSendAck({ ok: false });
+        rt.optimisticMeta.delete(optimisticId);
         const offlineNow =
           get().connectionMode === "no_internet" ||
           (!isLoopbackUrl(get().activeUrl) && typeof navigator !== "undefined" && navigator.onLine === false);
+        const retryable = isRetryableSendFailure(err, offlineNow);
         const errMsg = offlineNow ? "Waiting for internet…" : err instanceof Error ? err.message : "Failed to send message";
         const failedItem: FailedOutgoing = {
           localId: `fail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          clientId,
+          retryable,
           room: roomId,
           text,
           files: readyFiles,
@@ -150,10 +253,27 @@ export function createChatActionsSlice(
           error: errMsg,
           at: new Date().toISOString(),
         };
-        set((cur) => ({
-          sendingRooms: { ...cur.sendingRooms, [roomId]: false },
-          failedSends: { ...cur.failedSends, [roomId]: [...(cur.failedSends[roomId] ?? []), failedItem] },
-        }));
+        set((cur) => {
+          if (queueBehind) {
+            const nextQueued = (cur.queuedByRoom[roomId] ?? []).filter((q) => q.id !== optimisticId);
+            return {
+              sendingRooms: { ...cur.sendingRooms, [roomId]: false },
+              queuedByRoom: { ...cur.queuedByRoom, [roomId]: nextQueued },
+              state: cur.state && cur.state.room === roomId ? { ...cur.state, queued: nextQueued } : cur.state,
+              failedSends: { ...cur.failedSends, [roomId]: [...(cur.failedSends[roomId] ?? []), failedItem] },
+            };
+          }
+          const nextMsgs = (cur.roomMessages[roomId] ?? []).filter((m) => m.id !== optimisticId);
+          return {
+            sendingRooms: { ...cur.sendingRooms, [roomId]: false },
+            roomMessages: { ...cur.roomMessages, [roomId]: nextMsgs },
+            state:
+              cur.state && cur.state.room === roomId
+                ? { ...cur.state, chat: cur.state.chat.filter((m) => m.id !== optimisticId) }
+                : cur.state,
+            failedSends: { ...cur.failedSends, [roomId]: [...(cur.failedSends[roomId] ?? []), failedItem] },
+          };
+        });
         return false;
       }
     },
@@ -229,6 +349,7 @@ export function createChatActionsSlice(
             room: roomId,
             text: failed.text,
             files: failed.files,
+            ...(failed.clientId ? { clientId: failed.clientId } : {}),
             ...(legacyReplyTo !== undefined ? { replyTo: legacyReplyTo } : {}),
             ...(legacyQuote !== undefined ? { replyQuote: legacyQuote } : {}),
             ...(failed.quotes && failed.quotes.length > 0 ? { quotes: failed.quotes } : {}),
@@ -238,11 +359,15 @@ export function createChatActionsSlice(
         await get().refreshRoomState(roomId);
         return true;
       } catch (err) {
+        const offlineNow =
+          get().connectionMode === "no_internet" ||
+          (!isLoopbackUrl(get().activeUrl) && typeof navigator !== "undefined" && navigator.onLine === false);
+        const retryable = isRetryableSendFailure(err, offlineNow);
         const errMsg = err instanceof Error ? err.message : "Retry failed";
         set((cur) => ({
           failedSends: {
             ...cur.failedSends,
-            [roomId]: [...(cur.failedSends[roomId] ?? []), { ...failed, error: errMsg }],
+            [roomId]: [...(cur.failedSends[roomId] ?? []), { ...failed, error: errMsg, retryable }],
           },
         }));
         return false;

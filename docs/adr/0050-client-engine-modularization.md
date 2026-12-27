@@ -53,8 +53,30 @@ Refine the TypeScript client workspace into four strict dependency layers plus t
   exposed via `@opensecond/client-api` and `@opensecond/client-api/wire`, is the single wire source
   of truth for SSE `v=5` entity event constants `AGENT_UPDATED_EVENT`, `ROOM_UPDATED_EVENT`,
   `GROUP_INFO_UPDATED_EVENT`, `THREAD_UPDATED_EVENT`, `APPROVAL_UPDATED_EVENT`,
-  `SPACE_UPDATED_EVENT`, `HOME_ENTITY_SSE_EVENTS`, and helpers `parseSseSeq` and `extractRoomId`),
-  and `@opensecond/client-kernel` (including the passive zero-dependency ring buffer subpath
+  `SPACE_UPDATED_EVENT`, `HOME_ENTITY_SSE_EVENTS`, and helpers `parseSseSeq` and `extractRoomId`;
+  it also exposes shared REST endpoint facades over narrow `Pick<OpenSecondHttp, ...>` ports):
+  - `@opensecond/client-api/workItems` (`packages/client-api/src/workItems.ts`:
+    `createWorkItemsClient` over `WorkItemsHttp` for `/api/issues/board`,
+    `/api/threads/{id}/work/*`, and `/api/builds/provenance`).
+  - `@opensecond/client-api/endpoints` (`packages/client-api/src/endpoints/index.ts`, also
+    re-exported from `@opensecond/client-api`) and its five per-domain subpath exports:
+    - `@opensecond/client-api/endpoints/ops` (`packages/client-api/src/endpoints/ops.ts`:
+      `createOpsClient`, `OpsHttp`, `OPS_CONFIG_PATH`, `OPS_REPORTS_PATH`, `opsPreviewPath`,
+      `opsReportPath`).
+    - `@opensecond/client-api/endpoints/issues` (`packages/client-api/src/endpoints/issues.ts`:
+      `createIssuesClient`, `IssuesHttp`, `ISSUES_CHANNEL_PATH`, `ISSUES_CHECK_DUPLICATE_PATH`,
+      `ISSUES_TRACK_PATH`, `ISSUES_RESOLVE_DUPLICATE_PATH`, `ISSUES_TRACK_TIMEOUT_MS = 30_000`).
+    - `@opensecond/client-api/endpoints/approvals`
+      (`packages/client-api/src/endpoints/approvals.ts`: `createApprovalsClient`, `ApprovalsHttp`,
+      `APPROVALS_PATH`, `approvalPath`, `approvalDecisionPath`, `approvalWithdrawPath`).
+    - `@opensecond/client-api/endpoints/spaces` (`packages/client-api/src/endpoints/spaces.ts`:
+      `createSpacesClient`, `SpacesHttp`, `SPACES_PATH`, `spacePath`, `spaceComputePath`).
+    - `@opensecond/client-api/endpoints/roomNotifications`
+      (`packages/client-api/src/endpoints/roomNotifications.ts`: `createRoomNotificationsClient`,
+      `RoomNotificationsHttp`, `roomNotificationsPath`).
+  - `@opensecond/client-api/liveFocus` (`packages/client-api/src/liveFocus.ts`: `LIVE_FOCUS_PATH`,
+    `setLiveFocus`, `LiveFocusHttp`).
+  And `@opensecond/client-kernel` (including the passive zero-dependency ring buffer subpath
   `@opensecond/client-kernel/perf` in `packages/client-kernel/src/perf.ts`: `createClientPerfBuffer`,
   `DEFAULT_PERF_BUFFER_CAPACITY = 256`, spans, counters, and nearest-rank `p50`/`p95` summaries).
   Never imports Layer 2 or platform adapters.
@@ -85,9 +107,14 @@ purity (zero `node:*`, DOM, React, Electron, or Layer-2 imports) for
 `@opensecond/content-core/thumbHash`, `@opensecond/connect/failover`, and
 `@opensecond/client-kernel/perf`, and verifies that SSE `v=5` entity event constants live solely in
 `packages/client-api/src/wire.ts` without literal re-declarations in `homeLive.ts` or
-`syncTypes.ts`. The CI `js` job runs `pnpm -r --if-present run check` on every `packages/**`
-change, covering `@opensecond/client-kernel`, `@opensecond/client-sync`,
-`@opensecond/client-sync-node`, and `@opensecond/client-live`.
+`syncTypes.ts`. It also verifies that all six `@opensecond/client-api/endpoints*` subpath exports
+(`./endpoints`, `./endpoints/ops`, `./endpoints/issues`, `./endpoints/approvals`,
+`./endpoints/spaces`, `./endpoints/roomNotifications`) exist in `packages/client-api/package.json`,
+match their source files, and obey Layer 1 purity (zero Layer 2, `node:*`, React, DOM, or Electron
+imports), and that `apps/desktop/src/plugins/kernel.ts` imports `@opensecond/client-kernel` so
+Desktop cannot silently regress to a kernel-less architecture. The CI `js` job runs
+`pnpm -r --if-present run check` on every `packages/**` change, covering `@opensecond/client-kernel`,
+`@opensecond/client-sync`, `@opensecond/client-sync-node`, and `@opensecond/client-live`.
 
 ### 2. Exact Port Interfaces and Electron DOM-Free Subpath Invariant
 
@@ -108,6 +135,10 @@ Platform-neutral engines depend solely on narrow injected ports:
   `hydrateTopRooms`, `listRoomMessages`, `getRoom`, `applySyncEnvelope`, `ingestLegacyState`,
   `upsertRoomMessages`, `searchMessages`, `clearServer`, `clearAll`) backed by `DesktopMirrorHost`
   (`apps/desktop/electron/mirrorCache.ts`).
+- **Narrow structural HTTP endpoint ports** (`WorkItemsHttp`, `OpsHttp`, `IssuesHttp`,
+  `ApprovalsHttp`, `SpacesHttp`, `RoomNotificationsHttp`, and `LiveFocusHttp`) in
+  `@opensecond/client-api`: allow both Mobile and Desktop transports to bind shared REST facades
+  without coupling to a single concrete HTTP class.
 
 Isolating `node:sqlite` in `@opensecond/client-sync-node` keeps `@opensecond/client-sync` pure for
 Hermes, browsers, and Node. Because Electron's main process compiles under
@@ -135,6 +166,16 @@ missing `BodyInit` alias for Node 22 `@types/node`.
   `apps/desktop/src/state/offlineCache.ts` and `import("./mirrorPreload.ts")` in
   `apps/desktop/src/state/workspaceStore/sync.ts` so mirror hydration and preload logic stay out of
   the entry JS bundle.
+- **Renderer (`desktop-kernel-lazy`):** `apps/desktop/vite.config.ts` groups
+  `apps/desktop/src/plugins/kernel.ts` with `packages/client-kernel/src/{registry,manifest,lifecycle}.ts`
+  into the manual `desktop-kernel-lazy` chunk, dynamically imported via
+  `import("@/plugins/kernel.ts")` in `apps/desktop/src/app/WorkspaceShell.tsx` to bind
+  `bindDesktopKernelLifecycle(store)` without inflating the renderer entry chunk.
+- **Renderer (`home-live-lazy`):** `apps/desktop/vite.config.ts` groups
+  `apps/desktop/src/api/client/homeLiveLazy.ts`, `packages/client-live/src/homeLive.ts`, and
+  `packages/client-api/src/{liveFocus,http}.ts` into the manual `home-live-lazy` chunk, dynamically
+  imported via `import("./homeLiveLazy.ts")` by `setLiveFocus` and `followHomeLive` in
+  `apps/desktop/src/api/client/state.ts`.
 
 ### 4. Preloading Invariants
 
@@ -200,7 +241,62 @@ Desktop enforces four invariants around its SQLite mirror and renderer caches:
   `MAX_MESSAGE_HITS = 8` contextual snippets (`buildMessageSnippet`, max `140` chars), and navigate
   directly to the hit's room (`openRoom(hit.roomId)`).
 
-### 6. Extraction Readiness Criteria (`opensecond/client-core`)
+### 6. Desktop Kernel Lifecycle, Multiplexed Home SSE, and 0ms Optimistic Send Invariants
+
+Desktop enforces three Wave 3 runtime invariants over `@opensecond/client-kernel`,
+`@opensecond/client-live`, and `@opensecond/client-api`:
+
+- **Desktop `@opensecond/client-kernel` lifecycle host (`desktop-kernel-lazy`):**
+  `apps/desktop/src/plugins/kernel.ts` creates Desktop's `ClientKernel` (`createDesktopKernel`,
+  `platform: "desktop"`) with fault-isolated `onPluginError` accounting
+  (`desktopPerf.incrementCounter("plugin_error")`) and typed service tokens `DESKTOP_STORE_TOKEN`
+  (`StoreApi<WorkspaceState>`) and `DESKTOP_PERF_TOKEN` (`ClientPerfBuffer`).
+  `apps/desktop/src/app/WorkspaceShell.tsx` lazily loads `desktop-kernel-lazy` via
+  `import("@/plugins/kernel.ts")` and calls `bindDesktopKernelLifecycle(store)`, dispatching
+  normalized `ClientLifecycleEvent` transitions (`boot`, `server_change`, `sign_out`,
+  `network_change` via `toDesktopNetworkLink`, and `foreground`/`background` from DOM
+  `visibilitychange`/`focus`/`blur` and `online`/`offline` listeners) and unsubscribing cleanly on
+  unmount. `boundaries.test.ts` mechanically requires `apps/desktop/src/plugins/kernel.ts` to import
+  `@opensecond/client-kernel`.
+- **Multiplexed Home SSE (`home-live-lazy` + `PUT /api/live/focus` with graceful `startRoomStream`
+  fallback):** `apps/desktop/src/api/client/state.ts` dynamically loads
+  `apps/desktop/src/api/client/homeLiveLazy.ts` (`home-live-lazy`), adapting
+  `@opensecond/client-live/homeLive` (`followHomeLive` via `runFollowHomeLive`) and
+  `@opensecond/client-api/liveFocus` (`setLiveFocus` via `runSetLiveFocus`, calling
+  `PUT /api/live/focus`) onto `ApiTransport` with `401` token renewal and `ReadableStream.tee()`
+  side-channel fan-out for workspace SSE events (`approvals`, `room_notifications`, `room_context`,
+  `rooms`, `task_live`, `goals`, `onboarding_changed`, `plugin_event`, `provision`, and unscoped
+  `chat_message`). `apps/desktop/src/state/workspaceStore/sync.ts` opens the stream via
+  `startLiveStream` -> `startHomeStream` (tracking `homeStreamId`, `homeLastSeq`, `homeFocusRoom`,
+  and `homeStreamSupported`). Room switches (`navigationSlice.ts` -> `sync.focusLiveRoom(roomId)`)
+  retarget focus in place via `PUT /api/live/focus` (`pushLiveFocus`, guarded by monotonic
+  `homeFocusSyncSeq`) without tearing down SSE or clearing `liveStore.byRoom[prevFocus]` (keeping
+  background turns visible and LRU-protected). On `streamNotFound`, `pushLiveFocus` resets
+  `homeStreamId` and restarts `startHomeStream`. When an older server lacks multiplexed Home SSE
+  (`onUnsupported` or `setLiveFocus` returning `unsupported`), Desktop sets
+  `rt.homeStreamSupported = false`, stops the Home stream, and falls back gracefully to per-room
+  `startRoomStream`.
+- **0ms optimistic sends, dedup reconciliation, and reconnect auto-retry:** `sendMessage`
+  (`apps/desktop/src/state/workspaceStore/chatActionsSlice.ts`) mints a unique `clientId`
+  (`desktop-...`) and monotonic negative `optimisticId` (`rt.nextOptimisticId`, `-1`, `-2`, ...),
+  records `OptimisticMessageMeta` (`clientId`, `roomId`, `text`, `fileCount`, `baseMaxRealId`,
+  `queued`) in `rt.optimisticMeta`, and inserts the optimistic bubble immediately into
+  `roomMessages` (or `queuedByRoom` when `queueBehind` is true during a busy turn) before awaiting
+  `postTalk(reqWithClientId)`, capturing `send_optimistic` and `send_ack` spans on `desktopPerf`.
+  `compareChatMsgOrder` (`apps/desktop/src/state/workspaceStore/helpers.ts`) sorts positive server
+  IDs ascending followed by negative optimistic IDs descending at the tail. Server acknowledgment
+  (`reply.id` or `reply.queued`) promotes the optimistic entry in place (or drops it if SSE already
+  delivered the real row); `reconcileOptimisticMessages` deduplicates incoming SSE/refresh messages
+  1-to-1 against in-flight negative-ID entries by `clientId` first, then by `(mine, !event,
+  real.id > baseMaxRealId, trimmed text, fileCount)` fallback. Failures roll back the optimistic
+  entry and enqueue a `FailedOutgoing` item with `clientId` and `retryable`
+  (`isRetryableSendFailure`: true while offline or on transport failures; false on non-408 `4xx`
+  responses). When connectivity recovers from `"reconnecting"`, `"offline"`, or `"no_internet"` to
+  `"live"` or `"fallback"` (via `connectionSlice.ts` failover transitions or `sync.ts` SSE
+  reconnection), `sync.retryPendingFailedSends()` drains `retryable: true` entries serially via
+  `retryFailedSend` (preserving `clientId` for idempotency), guarded by `rt.autoRetryInFlight`.
+
+### 7. Extraction Readiness Criteria (`opensecond/client-core`)
 
 Splitting `packages/client-*` into a standalone `opensecond/client-core` repository becomes ready
 once all of the following hold:
@@ -231,6 +327,12 @@ once all of the following hold:
   (`@opensecond/client-api/wire`) while preserving acyclic Layer 2 (`client-live` and
   `client-sync` both import and re-export from `@opensecond/client-api` without importing each
   other).
+- Shared REST endpoint facades under `@opensecond/client-api/endpoints/*` (`ops`, `issues`,
+  `approvals`, `spaces`, `roomNotifications`) alongside `workItems` deduplicate wire paths and
+  request shapes across Mobile and Desktop behind narrow `Pick<OpenSecondHttp, ...>` ports, while
+  Desktop's lazy-chunked `desktop-kernel-lazy`, `home-live-lazy` (with `PUT /api/live/focus` and
+  `startRoomStream` fallback), and 0ms optimistic send/reconcile/auto-retry path keep the entry
+  bundle lean and resilient to disconnects.
 - Keeping `packages/client-*` inside the monorepo until the remaining extraction readiness gates
   (port interface stabilization, versioned `.d.ts`/ESM build outputs, and hermetic test suites) are
   satisfied avoids cross-repo version skew while preserving an explicit exit bar.

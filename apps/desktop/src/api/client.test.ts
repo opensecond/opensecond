@@ -1681,3 +1681,233 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     expect(resolveRoomLiveDelivery(9, null)).toBe(LIVE_DELIVERY_BUFFERED);
   });
 });
+
+describe("OpenSecondApiClient shared endpoint delegation (Wave 3C)", () => {
+  it("delegates ops endpoints with query encoding and AbortSignal forwarding", async () => {
+    const calls: Array<{ method: string; url: string; body: unknown; aborted: boolean; hasSignal: boolean }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      accessToken: "tok-3c",
+      fetchImpl: (input, init) => {
+        calls.push({
+          method: init?.method ?? "GET",
+          url: urlString(input),
+          body: parseJsonBody(init?.body),
+          hasSignal: init?.signal != null,
+          aborted: Boolean(init?.signal?.aborted),
+        });
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      },
+    });
+    const ctrl = new AbortController();
+
+    await client.opsConfig(ctrl.signal);
+    await client.setOpsConfig({ targetRoomId: 9 });
+    await client.opsReportPreview(42, ctrl.signal);
+    await client.listOpsReports();
+    await client.listOpsReports({ limit: 20, messageId: 42 }, ctrl.signal);
+    await client.reportMessageToOps({ messageId: 42, note: "Timeout", includeContext: true, previewDigest: "cd".repeat(32) });
+    await client.updateOpsReportStatus(11, { status: "investigating", pickedUpBy: "ops" });
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET http://127.0.0.1:18990/api/plugins/ops/config",
+      "PUT http://127.0.0.1:18990/api/plugins/ops/config",
+      "GET http://127.0.0.1:18990/api/plugins/ops/preview/42",
+      "GET http://127.0.0.1:18990/api/plugins/ops/reports",
+      "GET http://127.0.0.1:18990/api/plugins/ops/reports?limit=20&messageId=42",
+      "POST http://127.0.0.1:18990/api/plugins/ops/reports",
+      "PATCH http://127.0.0.1:18990/api/plugins/ops/reports/11",
+    ]);
+    expect(calls[1]?.body).toEqual({ targetRoomId: 9 });
+    expect(calls[5]?.body).toEqual({ messageId: 42, note: "Timeout", includeContext: true, previewDigest: "cd".repeat(32) });
+    expect(calls[6]?.body).toEqual({ status: "investigating", pickedUpBy: "ops" });
+    expect(calls.every((c) => c.hasSignal && !c.aborted)).toBe(true);
+  });
+
+  it("delegates issues endpoints with default body, AbortSignal, and 30s mutation timeouts", async () => {
+    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input, init) => {
+        calls.push({ method: init?.method ?? "GET", url: urlString(input), body: parseJsonBody(init?.body) });
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      },
+    });
+    const ctrl = new AbortController();
+
+    await client.ensureIssuesChannel();
+    await client.ensureIssuesChannel({ spaceId: 2 });
+    await client.checkIssueDuplicate({ text: "Login fails", spaceId: 2 }, ctrl.signal);
+    await client.trackIssue({ messageId: 88, text: "Login fails", spaceId: 2, forceNew: false });
+    await client.resolveIssueDuplicate({ messageId: 88, action: "merge" });
+
+    expect(calls).toEqual([
+      { method: "POST", url: "http://127.0.0.1:18990/api/issues/channel", body: {} },
+      { method: "POST", url: "http://127.0.0.1:18990/api/issues/channel", body: { spaceId: 2 } },
+      { method: "POST", url: "http://127.0.0.1:18990/api/issues/check-duplicate", body: { text: "Login fails", spaceId: 2 } },
+      {
+        method: "POST",
+        url: "http://127.0.0.1:18990/api/issues/track",
+        body: { messageId: 88, text: "Login fails", spaceId: 2, forceNew: false },
+      },
+      { method: "POST", url: "http://127.0.0.1:18990/api/issues/resolve-duplicate", body: { messageId: 88, action: "merge" } },
+    ]);
+
+    vi.useFakeTimers();
+    try {
+      const slowClient = new OpenSecondApiClient({
+        baseUrl: "http://127.0.0.1:18990",
+        fetchImpl: (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error(String(init.signal?.reason ?? "aborted"))), { once: true });
+          }),
+      });
+
+      let trackSettled = false;
+      const trackPromise = slowClient.trackIssue({ messageId: 88, text: "Login fails", spaceId: 2, forceNew: false }).then(
+        () => {
+          trackSettled = true;
+        },
+        (err: unknown) => {
+          trackSettled = true;
+          throw err;
+        },
+      );
+      const trackExpect = expect(trackPromise).rejects.toMatchObject({ name: "TimeoutAbortError" });
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(trackSettled).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await trackExpect;
+
+      let resolveSettled = false;
+      const resolvePromise = slowClient.resolveIssueDuplicate({ messageId: 88, action: "merge" }).then(
+        () => {
+          resolveSettled = true;
+        },
+        (err: unknown) => {
+          resolveSettled = true;
+          throw err;
+        },
+      );
+      const resolveExpect = expect(resolvePromise).rejects.toMatchObject({ name: "TimeoutAbortError" });
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(resolveSettled).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await resolveExpect;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("delegates approvals endpoints and unwraps envelopes with optional reason handling", async () => {
+    const approval = {
+      id: 7,
+      agent: "client-a",
+      agentName: "Example helper",
+      kind: "post",
+      target: "blog",
+      summary: "Post",
+      text: "Body",
+      payloadHash: "ab".repeat(32),
+      approver: "owner",
+      waitsOnOwner: true,
+      state: "pending",
+      createdAt: "2026-12-27T10:00:00.000Z",
+    };
+    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input, init) => {
+        const url = urlString(input);
+        calls.push({ method: init?.method ?? "GET", url, body: parseJsonBody(init?.body) });
+        if (url.startsWith("http://127.0.0.1:18990/api/approvals?") || url === "http://127.0.0.1:18990/api/approvals") {
+          return Promise.resolve(jsonResponse(200, { approvals: [approval] }));
+        }
+        return Promise.resolve(jsonResponse(200, { approval }));
+      },
+    });
+    const ctrl = new AbortController();
+    const hash = "ab".repeat(32);
+
+    expect(await client.listApprovals({ state: "pending", agent: "client-a" }, ctrl.signal)).toEqual([approval]);
+    expect(await client.getApproval(7, ctrl.signal)).toEqual(approval);
+    expect(await client.decideApproval(7, "approve", hash)).toEqual(approval);
+    expect(await client.decideApproval(7, "reject", hash, "")).toEqual(approval);
+    expect(await client.decideApproval(7, "reject", hash, "Not now")).toEqual(approval);
+    expect(await client.withdrawApproval(7)).toEqual(approval);
+    expect(await client.withdrawApproval(7, "Asked twice")).toEqual(approval);
+
+    expect(calls).toEqual([
+      { method: "GET", url: "http://127.0.0.1:18990/api/approvals?state=pending&agent=client-a", body: undefined },
+      { method: "GET", url: "http://127.0.0.1:18990/api/approvals/7", body: undefined },
+      { method: "POST", url: "http://127.0.0.1:18990/api/approvals/7/decision", body: { decision: "approve", payloadHash: hash } },
+      { method: "POST", url: "http://127.0.0.1:18990/api/approvals/7/decision", body: { decision: "reject", payloadHash: hash } },
+      {
+        method: "POST",
+        url: "http://127.0.0.1:18990/api/approvals/7/decision",
+        body: { decision: "reject", payloadHash: hash, reason: "Not now" },
+      },
+      { method: "POST", url: "http://127.0.0.1:18990/api/approvals/7/withdraw", body: {} },
+      { method: "POST", url: "http://127.0.0.1:18990/api/approvals/7/withdraw", body: { reason: "Asked twice" } },
+    ]);
+  });
+
+  it("delegates spaces endpoints and preserves Desktop ApiError codes and AbortSignal cancellation", async () => {
+    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (input, init) => {
+        const url = urlString(input);
+        const method = init?.method ?? "GET";
+        calls.push({ method, url, body: parseJsonBody(init?.body) });
+        if (method === "DELETE") {
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        if (method === "PUT" && url.endsWith("/api/spaces/2/compute")) {
+          return Promise.resolve(jsonResponse(403, { error: "Denied", code: "space_compute_denied" }));
+        }
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      },
+    });
+
+    await client.listSpaces();
+    await client.createSpace({ name: "Work", slug: "work" });
+    await client.patchSpace(2, { name: "Engineering", description: "" });
+    expect(await client.deleteSpace(2)).toBeUndefined();
+    await client.getSpaceCompute(2);
+
+    await expect(client.putSpaceCompute(2, { grants: [{ device: "server", instanceId: "acc1" }] })).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ApiError && err.status === 403 && err.message === "Denied" && apiErrorCode(err) === "space_compute_denied",
+    );
+
+    const abortCtrl = new AbortController();
+    const abortErr = new Error("caller aborted");
+    const abortingClient = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal?.reason instanceof Error ? init.signal.reason : new Error("aborted")),
+            { once: true },
+          );
+          abortCtrl.abort(abortErr);
+        }),
+    });
+    await expect(abortingClient.opsConfig(abortCtrl.signal)).rejects.toBe(abortErr);
+
+    expect(calls.slice(0, 6)).toEqual([
+      { method: "GET", url: "http://127.0.0.1:18990/api/spaces", body: undefined },
+      { method: "POST", url: "http://127.0.0.1:18990/api/spaces", body: { name: "Work", slug: "work" } },
+      { method: "PATCH", url: "http://127.0.0.1:18990/api/spaces/2", body: { name: "Engineering", description: "" } },
+      { method: "DELETE", url: "http://127.0.0.1:18990/api/spaces/2", body: undefined },
+      { method: "GET", url: "http://127.0.0.1:18990/api/spaces/2/compute", body: undefined },
+      {
+        method: "PUT",
+        url: "http://127.0.0.1:18990/api/spaces/2/compute",
+        body: { grants: [{ device: "server", instanceId: "acc1" }] },
+      },
+    ]);
+  });
+});

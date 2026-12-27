@@ -141,4 +141,19 @@ describe("Space compute grants and connection patching", () => {
       body: { spaces: [1, 2] },
     });
   });
+
+  it("patches and deletes a Space via /api/spaces/{id}", async () => {
+    const { server, api } = fakeApi();
+    server.on("PATCH", "/api/spaces/2", (r) =>
+      json(200, { id: 2, name: (r.body as { name: string }).name, kind: "shared", personal: false, createdAt: "2026-12-25T10:00:00Z" }),
+    );
+    server.on("DELETE", "/api/spaces/2", () => new Response(null, { status: 204 }));
+    const renamed = await api.spaces.patch(2, { name: "Renamed" });
+    expect(renamed).toMatchObject({ id: 2, name: "Renamed", kind: "shared", personal: false });
+    await api.spaces.delete(2);
+    expect(server.to("/api/spaces/2").map((r) => ({ method: r.method, body: r.body }))).toEqual([
+      { method: "PATCH", body: { name: "Renamed" } },
+      { method: "DELETE", body: undefined },
+    ]);
+  });
 });
