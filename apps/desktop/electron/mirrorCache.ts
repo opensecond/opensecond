@@ -3,23 +3,21 @@ import fs from "node:fs";
 import path from "node:path";
 import type { OpenSecondState } from "@opensecond/api-types";
 import {
-  createMirrorDb,
   ENTITY_KINDS,
   scopeAgentToGroupMember,
-  type ApplySyncEnvelopeOptions,
   type HydratedMirrorState,
   type MirrorChatMsg,
-  type MirrorDb,
-  type MirrorMessageSearchHit,
   type MirrorRoomRecord,
   type MirrorSyncMeta,
-  type RunResult,
-  type SqliteAdapter,
-  type SqliteAsyncTransaction,
-  type SqlParam,
-  type SqlRow,
+} from "@opensecond/client-sync/mappers";
+import {
+  createMirrorDb,
+  type ApplySyncEnvelopeOptions,
+  type MirrorDb,
+  type MirrorMessageSearchHit,
   type SyncEnvelopeInput,
-} from "@opensecond/client-sync";
+} from "@opensecond/client-sync/mirrorDb";
+import type { RunResult, SqliteAdapter, SqliteAsyncTransaction, SqlParam, SqlRow } from "@opensecond/client-sync/sqlite";
 import { SEALED_HOME_PROTOCOL } from "../src/shared/sealedHome.ts";
 import { normalizeServerKey } from "./credentials.ts";
 import { folderForServer } from "./snapshotCache.ts";

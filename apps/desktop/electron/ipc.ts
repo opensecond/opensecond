@@ -11,7 +11,7 @@ import {
 } from "electron";
 import fs from "node:fs";
 import path from "node:path";
-import type { MirrorChatMsg } from "@opensecond/client-sync";
+import type { MirrorChatMsg } from "@opensecond/client-sync/mappers";
 import {
   IPC_CHANNELS,
   type AccountAuthState,

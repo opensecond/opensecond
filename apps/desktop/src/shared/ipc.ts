@@ -1,13 +1,6 @@
 import type { OpenSecondState } from "@opensecond/api-types";
-import type {
-  ApplySyncEnvelopeOptions,
-  HydratedMirrorState,
-  MirrorChatMsg,
-  MirrorMessageSearchHit,
-  MirrorRoomRecord,
-  MirrorSyncMeta,
-  SyncEnvelopeInput,
-} from "@opensecond/client-sync";
+import type { HydratedMirrorState, MirrorChatMsg, MirrorRoomRecord, MirrorSyncMeta } from "@opensecond/client-sync/mappers";
+import type { ApplySyncEnvelopeOptions, MirrorMessageSearchHit, SyncEnvelopeInput } from "@opensecond/client-sync/mirrorDb";
 
 export type DesktopPlatform = "darwin" | "win32" | "linux" | (string & {});
 
