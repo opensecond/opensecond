@@ -19,9 +19,20 @@ export interface SectionProps {
   children: ReactNode;
 }
 
+/** Hairline matching `Section`'s row separator, for self-omitting dynamic rows inside `SectionDynamic`. */
+export function SectionDivider() {
+  const { colors, spacing, borderWidth } = useTheme();
+  return <View style={{ height: borderWidth, backgroundColor: colors.border, marginLeft: spacing.lg }} />;
+}
+
+/** Wraps a dynamic row slot inside `Section` so `Section` skips its automatic leading hairline (preventing trailing dividers when empty). */
+export function SectionDynamic({ children }: { children: ReactNode }) {
+  return <>{children}</>;
+}
+
 /** A titled group of rows on one rounded surface, a hairline between them (iOS's grouped list section). */
 export function Section({ title, count, tone = "secondary", action, subtitle, footer, children }: SectionProps) {
-  const { colors, radius, spacing, contrast, borderWidth } = useTheme();
+  const { colors, radius, spacing, contrast } = useTheme();
   const rows = Children.toArray(children).filter(isValidElement);
   if (rows.length === 0) return null;
   return (
@@ -50,7 +61,7 @@ export function Section({ title, count, tone = "secondary", action, subtitle, fo
       >
         {rows.map((row, i) => (
           <Fragment key={row.key ?? i}>
-            {i > 0 && <View style={{ height: borderWidth, backgroundColor: colors.border, marginLeft: spacing.lg }} />}
+            {i > 0 && row.type !== SectionDynamic && <SectionDivider />}
             {row}
           </Fragment>
         ))}

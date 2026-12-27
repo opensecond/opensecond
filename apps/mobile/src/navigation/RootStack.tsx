@@ -34,7 +34,6 @@ import { FailoverHistoryScreen } from "@/features/providers/FailoverHistoryScree
 import { PoolEditorScreen } from "@/features/providers/PoolEditorScreen";
 import { ProviderDetailScreen } from "@/features/providers/ProviderDetailScreen";
 import { ProvidersScreen } from "@/features/providers/ProvidersScreen";
-import { FocusScreen } from "@/features/focus/FocusScreen";
 import { FileScreen } from "@/features/files/FileScreen";
 import { LiveScreenScreen } from "@/features/cloudVm/LiveScreenScreen";
 import { MachinesScreen } from "@/features/machines/MachinesScreen";
@@ -51,6 +50,7 @@ import { RenameTaskScreen } from "@/features/tasks/RenameTaskScreen";
 import { TasksScreen } from "@/features/tasks/TasksScreen";
 import { TodayScreen } from "@/features/tasks/TodayScreen";
 import { shouldShowSignIn } from "@/features/account/onboardingGate";
+import { PluginRouteScreen, mobileKernel } from "@/plugins";
 import { createNotificationLinking } from "@/push/native";
 import { forceRefreshRoom } from "@/services";
 import { useLite, useSession } from "@/state/hooks";
@@ -60,9 +60,25 @@ import { SessionRedirectScreen, TaskRedirectScreen } from "./LegacyThreadRedirec
 import { Tabs } from "./Tabs";
 import { TEAMMATE_IMPORT_PATH } from "./teammateLink";
 import { TopBar } from "./TopBar";
-import type { RootStackParamList } from "./types";
+import type { RootScreenProps, RootStackParamList } from "./types";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+
+function FocusRouteScreen({ navigation, route }: RootScreenProps<"Focus">) {
+  return <PluginRouteScreen routeId="Focus" fallbackTitle="Focus is unavailable" navigation={navigation} route={route} />;
+}
+
+function ExtensionRouteScreen({ navigation, route }: RootScreenProps<"ExtensionRoute">) {
+  return (
+    <PluginRouteScreen
+      routeId={route.params.routeId}
+      params={route.params.params}
+      fallbackTitle={route.params.title}
+      navigation={navigation}
+      route={route}
+    />
+  );
+}
 
 /**
  * Chat is a pushed stack screen (never a sibling tab) so iOS left-edge swipe-back returns interactively to Home or the
@@ -317,7 +333,18 @@ export function RootStack() {
             component={EditProviderScreen}
             options={({ route }) => ({ title: `Edit ${route.params.label ?? route.params.id}`, presentation: "modal" })}
           />
-          <Stack.Screen name="Focus" component={FocusScreen} options={{ title: "Focus" }} />
+          <Stack.Screen name="Focus" component={FocusRouteScreen} options={{ title: "Focus" }} />
+          <Stack.Screen
+            name="ExtensionRoute"
+            component={ExtensionRouteScreen}
+            options={({ route }) => ({
+              title:
+                route.params?.title ??
+                (route.params?.routeId ? mobileKernel.resolveRoute(route.params.routeId)?.declaration.title : undefined) ??
+                route.params?.routeId ??
+                "Extension",
+            })}
+          />
           <Stack.Screen
             name="Notifications"
             component={NotificationsSettingsScreen}

@@ -1,4 +1,7 @@
 export {
+  HOST_HTTP_TOKEN,
+  HOST_NAVIGATION_TOKEN,
+  HOST_STORAGE_TOKEN,
   MOBILE_API_TOKEN,
   MOBILE_CONNECTION_TOKEN,
   MOBILE_HEALTH_TOKEN,
@@ -9,6 +12,8 @@ export {
   MOBILE_SYNC_ENGINE_TOKEN,
   MOBILE_THEME_TOKEN,
   type MobileLiveActivitiesService,
+  type MobilePluginRouteComponent,
+  type MobilePluginRouteComponentProps,
   type MobilePluginSlotComponent,
   type MobilePluginSlotComponentProps,
   type MobileServices,
@@ -17,6 +22,7 @@ export {
   BUILT_IN_MOBILE_PLUGINS,
   attachMobileLifecycleObservers,
   bindMobileServices,
+  createMobileHostHttp,
   createMobileKernel,
   dispatchMobileLifecycle,
   initMobileKernel,
@@ -27,6 +33,7 @@ export {
   type MobileLifecycleObserverDeps,
 } from "./kernel";
 export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary";
+export { PluginRouteScreen, type PluginRouteScreenProps } from "./PluginRouteScreen";
 export { PluginSlot, type PluginSlotProps } from "./PluginSlot";
 export { agentsManifest, agentsPlugin } from "./agents";
 export { browserManifest, browserPlugin } from "./browser";

@@ -1,5 +1,5 @@
 import type { ClientPlugin, ClientPluginManifest } from "@opensecond/client-kernel";
-import { createElement } from "react";
+import { createElement, lazy } from "react";
 import type { RootScreenProps } from "@/navigation/types";
 import { MOBILE_PREFS_TOKEN, MOBILE_THEME_TOKEN, type MobilePluginSlotComponent } from "../tokens";
 
@@ -28,6 +28,16 @@ function isSettingsScreenProps(
   return Boolean(context && "navigation" in context && "route" in context);
 }
 
+const LazySettingsScreen = lazy(async () => {
+  const { SettingsScreen } = await import("@/features/settings/SettingsScreen");
+  return { default: SettingsScreen };
+});
+
+const SettingsMainSlot: MobilePluginSlotComponent = ({ context }) => {
+  if (!isSettingsScreenProps(context)) return null;
+  return createElement(LazySettingsScreen, { navigation: context.navigation, route: context.route });
+};
+
 export const settingsPlugin: ClientPlugin = {
   manifest: settingsManifest,
   hooks: {
@@ -41,13 +51,6 @@ export const settingsPlugin: ClientPlugin = {
     },
   },
   setup(ctx) {
-    ctx.registerSlot<MobilePluginSlotComponent>("settings-main", async () => {
-      const { SettingsScreen } = await import("@/features/settings/SettingsScreen");
-      const SlotView: MobilePluginSlotComponent = ({ context }) => {
-        if (!isSettingsScreenProps(context)) return null;
-        return createElement(SettingsScreen, { navigation: context.navigation, route: context.route });
-      };
-      return { default: SlotView };
-    });
+    ctx.registerSlot<MobilePluginSlotComponent>("settings-main", async () => ({ default: SettingsMainSlot }));
   },
 };

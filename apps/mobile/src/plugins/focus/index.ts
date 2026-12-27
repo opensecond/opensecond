@@ -1,42 +1,57 @@
 import type { ClientPlugin, ClientPluginManifest } from "@opensecond/client-kernel";
-import { createElement } from "react";
-import { MOBILE_API_TOKEN, MOBILE_SESSION_TOKEN, type MobilePluginSlotComponent } from "../tokens";
+import { FOCUS_ROUTE_ID, createFocusExtension } from "@opensecond/ext-focus";
+import { createElement, lazy } from "react";
+import { MOBILE_API_TOKEN, MOBILE_SESSION_TOKEN, type MobilePluginRouteComponent, type MobilePluginSlotComponent } from "../tokens";
 
-export const focusManifest: ClientPluginManifest = {
-  id: "focus",
-  name: "Focus",
-  version: "0.1.0",
-  description: "Focus stack prioritization and reading model settings.",
-  platforms: ["mobile"],
-  capabilities: ["ui_slots", "lifecycle", "services"],
-  dependsOn: ["settings"],
-  uiSlots: [
+const LazyFocusSettingsRow = lazy(async () => {
+  const { FocusSettingsRow } = await import("./FocusSettingsRow");
+  return { default: FocusSettingsRow };
+});
+
+const FocusSettingsRowSlot: MobilePluginSlotComponent = (props) => {
+  if (props.context?.group !== "connections") return null;
+  return createElement(LazyFocusSettingsRow, props);
+};
+
+export const focusPlugin: ClientPlugin = createFocusExtension<MobilePluginSlotComponent, MobilePluginRouteComponent>({
+  manifest: {
+    description: "Focus stack prioritization and reading model settings.",
+    platforms: ["mobile"],
+    dependsOn: ["settings"],
+    uiSlots: [
+      {
+        slot: "settings_panel",
+        slotId: "focus-settings-row",
+        title: "Focus",
+        route: FOCUS_ROUTE_ID,
+        priority: 50,
+      },
+    ],
+    routes: [
+      {
+        routeId: FOCUS_ROUTE_ID,
+        title: "Focus",
+        presentation: "screen",
+      },
+    ],
+  },
+  slots: [
     {
-      slot: "settings_panel",
-      slotId: "focus-settings",
-      title: "Focus",
-      route: "Focus",
-      priority: 50,
+      slotId: "focus-settings-row",
+      loader: async () => ({ default: FocusSettingsRowSlot }),
     },
   ],
-  defaultEnabled: true,
-};
+  routeLoader: async () => {
+    const { FocusScreen } = await import("@/features/focus/FocusScreen");
+    const RouteView: MobilePluginRouteComponent = () => createElement(FocusScreen);
+    return { default: RouteView };
+  },
+  onForeground(ctx) {
+    ctx.getService(MOBILE_API_TOKEN);
+  },
+  onServerChange(ctx) {
+    ctx.getService(MOBILE_SESSION_TOKEN);
+  },
+});
 
-export const focusPlugin: ClientPlugin = {
-  manifest: focusManifest,
-  hooks: {
-    onForeground(ctx) {
-      ctx.getService(MOBILE_API_TOKEN);
-    },
-    onServerChange(ctx) {
-      ctx.getService(MOBILE_SESSION_TOKEN);
-    },
-  },
-  setup(ctx) {
-    ctx.registerSlot<MobilePluginSlotComponent>("focus-settings", async () => {
-      const { FocusScreen } = await import("@/features/focus/FocusScreen");
-      const SlotView: MobilePluginSlotComponent = () => createElement(FocusScreen);
-      return { default: SlotView };
-    });
-  },
-};
+export const focusManifest: ClientPluginManifest = focusPlugin.manifest;

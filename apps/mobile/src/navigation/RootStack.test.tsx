@@ -58,6 +58,12 @@ vi.doMock("@/config/account", () => ({ accountConfig: null }));
 vi.doMock("@/features/aboutYou/facts", () => ({ aboutYouTitle: "About you" }));
 vi.doMock("@/features/settings/entries", () => ({ groupName: {} }));
 vi.doMock("@/features/account/onboardingGate", () => ({ shouldShowSignIn: () => false }));
+vi.doMock("@/plugins", () => ({
+  PluginRouteScreen: () => null,
+  mobileKernel: {
+    resolveRoute: (routeId: string) => (routeId === "Focus" ? { declaration: { routeId: "Focus", title: "Focus" } } : undefined),
+  },
+}));
 vi.doMock("@/push/native", () => ({ notificationLinking: {}, createNotificationLinking: () => ({}) }));
 vi.doMock("@/services", () => ({ forceRefreshRoom: vi.fn() }));
 vi.doMock("@/state/hooks", () => ({ useLite: () => true, useSession: () => undefined }));
@@ -247,5 +253,18 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
         path,
       ).toEqual(["Tabs", routeName]);
     }
+  });
+
+  it("mounts Focus and ExtensionRoute through the extension route host with fallback titles", () => {
+    const focus = screens.get("Focus");
+    expect(focus).toBeDefined();
+    expect(optionsOf(focus!)).toEqual({ title: "Focus" });
+
+    const extensionRoute = screens.get("ExtensionRoute");
+    expect(extensionRoute).toBeDefined();
+    expect(optionsOf(extensionRoute!, { routeId: "Custom", title: "Custom Title" })).toEqual({ title: "Custom Title" });
+    expect(optionsOf(extensionRoute!, { routeId: "Focus" })).toEqual({ title: "Focus" });
+    expect(optionsOf(extensionRoute!, { routeId: "Unregistered" })).toEqual({ title: "Unregistered" });
+    expect(optionsOf(extensionRoute!, {})).toEqual({ title: "Extension" });
   });
 });

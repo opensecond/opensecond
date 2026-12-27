@@ -4,13 +4,13 @@ import { why } from "@/health/sharing";
 import { inBackground } from "@/log";
 import { healthStore, prefsStore } from "@/services";
 import { useHealth, usePrefs } from "@/state/hooks";
-import { ListRow, Toggle } from "@/ui";
+import { ListRow, SectionDivider, Toggle } from "@/ui";
 import { healthLine } from "./healthLine";
 import { shouldShowHealthScopeSheet } from "./healthScope";
 import { HealthScopeSheet } from "./HealthScopeSheet";
 
 /** Share Health: whether this phone's daily Health summaries go to Ember, and when they last did. */
-export function HealthRow() {
+export function HealthRow({ leadingDivider = false }: { leadingDivider?: boolean } = {}) {
   const available = useHealth((s) => s.available);
   const on = useHealth((s) => s.on);
   const sending = useHealth((s) => s.sending);
@@ -40,6 +40,7 @@ export function HealthRow() {
   const blocked = on && error === why.empty;
   return (
     <>
+      {leadingDivider ? <SectionDivider /> : null}
       <ListRow
         icon="heart-outline"
         title="Share Health"

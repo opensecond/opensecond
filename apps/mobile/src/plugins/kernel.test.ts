@@ -1,13 +1,20 @@
 import {
+  HOST_HTTP_TOKEN,
+  HOST_NAVIGATION_TOKEN,
+  HOST_STORAGE_TOKEN,
   ManifestValidationError,
+  createMemoryHostStorage,
   validateClientManifest,
   type ClientLifecycleEvent,
   type ClientPlugin,
   type ClientPluginManifest,
+  type HostNavigation,
 } from "@opensecond/client-kernel";
+import { FOCUS_ROUTE_ID, FOCUS_WORK_STRIP_CONTRIBUTION_POINT } from "@opensecond/ext-focus";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
 import type { OpenSecondApi } from "@/api";
+import type { OpenSecondHttp } from "@/api/http";
 import type { NetworkLinkKind } from "@/connect/networkMonitor";
 import { foregroundEvery, type HealthState } from "@/health/sharing";
 import { setLogSink, type LogSink } from "@/log";
@@ -23,6 +30,7 @@ import {
   BUILT_IN_MOBILE_PLUGINS,
   attachMobileLifecycleObservers,
   bindMobileServices,
+  createMobileHostHttp,
   createMobileKernel,
   dispatchMobileLifecycle,
   initMobileKernel,
@@ -382,5 +390,200 @@ describe("mobile microkernel plugin host", () => {
     sessionStore.setState({ status: "signedIn", serverUrl: "srv-3" });
     await Promise.resolve();
     expect(dispatched).toEqual([]);
+  });
+
+  it("adapts OpenSecondHttp onto HostHttpClient forwarding query, signal, and timeoutMs", async () => {
+    const controller = new AbortController();
+    const http = {
+      get: vi.fn(async () => ({ ok: true, method: "GET" })),
+      post: vi.fn(async () => ({ ok: true, method: "POST" })),
+      put: vi.fn(async () => ({ ok: true, method: "PUT" })),
+      patch: vi.fn(async () => ({ ok: true, method: "PATCH" })),
+      delete: vi.fn(async () => ({ ok: true, method: "DELETE" })),
+    } as unknown as OpenSecondHttp;
+
+    const hostHttp = createMobileHostHttp(http);
+    const opts = { query: { room: 7, active: true, skip: undefined }, signal: controller.signal, timeoutMs: 4200 };
+
+    await hostHttp.get("/api/plugins/focus/state", opts);
+    await hostHttp.post("/api/plugins/focus/frames", { action: "pin" }, opts);
+    await hostHttp.put("/api/plugins/focus/config", { enabled: true }, opts);
+    await hostHttp.patch("/api/plugins/focus/item", { title: "Updated" }, opts);
+    await hostHttp.delete("/api/plugins/focus/item", opts);
+
+    expect(http.get).toHaveBeenCalledWith(
+      "/api/plugins/focus/state",
+      { room: 7, active: true, skip: undefined },
+      { signal: controller.signal, timeoutMs: 4200 },
+    );
+    expect(http.post).toHaveBeenCalledWith("/api/plugins/focus/frames", { action: "pin" }, opts);
+    expect(http.put).toHaveBeenCalledWith("/api/plugins/focus/config", { enabled: true }, opts);
+    expect(http.patch).toHaveBeenCalledWith("/api/plugins/focus/item", { title: "Updated" }, opts);
+    expect(http.delete).toHaveBeenCalledWith("/api/plugins/focus/item", opts);
+
+    await hostHttp.get("/api/plugins/health/summary");
+    expect(http.get).toHaveBeenLastCalledWith("/api/plugins/health/summary", undefined, {});
+
+    const kernel = createMobileKernel({ plugins: [] });
+    bindMobileServices(kernel, { http });
+    expect(kernel.hasService(HOST_HTTP_TOKEN)).toBe(true);
+    await kernel.requireService(HOST_HTTP_TOKEN).get("/api/from-http");
+    expect(http.get).toHaveBeenLastCalledWith("/api/from-http", undefined, {});
+
+    const apiKernel = createMobileKernel({ plugins: [] });
+    bindMobileServices(apiKernel, { api: { http } as OpenSecondApi });
+    expect(apiKernel.hasService(HOST_HTTP_TOKEN)).toBe(true);
+    await apiKernel.requireService(HOST_HTTP_TOKEN).get("/api/from-api-http");
+    expect(http.get).toHaveBeenLastCalledWith("/api/from-api-http", undefined, {});
+
+    const customHostHttp = createMobileHostHttp(http);
+    bindMobileServices(apiKernel, { hostHttp: customHostHttp, http });
+    expect(apiKernel.requireService(HOST_HTTP_TOKEN)).toBe(customHostHttp);
+  });
+
+  it("binds default namespaced HOST_STORAGE_TOKEN and optional HOST_NAVIGATION_TOKEN", () => {
+    let alphaKeyValue: string | undefined;
+    let betaKeyValue: string | undefined;
+
+    const kernel = createMobileKernel({
+      plugins: [
+        {
+          manifest: {
+            id: "alpha-storage",
+            name: "Alpha Storage",
+            version: "0.1.0",
+            description: "Alpha storage test plugin",
+            platforms: ["mobile"],
+            capabilities: ["storage"],
+          },
+          setup(ctx) {
+            ctx.getStorage()?.set("shared-key", "alpha");
+            alphaKeyValue = ctx.getStorage()?.get<string>("shared-key");
+          },
+        },
+        {
+          manifest: {
+            id: "beta-storage",
+            name: "Beta Storage",
+            version: "0.1.0",
+            description: "Beta storage test plugin",
+            platforms: ["mobile"],
+            capabilities: ["storage"],
+          },
+          setup(ctx) {
+            ctx.getStorage()?.set("shared-key", "beta");
+            betaKeyValue = ctx.getStorage()?.get<string>("shared-key");
+          },
+        },
+      ],
+    });
+
+    expect(kernel.hasService(HOST_STORAGE_TOKEN)).toBe(true);
+    expect(kernel.hasService(HOST_NAVIGATION_TOKEN)).toBe(false);
+    expect(alphaKeyValue).toBe("alpha");
+    expect(betaKeyValue).toBe("beta");
+    expect(kernel.requireService(HOST_STORAGE_TOKEN).keys()).toEqual(["ext:alpha-storage:shared-key", "ext:beta-storage:shared-key"]);
+
+    const customStorage = createMemoryHostStorage();
+    const navigation: HostNavigation = { openRoute: vi.fn(), openSettings: vi.fn(), goBack: vi.fn() };
+    bindMobileServices(kernel, { hostStorage: customStorage, hostNavigation: navigation });
+    expect(kernel.requireService(HOST_STORAGE_TOKEN)).toBe(customStorage);
+    expect(kernel.requireService(HOST_NAVIGATION_TOKEN)).toBe(navigation);
+  });
+
+  it("logs event subscriber failures via onEventError without aborting sibling subscribers", () => {
+    const boom = new Error("event boom");
+    const sibling = vi.fn();
+    const kernel = createMobileKernel({
+      plugins: [
+        {
+          manifest: {
+            id: "failing-events",
+            name: "Failing Events",
+            version: "0.1.0",
+            description: "Throws on live event",
+            platforms: ["mobile"],
+            capabilities: ["events"],
+          },
+          setup(ctx) {
+            ctx.addDisposable(
+              ctx.onEvent("focus.updated", () => {
+                throw boom;
+              }),
+            );
+          },
+        },
+        {
+          manifest: {
+            id: "healthy-events",
+            name: "Healthy Events",
+            version: "0.1.0",
+            description: "Receives live event",
+            platforms: ["mobile"],
+            capabilities: ["events"],
+          },
+          setup(ctx) {
+            ctx.addDisposable(ctx.onEvent("focus.updated", sibling));
+          },
+        },
+      ],
+    });
+
+    const delivered = kernel.emitEvent({ topic: "focus.updated", pluginId: "focus", payload: { roomId: 3 } });
+    expect(delivered).toBe(2);
+    expect(sibling).toHaveBeenCalledTimes(1);
+    expect(logged).toEqual([{ where: "plugin:failing-events:event:focus.updated", cause: boom }]);
+  });
+
+  it("registers Focus and Health Host SDK routes, slots, and contributions", () => {
+    const focusRoute = mobileKernel.resolveRoute(FOCUS_ROUTE_ID);
+    expect(focusRoute?.pluginId).toBe("focus");
+    expect(focusRoute?.declaration).toEqual({ routeId: "Focus", title: "Focus", presentation: "screen" });
+
+    const focusContrib = mobileKernel.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT);
+    expect(focusContrib).toHaveLength(1);
+    expect(focusContrib[0]?.pluginId).toBe("focus");
+
+    const settingsSlots = mobileKernel.resolveSlots("settings_panel");
+    expect(settingsSlots.map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "settings:settings-main:100",
+      "health:health-settings-row:60",
+      "focus:focus-settings-row:50",
+    ]);
+  });
+
+  it("satisfies the Delete-One-Extension invariant when focus and health are omitted or unregistered", async () => {
+    const events: ClientLifecycleEvent[] = [
+      { type: "boot", serverId: "srv-a" },
+      { type: "foreground" },
+      { type: "background" },
+      { type: "network_change", online: true, link: "wifi" },
+      { type: "server_change", previousServerId: "srv-a", serverId: "srv-b" },
+      { type: "sign_out", previousServerId: "srv-b" },
+    ];
+
+    const stripped = createMobileKernel({
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "focus" && p.manifest.id !== "health"),
+    });
+    expect(stripped.listPlugins()).toHaveLength(10);
+    expect(stripped.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
+    expect(stripped.resolveRoute(FOCUS_ROUTE_ID)).toBeUndefined();
+    expect(stripped.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT)).toEqual([]);
+    for (const event of events) {
+      const result = await stripped.dispatchLifecycle(event);
+      expect(result.failed).toEqual([]);
+    }
+
+    const runtime = createMobileKernel();
+    expect(runtime.unregisterPlugin("focus")).toBe(true);
+    expect(runtime.unregisterPlugin("health")).toBe(true);
+    expect(runtime.listPlugins()).toHaveLength(10);
+    expect(runtime.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
+    expect(runtime.resolveRoute(FOCUS_ROUTE_ID)).toBeUndefined();
+    expect(runtime.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT)).toEqual([]);
+    for (const event of events) {
+      const result = await runtime.dispatchLifecycle(event);
+      expect(result.failed).toEqual([]);
+    }
   });
 });

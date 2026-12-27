@@ -1,4 +1,7 @@
 import {
+  HOST_HTTP_TOKEN,
+  HOST_NAVIGATION_TOKEN,
+  HOST_STORAGE_TOKEN,
   createClientKernel,
   type ClientKernel,
   type ClientLifecycleEvent,
@@ -6,7 +9,9 @@ import {
   type ClientPlugin,
   type LifecycleDispatchResult,
 } from "@opensecond/client-kernel";
+import { createMemoryHostStorage, type ClientLiveEvent, type HostHttpClient, type HostHttpOptions } from "@opensecond/client-kernel/host";
 import type { StoreApi } from "zustand/vanilla";
+import type { OpenSecondHttp, RequestOptions } from "@/api/http";
 import type { NetworkLinkKind } from "@/connect/networkMonitor";
 import { logError } from "@/log";
 import { isNoInternet, type ConnectionState } from "@/state/connection";
@@ -58,6 +63,40 @@ export interface CreateMobileKernelOptions {
   readonly services?: Partial<MobileServices>;
   readonly plugins?: readonly ClientPlugin[];
   readonly onPluginError?: (pluginId: string, event: ClientLifecycleEvent, error: unknown) => void;
+  readonly onEventError?: (pluginId: string, event: ClientLiveEvent, error: unknown) => void;
+}
+
+function toRequestOptions(options?: HostHttpOptions): Pick<RequestOptions, "query" | "signal" | "timeoutMs"> {
+  return {
+    ...(options?.query !== undefined ? { query: { ...options.query } } : {}),
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+  };
+}
+
+/** Adapts mobile's [`OpenSecondHttp`] transport to the framework-neutral [`HostHttpClient`] extension port. */
+export function createMobileHostHttp(http: OpenSecondHttp): HostHttpClient {
+  return {
+    get<T>(path: string, options?: HostHttpOptions): Promise<T> {
+      const reqOpts: Omit<RequestOptions, "query"> = {
+        ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+        ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      };
+      return http.get<T>(path, options?.query !== undefined ? { ...options.query } : undefined, reqOpts);
+    },
+    post<T>(path: string, body?: unknown, options?: HostHttpOptions): Promise<T> {
+      return http.post<T>(path, body, toRequestOptions(options));
+    },
+    put<T>(path: string, body?: unknown, options?: HostHttpOptions): Promise<T> {
+      return http.put<T>(path, body, toRequestOptions(options));
+    },
+    patch<T>(path: string, body?: unknown, options?: HostHttpOptions): Promise<T> {
+      return http.patch<T>(path, body, toRequestOptions(options));
+    },
+    delete<T>(path: string, options?: HostHttpOptions): Promise<T> {
+      return http.delete<T>(path, toRequestOptions(options));
+    },
+  };
 }
 
 /** Binds any provided mobile core services onto the corresponding typed kernel service tokens. */
@@ -71,6 +110,24 @@ export function bindMobileServices(kernel: ClientKernel, services: Partial<Mobil
   if (services.push !== undefined) kernel.registerService(MOBILE_PUSH_TOKEN, services.push);
   if (services.health !== undefined) kernel.registerService(MOBILE_HEALTH_TOKEN, services.health);
   if (services.liveActivities !== undefined) kernel.registerService(MOBILE_LIVE_ACTIVITIES_TOKEN, services.liveActivities);
+
+  if (services.hostHttp !== undefined) {
+    kernel.registerService(HOST_HTTP_TOKEN, services.hostHttp);
+  } else if (services.http !== undefined) {
+    kernel.registerService(HOST_HTTP_TOKEN, createMobileHostHttp(services.http));
+  } else if (services.api?.http !== undefined) {
+    kernel.registerService(HOST_HTTP_TOKEN, createMobileHostHttp(services.api.http));
+  }
+
+  if (services.hostStorage !== undefined) {
+    kernel.registerService(HOST_STORAGE_TOKEN, services.hostStorage);
+  } else if (!kernel.hasService(HOST_STORAGE_TOKEN)) {
+    kernel.registerService(HOST_STORAGE_TOKEN, createMemoryHostStorage());
+  }
+
+  if (services.hostNavigation !== undefined) {
+    kernel.registerService(HOST_NAVIGATION_TOKEN, services.hostNavigation);
+  }
 }
 
 /** Creates a mobile `ClientKernel` instance with fault-isolated logging and built-in plugins registered. */
@@ -78,7 +135,9 @@ export function createMobileKernel(options: CreateMobileKernelOptions = {}): Cli
   const kernel = createClientKernel({
     platform: "mobile",
     onPluginError: options.onPluginError ?? ((pluginId, event, error) => logError(`plugin:${pluginId}:${event.type}`, error)),
+    onEventError: options.onEventError ?? ((pluginId, event, error) => logError(`plugin:${pluginId}:event:${event.topic}`, error)),
   });
+  kernel.registerService(HOST_STORAGE_TOKEN, options.services?.hostStorage ?? createMemoryHostStorage());
   if (options.services) {
     bindMobileServices(kernel, options.services);
   }
