@@ -84,6 +84,11 @@ export function createConnectionSlice(
 
     connect: async ({ primaryUrl, accessToken = null, session = null, fallbackUrl = null, fallbackToken = null, onThemePage }) => {
       sync.stopStreams();
+      rt.homeStreamSupported = true;
+      rt.homeStreamId = null;
+      rt.homeLastSeq = 0;
+      rt.optimisticMeta.clear();
+      rt.autoRetryInFlight = false;
       rt.netCleanup?.();
       rt.netCleanup = null;
       rt.failoverCtrl?.stop();
@@ -98,6 +103,13 @@ export function createConnectionSlice(
       rt.connectGeneration += 1;
       const myConnectGen = rt.connectGeneration;
       rt.liveStateArrived = false;
+      rt.homeStreamSupported = true;
+      rt.homeStreamId = null;
+      rt.homeLastSeq = 0;
+      rt.homeFocusRoom = null;
+      rt.nextOptimisticId = -1;
+      rt.optimisticMeta.clear();
+      rt.autoRetryInFlight = false;
       rememberLastServer(normalizedNext);
 
       const sessionUrl = session?.serverUrl ?? normalizedNext;
@@ -123,6 +135,10 @@ export function createConnectionSlice(
             onSignedOut: () => {
               if (myConnectGen !== rt.connectGeneration) return;
               sync.stopStreams();
+              rt.homeStreamId = null;
+              rt.homeLastSeq = 0;
+              rt.optimisticMeta.clear();
+              rt.autoRetryInFlight = false;
               rt.netCleanup?.();
               rt.netCleanup = null;
               rt.failoverCtrl?.stop();
@@ -155,22 +171,24 @@ export function createConnectionSlice(
         probeInternet,
         onChange: (snapshot) => {
           if (keeper?.isSignedOut()) return;
+          const prevMode = get().connectionMode;
           const active = ctrl.getActiveClient();
           const changedClient = rt.client !== active;
           rt.client = active;
+          const nextMode =
+            snapshot.health === "no_internet"
+              ? "no_internet"
+              : snapshot.health === "slow_connecting"
+                ? "reconnecting"
+                : snapshot.health === "offline"
+                  ? "offline"
+                  : snapshot.role === "fallback"
+                    ? "fallback"
+                    : "live";
           set({
             failover: snapshot,
             activeUrl: snapshot.activeUrl,
-            connectionMode:
-              snapshot.health === "no_internet"
-                ? "no_internet"
-                : snapshot.health === "slow_connecting"
-                  ? "reconnecting"
-                  : snapshot.health === "offline"
-                    ? "offline"
-                    : snapshot.role === "fallback"
-                      ? "fallback"
-                      : "live",
+            connectionMode: nextMode,
           });
           if (snapshot.health === "healthy" || snapshot.health === "degraded") {
             get()
@@ -178,11 +196,19 @@ export function createConnectionSlice(
               .catch(() => undefined);
           }
           if (changedClient) {
+            rt.homeStreamSupported = true;
+            rt.homeLastSeq = 0;
             const room = get().activeRoom;
-            sync.startRoomStream(active, room);
+            sync.startLiveStream(active, room);
             get()
               .refreshRoomState(room)
               .catch(() => undefined);
+          }
+          if (
+            (prevMode === "reconnecting" || prevMode === "offline" || prevMode === "no_internet") &&
+            (nextMode === "live" || nextMode === "fallback")
+          ) {
+            sync.retryPendingFailedSends().catch(() => undefined);
           }
         },
       });
@@ -199,7 +225,7 @@ export function createConnectionSlice(
           ctrl.setOsOnline(true);
           if (rt.client && get().connectionMode !== "signed_out") {
             const activeRoom = get().activeRoom;
-            sync.startRoomStream(rt.client, activeRoom);
+            sync.startLiveStream(rt.client, activeRoom);
             get()
               .refreshRoomState(activeRoom)
               .catch(() => undefined);
@@ -350,7 +376,7 @@ export function createConnectionSlice(
       // Signed out while connecting (the refresh token was refused): nothing to follow or poll.
       if (keeper?.isSignedOut() || myConnectGen !== rt.connectGeneration) return;
       ctrl.start();
-      sync.startRoomStream(rt.client, room);
+      sync.startLiveStream(rt.client, room);
       sync.startConnectionsStream(rt.client);
       if (stateResult.status === "fulfilled") {
         sync.preloadTopRooms().catch(() => undefined);
@@ -379,6 +405,11 @@ export function createConnectionSlice(
       clearHeicPreviewCache();
       clearRoomIconCaches();
       sync.stopStreams();
+      rt.homeStreamSupported = true;
+      rt.homeStreamId = null;
+      rt.homeLastSeq = 0;
+      rt.optimisticMeta.clear();
+      rt.autoRetryInFlight = false;
       rt.netCleanup?.();
       rt.netCleanup = null;
       rt.failoverCtrl?.stop();
@@ -395,8 +426,10 @@ export function createConnectionSlice(
       set({ failover: res.snapshot });
       if (res.switched) {
         rt.client = rt.failoverCtrl.getActiveClient();
+        rt.homeStreamSupported = true;
+        rt.homeLastSeq = 0;
         const room = get().activeRoom;
-        sync.startRoomStream(rt.client, room);
+        sync.startLiveStream(rt.client, room);
         await get().refreshRoomState(room);
       }
       return res.switched;
@@ -488,7 +521,7 @@ export function createConnectionSlice(
         };
       });
       if (switchToMain !== null && rt.client && get().connectionMode !== "preview") {
-        sync.startRoomStream(rt.client, switchToMain);
+        sync.focusLiveRoom(switchToMain);
         get()
           .refreshRoomState(switchToMain)
           .catch(() => undefined);
@@ -507,6 +540,11 @@ export function createConnectionSlice(
 
     dispose: () => {
       sync.stopStreams();
+      rt.homeStreamSupported = true;
+      rt.homeStreamId = null;
+      rt.homeLastSeq = 0;
+      rt.optimisticMeta.clear();
+      rt.autoRetryInFlight = false;
       rt.netCleanup?.();
       rt.netCleanup = null;
       rt.reportAbort?.abort();

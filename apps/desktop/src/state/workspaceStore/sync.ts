@@ -1,5 +1,13 @@
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { BusySendMode, ChatMsg, LiveDeliveryMode, OpenSecondState, RoomNotificationPrefs } from "@/api/types.ts";
+import type {
+  BusySendMode,
+  ChatMsg,
+  LiveDeliveryMode,
+  OpenSecondState,
+  QueuedMessage,
+  RoomNotificationPrefs,
+  RoomStreamEvent,
+} from "@/api/types.ts";
 import { LIVE_DELIVERY_BUFFERED, LIVE_DELIVERY_STREAMING } from "@/api/wire.ts";
 import { resolveRoomNotificationIconDataUrl } from "@/features/notifications/roomIconRenderer.ts";
 import { agentDmRoomId, isDirectDmRoom } from "@/features/shell/sidebarRooms.ts";
@@ -10,18 +18,21 @@ import {
   hasMirrorPersistence,
   persistRoomSnapshot,
   persistWorkspaceSnapshot,
-  reconcileHydratedRoomMessages,
   sanitizeMessagesForCache,
   sanitizeStateForCache,
 } from "../offlineCache.ts";
 import { isWithinQuietHours } from "../quietHours.ts";
 import { evaluateRoomNotification } from "../roomNotifications.ts";
-import { extractRoomNotificationsMap, mergeMessagesById, syncMessagePinFlags } from "./helpers.ts";
+import { extractRoomNotificationsMap, reconcileOptimisticMessages, syncMessagePinFlags } from "./helpers.ts";
 import { pruneStoreRooms } from "./roomMemoryLru.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceSyncController } from "./types.ts";
 
 function isPreloadBlockedMode(mode: string): boolean {
   return mode === "preview" || mode === "signed_out" || mode === "no_internet" || mode === "offline";
+}
+
+function isDisconnectedMode(mode: string): boolean {
+  return mode === "reconnecting" || mode === "offline" || mode === "no_internet";
 }
 
 /** Selects live token streaming for 1:1 direct chats and calm buffered typing heartbeats for group channels. */
@@ -34,6 +45,7 @@ export function resolveRoomLiveDelivery(roomId: number, state: OpenSecondState |
 
 export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, get: WorkspaceGet): WorkspaceSyncController {
   let activeStream: { client: OpenSecondApiClient; room: number; delivery: LiveDeliveryMode } | null = null;
+
   const notifyRoomOs = (opts: {
     roomId: number;
     importance: "normal" | "important";
@@ -95,22 +107,256 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
       .catch(() => dispatch(null));
   };
 
-  const stopRoomStream = () => {
-    activeStream = null;
-    rt.sseAbort?.abort();
-    rt.sseAbort = null;
+  const retryPendingFailedSends = async (): Promise<void> => {
+    if (rt.autoRetryInFlight || !rt.client) return;
+    const mode = get().connectionMode;
+    if (mode !== "live" && mode !== "fallback") return;
+
+    const snapshot: { roomId: number; localId: string }[] = [];
+    for (const [rawRoomId, list] of Object.entries(get().failedSends)) {
+      const roomId = Number(rawRoomId);
+      if (!Number.isFinite(roomId)) continue;
+      for (const item of list) {
+        if (item.retryable === true) {
+          snapshot.push({ roomId, localId: item.localId });
+        }
+      }
+    }
+    if (snapshot.length === 0) return;
+
+    rt.autoRetryInFlight = true;
+    try {
+      for (const { roomId, localId } of snapshot) {
+        const curMode = get().connectionMode;
+        if (!rt.client || (curMode !== "live" && curMode !== "fallback")) break;
+        const stillPending = (get().failedSends[roomId] ?? []).some((f) => f.localId === localId && f.retryable === true);
+        if (!stillPending) continue;
+        await get().retryFailedSend(roomId, localId);
+      }
+    } finally {
+      rt.autoRetryInFlight = false;
+    }
+  };
+
+  const handleSseConnectionChange = (following: boolean, aborted: boolean): void => {
+    const before = get();
+    if (!following && !aborted && before.sseConnected) {
+      desktopPerf.incrementCounter("sse_reconnect");
+    }
+    const nextMode =
+      before.connectionMode === "preview" || before.connectionMode === "signed_out"
+        ? before.connectionMode
+        : following
+          ? before.failover?.role === "fallback"
+            ? "fallback"
+            : "live"
+          : before.connectionMode === "no_internet" || before.failover?.health === "no_internet"
+            ? "no_internet"
+            : "reconnecting";
+    set({ sseConnected: following, connectionMode: nextMode });
+    if (isDisconnectedMode(before.connectionMode) && (nextMode === "live" || nextMode === "fallback")) {
+      retryPendingFailedSends().catch(() => undefined);
+    }
+  };
+
+  const handleIncomingChatMessage = (
+    roomId: number,
+    msg: ChatMsg,
+    opts?: { turn?: number | null; agentId?: string | null; clientId?: string | null; updateRoomPreview?: boolean },
+  ): void => {
+    rt.liveStore.getState().handOff(roomId, opts?.turn ?? undefined, msg.id, opts?.agentId ?? undefined);
+    const cur = get();
+    const alreadyInRoom = (cur.roomMessages[roomId] ?? []).some((m) => m.id === msg.id);
+    const isInactiveWindow = typeof document !== "undefined" && (document.hidden || !document.hasFocus());
+    const isOtherRoom = cur.route.kind !== "room" || cur.activeRoom !== roomId;
+    if (
+      !msg.mine &&
+      !alreadyInRoom &&
+      cur.connectionMode !== "preview" &&
+      (isInactiveWindow || isOtherRoom) &&
+      !rt.notifiedMsgIds.has(msg.id)
+    ) {
+      rt.notifiedMsgIds.add(msg.id);
+      const excerpt = msg.text.replace(/\s+/g, " ").trim().slice(0, 200);
+      notifyRoomOs({
+        roomId,
+        importance: "normal",
+        body: excerpt || "New message",
+        deepLink: `opensecond://room/${roomId}`,
+      });
+    }
+    const clientIdMap = opts?.clientId ? new Map([[msg.id, opts.clientId]]) : undefined;
+    set((prev) => {
+      const list = prev.roomMessages[roomId] ?? [];
+      const merged = reconcileOptimisticMessages(list, [msg], rt.optimisticMeta, clientIdMap);
+      const pruned = pruneStoreRooms(rt, prev, { ...prev.roomMessages, [roomId]: merged }, prev.roomHasEarlier, prev.pinnedByRoom, roomId);
+      if (prev.connectionMode !== "preview" && prev.primaryUrl) {
+        const bridge = getDesktopBridge();
+        if (hasMirrorPersistence(bridge)) {
+          const sanitizedMsg = sanitizeMessagesForCache([msg]);
+          if (sanitizedMsg.length > 0) {
+            bridge.mirror.upsertRoomMessages(prev.primaryUrl, roomId, sanitizedMsg).catch(() => undefined);
+          }
+        } else {
+          persistRoomSnapshot(prev.primaryUrl, roomId, merged, prev.pinnedByRoom[roomId]);
+        }
+      }
+
+      const prevState = prev.state;
+      if (!prevState) return pruned;
+      const shouldUpdateChat = prevState.room === roomId;
+      const shouldUpdatePreview = opts?.updateRoomPreview !== false && Boolean(prevState.rooms) && !msg.event;
+      const prevViewingOtherRoom = prev.route.kind !== "room" || prev.activeRoom !== roomId;
+      const nextRooms = shouldUpdatePreview
+        ? prevState.rooms?.map((r) => {
+            if (r.id !== roomId) return r;
+            const newer = r.lastId == null || msg.id >= r.lastId;
+            const bumpUnread = !msg.mine && !alreadyInRoom && prevViewingOtherRoom;
+            if (!newer && !bumpUnread) return r;
+            const preview = msg.text.replace(/\s+/g, " ").trim().slice(0, 140);
+            return {
+              ...r,
+              ...(newer
+                ? {
+                    last: preview || r.last,
+                    lastId: msg.id,
+                    lastAt: msg.at ?? r.lastAt,
+                    lastMine: msg.mine,
+                  }
+                : {}),
+              ...(bumpUnread ? { unread: (r.unread ?? 0) + 1 } : {}),
+            };
+          })
+        : prevState.rooms;
+
+      const nextState =
+        shouldUpdateChat || nextRooms !== prevState.rooms
+          ? {
+              ...prevState,
+              ...(shouldUpdateChat ? { chat: reconcileOptimisticMessages(prevState.chat, [msg], rt.optimisticMeta, clientIdMap) } : {}),
+              ...(nextRooms !== prevState.rooms ? { rooms: nextRooms } : {}),
+            }
+          : prevState;
+
+      return {
+        ...pruned,
+        state: nextState,
+      };
+    });
+  };
+
+  const mergeQueuedWithOptimistic = (
+    roomId: number,
+    prevQueued: readonly QueuedMessage[] | undefined,
+    serverQueued: readonly QueuedMessage[],
+  ): QueuedMessage[] => {
+    const metaMap = rt.optimisticMeta;
+    if (!metaMap || !prevQueued || prevQueued.length === 0) return [...serverQueued];
+    const pendingOptimistic = prevQueued.filter((q) => {
+      if (q.id >= 0) return false;
+      const meta = metaMap.get(q.id);
+      if (!meta || !meta.queued || meta.roomId !== roomId) return false;
+      if (serverQueued.some((s) => (s.fullText ?? s.text).trim() === meta.text.trim())) {
+        metaMap.delete(q.id);
+        return false;
+      }
+      return true;
+    });
+    return pendingOptimistic.length > 0 ? [...serverQueued, ...pendingOptimistic] : [...serverQueued];
+  };
+
+  const applyRoomStreamEvent = (room: number, evt: RoomStreamEvent): void => {
+    const ls = rt.liveStore.getState();
+    switch (evt.kind) {
+      case "snapshot":
+        ls.applySnapshot(room, evt.payload);
+        if (evt.payload.live?.context !== undefined) {
+          const liveContext = evt.payload.live.context ?? null;
+          set((prev) => ({
+            roomContextByRoom: { ...prev.roomContextByRoom, [room]: liveContext },
+            state: prev.state && prev.state.room === room ? { ...prev.state, roomContext: liveContext } : prev.state,
+          }));
+        }
+        break;
+      case "delta":
+        ls.applyDelta(room, evt.payload);
+        break;
+      case "think":
+        ls.applyThink(room, evt.payload);
+        break;
+      case "step":
+        ls.applyStep(room, evt.payload);
+        break;
+      case "plan":
+        ls.applyPlan(room, evt.payload);
+        break;
+      case "subagent":
+        ls.applySubagent(room, evt.payload);
+        break;
+      case "typing":
+        ls.applyTyping(room, evt.payload);
+        break;
+      case "queue": {
+        const serverQueued = evt.payload.queued;
+        if (rt.optimisticMeta) {
+          for (const [id, meta] of rt.optimisticMeta) {
+            if (meta.roomId === room && meta.queued && serverQueued.some((q) => (q.fullText ?? q.text).trim() === meta.text.trim())) {
+              rt.optimisticMeta.delete(id);
+            }
+          }
+        }
+        set((prev) => ({
+          queuedByRoom: { ...prev.queuedByRoom, [room]: serverQueued },
+          state: prev.state && prev.state.room === room ? { ...prev.state, queued: serverQueued } : prev.state,
+        }));
+        break;
+      }
+      case "chat_message":
+        handleIncomingChatMessage(room, evt.payload.message, {
+          turn: evt.payload.turn,
+          agentId: evt.payload.agentId,
+          updateRoomPreview: false,
+        });
+        break;
+      case "turn_end":
+        ls.endTurn(room, evt.payload.turn, evt.payload.agentId, evt.payload.reason);
+        get()
+          .refreshRoomState(room)
+          .catch(() => undefined);
+        break;
+    }
+  };
+
+  const stopHomeStream = () => {
+    rt.homeSseAbort?.abort();
+    rt.homeSseAbort = null;
+    rt.homeStreamId = null;
+    rt.homeStreamClient = null;
+    rt.homeFocusRoom = null;
     if (rt.pollTimer !== null) {
       clearInterval(rt.pollTimer);
       rt.pollTimer = null;
     }
   };
 
+  const stopRoomStream = () => {
+    activeStream = null;
+    rt.sseAbort?.abort();
+    rt.sseAbort = null;
+    if (rt.pollTimer !== null && !rt.homeSseAbort) {
+      clearInterval(rt.pollTimer);
+      rt.pollTimer = null;
+    }
+  };
+
   const stopStreams = () => {
+    stopHomeStream();
     stopRoomStream();
     rt.connSseAbort?.abort();
     rt.connSseAbort = null;
     rt.prefetchAbort?.abort();
     rt.prefetchAbort = null;
+    rt.homeLastSeq = 0;
   };
 
   const startConnectionsStream = (activeClient: OpenSecondApiClient) => {
@@ -159,7 +405,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     const prev = get();
     const room = reconciled.room;
     const existing = prev.roomMessages[room] ?? [];
-    const mergedChat = existing.length === 0 ? reconciled.chat : reconcileHydratedRoomMessages(existing, reconciled.chat);
+    const mergedChat = existing.length === 0 ? reconciled.chat : reconcileOptimisticMessages(existing, reconciled.chat, rt.optimisticMeta);
     const serverPinned = reconciled.pinned ?? [];
     const syncedChat = syncMessagePinFlags(mergedChat, serverPinned);
 
@@ -200,8 +446,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
       rt.seenApprovalIds.add(appr.id);
     }
 
-    // Clear optimistic failures/local echoes when real messages arrive cleanly.
-    const nextQueued = reconciled.queued ?? [];
+    const nextQueued = mergeQueuedWithOptimistic(room, prev.queuedByRoom[room], reconciled.queued ?? []);
     const busyMode: BusySendMode = reconciled.busySendMode ?? prev.busySendMode ?? "queue";
     const showContextIndicator = reconciled.showContextIndicator ?? prev.showContextIndicator ?? true;
     const roomContext = reconciled.roomContext ?? reconciled.live?.context ?? null;
@@ -232,7 +477,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
             queued: prev.state.queued,
             t3Running: prev.state.t3Running,
           }
-        : reconciled;
+        : { ...reconciled, chat: syncedChat, queued: nextQueued };
 
     const nextHasEarlier =
       existing.length > reconciled.chat.length ? (prev.roomHasEarlier[room] ?? reconciled.earlier) : reconciled.earlier;
@@ -338,128 +583,15 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
         delivery,
         signal: controller.signal,
         onConnection: (following) => {
-          if (!following && !controller.signal.aborted && get().sseConnected) {
-            desktopPerf.incrementCounter("sse_reconnect");
-          }
+          if (controller.signal.aborted) return;
           rt.liveStore.getState().setFollowing(room, following);
-          set((s) => ({
-            sseConnected: following,
-            connectionMode:
-              s.connectionMode === "preview"
-                ? "preview"
-                : following
-                  ? s.failover?.role === "fallback"
-                    ? "fallback"
-                    : "live"
-                  : s.connectionMode === "no_internet" || s.failover?.health === "no_internet"
-                    ? "no_internet"
-                    : "reconnecting",
-          }));
+          handleSseConnectionChange(following, controller.signal.aborted);
         },
         onLegacyLive: (live) => {
           rt.liveStore.getState().set(room, live);
         },
         onStreamEvent: (evt) => {
-          const ls = rt.liveStore.getState();
-          switch (evt.kind) {
-            case "snapshot":
-              ls.applySnapshot(room, evt.payload);
-              if (evt.payload.live?.context !== undefined) {
-                const liveContext = evt.payload.live.context ?? null;
-                set((prev) => ({
-                  roomContextByRoom: { ...prev.roomContextByRoom, [room]: liveContext },
-                  state: prev.state && prev.state.room === room ? { ...prev.state, roomContext: liveContext } : prev.state,
-                }));
-              }
-              break;
-            case "delta":
-              ls.applyDelta(room, evt.payload);
-              break;
-            case "think":
-              ls.applyThink(room, evt.payload);
-              break;
-            case "step":
-              ls.applyStep(room, evt.payload);
-              break;
-            case "plan":
-              ls.applyPlan(room, evt.payload);
-              break;
-            case "subagent":
-              ls.applySubagent(room, evt.payload);
-              break;
-            case "typing":
-              ls.applyTyping(room, evt.payload);
-              break;
-            case "queue": {
-              const nextQueued = evt.payload.queued;
-              set((prev) => ({
-                queuedByRoom: { ...prev.queuedByRoom, [room]: nextQueued },
-                state: prev.state && prev.state.room === room ? { ...prev.state, queued: nextQueued } : prev.state,
-              }));
-              break;
-            }
-            case "chat_message": {
-              const msg = evt.payload.message;
-              ls.handOff(room, evt.payload.turn, msg.id, evt.payload.agentId);
-              const cur = get();
-              const alreadyInRoom = (cur.roomMessages[room] ?? []).some((m) => m.id === msg.id);
-              const isInactiveWindow = typeof document !== "undefined" && (document.hidden || !document.hasFocus());
-              const isOtherRoom = cur.route.kind !== "room" || cur.activeRoom !== room;
-              if (
-                !msg.mine &&
-                !alreadyInRoom &&
-                cur.connectionMode !== "preview" &&
-                (isInactiveWindow || isOtherRoom) &&
-                !rt.notifiedMsgIds.has(msg.id)
-              ) {
-                rt.notifiedMsgIds.add(msg.id);
-                const excerpt = msg.text.replace(/\s+/g, " ").trim().slice(0, 200);
-                notifyRoomOs({
-                  roomId: room,
-                  importance: "normal",
-                  body: excerpt || "New message",
-                  deepLink: `opensecond://room/${room}`,
-                });
-              }
-              set((prev) => {
-                const list = prev.roomMessages[room] ?? [];
-                const merged = mergeMessagesById(list, [msg]);
-                const pruned = pruneStoreRooms(
-                  rt,
-                  prev,
-                  { ...prev.roomMessages, [room]: merged },
-                  prev.roomHasEarlier,
-                  prev.pinnedByRoom,
-                  room,
-                );
-                if (prev.connectionMode !== "preview" && prev.primaryUrl) {
-                  const bridge = getDesktopBridge();
-                  if (hasMirrorPersistence(bridge)) {
-                    const sanitizedMsg = sanitizeMessagesForCache([msg]);
-                    if (sanitizedMsg.length > 0) {
-                      bridge.mirror.upsertRoomMessages(prev.primaryUrl, room, sanitizedMsg).catch(() => undefined);
-                    }
-                  } else {
-                    persistRoomSnapshot(prev.primaryUrl, room, merged, prev.pinnedByRoom[room]);
-                  }
-                }
-                return {
-                  ...pruned,
-                  state:
-                    prev.state && prev.state.room === room
-                      ? { ...prev.state, chat: mergeMessagesById(prev.state.chat, [msg]) }
-                      : prev.state,
-                };
-              });
-              break;
-            }
-            case "turn_end":
-              ls.endTurn(room, evt.payload.turn, evt.payload.agentId, evt.payload.reason);
-              get()
-                .refreshRoomState(room)
-                .catch(() => undefined);
-              break;
-          }
+          applyRoomStreamEvent(room, evt);
         },
         onApprovals: () => {
           get()
@@ -517,6 +649,228 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     }, 10_000);
   };
 
+  const pushLiveFocus = async (activeClient: OpenSecondApiClient, streamId: string, roomId: number): Promise<void> => {
+    const seq = (rt.homeFocusSyncSeq ?? 0) + 1;
+    rt.homeFocusSyncSeq = seq;
+    const controller = rt.homeSseAbort;
+    try {
+      const res = await activeClient.setLiveFocus({ streamId, room: roomId }, controller?.signal);
+      if (seq !== rt.homeFocusSyncSeq || rt.client !== activeClient || rt.homeSseAbort !== controller || controller?.signal.aborted) {
+        return;
+      }
+      if (res.ok) {
+        rt.liveStore.getState().setFollowing(roomId, true);
+      } else if (res.streamNotFound) {
+        rt.homeStreamId = null;
+        startHomeStream(activeClient);
+      } else if (res.unsupported) {
+        rt.homeStreamSupported = false;
+        stopHomeStream();
+        startRoomStream(activeClient, get().activeRoom);
+      }
+    } catch {
+      // Transient focus update error leaves stream alive until reconnect or next switch
+    }
+  };
+
+  const startHomeStream = (activeClient: OpenSecondApiClient): void => {
+    if (typeof activeClient.followHomeLive !== "function") {
+      startRoomStream(activeClient, get().activeRoom);
+      return;
+    }
+    stopHomeStream();
+    stopRoomStream();
+    const controller = new AbortController();
+    const initialRoom = get().activeRoom;
+    let openedFocusRoom = initialRoom;
+    rt.homeSseAbort = controller;
+    rt.homeStreamClient = activeClient;
+    rt.homeStreamId = null;
+    rt.homeFocusRoom = initialRoom;
+
+    activeClient
+      .followHomeLive({
+        signal: controller.signal,
+        getSince: () => rt.homeLastSeq ?? 0,
+        getFocusRoom: () => {
+          openedFocusRoom = rt.homeFocusRoom ?? get().activeRoom;
+          return openedFocusRoom;
+        },
+        onStreamReady: (streamId) => {
+          if (controller.signal.aborted || rt.client !== activeClient) return;
+          rt.homeStreamId = streamId;
+          const targetRoom = rt.homeFocusRoom ?? get().activeRoom;
+          if (targetRoom !== openedFocusRoom) {
+            pushLiveFocus(activeClient, streamId, targetRoom).catch(() => undefined);
+          }
+        },
+        onConnection: (following) => {
+          if (controller.signal.aborted) return;
+          if (!following) rt.homeStreamId = null;
+          const focused = rt.homeFocusRoom ?? get().activeRoom;
+          rt.liveStore.getState().setFollowing(focused, following);
+          handleSseConnectionChange(following, controller.signal.aborted);
+        },
+        onUnsupported: () => {
+          if (controller.signal.aborted || rt.client !== activeClient) return;
+          rt.homeStreamSupported = false;
+          stopHomeStream();
+          startRoomStream(activeClient, get().activeRoom);
+        },
+        onEvent: (evt) => {
+          if (controller.signal.aborted) return;
+          if (typeof evt.seq === "number" && evt.seq > (rt.homeLastSeq ?? 0)) {
+            rt.homeLastSeq = evt.seq;
+          }
+          switch (evt.kind) {
+            case "chat_message":
+              handleIncomingChatMessage(evt.roomId, evt.message, {
+                turn: evt.turn,
+                agentId: evt.agentId,
+                clientId: evt.clientId ?? evt.message.clientId ?? null,
+                updateRoomPreview: true,
+              });
+              break;
+            case "room_updated":
+              activeClient.resetStateCache();
+              if (evt.deleted) {
+                get().removeRoomLocally(evt.roomId);
+              }
+              get()
+                .refreshRoomState()
+                .catch(() => undefined);
+              break;
+            case "group_info_updated":
+            case "approval_updated":
+            case "thread_updated":
+            case "agent_updated":
+              activeClient.resetStateCache();
+              get()
+                .refreshRoomState()
+                .catch(() => undefined);
+              break;
+            case "space_updated":
+              activeClient.resetStateCache();
+              if (evt.deleted) {
+                set((s) => ({
+                  spaces: s.spaces.filter((sp) => sp.id !== evt.spaceId),
+                  activeSpaceId: s.activeSpaceId === evt.spaceId ? 1 : s.activeSpaceId,
+                }));
+              } else if (evt.space) {
+                const space = evt.space;
+                set((s) => ({
+                  spaces: [...s.spaces.filter((sp) => sp.id !== space.id), space],
+                  spacesLoaded: true,
+                }));
+              }
+              get()
+                .refreshSpaces()
+                .catch(() => undefined);
+              get()
+                .refreshRoomState()
+                .catch(() => undefined);
+              break;
+          }
+        },
+        onStreamEvent: (streamEvt, streamFocusRoom) => {
+          if (controller.signal.aborted) return;
+          const targetRoom = rt.homeFocusRoom ?? streamFocusRoom ?? get().activeRoom;
+          applyRoomStreamEvent(targetRoom, streamEvt);
+        },
+        onApprovals: () => {
+          get()
+            .refreshRoomState(rt.homeFocusRoom ?? get().activeRoom)
+            .catch(() => undefined);
+        },
+        onRoomNotifications: (evt) => {
+          activeClient.resetStateCache();
+          get().applyRoomNotificationsEvent(evt);
+        },
+        onRoomContext: (evt) => {
+          activeClient.resetStateCache();
+          get().applyRoomContextEvent(evt);
+        },
+        onRooms: (evt) => {
+          activeClient.resetStateCache();
+          if (evt.kind === "deleted") {
+            get().removeRoomLocally(evt.room);
+          }
+          get()
+            .refreshRoomState()
+            .catch(() => undefined);
+        },
+        onTaskLive: (evt) => {
+          activeClient.resetStateCache();
+          const curState = get();
+          const room = rt.homeFocusRoom ?? curState.activeRoom;
+          const prevEvt = curState.taskLiveById[evt.taskId];
+          const seenInStore = Boolean(curState.state?.issues?.some((iss) => iss.id === evt.taskId));
+          const seenInExecutions = Boolean(curState.state?.executions?.some((e) => e.task === evt.taskId));
+          const prevRunning = prevEvt ? prevEvt.state === "running" || prevEvt.state === "queued" : false;
+          const nextRunning = evt.state === "running" || evt.state === "queued";
+          get().applyTaskLiveEvent(evt);
+          if (!seenInStore || prevRunning !== nextRunning || (nextRunning && !seenInExecutions)) {
+            get()
+              .refreshRoomState(room)
+              .catch(() => undefined);
+          }
+        },
+        onOnboardingChanged: (evt) => {
+          get().applyOnboardingChanged(evt);
+        },
+        onGoals: () => {
+          get().bumpGoalsVersion();
+        },
+        onPluginEvent: (evt) => {
+          get().applyPluginEvent(evt);
+        },
+        onUnscopedChatMessage: (evt) => {
+          if (controller.signal.aborted) return;
+          handleIncomingChatMessage(rt.homeFocusRoom ?? get().activeRoom, evt.payload.message, {
+            turn: evt.payload.turn,
+            agentId: evt.payload.agentId,
+            updateRoomPreview: true,
+          });
+        },
+      })
+      .catch(() => undefined);
+
+    rt.pollTimer = setInterval(() => {
+      get()
+        .refreshRoomState(get().activeRoom)
+        .catch(() => undefined);
+    }, 10_000);
+  };
+
+  const startLiveStream = (activeClient: OpenSecondApiClient, room: number): void => {
+    if ((rt.homeStreamSupported ?? true) && typeof activeClient.followHomeLive === "function") {
+      startHomeStream(activeClient);
+      return;
+    }
+    startRoomStream(activeClient, room);
+  };
+
+  const focusLiveRoom = (room: number): void => {
+    if (!rt.client) return;
+    if ((rt.homeStreamSupported ?? true) && rt.homeSseAbort && rt.homeStreamClient === rt.client) {
+      const prevFocus = rt.homeFocusRoom;
+      rt.homeFocusRoom = room;
+      if (prevFocus !== null && prevFocus !== room) {
+        // Flip following off without wiping byRoom[prevFocus], so background live turns stay visible and LRU-protected.
+        rt.liveStore.setState((ls) => ({ following: { ...ls.following, [prevFocus]: false } }));
+      }
+      if (rt.homeStreamId) {
+        pushLiveFocus(rt.client, rt.homeStreamId, room).catch(() => undefined);
+      }
+      return;
+    }
+    if (!(rt.homeStreamSupported ?? true)) {
+      startRoomStream(rt.client, room);
+      return;
+    }
+    startHomeStream(rt.client);
+  };
+
   const preloadTopRooms = async (opts?: { spaceId?: number }): Promise<void> => {
     const cur = get();
     if (!rt.client || !cur.primaryUrl || !cur.state || isPreloadBlockedMode(cur.connectionMode)) return;
@@ -535,11 +889,16 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
 
   return {
     notifyRoomOs,
+    stopHomeStream,
     stopRoomStream,
     stopStreams,
     startConnectionsStream,
     applyServerState,
+    startHomeStream,
     startRoomStream,
+    startLiveStream,
+    focusLiveRoom,
+    retryPendingFailedSends,
     preloadTopRooms,
   };
 }

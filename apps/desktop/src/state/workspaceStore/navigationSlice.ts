@@ -163,10 +163,15 @@ export function createNavigationSlice(
           prev.connectionMode === "preview"
             ? null
             : pruneStoreRooms(rt, s, s.roomMessages, s.roomHasEarlier, s.pinnedByRoom, roomId, roomId);
+        const clearedUnreadState =
+          prev.connectionMode !== "preview" && s.state?.rooms?.some((r) => r.id === roomId && (r.unread ?? 0) > 0)
+            ? { ...s.state, rooms: s.state.rooms.map((r) => (r.id === roomId ? { ...r, unread: 0 } : r)) }
+            : s.state;
         return {
           activeRoom: roomId,
           route: { kind: "room", roomId },
           liveTurn: liveState.byRoom[roomId] ?? null,
+          ...(clearedUnreadState !== s.state ? { state: clearedUnreadState } : {}),
           ...(syncSpace !== undefined ? { activeSpaceId: syncSpace } : {}),
           ...pruned,
         };
@@ -238,7 +243,7 @@ export function createNavigationSlice(
         } else {
           recordNet().catch(() => undefined);
         }
-        sync.startRoomStream(rt.client, roomId);
+        sync.focusLiveRoom(roomId);
       }
     },
 

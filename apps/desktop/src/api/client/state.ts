@@ -1,3 +1,4 @@
+import type { SetLiveFocusResult } from "@opensecond/client-api/liveFocus";
 import type { ThemeChange, ThemePage } from "@/design-system/theme/types.ts";
 import {
   decodeGoalsEvent,
@@ -11,9 +12,10 @@ import {
   decodeTaskLiveEvent,
   parseSse,
 } from "../sse.ts";
-import { LIVE_STREAM_V5, type ApprovalsEvent, type Live, type OpenSecondState } from "../types.ts";
+import { LIVE_STREAM_V5, type ApprovalsEvent, type Live, type LiveFocusRequest, type OpenSecondState } from "../types.ts";
 import { LIVE_DELIVERY_BUFFERED, LOOKING_HEADER, SSE_EVENTS } from "../wire.ts";
 import { ApiError } from "./errors.ts";
+import type { DesktopFollowHomeLiveOptions } from "./homeLiveLazy.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T30, type FollowRoomLiveOptions } from "./types.ts";
 
@@ -72,6 +74,16 @@ export function createStateEndpoints(t: ApiTransport) {
 
     postTheme(change: ThemeChange): Promise<ThemePage> {
       return t.post<ThemePage>("theme", change);
+    },
+
+    async setLiveFocus(request: LiveFocusRequest, signal?: AbortSignal): Promise<SetLiveFocusResult> {
+      const { runSetLiveFocus } = await import("./homeLiveLazy.ts");
+      return runSetLiveFocus(t, request, signal);
+    },
+
+    async followHomeLive(options: DesktopFollowHomeLiveOptions): Promise<void> {
+      const { runFollowHomeLive } = await import("./homeLiveLazy.ts");
+      return runFollowHomeLive(t, options);
     },
 
     async followRoomLive(options: FollowRoomLiveOptions): Promise<void> {

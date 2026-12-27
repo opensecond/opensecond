@@ -28,12 +28,17 @@ export function sanitizeStateForCache(state: OpenSecondState): OpenSecondState {
   return { ...state, busy: false, live: null, auth: null, queued: [], chat: sanitizeMessagesForCache(state.chat ?? []) };
 }
 
-/** Merges hydrated cached messages with live server messages (live wins on matching IDs), ordered oldest-first. */
+/** Merges hydrated cached messages with live server messages (live wins on matching IDs), keeping real IDs ascending before negative optimistic IDs. */
 export function reconcileHydratedRoomMessages(cached: readonly ChatMsg[], live: readonly ChatMsg[]): ChatMsg[] {
   const byId = new Map<number, ChatMsg>();
   for (const m of cached) byId.set(m.id, m);
   for (const m of live) byId.set(m.id, m);
-  return [...byId.values()].sort((a, b) => a.id - b.id);
+  return [...byId.values()].sort((a, b) => {
+    const aPos = a.id > 0;
+    const bPos = b.id > 0;
+    if (aPos !== bPos) return aPos ? -1 : 1;
+    return aPos ? a.id - b.id : b.id - a.id;
+  });
 }
 
 export interface HydratedWorkspaceResult {

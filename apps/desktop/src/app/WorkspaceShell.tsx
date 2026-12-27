@@ -132,6 +132,20 @@ export function WorkspaceShell({
   const quickNoteOpen = useWorkspace((s) => s.quickNoteOpen);
   useLiteTokenForwarding();
 
+  useEffect(() => {
+    let disposed = false;
+    let cleanup: (() => void) | undefined;
+    import("@/plugins/kernel.ts")
+      .then(({ bindDesktopKernelLifecycle }) => {
+        if (!disposed) cleanup = bindDesktopKernelLifecycle(store);
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      cleanup?.();
+    };
+  }, [store]);
+
   const panelRoute = route;
   const showRightSidebar = panelRoute.kind === "room" && roomSidebarOpen;
   const isLinuxElectron = Boolean(platform?.isElectron && platform.platform === "linux");

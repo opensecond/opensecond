@@ -3,15 +3,81 @@ import { inferFileMimeType } from "@/features/fileViewer/fileViewerUtils.ts";
 import { isDefaultRoomNotificationPrefs, normalizeRoomNotificationPrefs } from "../roomNotifications.ts";
 import { PREVIEW_MESSAGES_BY_ROOM, PREVIEW_PINNED_BY_ROOM } from "../previewFixtures.ts";
 import { isW1Demo, w1MessagesByRoom } from "../w1Fixtures.ts";
-import type { ComposerAttachment, WorkspaceState } from "./types.ts";
+import type { ComposerAttachment, OptimisticMessageMeta, WorkspaceState } from "./types.ts";
 
 const MAX_PLUGIN_EVENTS = 50;
+
+/** Orders real positive server IDs ascending first, then negative optimistic IDs descending (`-1`, `-2`, …) at the tail. */
+function compareChatMsgOrder(a: ChatMsg, b: ChatMsg): number {
+  const aPos = a.id > 0;
+  const bPos = b.id > 0;
+  if (aPos !== bPos) return aPos ? -1 : 1;
+  return aPos ? a.id - b.id : b.id - a.id;
+}
 
 function mergeMessagesById(older: readonly ChatMsg[], newer: readonly ChatMsg[]): ChatMsg[] {
   const byId = new Map<number, ChatMsg>();
   for (const m of older) byId.set(m.id, m);
   for (const m of newer) byId.set(m.id, m);
-  return [...byId.values()].sort((a, b) => a.id - b.id);
+  return [...byId.values()].sort(compareChatMsgOrder);
+}
+
+/**
+ * Reconciles incoming server messages against in-flight negative-ID optimistic bubbles,
+ * removing matched optimistic entries 1-to-1 by `clientId` or content/order fallback.
+ */
+function reconcileOptimisticMessages(
+  existing: readonly ChatMsg[],
+  incoming: readonly ChatMsg[],
+  optimisticMeta: Map<number, OptimisticMessageMeta> | undefined,
+  incomingClientIds?: ReadonlyMap<number, string>,
+): ChatMsg[] {
+  const optimistic = existing.filter((m) => m.id < 0);
+  if (optimistic.length === 0) {
+    return mergeMessagesById(existing, incoming);
+  }
+  const orderedOptimistic = [...optimistic].sort((a, b) => b.id - a.id);
+  const consumed = new Set<number>();
+
+  for (const real of incoming) {
+    if (real.id <= 0) continue;
+    const rawClientId = (real as { clientId?: unknown }).clientId;
+    const realClientId = incomingClientIds?.get(real.id) ?? (typeof rawClientId === "string" ? rawClientId : undefined);
+    let matchedId: number | undefined;
+    if (realClientId) {
+      for (const opt of orderedOptimistic) {
+        if (consumed.has(opt.id)) continue;
+        if (optimisticMeta?.get(opt.id)?.clientId === realClientId) {
+          matchedId = opt.id;
+          break;
+        }
+      }
+    } else if (real.mine && !real.event) {
+      const realText = real.text.trim();
+      const realFileCount = real.files?.length ?? 0;
+      for (const opt of orderedOptimistic) {
+        if (consumed.has(opt.id)) continue;
+        const meta = optimisticMeta?.get(opt.id);
+        if (
+          meta &&
+          !meta.queued &&
+          real.id > meta.baseMaxRealId &&
+          opt.text.trim() === realText &&
+          (opt.files?.length ?? 0) === realFileCount
+        ) {
+          matchedId = opt.id;
+          break;
+        }
+      }
+    }
+    if (matchedId !== undefined) {
+      consumed.add(matchedId);
+      optimisticMeta?.delete(matchedId);
+    }
+  }
+
+  const keptExisting = consumed.size > 0 ? existing.filter((m) => !consumed.has(m.id)) : existing;
+  return mergeMessagesById(keptExisting, incoming);
 }
 
 function syncMessagePinFlags(messages: readonly ChatMsg[], pinned: readonly PinnedMessage[]): ChatMsg[] {
@@ -162,10 +228,12 @@ export function buildInitialPreviewRooms(
 export {
   MAX_PLUGIN_EVENTS,
   applyRoomNotificationPrefsToState,
+  compareChatMsgOrder,
   emptyEarlier,
   extractRoomNotificationsMap,
   mergeMessagesById,
   readBlobArrayBuffer,
+  reconcileOptimisticMessages,
   revokeAllAttachments,
   revokeAttachmentList,
   syncMessagePinFlags,
