@@ -1,17 +1,33 @@
-import type { ClientLifecycleEvent, ClientPlugin } from "@opensecond/client-kernel";
+import { createElement } from "react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  HOST_HTTP_TOKEN,
+  HOST_NAVIGATION_TOKEN,
+  HOST_STORAGE_TOKEN,
+  type ClientLifecycleEvent,
+  type ClientPlugin,
+  type ClientSlotKind,
+} from "@opensecond/client-kernel";
 import { createClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiTransport } from "@/api/client/transport.ts";
+import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
+import { useKernelRoomFocusState, useWorkStripItems } from "@/features/workStrip/workStripItems.ts";
+import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import {
   DESKTOP_PERF_TOKEN,
   DESKTOP_STORE_TOKEN,
+  PluginSlot,
   bindDesktopKernelLifecycle,
   clearPluginSlotRegistry,
+  createDesktopHostHttp,
   createDesktopKernel,
   getPluginSlotComponent,
   registerPluginSlotComponent,
   resetDesktopKernelForTests,
+  setDesktopKernel,
   toDesktopNetworkLink,
 } from "./index.ts";
 
@@ -54,6 +70,7 @@ function makeFakeDocument(initialHidden = false, initialFocused = true) {
 }
 
 afterEach(() => {
+  cleanup();
   clearPluginSlotRegistry();
   desktopPerf.clear();
   resetDesktopKernelForTests();
@@ -256,6 +273,240 @@ describe("desktop client kernel lifecycle", () => {
       { type: "network_change", online: true, link: "unknown" },
     ]);
     expect(onDispatchError).not.toHaveBeenCalled();
+    store.getState().dispose();
+  });
+
+  it("registers host SDK tokens, default focus/health slots, work_strip contribution, and event error accounting", () => {
+    const perf = createClientPerfBuffer({ capacity: 16 });
+    const kernel = createDesktopKernel({ services: { perf } });
+
+    expect(kernel.hasService(HOST_HTTP_TOKEN)).toBe(true);
+    expect(kernel.hasService(HOST_STORAGE_TOKEN)).toBe(true);
+    expect(kernel.hasService(HOST_NAVIGATION_TOKEN)).toBe(true);
+
+    expect(kernel.resolveSlots("right_rail").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "focus:focus-stack-rail:80",
+    ]);
+    expect(kernel.resolveSlots("task_badge").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "focus:focus-task-badge:80",
+    ]);
+    expect(kernel.resolveSlots("command_palette").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "focus:focus-commands:80",
+    ]);
+    expect(kernel.resolveSlots("settings_panel").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "focus:focus-settings:60",
+      "health:health-settings:55",
+    ]);
+    expect(kernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "health:health-sidebar:40",
+    ]);
+    expect(kernel.resolveContributions("work_strip.room_focus")).toHaveLength(1);
+    expect(kernel.resolveContributions("work_strip.room_focus")[0]?.pluginId).toBe("focus");
+
+    const throwingEventPlugin: ClientPlugin = {
+      manifest: {
+        id: "faulty-events",
+        name: "Faulty Events",
+        version: "1.0.0",
+        description: "Throws inside live event handler",
+        capabilities: ["events"],
+      },
+      setup(ctx) {
+        ctx.addDisposable(
+          ctx.onEvent("boom", () => {
+            throw new Error("event exploded");
+          }),
+        );
+      },
+    };
+    const errKernel = createDesktopKernel({ services: { perf }, plugins: [throwingEventPlugin] });
+    expect(errKernel.emitEvent({ topic: "boom" })).toBe(1);
+    expect(perf.getCounter("plugin_error")).toBe(1);
+  });
+
+  it("normalizes /api paths and forwards query, signal, timeoutMs, and methods via createDesktopHostHttp", async () => {
+    const controller = new AbortController();
+    const get = vi.fn().mockResolvedValue({ ok: "get" });
+    const post = vi.fn().mockResolvedValue({ ok: "post" });
+    const put = vi.fn().mockResolvedValue({ ok: "put" });
+    const patch = vi.fn().mockResolvedValue({ ok: "patch" });
+    const del = vi.fn().mockResolvedValue({ ok: "delete" });
+    const transport = { get, post, put, patch, del } as unknown as ApiTransport;
+
+    const http = createDesktopHostHttp(() => transport);
+    const opts = { query: { room: 7, active: true }, signal: controller.signal, timeoutMs: 3000 };
+
+    await expect(http.get("/api/plugins/focus/state", opts)).resolves.toEqual({ ok: "get" });
+    await expect(http.post("/api/plugins/focus/frames", { action: "pop" }, { timeoutMs: 1200 })).resolves.toEqual({ ok: "post" });
+    await expect(http.put("/plugins/focus/config", { enabled: true })).resolves.toEqual({ ok: "put" });
+    await expect(http.patch("plugins/external/demo", { enabled: false })).resolves.toEqual({ ok: "patch" });
+    await expect(http.delete("/api/plugins/external/demo", { query: { force: 1 }, signal: controller.signal })).resolves.toEqual({
+      ok: "delete",
+    });
+
+    expect(get).toHaveBeenCalledWith("plugins/focus/state", { room: 7, active: true }, opts);
+    expect(post).toHaveBeenCalledWith("plugins/focus/frames", { action: "pop" }, { timeoutMs: 1200 });
+    expect(put).toHaveBeenCalledWith("plugins/focus/config", { enabled: true }, undefined);
+    expect(patch).toHaveBeenCalledWith("plugins/external/demo", { enabled: false }, undefined);
+    expect(del).toHaveBeenCalledWith("plugins/external/demo", { force: 1 }, { query: { force: 1 }, signal: controller.signal });
+  });
+
+  it("syncs server plugin enablement only once loaded and forwards live pluginEvents across ring-buffer slices", () => {
+    const store = createWorkspaceStore({ demoMode: null });
+    store.setState({ plugins: [], pluginsLoaded: false, pluginEvents: [] });
+
+    const seen: string[] = [];
+    const listenerPlugin: ClientPlugin = {
+      manifest: {
+        id: "focus",
+        name: "Focus",
+        version: "1.0.0",
+        description: "Captures forwarded focus events",
+        capabilities: ["events"],
+        serverManaged: true,
+        defaultEnabled: true,
+      },
+      setup(ctx) {
+        ctx.addDisposable(
+          ctx.onEvent({ pluginId: "focus" }, (evt) => {
+            seen.push(`${evt.topic}:${evt.emittedAt ?? ""}`);
+          }),
+        );
+      },
+    };
+    const kernel = createDesktopKernel({ plugins: [listenerPlugin] });
+    const unbind = bindDesktopKernelLifecycle(store, { kernel, emitBoot: false });
+
+    // Before pluginsLoaded / any descriptor arrives, serverManaged default remains unchanged.
+    expect(kernel.isPluginEnabled("focus")).toBe(true);
+
+    const focusDesc = (enabled: boolean): PluginDescriptor => ({
+      id: "focus",
+      name: "Focus",
+      version: "1.0.0",
+      description: "Focus plugin",
+      enabled,
+      defaultEnabled: true,
+      capabilities: [],
+      hooks: [],
+      migrations: [],
+      uiSlots: [],
+      health: { status: enabled ? "healthy" : "disabled", consecutiveFailures: 0, totalFailures: 0 },
+    });
+
+    store.setState({ plugins: [focusDesc(false)], pluginsLoaded: true });
+    expect(kernel.isPluginEnabled("focus")).toBe(false);
+
+    store.setState({ plugins: [focusDesc(true)], pluginsLoaded: true });
+    expect(kernel.isPluginEnabled("focus")).toBe(true);
+
+    // Emit 55 events through the store's MAX_PLUGIN_EVENTS=50 ring slice: every single event is delivered exactly once.
+    for (let i = 0; i < 55; i += 1) {
+      const evt: PluginLiveEvent = {
+        pluginId: "focus",
+        topic: `tick-${i}`,
+        payload: { i },
+        emittedAt: `2026-12-28T00:00:${String(i).padStart(2, "0")}Z`,
+      };
+      store.getState().applyPluginEvent(evt);
+    }
+
+    expect(seen).toHaveLength(55);
+    expect(seen[0]).toBe("tick-0:2026-12-28T00:00:00Z");
+    expect(seen[54]).toBe("tick-54:2026-12-28T00:00:54Z");
+
+    // Replacing the array reference without new events does not re-emit prior events.
+    store.setState((s) => ({ pluginEvents: [...s.pluginEvents] }));
+    expect(seen).toHaveLength(55);
+
+    unbind();
+    store.getState().dispose();
+  });
+
+  it("satisfies the delete-one-extension invariant when focus and health are unregistered or kernel is null", async () => {
+    const kernel = resetDesktopKernelForTests();
+    const store = createWorkspaceStore({ demoMode: null });
+    const descriptors: PluginDescriptor[] = [
+      {
+        id: "focus",
+        name: "Focus",
+        version: "0.1.0",
+        description: "Focus extension",
+        enabled: true,
+        defaultEnabled: true,
+        capabilities: [],
+        hooks: [],
+        migrations: [],
+        uiSlots: [{ slot: "chat.rightRail", slotId: "focus-stack-rail", title: "Focus", priority: 80 }],
+        health: { status: "healthy", consecutiveFailures: 0, totalFailures: 0 },
+      },
+      {
+        id: "health",
+        name: "Health",
+        version: "0.1.0",
+        description: "Health extension",
+        enabled: true,
+        defaultEnabled: true,
+        capabilities: [],
+        hooks: [],
+        migrations: [],
+        uiSlots: [{ slot: "sidebar.section", slotId: "health-sidebar", title: "Health", priority: 40 }],
+        health: { status: "healthy", consecutiveFailures: 0, totalFailures: 0 },
+      },
+    ];
+    store.setState({ connectionMode: "preview", plugins: descriptors, pluginsLoaded: true });
+
+    expect(kernel.unregisterPlugin("focus")).toBe(true);
+    expect(kernel.unregisterPlugin("health")).toBe(true);
+
+    const slotKinds: readonly ClientSlotKind[] = ["right_rail", "task_badge", "command_palette", "settings_panel", "sidebar_section"];
+    for (const kind of slotKinds) {
+      expect(kernel.resolveSlots(kind)).toEqual([]);
+    }
+    expect(kernel.resolveContributions("work_strip.room_focus")).toEqual([]);
+    expect(kernel.emitEvent({ topic: "stack_updated", pluginId: "focus", payload: { roomId: 1 } })).toBe(0);
+    expect(kernel.emitEvent({ topic: "health_synced", pluginId: "health", payload: { daysSaved: 1 } })).toBe(0);
+
+    function WorkStripProbe() {
+      const focusState = useKernelRoomFocusState(1, true);
+      const { items } = useWorkStripItems(1);
+      return createElement(
+        "div",
+        null,
+        createElement("span", { "data-testid": "focus-state" }, focusState === null ? "null" : "present"),
+        createElement("span", { "data-testid": "has-frame" }, String(items.some((item) => item.kind === "frame"))),
+      );
+    }
+
+    const { container } = render(
+      createElement(
+        WorkspaceStoreProvider,
+        { value: store },
+        createElement(PluginSlot, { slot: "chat.rightRail", context: { roomId: 1 } }),
+        createElement(PluginSlot, { slot: "sidebar.section" }),
+        createElement(WorkStripProbe),
+      ),
+    );
+    expect(screen.queryByTestId("plugin-slot-chat.rightRail")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("plugin-slot-sidebar.section")).not.toBeInTheDocument();
+    expect(screen.getByTestId("focus-state")).toHaveTextContent("null");
+    expect(screen.getByTestId("has-frame")).toHaveTextContent("false");
+
+    // Kernel absent (pre-boot): slots and work strip stay safe and mount reactively once kernel is attached.
+    act(() => {
+      setDesktopKernel(null);
+    });
+    expect(container.querySelector("[data-testid='plugin-slot-chat.rightRail']")).toBeNull();
+
+    const restored = createDesktopKernel();
+    act(() => {
+      setDesktopKernel(restored);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("plugin-slot-chat.rightRail")).toBeInTheDocument();
+      expect(screen.getByTestId("plugin-slot-sidebar.section")).toBeInTheDocument();
+    });
+
     store.getState().dispose();
   });
 });

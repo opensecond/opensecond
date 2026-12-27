@@ -336,6 +336,7 @@ export class ApiTransport {
 
 export function createBaseMethods(t: ApiTransport): ApiClientBase {
   return {
+    transport: t,
     setLiteToken: (token: string | null) => t.setLiteToken(token),
     getBaseUrl: () => t.getBaseUrl(),
     getAccessToken: () => t.getAccessToken(),

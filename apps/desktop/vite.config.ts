@@ -258,8 +258,12 @@ export default defineConfig({
             return "home-live-lazy";
           }
           if (
-            /[\\/]src[\\/]plugins[\\/]kernel\.ts$/.test(id) ||
-            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle)\.ts$/.test(id)
+            /[\\/]src[\\/]plugins[\\/](?:kernel|hostHttp)\.ts$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]focus[\\/]roomFocusState\.ts$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]health[\\/]healthSummaryCache\.ts$/.test(id) ||
+            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host)\.ts$/.test(id) ||
+            /[\\/]packages[\\/]ext-focus[\\/]src[\\/]/.test(id) ||
+            /[\\/]packages[\\/]ext-health[\\/]src[\\/]/.test(id)
           ) {
             return "desktop-kernel-lazy";
           }

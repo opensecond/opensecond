@@ -73,18 +73,12 @@ export function getPluginRegistryVersion(): number {
   return registryVersion;
 }
 
-/** Registers lazy code-split UI slot components for OpenSecond's built-in plugins. */
+/** Registers lazy code-split UI slot components for OpenSecond's built-in plugins not yet migrated onto the extension host SDK. */
 export function registerBuiltInPluginSlots(): void {
-  registerPluginSlotComponent("focus", "focus-stack-rail", () => import("./focus/FocusRightRail.tsx"));
-  registerPluginSlotComponent("focus", "focus-task-badge", () => import("./focus/FocusTaskBadge.tsx"));
-  registerPluginSlotComponent("focus", "focus-commands", () => import("./focus/FocusCommandPalette.tsx"));
-  registerPluginSlotComponent("focus", "focus-settings", () => import("./focus/FocusSettingsPanel.tsx"));
   registerPluginSlotComponent("briefings", "briefings-settings", () => import("./briefings/BriefingsSettingsPanel.tsx"));
   registerPluginSlotComponent("briefings", "briefings-sidebar", () => import("./briefings/BriefingsSidebarSection.tsx"));
   registerPluginSlotComponent("memory", "memory-settings", () => import("./memory/MemorySettingsPanel.tsx"));
   registerPluginSlotComponent("memory", "memory-sidebar", () => import("./memory/MemorySidebarSection.tsx"));
-  registerPluginSlotComponent("health", "health-settings", () => import("./health/HealthSettingsPanel.tsx"));
-  registerPluginSlotComponent("health", "health-sidebar", () => import("./health/HealthSidebarSection.tsx"));
   registerPluginSlotComponent("perceive", "perceive-settings", () => import("./perceive/PerceiveSettingsPanel.tsx"));
   registerPluginSlotComponent("wake", "wake-settings", () => import("./wake/WakeSettingsPanel.tsx"));
   registerPluginSlotComponent("jisr", "jisr-settings", () => import("./jisr/JisrSettingsPanel.tsx"));

@@ -17,6 +17,7 @@ import type {
   WorkspaceMigrationEvent,
 } from "../types.ts";
 import type { AuthHandler } from "../sessionKeeper.ts";
+import type { ApiTransport } from "./transport.ts";
 
 export interface ApiClientConfig {
   baseUrl: string;
@@ -105,6 +106,7 @@ export { enc, filesFor, normOpts, providerPath, T30, T60, T120 };
 export type { RequestOpts };
 
 export interface ApiClientBase {
+  readonly transport?: ApiTransport;
   setLiteToken(token: string | null): void;
   getBaseUrl(): string;
   getAccessToken(): string | null;
