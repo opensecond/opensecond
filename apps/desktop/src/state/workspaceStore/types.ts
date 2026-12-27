@@ -321,6 +321,7 @@ export interface WorkspaceRuntime {
   sseAbort: AbortController | null;
   connSseAbort: AbortController | null;
   reportAbort: AbortController | null;
+  prefetchAbort: AbortController | null;
   pollTimer: ReturnType<typeof setInterval> | null;
   previewHistoryPage: number;
   notifiedMsgIds: Set<number>;
@@ -353,4 +354,5 @@ export interface WorkspaceSyncController {
   startConnectionsStream: (activeClient: OpenSecondApiClient) => void;
   applyServerState: (rawState: OpenSecondState) => void;
   startRoomStream: (activeClient: OpenSecondApiClient, room: number) => void;
+  preloadTopRooms: (options?: { spaceId?: number }) => Promise<void>;
 }

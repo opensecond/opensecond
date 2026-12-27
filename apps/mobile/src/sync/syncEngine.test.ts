@@ -974,7 +974,7 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
           roomsLimit: parsed.searchParams.get("roomsLimit"),
           messagesPerRoom: parsed.searchParams.get("messagesPerRoom"),
         });
-        if (parsed.searchParams.get("roomsLimit") === "3") {
+        if (parsed.searchParams.get("roomsLimit") === "8") {
           return Promise.resolve(
             jsonRes(
               200,
@@ -1030,7 +1030,7 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
 
     const sid = "machine:two-phase";
     await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
-    expect(syncRequests[0]).toEqual({ since: "0", rooms: "1", roomsLimit: "3", messagesPerRoom: "25" });
+    expect(syncRequests[0]).toEqual({ since: "0", rooms: "1", roomsLimit: "8", messagesPerRoom: "25" });
     expect(h.mirror.listMessages(sid, 1).map((m) => m.id)).toEqual([100]);
     expect(h.mirror.getRoom(sid, 1)?.hasEarlier).toBe(false);
     expect(h.mirror.listMessages(sid, 2)).toEqual([]);
@@ -1266,10 +1266,14 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     expect(h.imageLoads).toEqual([]);
     expect(h.mirror.listMessages(sid, 4)).toEqual([]);
 
-    // Active turn pauses prefetch entirely.
+    // Active turn on slow cellular keeps metadata/thumbnails paused and stays within the slow 3-room cap.
     activeTurn = true;
     h.engine.idlePrefetch.resetCooldown(sid);
     await h.engine.idlePrefetch.runNow(sid, 1);
+    expect(agentListHits).toBe(0);
+    expect(agentInfoHits).toBe(0);
+    expect(groupInfoHits).toBe(0);
+    expect(h.imageLoads).toEqual([]);
     expect(h.mirror.listMessages(sid, 5)).toEqual([]);
 
     // Fast link fetches agent/group metadata once, then skips redundant N+1 calls on repeat run while fresh.
@@ -1305,7 +1309,7 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
       const ifNoneMatch = new Headers(init.headers).get("If-None-Match");
       syncCalls.push({ since, roomsLimit, ifNoneMatch });
 
-      if (since === "0" && roomsLimit === "3") {
+      if (since === "0" && roomsLimit === "8") {
         return Promise.resolve(
           jsonRes(
             200,
@@ -1450,7 +1454,7 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
         });
         const since = parsed.searchParams.get("since");
         const roomsLimit = parsed.searchParams.get("roomsLimit");
-        if (since === "0" && roomsLimit === "3") {
+        if (since === "0" && roomsLimit === "8") {
           return Promise.resolve(
             jsonRes(200, {
               seq: 10,
@@ -1475,7 +1479,7 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     await h.engine.syncNow(sid, { activeRoomId: 1, triggerPrefetch: false });
 
     expect(seen).toEqual([
-      { includeSummaries: "true", roomsLimit: "3", dictHeader: null },
+      { includeSummaries: "true", roomsLimit: "8", dictHeader: null },
       { includeSummaries: null, roomsLimit: "1", dictHeader: null },
       { includeSummaries: "true", roomsLimit: null, dictHeader: "v1" },
     ]);

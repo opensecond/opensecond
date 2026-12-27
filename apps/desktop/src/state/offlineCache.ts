@@ -1,4 +1,4 @@
-import type { ChatMsg, OpenSecondState, PinnedMessage } from "@/api/types.ts";
+import type { ChatMsg, OpenSecondState, PinnedMessage, SpaceView } from "@/api/types.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { SnapshotRoomData, SnapshotWorkspaceData } from "@/shared/ipc.ts";
 
@@ -61,6 +61,73 @@ function isPinnedArray(raw: unknown): raw is PinnedMessage[] {
 export interface HydratedWorkspaceResult {
   workspace: { activeRoom: number; state: OpenSecondState } | null;
   room: { roomId: number; messages: ChatMsg[]; pinned?: PinnedMessage[] } | null;
+}
+
+export interface HydratedColdStartResult extends HydratedWorkspaceResult {
+  source: "mirror" | "legacy" | "none";
+  spaces?: SpaceView[];
+  hasEarlier?: boolean;
+}
+
+export interface CachedRoomResult {
+  source: "mirror" | "legacy" | "none";
+  messages: ChatMsg[];
+  pinned?: PinnedMessage[];
+  hasEarlier?: boolean;
+}
+
+/** Reads cold-start workspace and active-room state from the SQLite mirror first, falling back to legacy JSON snapshots. */
+export async function hydrateWorkspaceFromMirrorOrCache(serverUrl: string, activeRoom: number): Promise<HydratedColdStartResult> {
+  const bridge = getDesktopBridge();
+  const mirrorHydrated = await bridge.mirror?.hydrateColdState?.(serverUrl, activeRoom, KEPT_CACHED_MESSAGES).catch(() => null);
+  if (mirrorHydrated) {
+    const { projectOpenSecondState } = await import("@opensecond/client-sync/mappers");
+    const projected = projectOpenSecondState(mirrorHydrated, activeRoom);
+    if (projected) {
+      const sanitized = sanitizeStateForCache(projected);
+      const messages = sanitizeMessagesForCache(projected.chat ?? []);
+      const pinned = projected.pinned ?? [];
+      const spaces = mirrorHydrated.spaces.length > 0 ? mirrorHydrated.spaces.map((s) => s.data) : undefined;
+      return {
+        source: "mirror",
+        workspace: { activeRoom, state: sanitized },
+        room: messages.length > 0 || pinned.length > 0 ? { roomId: activeRoom, messages, ...(pinned.length > 0 ? { pinned } : {}) } : null,
+        ...(spaces ? { spaces } : {}),
+        hasEarlier: projected.earlier,
+      };
+    }
+  }
+  const legacy = await hydrateWorkspaceFromCache(serverUrl, activeRoom);
+  return {
+    ...legacy,
+    source: legacy.workspace || legacy.room ? "legacy" : "none",
+  };
+}
+
+/** Reads cached room messages from the SQLite mirror first, falling back to legacy JSON cache only when mirror is empty. */
+export async function readRoomFromMirrorOrCache(serverUrl: string, roomId: number): Promise<CachedRoomResult> {
+  const bridge = getDesktopBridge();
+  const [mirrorMsgs, mirrorRoom] = await Promise.all([
+    bridge.mirror?.listRoomMessages?.(serverUrl, roomId, KEPT_CACHED_MESSAGES).catch(() => [] as ChatMsg[]) ??
+      Promise.resolve([] as ChatMsg[]),
+    bridge.mirror?.getRoom?.(serverUrl, roomId).catch(() => null) ?? Promise.resolve(null),
+  ]);
+  if (Array.isArray(mirrorMsgs) && mirrorMsgs.length > 0) {
+    return {
+      source: "mirror",
+      messages: sanitizeMessagesForCache(mirrorMsgs),
+      ...(mirrorRoom ? { hasEarlier: mirrorRoom.hasEarlier } : {}),
+    };
+  }
+  const cachedRoom = await bridge.cache.readRoom(serverUrl, roomId).catch(() => null);
+  if (cachedRoom && isChatMessageArray(cachedRoom.messages) && cachedRoom.messages.length > 0) {
+    return {
+      source: "legacy",
+      messages: sanitizeMessagesForCache(cachedRoom.messages),
+      ...(isPinnedArray(cachedRoom.pinned) ? { pinned: cachedRoom.pinned } : {}),
+    };
+  }
+  return { source: "none", messages: [] };
 }
 
 /** Reads per-hut workspace and active-room snapshots before the initial `/api/state` network response returns. */
@@ -167,9 +234,8 @@ export async function clearServerOfflineCache(serverUrl: string): Promise<void> 
       pendingRoomTimers.delete(roomKey);
     }
   }
-  await getDesktopBridge()
-    .cache.clearServer(key)
-    .catch(() => undefined);
+  const bridge = getDesktopBridge();
+  await Promise.all([bridge.cache.clearServer(key).catch(() => undefined), bridge.mirror?.clearServer?.(key).catch(() => undefined)]);
 }
 
 /** Cancels all pending snapshot writes and clears the entire offline cache. */
@@ -185,7 +251,6 @@ export async function clearAllOfflineCache(): Promise<void> {
     clearTimeout(timer);
   }
   pendingRoomTimers.clear();
-  await getDesktopBridge()
-    .cache.clearAll()
-    .catch(() => undefined);
+  const bridge = getDesktopBridge();
+  await Promise.all([bridge.cache.clearAll().catch(() => undefined), bridge.mirror?.clearAll?.().catch(() => undefined)]);
 }

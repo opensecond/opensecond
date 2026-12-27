@@ -111,6 +111,22 @@ const bridge: OpenSecondBridge = {
     clearServer: (serverUrl) => ipcRenderer.invoke(IPC_CHANNELS.CACHE_CLEAR_SERVER, serverUrl),
     clearAll: () => ipcRenderer.invoke(IPC_CHANNELS.CACHE_CLEAR_ALL),
   },
+  mirror: {
+    hydrateColdState: (serverUrl, activeRoomId, messageLimit) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE, { serverUrl, activeRoomId, messageLimit }),
+    listRoomMessages: (serverUrl, roomId, limit) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES, { serverUrl, roomId, limit }),
+    getRoom: (serverUrl, roomId) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_GET_ROOM, { serverUrl, roomId }),
+    applySyncEnvelope: (serverUrl, envelope, etag, options) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE, { serverUrl, envelope, etag, options }),
+    ingestLegacyState: (serverUrl, roomId, state, etag) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE, { serverUrl, roomId, state, etag }),
+    upsertRoomMessages: (serverUrl, roomId, messages, options) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES, { serverUrl, roomId, messages, ...options }),
+    searchMessages: (serverUrl, query, roomIds) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_SEARCH_MESSAGES, { serverUrl, query, roomIds }),
+    clearServer: (serverUrl) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_CLEAR_SERVER, serverUrl),
+    clearAll: () => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_CLEAR_ALL),
+  },
   claude: {
     getStatus: (options?: ClaudeProbeOptions) => ipcRenderer.invoke(IPC_CHANNELS.CLAUDE_STATUS, options),
     signIn: (options?: ClaudeProbeOptions) => ipcRenderer.invoke(IPC_CHANNELS.CLAUDE_SIGN_IN, options),

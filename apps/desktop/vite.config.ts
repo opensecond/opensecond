@@ -241,6 +241,12 @@ export default defineConfig({
           if (/[\\/]src[\\/]features[\\/]chat[\\/](?:ThreadUpdateRow\.tsx|threadUpdates\.ts)$/.test(id)) {
             return "thread-updates-lazy";
           }
+          if (
+            /[\\/]src[\\/]state[\\/]workspaceStore[\\/]mirrorPreload\.ts$/.test(id) ||
+            /[\\/]packages[\\/]client-sync[\\/]src[\\/](?:prefetchPolicy|mappers)\.ts$/.test(id)
+          ) {
+            return "mirror-sync-lazy";
+          }
           return undefined;
         },
       },

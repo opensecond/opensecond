@@ -1,7 +1,9 @@
 import type { MirrorRoomRecord, MirrorThreadRecord } from "./mappers";
 
 /** Stage-1 bootstrap fetches metadata plus the active/top rooms for fast first paint. */
-export const STAGE1_ROOMS_LIMIT = 3;
+export const STAGE1_ROOMS_LIMIT = 8;
+export const STAGE1_ROOMS_LIMIT_CELLULAR = 3;
+export const STAGE1_ROOMS_LIMIT_SLOW = 2;
 export const STAGE1_MESSAGES_PER_ROOM = 25;
 
 /** Stage-2 background hydration fetches remaining active rooms in bounded batches. */

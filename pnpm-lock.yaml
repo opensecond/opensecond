@@ -211,9 +211,15 @@ importers:
       '@opensecond/client-api':
         specifier: workspace:*
         version: link:../../packages/client-api
+      '@opensecond/client-live':
+        specifier: workspace:*
+        version: link:../../packages/client-live
       '@opensecond/client-sync':
         specifier: workspace:*
         version: link:../../packages/client-sync
+      '@opensecond/client-sync-node':
+        specifier: workspace:*
+        version: link:../../packages/client-sync-node
       '@opensecond/connect':
         specifier: workspace:*
         version: link:../../packages/connect
@@ -388,6 +394,9 @@ importers:
       '@opensecond/client-kernel':
         specifier: workspace:*
         version: link:../../packages/client-kernel
+      '@opensecond/client-live':
+        specifier: workspace:*
+        version: link:../../packages/client-live
       '@opensecond/client-sync':
         specifier: workspace:*
         version: link:../../packages/client-sync
@@ -551,6 +560,9 @@ importers:
       '@eslint-community/eslint-plugin-eslint-comments':
         specifier: ^4.8.1
         version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))
+      '@opensecond/client-sync-node':
+        specifier: workspace:*
+        version: link:../../packages/client-sync-node
       '@types/node':
         specifier: ~22.18.13
         version: 22.18.13
@@ -709,6 +721,46 @@ importers:
         specifier: ^3.2.7
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
 
+  packages/client-live:
+    dependencies:
+      '@opensecond/api-types':
+        specifier: workspace:*
+        version: link:../api-types
+      '@opensecond/client-api':
+        specifier: workspace:*
+        version: link:../client-api
+      zustand:
+        specifier: ^5.1.0
+        version: 5.1.0(@types/react@19.3.0)(react@19.3.0)(use-sync-external-store@1.7.0(react@19.3.0))
+    devDependencies:
+      '@eslint-community/eslint-plugin-eslint-comments':
+        specifier: ^4.8.1
+        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
+      '@eslint/js':
+        specifier: ^9.39.5
+        version: 9.39.5
+      '@types/node':
+        specifier: ~22.18.13
+        version: 22.18.13
+      eslint:
+        specifier: ^9.39.5
+        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
+      eslint-config-prettier:
+        specifier: ^10.1.8
+        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
+      prettier:
+        specifier: ^3.10.1
+        version: 3.10.1
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      typescript-eslint:
+        specifier: ^8.74.0
+        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
+
   packages/client-sync:
     dependencies:
       '@noble/hashes':
@@ -717,6 +769,49 @@ importers:
       '@opensecond/api-types':
         specifier: workspace:*
         version: link:../api-types
+      '@opensecond/client-api':
+        specifier: workspace:*
+        version: link:../client-api
+      '@opensecond/client-live':
+        specifier: workspace:*
+        version: link:../client-live
+      zustand:
+        specifier: ^5.1.0
+        version: 5.1.0(@types/react@19.3.0)(react@19.3.0)(use-sync-external-store@1.7.0(react@19.3.0))
+    devDependencies:
+      '@eslint-community/eslint-plugin-eslint-comments':
+        specifier: ^4.8.1
+        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
+      '@eslint/js':
+        specifier: ^9.39.5
+        version: 9.39.5
+      '@types/node':
+        specifier: ~22.18.13
+        version: 22.18.13
+      eslint:
+        specifier: ^9.39.5
+        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
+      eslint-config-prettier:
+        specifier: ^10.1.8
+        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
+      prettier:
+        specifier: ^3.10.1
+        version: 3.10.1
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      typescript-eslint:
+        specifier: ^8.74.0
+        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
+
+  packages/client-sync-node:
+    dependencies:
+      '@opensecond/client-sync':
+        specifier: workspace:*
+        version: link:../client-sync
     devDependencies:
       '@eslint-community/eslint-plugin-eslint-comments':
         specifier: ^4.8.1

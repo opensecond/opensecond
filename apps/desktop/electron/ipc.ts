@@ -1,4 +1,14 @@
-import { app, dialog, ipcMain, Notification, shell, systemPreferences, type BrowserWindow, type SaveDialogOptions } from "electron";
+import {
+  app,
+  dialog,
+  ipcMain,
+  Notification,
+  shell,
+  systemPreferences,
+  type BrowserWindow,
+  type IpcMainInvokeEvent,
+  type SaveDialogOptions,
+} from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -37,6 +47,7 @@ import type { RunnerSidecar } from "./runnerSidecar.ts";
 import type { AppLockController } from "./lock.ts";
 import { buildElectronNotificationOptions } from "./notificationIcon.ts";
 import { exportHtmlToPdf } from "./pdfExport.ts";
+import type { MirrorIpcChannel } from "./mirrorCache.ts";
 import type { SnapshotCacheStore } from "./snapshotCache.ts";
 import type { UpdaterManager } from "./updater.ts";
 
@@ -168,6 +179,8 @@ export interface IpcDependencies {
   /** Runs this computer's worker `join` for a Home it was linked to as a Device. */
   joinHome?: (home: AccountLinkedMachine, token: string) => Promise<AccountJoinHomeResult>;
   snapshotCache?: SnapshotCacheStore;
+  /** Dispatches `mirror:*` IPC calls through the lazy-loaded SQLite mirror chunk. */
+  mirrorIpc?: (channel: MirrorIpcChannel, rawReq: unknown) => unknown;
   htmlPreview?: HtmlPreviewStore;
   /** The sealed Homes, loaded on first use. */
   sealedHomes?: () => SealedHomesApi;
@@ -271,6 +284,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     }
     deps.credentials.clearSession(serverUrl);
     deps.snapshotCache?.clearServer(serverUrl);
+    deps.mirrorIpc?.(IPC_CHANNELS.MIRROR_CLEAR_SERVER, serverUrl);
   });
 
   ipcMain.handle(IPC_CHANNELS.CREDENTIALS_LIST_SERVERS, () => {
@@ -723,6 +737,25 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.snapshotCache?.clearAll();
   });
 
+  const mirrorChannels: ReadonlyArray<[MirrorIpcChannel, unknown]> = [
+    [IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE, null],
+    [IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES, []],
+    [IPC_CHANNELS.MIRROR_GET_ROOM, null],
+    [IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE, null],
+    [IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE, false],
+    [IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES, false],
+    [IPC_CHANNELS.MIRROR_SEARCH_MESSAGES, []],
+    [IPC_CHANNELS.MIRROR_CLEAR_SERVER, undefined],
+    [IPC_CHANNELS.MIRROR_CLEAR_ALL, undefined],
+  ];
+  for (const [channel, fallback] of mirrorChannels) {
+    ipcMain.handle(channel, (event, rawReq: unknown) => {
+      assertMainRendererSender(event, deps.getWindow);
+      if (!deps.mirrorIpc) return Array.isArray(fallback) ? [] : fallback;
+      return deps.mirrorIpc(channel, rawReq);
+    });
+  }
+
   ipcMain.handle(IPC_CHANNELS.CLAUDE_STATUS, async (_event, rawOptions: unknown) => {
     const parsed = parseClaudeProbeOptions(rawOptions);
     return parsed.ok ? probeLocalClaudeStatus(parsed.value) : { state: "error" as const, loggedIn: false, detail: parsed.error };
@@ -751,4 +784,15 @@ function parseClaudeProbeOptions(raw: unknown): { ok: true; value: ClaudeProbeOp
     out[key] = clean;
   }
   return { ok: true, value: out };
+}
+
+function assertMainRendererSender(event: IpcMainInvokeEvent, getWindow: () => BrowserWindow | null): void {
+  const win = getWindow();
+  if (!win || win.isDestroyed()) return;
+  if (event.sender.id !== win.webContents.id) {
+    throw new Error("Unauthorized IPC sender");
+  }
+  if (event.senderFrame && event.senderFrame !== win.webContents.mainFrame) {
+    throw new Error("IPC calls are only allowed from the main frame");
+  }
 }

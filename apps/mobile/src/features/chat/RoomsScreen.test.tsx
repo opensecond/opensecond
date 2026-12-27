@@ -90,6 +90,7 @@ vi.mock("@/state/hooks", () => ({
 vi.mock("@/state/queries", () => ({
   useOpenSecondState: () => ({ data: mockState.stateData }),
   useDeleteRoom: () => ({ mutate: vi.fn() }),
+  usePrioritizeVisibleRooms: vi.fn(),
 }));
 vi.mock("@/state/query", () => ({ queryKeys: { allStates: ["state"] } }));
 vi.mock("@/state/roomNotifications", () => ({

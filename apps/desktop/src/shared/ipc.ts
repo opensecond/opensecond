@@ -1,3 +1,7 @@
+import type { OpenSecondState } from "@opensecond/api-types";
+import type { HydratedMirrorState, MirrorChatMsg, MirrorRoomRecord, MirrorSyncMeta } from "@opensecond/client-sync/mappers";
+import type { ApplySyncEnvelopeOptions, MirrorMessageSearchHit, SyncEnvelopeInput } from "@opensecond/client-sync/mirrorDb";
+
 export type DesktopPlatform = "darwin" | "win32" | "linux" | (string & {});
 
 export interface PlatformInfo {
@@ -284,6 +288,73 @@ export interface SnapshotWorkspaceData {
   state: unknown;
 }
 
+export interface MirrorHydrateColdStateRequest {
+  serverUrl: string;
+  activeRoomId: number;
+  messageLimit?: number;
+}
+
+export interface MirrorListRoomMessagesRequest {
+  serverUrl: string;
+  roomId: number;
+  limit?: number;
+}
+
+export interface MirrorGetRoomRequest {
+  serverUrl: string;
+  roomId: number;
+}
+
+export interface MirrorApplySyncEnvelopeRequest {
+  serverUrl: string;
+  envelope: SyncEnvelopeInput;
+  etag?: string | null;
+  options?: ApplySyncEnvelopeOptions;
+}
+
+export interface MirrorIngestLegacyStateRequest {
+  serverUrl: string;
+  roomId: number;
+  state: OpenSecondState;
+  etag?: string | null;
+}
+
+export interface MirrorUpsertRoomMessagesRequest {
+  serverUrl: string;
+  roomId: number;
+  messages: readonly MirrorChatMsg[];
+  hasEarlier?: boolean;
+  replaceAllForRoom?: boolean;
+}
+
+export interface MirrorSearchMessagesRequest {
+  serverUrl: string;
+  query: string;
+  roomIds?: readonly number[];
+}
+
+export interface DesktopMirrorBridge {
+  hydrateColdState: (serverUrl: string, activeRoomId: number, messageLimit?: number) => Promise<HydratedMirrorState | null>;
+  listRoomMessages: (serverUrl: string, roomId: number, limit?: number) => Promise<MirrorChatMsg[]>;
+  getRoom: (serverUrl: string, roomId: number) => Promise<MirrorRoomRecord | null>;
+  applySyncEnvelope: (
+    serverUrl: string,
+    envelope: SyncEnvelopeInput,
+    etag?: string | null,
+    options?: ApplySyncEnvelopeOptions,
+  ) => Promise<MirrorSyncMeta | null>;
+  ingestLegacyState: (serverUrl: string, roomId: number, state: OpenSecondState, etag?: string | null) => Promise<boolean>;
+  upsertRoomMessages: (
+    serverUrl: string,
+    roomId: number,
+    messages: readonly MirrorChatMsg[],
+    options?: { hasEarlier?: boolean; replaceAllForRoom?: boolean },
+  ) => Promise<boolean>;
+  searchMessages: (serverUrl: string, query: string, roomIds?: readonly number[]) => Promise<MirrorMessageSearchHit[]>;
+  clearServer: (serverUrl: string) => Promise<void>;
+  clearAll: () => Promise<void>;
+}
+
 export type MenuAction =
   | { kind: "about" }
   | { kind: "checkUpdates" }
@@ -380,6 +451,15 @@ export const IPC_CHANNELS = {
   CACHE_WRITE_ROOM: "opensecond:cache:writeRoom",
   CACHE_CLEAR_SERVER: "opensecond:cache:clearServer",
   CACHE_CLEAR_ALL: "opensecond:cache:clearAll",
+  MIRROR_HYDRATE_COLD_STATE: "opensecond:mirror:hydrateColdState",
+  MIRROR_LIST_ROOM_MESSAGES: "opensecond:mirror:listRoomMessages",
+  MIRROR_GET_ROOM: "opensecond:mirror:getRoom",
+  MIRROR_APPLY_SYNC_ENVELOPE: "opensecond:mirror:applySyncEnvelope",
+  MIRROR_INGEST_LEGACY_STATE: "opensecond:mirror:ingestLegacyState",
+  MIRROR_UPSERT_ROOM_MESSAGES: "opensecond:mirror:upsertRoomMessages",
+  MIRROR_SEARCH_MESSAGES: "opensecond:mirror:searchMessages",
+  MIRROR_CLEAR_SERVER: "opensecond:mirror:clearServer",
+  MIRROR_CLEAR_ALL: "opensecond:mirror:clearAll",
   CLAUDE_STATUS: "opensecond:claude:status",
   CLAUDE_SIGN_IN: "opensecond:claude:signIn",
   CLAUDE_INSTALL: "opensecond:claude:install",
@@ -517,6 +597,7 @@ export interface OpenSecondBridge {
     clearServer: (serverUrl: string) => Promise<void>;
     clearAll: () => Promise<void>;
   };
+  mirror: DesktopMirrorBridge;
   claude?: {
     getStatus: (options?: ClaudeProbeOptions) => Promise<ClaudeCliStatusSnapshot>;
     signIn: (options?: ClaudeProbeOptions) => Promise<ClaudeActionResult>;

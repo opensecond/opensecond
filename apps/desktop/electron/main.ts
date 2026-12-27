@@ -183,6 +183,14 @@ function loadSealedHomes(): { module: typeof import("./sealedHomes.ts"); homes: 
   });
   return { module: sealedHomesModule, homes: sealedHomes };
 }
+/** The local SQLite mirror lives in its own chunk (scripts/build-electron.ts), loaded on first mirror IPC call. */
+let mirrorHostModule: typeof import("./mirrorCache.ts") | null = null;
+let mirrorHost: import("./mirrorCache.ts").DesktopMirrorHost | null = null;
+function loadMirrorHost(): { module: typeof import("./mirrorCache.ts"); host: import("./mirrorCache.ts").DesktopMirrorHost } {
+  mirrorHostModule ??= createRequire(__filename)(path.join(__dirname, "mirror-cache.cjs")) as typeof import("./mirrorCache.ts");
+  mirrorHost ??= new mirrorHostModule.DesktopMirrorHost(path.join(app.getPath("userData"), "mirror"));
+  return { module: mirrorHostModule, host: mirrorHost };
+}
 const serverBinary = findServerBinary({
   platform: process.platform,
   exePath: process.execPath,
@@ -869,6 +877,10 @@ if (!gotSingleInstance) {
             isExecutableFile: nodeSidecarFs.isExecutableFile,
           }),
         snapshotCache,
+        mirrorIpc: (channel, rawReq) => {
+          const { module, host } = loadMirrorHost();
+          return module.handleMirrorIpc(host, channel, rawReq);
+        },
         htmlPreview: htmlPreviewStore,
         sealedHomes: () => loadSealedHomes().homes,
         consumePendingDeepLink: () => {
@@ -958,6 +970,11 @@ if (!gotSingleInstance) {
     htmlPreviewStore.clear();
     accountAuth?.dispose();
     sealedHomes?.close();
+    try {
+      mirrorHost?.closeAll();
+    } catch {
+      // Ignore SQLite close errors during app quit
+    }
     runnerSidecar.letGoOnQuit();
   });
 }

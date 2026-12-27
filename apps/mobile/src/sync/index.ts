@@ -38,6 +38,7 @@ export {
   type SyncFetchResult,
 } from "./syncEndpoint";
 export {
+  createReactQuerySyncBridge,
   createSyncEngine,
   type CachedRoomChat,
   type LegacySnapshotAdapter,
@@ -45,6 +46,7 @@ export {
   type SyncEngine,
   type SyncEngineDeps,
   type SyncEngineDraftTarget,
+  type SyncQueryBridge,
 } from "./syncEngine";
 export {
   DEFAULT_APP_GROUP_ID,

@@ -1,3 +1,5 @@
+import type { ChatMsg, RoomRow } from "@opensecond/api-types";
+import { STAGE1_ROOMS_LIMIT, STAGE1_ROOMS_LIMIT_CELLULAR, STAGE1_ROOMS_LIMIT_SLOW } from "./bootstrap";
 import type { MirrorChatMsg, MirrorRoomRecord, MirrorThreadRecord } from "./mappers";
 
 /** Default freshness window before background prefetch re-requests Agent Info or Group Info metadata. */
@@ -11,6 +13,7 @@ export interface NetworkPrefetchBudget {
   maxThumbnailCount: number;
   maxPrefetchRooms: number;
   topRoomsCount: number;
+  stage1RoomsLimit: number;
   concurrency: number;
   prefetchMetadataNPlusOne: boolean;
 }
@@ -21,6 +24,7 @@ export interface ResolvePrefetchBudgetInput {
   rttMs?: number | null;
   defaultTopRooms?: number;
   defaultMaxRooms?: number;
+  defaultStage1Rooms?: number;
   defaultConcurrency?: number;
 }
 
@@ -41,6 +45,7 @@ function isThreadRoomRecord(room: MirrorRoomRecord): boolean {
 export function resolveNetworkPrefetchBudget(input: ResolvePrefetchBudgetInput): NetworkPrefetchBudget {
   const defaultTopRooms = input.defaultTopRooms ?? 5;
   const defaultMaxRooms = input.defaultMaxRooms ?? 48;
+  const defaultStage1Rooms = Math.max(1, input.defaultStage1Rooms ?? STAGE1_ROOMS_LIMIT);
   const defaultConcurrency = input.defaultConcurrency ?? 2;
   const isCellular = Boolean(input.isCellular);
   const rttMs = typeof input.rttMs === "number" && Number.isFinite(input.rttMs) ? input.rttMs : null;
@@ -54,6 +59,7 @@ export function resolveNetworkPrefetchBudget(input: ResolvePrefetchBudgetInput):
       maxThumbnailCount: 0,
       topRoomsCount: cappedTop,
       maxPrefetchRooms: cappedTop,
+      stage1RoomsLimit: Math.min(defaultStage1Rooms, STAGE1_ROOMS_LIMIT_SLOW),
       concurrency: 1,
       prefetchMetadataNPlusOne: false,
     };
@@ -66,6 +72,7 @@ export function resolveNetworkPrefetchBudget(input: ResolvePrefetchBudgetInput):
       maxThumbnailCount: 6,
       topRoomsCount: Math.min(defaultTopRooms, 3),
       maxPrefetchRooms: Math.min(defaultMaxRooms, 12),
+      stage1RoomsLimit: Math.min(defaultStage1Rooms, STAGE1_ROOMS_LIMIT_CELLULAR),
       concurrency: 1,
       prefetchMetadataNPlusOne: false,
     };
@@ -77,6 +84,7 @@ export function resolveNetworkPrefetchBudget(input: ResolvePrefetchBudgetInput):
     maxThumbnailCount: Number.POSITIVE_INFINITY,
     topRoomsCount: defaultTopRooms,
     maxPrefetchRooms: defaultMaxRooms,
+    stage1RoomsLimit: defaultStage1Rooms,
     concurrency: defaultConcurrency,
     prefetchMetadataNPlusOne: true,
   };
@@ -224,4 +232,40 @@ export function extractInlineImagePaths(messages: readonly { files?: readonly { 
     }
   }
   return [...seen];
+}
+
+export type RoomPreviewLike = Pick<RoomRow, "id" | "last" | "lastAt" | "lastMine" | "lastId" | "unread">;
+
+/** The newest non-event message in a room's held chat (messages are oldest first). */
+export function latestSaidMessage(chat: readonly ChatMsg[] | undefined): ChatMsg | undefined {
+  if (!chat) return undefined;
+  for (let i = chat.length - 1; i >= 0; i -= 1) {
+    const msg = chat[i];
+    if (msg && !msg.event) return msg;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a room summary from `rooms[]` is strictly newer than the messages held locally for that room.
+ * Prefers the server's monotonic `lastId`, falling back to `lastAt`, same-millisecond `lastMine` flips,
+ * preview presence, and `unread` for older servers that omit `lastId`.
+ */
+export function isRoomChatStale(row: RoomPreviewLike | undefined, heldChat: readonly ChatMsg[] | undefined): boolean {
+  if (!row) return false;
+  const latest = latestSaidMessage(heldChat);
+  if (row.lastId != null) {
+    return latest === undefined || row.lastId > latest.id;
+  }
+  if (latest === undefined) {
+    return Boolean(row.lastAt || (row.last && row.last.trim() !== "") || row.unread > 0);
+  }
+  const rowMs = row.lastAt ? Date.parse(row.lastAt) : Number.NaN;
+  const heldMs = latest.at ? Date.parse(latest.at) : Number.NaN;
+  if (!Number.isNaN(rowMs)) {
+    if (Number.isNaN(heldMs) || rowMs > heldMs) return true;
+    if (rowMs === heldMs && row.lastMine != null && Boolean(row.lastMine) !== Boolean(latest.mine)) return true;
+  }
+  if (row.unread > 0 && latest.mine === true) return true;
+  return false;
 }

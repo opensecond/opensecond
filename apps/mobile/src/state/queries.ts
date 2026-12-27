@@ -296,6 +296,34 @@ export function useRoomOpenRefresh(
   }, [client, ready, focused, room, stale, watermark]);
 }
 
+const MAX_PRIORITIZED_VISIBLE_ROOMS = 12;
+
+/** Proactively warms visible uncached room message histories (bypassing idle cooldown, deduping in-flight). */
+export function usePrioritizeVisibleRooms(roomIds: readonly number[], enabled = true): void {
+  const ready = useSession((s) => s.status !== "starting" && s.serverUrl !== null);
+  const mirrorServerId = useMirror((s) => s.serverId ?? null);
+  const key = useMemo(() => {
+    if (!enabled || !ready || roomIds.length === 0) return "";
+    const out: number[] = [];
+    const seen = new Set<number>();
+    for (const id of roomIds) {
+      if (!Number.isFinite(id) || id <= 0 || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= MAX_PRIORITIZED_VISIBLE_ROOMS) break;
+    }
+    return out.join(",");
+  }, [enabled, ready, roomIds]);
+
+  useEffect(() => {
+    if (!key) return;
+    const sid = mirrorServerId ?? syncEngine?.getActiveServerId?.();
+    if (!sid || typeof syncEngine?.prioritizeRooms !== "function") return;
+    const ids = key.split(",").map(Number);
+    inBackground(syncEngine.prioritizeRooms(sid, ids), "queries: prioritizeVisibleRooms");
+  }, [key, mirrorServerId]);
+}
+
 /** Fetches a task page via canonical `GET /api/threads/task:{id}`, falling back to `GET /api/tasks/{id}` on older servers. */
 export async function fetchTaskPage(
   id: number,

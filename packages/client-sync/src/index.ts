@@ -2,6 +2,8 @@ export {
   planStage2RoomBatches,
   STAGE1_MESSAGES_PER_ROOM,
   STAGE1_ROOMS_LIMIT,
+  STAGE1_ROOMS_LIMIT_CELLULAR,
+  STAGE1_ROOMS_LIMIT_SLOW,
   STAGE2_BATCH_SIZE,
   STAGE2_MAX_ROOMS_CELLULAR,
   STAGE2_MAX_ROOMS_FAST,
@@ -82,11 +84,14 @@ export {
   extractInlineImagePaths,
   isMetadataFresh,
   isRoomCacheFresh,
+  isRoomChatStale,
+  latestSaidMessage,
   resolveNetworkPrefetchBudget,
   selectPrefetchRoomIds,
   type NetworkPrefetchBudget,
   type PrefetchNetworkTier,
   type ResolvePrefetchBudgetInput,
+  type RoomPreviewLike,
 } from "./prefetchPolicy";
 export {
   ensureMessagesFts,
@@ -123,6 +128,54 @@ export {
 } from "./sseGapTracker";
 export { buildFts5Query, extractSearchTokens, hasSearchPunctuation } from "./stores/search";
 export { DEFAULT_BULK_WRITE_CHUNK_SIZE } from "./stores/context";
+export {
+  createIdlePrefetcher,
+  DEFAULT_PREFETCH_THUMB_WIDTH,
+  type IdlePrefetchApi,
+  type IdlePrefetcher,
+  type IdlePrefetchOptions,
+  type PrefetchImageLoader,
+} from "./idlePrefetch";
+export {
+  createOutboxProcessor,
+  generateClientId,
+  type LocalOpsReportEntry,
+  type OpsReportOutboxPayload,
+  type OpsReviewReason,
+  type OutboxExecutionResult,
+  type OutboxKind,
+  type OutboxProcessor,
+  type OutboxProcessorOptions,
+  type PatchRoomOutboxPayload,
+  type SeenOutboxPayload,
+  type SendMessageOutboxPayload,
+} from "./outbox";
+export {
+  createSyncClient,
+  type SyncCapability,
+  type SyncClient,
+  type SyncClientOptions,
+  type SyncFetchOptions,
+  type SyncFetchResult,
+  type SyncHttp,
+} from "./syncEndpoint";
+export {
+  applyOptimisticMarkReadToState,
+  createSyncEngine,
+  quotesToWire,
+  type CachedRoomChat,
+  type LegacySnapshotAdapter,
+  type MirrorStoreState,
+  type SyncEngine,
+  type SyncEngineApi,
+  type SyncEngineChatStore,
+  type SyncEngineChatStoreState,
+  type SyncEngineDeps,
+  type SyncEngineDraftTarget,
+  type SyncPendingMessage,
+  type SyncPushPreHydrationResult,
+  type SyncQueryBridge,
+} from "./syncEngine";
 export {
   extractRoomId,
   parseSseSeq,

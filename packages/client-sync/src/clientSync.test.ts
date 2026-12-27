@@ -11,6 +11,9 @@ import {
   MIRROR_TABLES,
   planStage2RoomBatches,
   resolveNetworkPrefetchBudget,
+  STAGE1_ROOMS_LIMIT,
+  STAGE1_ROOMS_LIMIT_CELLULAR,
+  STAGE1_ROOMS_LIMIT_SLOW,
   type MirrorRoomRecord,
   type MirrorThreadRecord,
   type SqliteAdapter,
@@ -314,10 +317,15 @@ describe("@opensecond/client-sync", () => {
       [3, 6],
     ]);
 
+    expect(STAGE1_ROOMS_LIMIT).toBe(8);
+    expect(STAGE1_ROOMS_LIMIT_CELLULAR).toBe(3);
+    expect(STAGE1_ROOMS_LIMIT_SLOW).toBe(2);
+
     expect(resolveNetworkPrefetchBudget({ isCellular: true, rttMs: 450 })).toMatchObject({
       tier: "slow",
       prefetchThumbnails: false,
       maxThumbnailCount: 0,
+      stage1RoomsLimit: 2,
       prefetchMetadataNPlusOne: false,
     });
     expect(resolveNetworkPrefetchBudget({ isCellular: true, rttMs: 120 })).toMatchObject({
@@ -325,11 +333,13 @@ describe("@opensecond/client-sync", () => {
       prefetchThumbnails: true,
       maxThumbnailCount: 6,
       maxPrefetchRooms: 12,
+      stage1RoomsLimit: 3,
       prefetchMetadataNPlusOne: false,
     });
     expect(resolveNetworkPrefetchBudget({ isCellular: false, rttMs: 40 })).toMatchObject({
       tier: "fast",
       prefetchThumbnails: true,
+      stage1RoomsLimit: 8,
       prefetchMetadataNPlusOne: true,
     });
 

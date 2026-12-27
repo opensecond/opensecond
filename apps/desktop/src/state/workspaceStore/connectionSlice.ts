@@ -13,7 +13,7 @@ import { clearRoomIconCaches } from "@/features/notifications/roomIconRenderer.t
 import { applyScopeView } from "@/features/shell/channels.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { SessionTokens } from "@/shared/ipc.ts";
-import { clearServerOfflineCache, hydrateWorkspaceFromCache } from "../offlineCache.ts";
+import { clearServerOfflineCache, hydrateWorkspaceFromMirrorOrCache } from "../offlineCache.ts";
 import { extractRoomNotificationsMap, revokeAllAttachments } from "./helpers.ts";
 import { rememberLastServer } from "./preferences.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
@@ -125,6 +125,7 @@ export function createConnectionSlice(
               rt.netCleanup = null;
               rt.failoverCtrl?.stop();
               clearDesktopOpsOutbox(sessionUrl);
+              clearServerOfflineCache(sessionUrl).catch(() => undefined);
               set({
                 connectionMode: "signed_out",
                 sseConnected: false,
@@ -251,7 +252,7 @@ export function createConnectionSlice(
 
       const room = get().activeRoom;
       const normalizedCacheUrl = ctrl.getPrimaryClient().getBaseUrl();
-      hydrateWorkspaceFromCache(normalizedCacheUrl, room)
+      hydrateWorkspaceFromMirrorOrCache(normalizedCacheUrl, room)
         .then((hydrated) => {
           if (myConnectGen !== rt.connectGeneration || rt.liveStateArrived) return;
           if (!hydrated.workspace && !hydrated.room) return;
@@ -260,10 +261,18 @@ export function createConnectionSlice(
             const hydratedState = hydrated.workspace?.state ?? prev.state;
             const hydratedMessages = hydrated.room?.messages ?? hydratedState?.chat ?? prev.roomMessages[room] ?? [];
             const hydratedPinned = hydrated.room?.pinned ?? hydratedState?.pinned ?? prev.pinnedByRoom[room] ?? [];
+            const hydratedContext = hydratedState?.roomContext;
             return {
               ...(hydratedState ? { state: hydratedState, roomNotificationsByRoom: extractRoomNotificationsMap(hydratedState) } : {}),
+              ...(hydratedContext !== undefined
+                ? { roomContextByRoom: { ...prev.roomContextByRoom, [room]: hydratedContext ?? null } }
+                : {}),
               ...(hydratedMessages.length > 0 ? { roomMessages: { ...prev.roomMessages, [room]: hydratedMessages } } : {}),
+              ...(hydrated.hasEarlier !== undefined ? { roomHasEarlier: { ...prev.roomHasEarlier, [room]: hydrated.hasEarlier } } : {}),
               ...(hydratedPinned.length > 0 ? { pinnedByRoom: { ...prev.pinnedByRoom, [room]: hydratedPinned } } : {}),
+              ...(!prev.spacesLoaded && hydrated.spaces && hydrated.spaces.length > 0
+                ? { spaces: hydrated.spaces, spacesLoaded: true }
+                : {}),
             };
           });
         })
@@ -321,6 +330,9 @@ export function createConnectionSlice(
       ctrl.start();
       sync.startRoomStream(rt.client, room);
       sync.startConnectionsStream(rt.client);
+      if (stateResult.status === "fulfilled") {
+        sync.preloadTopRooms().catch(() => undefined);
+      }
       get()
         .refreshSpaces()
         .catch(() => undefined);

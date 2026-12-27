@@ -3,12 +3,23 @@ import type { BusySendMode, ChatMsg, LiveDeliveryMode, OpenSecondState, RoomNoti
 import { LIVE_DELIVERY_BUFFERED, LIVE_DELIVERY_STREAMING } from "@/api/wire.ts";
 import { resolveRoomNotificationIconDataUrl } from "@/features/notifications/roomIconRenderer.ts";
 import { agentDmRoomId, isDirectDmRoom } from "@/features/shell/sidebarRooms.ts";
+import { getDesktopBridge } from "@/platform/bridge.ts";
 import { reconcilePolledState } from "../liveStore.ts";
-import { persistRoomSnapshot, persistWorkspaceSnapshot, reconcileHydratedRoomMessages } from "../offlineCache.ts";
+import {
+  persistRoomSnapshot,
+  persistWorkspaceSnapshot,
+  reconcileHydratedRoomMessages,
+  sanitizeMessagesForCache,
+  sanitizeStateForCache,
+} from "../offlineCache.ts";
 import { isWithinQuietHours } from "../quietHours.ts";
 import { evaluateRoomNotification } from "../roomNotifications.ts";
 import { extractRoomNotificationsMap, mergeMessagesById, syncMessagePinFlags } from "./helpers.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceSyncController } from "./types.ts";
+
+function isPreloadBlockedMode(mode: string): boolean {
+  return mode === "preview" || mode === "signed_out" || mode === "no_internet" || mode === "offline";
+}
 
 /** Selects live token streaming for 1:1 direct chats and calm buffered typing heartbeats for group channels. */
 export function resolveRoomLiveDelivery(roomId: number, state: OpenSecondState | null | undefined): LiveDeliveryMode {
@@ -95,6 +106,8 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     stopRoomStream();
     rt.connSseAbort?.abort();
     rt.connSseAbort = null;
+    rt.prefetchAbort?.abort();
+    rt.prefetchAbort = null;
   };
 
   const startConnectionsStream = (activeClient: OpenSecondApiClient) => {
@@ -218,6 +231,8 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
           }
         : reconciled;
 
+    const nextHasEarlier =
+      existing.length > reconciled.chat.length ? (prev.roomHasEarlier[room] ?? reconciled.earlier) : reconciled.earlier;
     set({
       state: nextState,
       busySendMode: busyMode,
@@ -226,7 +241,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
       roomMessages: { ...prev.roomMessages, [room]: syncedChat },
       roomHasEarlier: {
         ...prev.roomHasEarlier,
-        [room]: existing.length > reconciled.chat.length ? (prev.roomHasEarlier[room] ?? reconciled.earlier) : reconciled.earlier,
+        [room]: nextHasEarlier,
       },
       pinnedByRoom: { ...prev.pinnedByRoom, [room]: serverPinned },
       queuedByRoom: { ...prev.queuedByRoom, [room]: nextQueued },
@@ -235,7 +250,15 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     });
 
     if (prev.connectionMode !== "preview" && prev.primaryUrl) {
-      if (matchesActiveRoom) persistWorkspaceSnapshot(prev.primaryUrl, room, nextState);
+      const bridge = getDesktopBridge();
+      if (matchesActiveRoom) {
+        persistWorkspaceSnapshot(prev.primaryUrl, room, nextState);
+        const sanitizedState = sanitizeStateForCache({ ...nextState, chat: syncedChat, earlier: nextHasEarlier, pinned: serverPinned });
+        bridge.mirror?.ingestLegacyState?.(prev.primaryUrl, room, sanitizedState).catch(() => undefined);
+      } else {
+        const sanitizedMsgs = sanitizeMessagesForCache(syncedChat);
+        bridge.mirror?.upsertRoomMessages?.(prev.primaryUrl, room, sanitizedMsgs, { hasEarlier: nextHasEarlier }).catch(() => undefined);
+      }
       persistRoomSnapshot(prev.primaryUrl, room, syncedChat, serverPinned);
     }
 
@@ -389,6 +412,12 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
                 const merged = mergeMessagesById(list, [msg]);
                 if (prev.connectionMode !== "preview" && prev.primaryUrl) {
                   persistRoomSnapshot(prev.primaryUrl, room, merged, prev.pinnedByRoom[room]);
+                  const sanitizedMsg = sanitizeMessagesForCache([msg]);
+                  if (sanitizedMsg.length > 0) {
+                    getDesktopBridge()
+                      .mirror?.upsertRoomMessages?.(prev.primaryUrl, room, sanitizedMsg)
+                      .catch(() => undefined);
+                  }
                 }
                 return {
                   roomMessages: { ...prev.roomMessages, [room]: merged },
@@ -464,6 +493,22 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     }, 10_000);
   };
 
+  const preloadTopRooms = async (opts?: { spaceId?: number }): Promise<void> => {
+    const cur = get();
+    if (!rt.client || !cur.primaryUrl || !cur.state || isPreloadBlockedMode(cur.connectionMode)) return;
+    rt.prefetchAbort?.abort();
+    const controller = new AbortController();
+    rt.prefetchAbort = controller;
+    const myGen = rt.connectGeneration;
+    try {
+      const { runRoomPreload } = await import("./mirrorPreload.ts");
+      if (controller.signal.aborted || myGen !== rt.connectGeneration) return;
+      await runRoomPreload({ rt, set, get, signal: controller.signal, connectGen: myGen, spaceId: opts?.spaceId });
+    } finally {
+      if (rt.prefetchAbort === controller) rt.prefetchAbort = null;
+    }
+  };
+
   return {
     notifyRoomOs,
     stopRoomStream,
@@ -471,5 +516,6 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     startConnectionsStream,
     applyServerState,
     startRoomStream,
+    preloadTopRooms,
   };
 }

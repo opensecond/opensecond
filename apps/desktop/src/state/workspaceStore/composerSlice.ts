@@ -2,6 +2,8 @@ import type { ChatMsg } from "@/api/types.ts";
 import { HISTORY_PAGE_SIZE } from "@/api/wire.ts";
 import { appendReplyTarget, removeReplyTargetAt, setReplyCommentAt } from "@/features/chat/quoteTargets.ts";
 import { decodeHeicBytesToBlobUrl, isHeicFile } from "@/features/fileViewer/heicClient.ts";
+import { getDesktopBridge } from "@/platform/bridge.ts";
+import { sanitizeMessagesForCache } from "../offlineCache.ts";
 import {
   createLocalImagePreviewUrl,
   mergeMessagesById,
@@ -70,11 +72,18 @@ export function createComposerSlice(rt: WorkspaceRuntime, set: WorkspaceSet, get
       set((s) => ({ loadingEarlier: { ...s.loadingEarlier, [roomId]: true } }));
       try {
         const page = await rt.client.history(roomId, { before: oldestId });
+        const hasEarlier = page.chat.length >= HISTORY_PAGE_SIZE;
         set((s) => ({
           roomMessages: { ...s.roomMessages, [roomId]: mergeMessagesById(page.chat, s.roomMessages[roomId] ?? []) },
-          roomHasEarlier: { ...s.roomHasEarlier, [roomId]: page.chat.length >= HISTORY_PAGE_SIZE },
+          roomHasEarlier: { ...s.roomHasEarlier, [roomId]: hasEarlier },
           loadingEarlier: { ...s.loadingEarlier, [roomId]: false },
         }));
+        const primaryUrl = get().primaryUrl;
+        if (primaryUrl && Array.isArray(page?.chat) && page.chat.length > 0) {
+          getDesktopBridge()
+            .mirror?.upsertRoomMessages?.(primaryUrl, roomId, sanitizeMessagesForCache(page.chat), { hasEarlier })
+            .catch(() => undefined);
+        }
       } catch {
         set((s) => ({ loadingEarlier: { ...s.loadingEarlier, [roomId]: false } }));
       }

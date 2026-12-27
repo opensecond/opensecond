@@ -17,7 +17,7 @@ import { needsRows, needsSummary } from "@/features/needsYou/model";
 import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
 import { useActions, useDraftStore, usePrefs, useRoomNotificationsStore, useServerKey } from "@/state/hooks";
 import { runOptimisticRoomStatus } from "@/state/optimisticMutations";
-import { useOpenSecondState, useDeleteRoom } from "@/state/queries";
+import { useOpenSecondState, useDeleteRoom, usePrioritizeVisibleRooms } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { minTap, useTheme } from "@/theme";
@@ -160,6 +160,8 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const serverDrafts = useDraftStore(useMemo(() => selectServerDrafts(activeServerKey), [activeServerKey]));
   const notifState = useRoomNotificationsStore((s) => s);
   const all = useMemo(() => state.data?.rooms ?? [], [state.data?.rooms]);
+  const visibleRoomIds = useMemo(() => all.filter((r) => !isArchived(r) && !isPaused(r)).map((r) => r.id), [all]);
+  usePrioritizeVisibleRooms(visibleRoomIds, state.data !== undefined);
   // Every Agent taking a turn anywhere, its own Channel or another's: the Agents section marks them working.
   const workingAgents = useMemo(() => workingAgentsAnywhere(all), [all]);
   const split = useMemo(() => splitAgentRooms(all, state.data?.agents), [all, state.data?.agents]);
