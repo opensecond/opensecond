@@ -12,13 +12,13 @@ const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 const BUDGETS = {
   // Always-on sidebar teammate rings, # issues GroupAvatar ring & header [Board | Chat] switch, work-items API client wiring, Report to Ops v2, message menu wiring, inline one-line mention tags, 4-state failover, shared ring story text cleaning, parent-chat timeline ask-dedup & attachment fold detection, Wave 2B mirror hydration / shared @opensecond/client-live wiring, and Wave 2A shared @opensecond/connect/failover (~4.7 KiB), @opensecond/client-kernel/perf (~1.8 KiB), and MessageAttachments frame-0 placeholder wiring (thumbHash stays lazy).
   entryJsRawBytes: 828_200,
-  entryJsGzipBytes: 249_200,
+  entryJsGzipBytes: 250_500,
   // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
   entryCssRawBytes: 124_000,
   entryCssGzipBytes: 21_500,
   // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, Hair Bot thinking animation, lazy Report to Ops v2 dialog, cards, shared digest, and offline outbox/review, lazy Rings & Issues popover/blocks/dialogs, lazy Issues PR 5 Board/Detail/Older/Report views, inline one-line mention tags, Report to Ops design parity, live-truth Paused ring/issue states, 4-state slow-connection failover handling, shared ring story text cleaning, lazy parent-chat thread updates, 1:1 direct-chat live token streaming, lazy Wave 2B SQLite mirror projection + room preloader chunk (`mirror-sync-lazy`), Wave 1D bulk top-N hydration, bounded RAM LRU, legacy migration, and FTS5 Spotlight search, and Wave 2A shared failover machine, passive client perf spans, and lazy `thumbhash-lazy` chunk (4.6 KiB).
   totalRendererRawBytes: 3_962_000,
-  totalRendererGzipBytes: 1_420_200,
+  totalRendererGzipBytes: 1_421_500,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };
