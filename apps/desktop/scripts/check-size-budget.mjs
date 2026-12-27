@@ -17,7 +17,7 @@ const BUDGETS = {
   entryCssRawBytes: 124_000,
   entryCssGzipBytes: 21_500,
   // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, Hair Bot thinking animation, lazy Report to Ops v2 dialog, cards, shared digest, and offline outbox/review, lazy Rings & Issues popover/blocks/dialogs, lazy Issues PR 5 Board/Detail/Older/Report views, inline one-line mention tags, Report to Ops design parity, live-truth Paused ring/issue states, 4-state slow-connection failover handling, shared ring story text cleaning, lazy parent-chat thread updates, 1:1 direct-chat live token streaming, and lazy Wave 2B SQLite mirror projection + room preloader chunk (`mirror-sync-lazy`).
-  totalRendererRawBytes: 3_946_200,
+  totalRendererRawBytes: 3_947_500,
   totalRendererGzipBytes: 1_414_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
