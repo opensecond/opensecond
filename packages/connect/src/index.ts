@@ -1,6 +1,7 @@
 export * from "./bytes";
 export * from "./cryptoProvider";
 export * from "./encoding";
+export * from "./failoverMachine";
 export * from "./form";
 export * from "./hosts";
 export * from "./http1";
