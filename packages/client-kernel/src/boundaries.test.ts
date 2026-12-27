@@ -58,6 +58,15 @@ const WAVE_SHARED_SUBPATHS = [
   { pkg: "client-kernel", subpath: "./perf", expectedTarget: "./src/perf.ts", layer: 1 },
 ] as const;
 
+const CLIENT_API_ENDPOINT_SUBPATHS = [
+  { subpath: "./endpoints", expectedTarget: "./src/endpoints/index.ts" },
+  { subpath: "./endpoints/ops", expectedTarget: "./src/endpoints/ops.ts" },
+  { subpath: "./endpoints/issues", expectedTarget: "./src/endpoints/issues.ts" },
+  { subpath: "./endpoints/approvals", expectedTarget: "./src/endpoints/approvals.ts" },
+  { subpath: "./endpoints/spaces", expectedTarget: "./src/endpoints/spaces.ts" },
+  { subpath: "./endpoints/roomNotifications", expectedTarget: "./src/endpoints/roomNotifications.ts" },
+] as const;
+
 const SSE_V5_ENTITY_EVENT_LITERALS = [
   { name: "AGENT_UPDATED_EVENT", literal: "agent_updated" },
   { name: "ROOM_UPDATED_EVENT", literal: "room_updated" },
@@ -538,5 +547,75 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
       }
     }
     expect(violations).toEqual([]);
+  });
+
+  it("exposes all 6 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
+    expect((LAYER1_PACKAGES as readonly string[]).includes("client-api")).toBe(true);
+
+    const pkgDir = path.join(REPO_ROOT, "packages", "client-api");
+    const srcRoot = path.join(pkgDir, "src");
+    const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { exports?: unknown };
+    const exportsField = pkgJson.exports;
+    expect(typeof exportsField === "object" && exportsField !== null && !Array.isArray(exportsField)).toBe(true);
+    const exportsObj = exportsField as Record<string, unknown>;
+
+    const forbiddenLayerImports = [...LAYER2_IMPORTS, ...ADAPTER_IMPORTS];
+    const checkedFiles = new Set<string>();
+    const violations: string[] = [];
+
+    for (const entry of CLIENT_API_ENDPOINT_SUBPATHS) {
+      expect(entry.subpath in exportsObj).toBe(true);
+      const target = resolveExportEntryTarget(exportsObj[entry.subpath]);
+      expect(target).toBe(entry.expectedTarget);
+
+      const entryPath = path.resolve(pkgDir, entry.expectedTarget);
+      expect(existsSync(entryPath)).toBe(true);
+
+      const { files, escapingImports } = collectLocalModuleGraph(entryPath, srcRoot);
+      expect(files.length).toBeGreaterThan(0);
+      violations.push(...escapingImports);
+
+      if (entry.subpath === "./endpoints") {
+        const fileSet = new Set(files);
+        for (const domainEntry of CLIENT_API_ENDPOINT_SUBPATHS) {
+          if (domainEntry.subpath === "./endpoints") continue;
+          const domainPath = path.resolve(pkgDir, domainEntry.expectedTarget);
+          expect(fileSet.has(domainPath)).toBe(true);
+        }
+      }
+
+      for (const file of files) {
+        if (checkedFiles.has(file)) continue;
+        checkedFiles.add(file);
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (
+            spec.startsWith("node:") ||
+            FORBIDDEN_PURE_NODE_IMPORTS.has(spec) ||
+            FORBIDDEN_EXTRA_NODE_IMPORTS.has(spec) ||
+            isPlatformImport(spec) ||
+            isDomOrReactImport(spec) ||
+            forbiddenLayerImports.some((forbidden) => matchesPackage(spec, forbidden))
+          ) {
+            violations.push(`${rel} -> ${spec}`);
+          }
+        }
+        const stripped = stripComments(content);
+        for (const match of stripped.matchAll(DOM_GLOBAL_RE)) {
+          violations.push(`${rel} -> DOM global "${match[0]}"`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("keeps Desktop wired to @opensecond/client-kernel via apps/desktop/src/plugins/kernel.ts", () => {
+    const kernelFile = path.join(REPO_ROOT, "apps", "desktop", "src", "plugins", "kernel.ts");
+    expect(existsSync(kernelFile)).toBe(true);
+    const content = readFileSync(kernelFile, "utf8");
+    const specs = extractImportSpecifiers(content);
+    expect(specs).toContain("@opensecond/client-kernel");
+    expect(stripComments(content)).toMatch(/\bcreateClientKernel\b/);
   });
 });
