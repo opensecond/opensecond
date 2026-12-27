@@ -124,6 +124,37 @@ export {
 export { buildFts5Query, extractSearchTokens, hasSearchPunctuation } from "./stores/search";
 export { DEFAULT_BULK_WRITE_CHUNK_SIZE } from "./stores/context";
 export {
+  createIdlePrefetcher,
+  DEFAULT_PREFETCH_THUMB_WIDTH,
+  type IdlePrefetchApi,
+  type IdlePrefetcher,
+  type IdlePrefetchOptions,
+  type PrefetchImageLoader,
+} from "./idlePrefetch";
+export {
+  createOutboxProcessor,
+  generateClientId,
+  type LocalOpsReportEntry,
+  type OpsReportOutboxPayload,
+  type OpsReviewReason,
+  type OutboxExecutionResult,
+  type OutboxKind,
+  type OutboxProcessor,
+  type OutboxProcessorOptions,
+  type PatchRoomOutboxPayload,
+  type SeenOutboxPayload,
+  type SendMessageOutboxPayload,
+} from "./outbox";
+export {
+  createSyncClient,
+  type SyncCapability,
+  type SyncClient,
+  type SyncClientOptions,
+  type SyncFetchOptions,
+  type SyncFetchResult,
+  type SyncHttp,
+} from "./syncEndpoint";
+export {
   extractRoomId,
   parseSseSeq,
   type GroupBriefConflict,

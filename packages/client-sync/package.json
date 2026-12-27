@@ -19,6 +19,9 @@
     "./prefetchPolicy": "./src/prefetchPolicy.ts",
     "./sseGapTracker": "./src/sseGapTracker.ts",
     "./syncTypes": "./src/syncTypes.ts",
+    "./syncEndpoint": "./src/syncEndpoint.ts",
+    "./outbox": "./src/outbox.ts",
+    "./idlePrefetch": "./src/idlePrefetch.ts",
     "./workItemSelectors": "./src/workItemSelectors.ts",
     "./workItemPresentation": "./src/workItemPresentation.ts"
   },
@@ -35,7 +38,8 @@
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",
-    "@opensecond/api-types": "workspace:*"
+    "@opensecond/api-types": "workspace:*",
+    "@opensecond/client-api": "workspace:*"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
