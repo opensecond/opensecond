@@ -1,6 +1,7 @@
 //! Dispatching room turns to new or existing runner hut sessions.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use opensecond_api::mcp::SERVER_NAME;
 use opensecond_api::runners::{McpEntry, Permission, SendToSession, SessionKind};
@@ -22,6 +23,7 @@ use crate::services::ember_model::Provider;
 use crate::services::runner_api::{RunnerError, Verb, by};
 use crate::services::runners::SessionId;
 use crate::services::talk::{LiveSink, Turn};
+use crate::services::turn_timing::TurnTiming;
 
 struct PreparedTurn {
     machine: String,
@@ -44,9 +46,11 @@ impl RunnerAssistant {
         turn: Turn,
         live: LiveSink,
     ) -> Result<Option<String>, RunnerTurnError> {
+        live.timing().set_engine("runner");
         let room = turn.room;
         let prep = self.prepare_turn(&turn).await?;
-        let (session_id, turn_id, applied, started_fresh) = self
+        let dispatch_start = tokio::time::Instant::now();
+        let (session_id, turn_id, applied, started_fresh, set_model_elapsed) = self
             .dispatch_turn(
                 room,
                 Some(turn.lane.agent()),
@@ -66,8 +70,16 @@ impl RunnerAssistant {
                 &turn.files,
                 prep.token.as_str(),
                 prep.permission,
+                live.timing(),
             )
             .await?;
+        live.timing().record_session_start(
+            dispatch_start.elapsed().saturating_sub(set_model_elapsed),
+            started_fresh,
+        );
+        if let Some(model) = applied.model.as_deref() {
+            live.timing().set_model(model);
+        }
 
         let mut kept = prep.kept;
         self.record_active_session(
@@ -435,11 +447,14 @@ impl RunnerAssistant {
         id: &str,
         previous: &Applied,
         target: &Applied,
-    ) -> Option<String> {
+        timing: &TurnTiming,
+    ) -> (Option<String>, Duration) {
         let mut applied_model = previous.model.clone();
+        let mut set_model_elapsed = Duration::ZERO;
         if let Some(target_model) = target.model.as_deref()
             && previous.model.as_deref() != Some(target_model)
         {
+            let set_model_start = tokio::time::Instant::now();
             match self
                 .parts
                 .api
@@ -451,7 +466,12 @@ impl RunnerAssistant {
                 )
                 .await
             {
-                Ok(_) => applied_model = Some(target_model.to_owned()),
+                Ok(_) => {
+                    let elapsed = set_model_start.elapsed();
+                    timing.record_set_model(elapsed);
+                    set_model_elapsed = elapsed;
+                    applied_model = Some(target_model.to_owned());
+                }
                 Err(err) => tracing::warn!(
                     %machine,
                     session = %id,
@@ -496,7 +516,7 @@ impl RunnerAssistant {
                 );
             }
         }
-        applied_model
+        (applied_model, set_model_elapsed)
     }
 
     #[expect(
@@ -520,7 +540,8 @@ impl RunnerAssistant {
         files: &[crate::services::uploads::Attachment],
         token: &str,
         permission: Option<Permission>,
-    ) -> Result<(String, String, Applied, bool), RunnerTurnError> {
+        timing: &TurnTiming,
+    ) -> Result<(String, String, Applied, bool, Duration), RunnerTurnError> {
         let target = self.resolve_turn_compute(room, agent, is_event).await?;
         let Some(id) = existing_id else {
             let system = self.room_system_prompt(room, agent, is_guest).await?;
@@ -541,10 +562,10 @@ impl RunnerAssistant {
                     permission,
                 )
                 .await?;
-            return Ok((sid, tid, target, true));
+            return Ok((sid, tid, target, true, Duration::ZERO));
         };
-        let applied_model = self
-            .sync_existing_session_settings(machine, id, &previous, &target)
+        let (applied_model, set_model_elapsed) = self
+            .sync_existing_session_settings(machine, id, &previous, &target, timing)
             .await;
         match self
             .send_existing(
@@ -567,6 +588,7 @@ impl RunnerAssistant {
                     model: applied_model,
                 },
                 false,
+                set_model_elapsed,
             )),
             Err(RunnerError::Refused(_)) => {
                 self.clear_room_context(room).await;
@@ -588,7 +610,7 @@ impl RunnerAssistant {
                         permission,
                     )
                     .await?;
-                Ok((sid, tid, target, true))
+                Ok((sid, tid, target, true, set_model_elapsed))
             }
             Err(err) => Err(err.into()),
         }

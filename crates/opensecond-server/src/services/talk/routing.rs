@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::quotes::error_chain;
 use super::types::{LiveSink, READING, Said, TalkError, Turn};
-use super::{OwnRouting, Slot, Start, TalkService};
+use super::{OwnRouting, Slot, Start, TalkService, TurnQueueKind};
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::uploads::Attachment;
 
@@ -568,7 +568,7 @@ impl TalkService {
         if self.is_draining() {
             return;
         }
-        let Ok(slot) = self.reserve(room) else {
+        let Ok(slot) = self.reserve(room, TurnQueueKind::Interactive) else {
             return;
         };
         let start = Start {
@@ -586,7 +586,7 @@ impl TalkService {
             own_routing: OwnRouting::Routed(own_slice),
             scope_snapshot,
         };
-        let ticket = self.enqueue_system(room);
+        let ticket = self.enqueue_system(room, TurnQueueKind::Interactive);
         let turn = self.clone();
         let message = message.clone();
         self.inner

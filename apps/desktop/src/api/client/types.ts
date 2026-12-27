@@ -5,6 +5,7 @@ import type {
   ConnectionEventKind,
   GoalsEvent,
   Live,
+  LiveDeliveryMode,
   OnboardingChangedEvent,
   PluginLiveEvent,
   ProvisionProgressEvent,
@@ -28,6 +29,8 @@ export interface ApiClientConfig {
 export interface FollowRoomLiveOptions {
   room: number;
   signal: AbortSignal;
+  /** Reply delivery mode (`"streaming"` for 1:1 direct chats, `"buffered"` for group channels). Defaults to `"buffered"`. */
+  delivery?: LiveDeliveryMode;
   idleMs?: number;
   /** The first wait before reconnecting; it doubles with each failure in a row, up to `maxRetryMs`. */
   retryMs?: number;

@@ -45,6 +45,7 @@ use opensecond_core::providers::{
     AcpModelError, STARTED_AFRESH_PREFACE, is_invalid_argument_error, is_not_found_error,
 };
 use opensecond_core::room_context::fallback_context_window;
+use opensecond_core::session_lifecycle::{SERVER_IDLE_TIMEOUT, is_pinned_lane, should_evict_idle};
 use opensecond_core::upload::FileKind;
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{DbError, SettingKey, SettingStore};
@@ -63,8 +64,8 @@ use crate::services::session_envelope::{
 };
 use crate::services::talk::{LiveSink, Turn};
 
-/// A room's session closes after this long without a turn.
-pub const IDLE: Duration = Duration::from_mins(30);
+/// A room's session closes after this long without a turn (Main's never does).
+pub const IDLE: Duration = SERVER_IDLE_TIMEOUT;
 
 /// How long a stopped turn waits for the agent to end it before its session is closed.
 const CANCEL_GRACE: Duration = Duration::from_secs(20);
@@ -148,9 +149,16 @@ impl Failed {
     }
 }
 
-/// Where a room's session id is kept.
-fn kept_key(room: RoomId) -> SettingKey<String> {
-    SettingKey::named(format!("acpSession:{room}"))
+/// Where a lane's ACP session id is kept (`acpSession:<room>` for `DirectDm`,
+/// `acpSession:<lane.kept_suffix()>` for isolated lanes such as `BackgroundEvents`).
+fn lane_kept_key(lane: &ExecutionLaneKey) -> SettingKey<String> {
+    let suffix = lane.kept_suffix();
+    if suffix.is_empty() {
+        let room = lane.room().unwrap_or(RoomId::MAIN);
+        SettingKey::named(format!("acpSession:{room}"))
+    } else {
+        SettingKey::named(format!("acpSession:{suffix}"))
+    }
 }
 
 /// A running session.
@@ -204,7 +212,7 @@ impl Session {
 struct Rooms {
     open: HashMap<ExecutionLaneKey, Session>,
     busy: HashSet<ExecutionLaneKey>,
-    invalid_argument_sessions: HashMap<RoomId, String>,
+    invalid_argument_sessions: HashMap<ExecutionLaneKey, String>,
 }
 
 /// The room assistant on an ACP agent: a session per room.
@@ -353,7 +361,9 @@ impl AcpAssistant {
     pub fn reset_room_session(&self, room: RoomId) {
         let mut state = self.state();
         state.open.retain(|lane, _| lane.room() != Some(room));
-        state.invalid_argument_sessions.remove(&room);
+        state
+            .invalid_argument_sessions
+            .retain(|lane, _| lane.room() != Some(room));
     }
 
     /// Drops any open in-memory ACP session belonging to `(room, agent)`.
@@ -361,6 +371,9 @@ impl AcpAssistant {
         let mut state = self.state();
         state
             .open
+            .retain(|lane, _| !(lane.room() == Some(room) && lane.agent() == agent));
+        state
+            .invalid_argument_sessions
             .retain(|lane, _| !(lane.room() == Some(room) && lane.agent() == agent));
     }
 
@@ -398,6 +411,7 @@ impl AcpAssistant {
         envelope: &SessionEnvelope,
         model: Option<&str>,
     ) -> Result<Option<String>, Failed> {
+        live.timing().set_engine("acp");
         let room = turn.room;
         let lane = turn.lane.clone();
         let token = turn
@@ -422,6 +436,7 @@ impl AcpAssistant {
                     && session.made_with == fingerprint(&session.prefix.text, token.as_deref())
                     && !session.pipes.exited.is_cancelled() =>
             {
+                live.timing().record_session_start(Duration::ZERO, false);
                 session
             }
             other => {
@@ -429,14 +444,18 @@ impl AcpAssistant {
                     old.close().await;
                 }
                 if turn.fresh_session {
-                    self.reset_kept_session_state(room, envelope)
+                    self.reset_kept_session_state(room, &lane, envelope)
                         .await
                         .map_err(Failed::before)?;
                 }
-                self.make_room().await;
-                self.start(room, prefix, envelope, token.as_deref())
+                self.make_room(&lane).await;
+                let start_at = tokio::time::Instant::now();
+                let session = self
+                    .start(room, &lane, prefix, envelope, token.as_deref())
                     .await
-                    .map_err(Failed::before)?
+                    .map_err(Failed::before)?;
+                live.timing().record_session_start(start_at.elapsed(), true);
+                session
             }
         };
         // The turn starts with its envelope: a boot block for a session the ledger doesn't
@@ -460,6 +479,7 @@ impl AcpAssistant {
                 turn.scope_snapshot.as_deref(),
             )
             .await;
+        live.timing().mark_envelope_done();
         let mut prompt_text = envelope::wrap(
             &delivery.text,
             &self.without_cards(turn, handover.is_some()),
@@ -467,6 +487,9 @@ impl AcpAssistant {
         let wanted = model
             .map(str::to_owned)
             .or_else(|| self.config.model.clone());
+        if let Some(resolved_model) = wanted.as_deref().or(session.model.as_deref()) {
+            live.timing().set_model(resolved_model);
+        }
         let mut retried_not_found = false;
         let mut retried_invalid_argument = false;
         let mut acted_before_retry = false;
@@ -475,7 +498,10 @@ impl AcpAssistant {
             if session.model != wanted
                 && let Some(model_name) = &wanted
             {
-                if let Err(error) = session.client.set_model(&session.id, model_name).await {
+                let switch_at = tokio::time::Instant::now();
+                let set_model_result = session.client.set_model(&session.id, model_name).await;
+                live.timing().record_set_model(switch_at.elapsed());
+                if let Err(error) = set_model_result {
                     let err = wire::acp_error("session/set_model", &error);
                     if !retried_not_found && !cancelled && is_not_found_acp_error(&err) {
                         tracing::warn!(
@@ -487,7 +513,14 @@ impl AcpAssistant {
                         retried_not_found = true;
                         session.close().await;
                         session = self
-                            .restart_fresh_session(room, live, prefix, envelope, token.as_deref())
+                            .restart_fresh_session(
+                                room,
+                                &lane,
+                                live,
+                                prefix,
+                                envelope,
+                                token.as_deref(),
+                            )
                             .await
                             .map_err(|e| Failed {
                                 error: e,
@@ -501,10 +534,11 @@ impl AcpAssistant {
                     if is_invalid_argument_acp_error(&err) {
                         if !retried_invalid_argument
                             && !cancelled
-                            && self.is_repeated_invalid_argument(room, &session.id)
+                            && self.is_repeated_invalid_argument(&lane, &session.id)
                         {
                             tracing::warn!(
                                 %room,
+                                %lane,
                                 session = %session.id,
                                 error = %err,
                                 "ACP session/set_model repeatedly hit INVALID_ARGUMENT (400); retrying in a fresh session"
@@ -514,6 +548,7 @@ impl AcpAssistant {
                             session = self
                                 .restart_fresh_session(
                                     room,
+                                    &lane,
                                     live,
                                     prefix,
                                     envelope,
@@ -537,15 +572,17 @@ impl AcpAssistant {
                             continue;
                         }
                         if retried_invalid_argument {
-                            self.clear_kept_session_best_effort(room, envelope).await;
+                            self.clear_kept_session_best_effort(room, &lane, envelope)
+                                .await;
                         } else {
                             self.state()
                                 .invalid_argument_sessions
-                                .insert(room, session.id.clone());
+                                .insert(lane.clone(), session.id.clone());
                         }
                     }
                     if is_not_found_acp_error(&err) {
-                        self.clear_kept_session_best_effort(room, envelope).await;
+                        self.clear_kept_session_best_effort(room, &lane, envelope)
+                            .await;
                     }
                     session.close().await;
                     return Err(Failed {
@@ -578,6 +615,7 @@ impl AcpAssistant {
                             session = self
                                 .restart_fresh_session(
                                     room,
+                                    &lane,
                                     live,
                                     prefix,
                                     envelope,
@@ -603,10 +641,11 @@ impl AcpAssistant {
                         if refusal.is_invalid_argument() {
                             if !retried_invalid_argument
                                 && !cancelled
-                                && self.is_repeated_invalid_argument(room, &session.id)
+                                && self.is_repeated_invalid_argument(&lane, &session.id)
                             {
                                 tracing::warn!(
                                     %room,
+                                    %lane,
                                     session = %session.id,
                                     status = %refusal.status,
                                     code = refusal.code,
@@ -621,6 +660,7 @@ impl AcpAssistant {
                                 session = self
                                     .restart_fresh_session(
                                         room,
+                                        &lane,
                                         live,
                                         prefix,
                                         envelope,
@@ -644,15 +684,17 @@ impl AcpAssistant {
                                 continue;
                             }
                             if retried_invalid_argument {
-                                self.clear_kept_session_best_effort(room, envelope).await;
+                                self.clear_kept_session_best_effort(room, &lane, envelope)
+                                    .await;
                             } else {
                                 self.state()
                                     .invalid_argument_sessions
-                                    .insert(room, session.id.clone());
+                                    .insert(lane.clone(), session.id.clone());
                             }
                         }
                         tracing::warn!(
                             %room,
+                            %lane,
                             session = %session.id,
                             status = %refusal.status,
                             code = refusal.code,
@@ -661,7 +703,8 @@ impl AcpAssistant {
                         );
                         session.close().await;
                         if refusal.is_not_found() {
-                            self.clear_kept_session_best_effort(room, envelope).await;
+                            self.clear_kept_session_best_effort(room, &lane, envelope)
+                                .await;
                         }
                         let total_acted = acted_before_retry || did;
                         if !total_acted {
@@ -683,7 +726,7 @@ impl AcpAssistant {
                     session.used_at = self.clock.now();
                     {
                         let mut state = self.state();
-                        state.invalid_argument_sessions.remove(&room);
+                        state.invalid_argument_sessions.remove(&lane);
                         state.open.insert(lane.clone(), session);
                     }
                     return Ok(reading.reply());
@@ -724,7 +767,14 @@ impl AcpAssistant {
                         acted_before_retry |= failure.failed.acted;
                         session.close().await;
                         session = self
-                            .restart_fresh_session(room, live, prefix, envelope, token.as_deref())
+                            .restart_fresh_session(
+                                room,
+                                &lane,
+                                live,
+                                prefix,
+                                envelope,
+                                token.as_deref(),
+                            )
                             .await
                             .map_err(|e| Failed {
                                 error: e,
@@ -745,10 +795,11 @@ impl AcpAssistant {
                     if is_invalid_argument_acp_error(&failure.failed.error) {
                         if !retried_invalid_argument
                             && !cancelled
-                            && self.is_repeated_invalid_argument(room, &session.id)
+                            && self.is_repeated_invalid_argument(&lane, &session.id)
                         {
                             tracing::warn!(
                                 %room,
+                                %lane,
                                 session = %session.id,
                                 error = %failure.failed.error,
                                 acted = failure.failed.acted,
@@ -760,6 +811,7 @@ impl AcpAssistant {
                             session = self
                                 .restart_fresh_session(
                                     room,
+                                    &lane,
                                     live,
                                     prefix,
                                     envelope,
@@ -783,15 +835,17 @@ impl AcpAssistant {
                             continue;
                         }
                         if retried_invalid_argument {
-                            self.clear_kept_session_best_effort(room, envelope).await;
+                            self.clear_kept_session_best_effort(room, &lane, envelope)
+                                .await;
                         } else {
                             self.state()
                                 .invalid_argument_sessions
-                                .insert(room, session.id.clone());
+                                .insert(lane.clone(), session.id.clone());
                         }
                     }
                     if is_not_found_acp_error(&failure.failed.error) {
-                        self.clear_kept_session_best_effort(room, envelope).await;
+                        self.clear_kept_session_best_effort(room, &lane, envelope)
+                            .await;
                     }
                     session.close().await;
                     failure.failed.acted |= acted_before_retry;
@@ -805,25 +859,29 @@ impl AcpAssistant {
         }
     }
 
-    fn is_repeated_invalid_argument(&self, room: RoomId, session_id: &str) -> bool {
+    fn is_repeated_invalid_argument(&self, lane: &ExecutionLaneKey, session_id: &str) -> bool {
         self.state()
             .invalid_argument_sessions
-            .get(&room)
+            .get(lane)
             .is_some_and(|sid| sid == session_id)
     }
 
-    /// Forgets `room`'s kept session (its id, its ledger row) and its context usage.
+    /// Forgets `lane`'s kept session (its id, its ledger row) and, for interactive lanes, its
+    /// room context usage.
     async fn reset_kept_session_state(
         &self,
         room: RoomId,
+        lane: &ExecutionLaneKey,
         envelope: &SessionEnvelope,
     ) -> Result<(), AcpError> {
-        self.state().invalid_argument_sessions.remove(&room);
-        if let Some(old) = self.settings.get(&kept_key(room)).await? {
+        self.state().invalid_argument_sessions.remove(lane);
+        let key = lane_kept_key(lane);
+        if let Some(old) = self.settings.get(&key).await? {
             envelope.forget(&old).await;
         }
-        self.settings.remove(&kept_key(room)).await?;
-        if let Some(ctx) = self.room_context.get()
+        self.settings.remove(&key).await?;
+        if !matches!(lane, ExecutionLaneKey::BackgroundEvents { .. })
+            && let Some(ctx) = self.room_context.get()
             && let Err(error) = ctx.clear(room).await
         {
             tracing::warn!(%room, %error, "failed clearing ACP room context before fresh session");
@@ -831,26 +889,34 @@ impl AcpAssistant {
         Ok(())
     }
 
-    async fn clear_kept_session_best_effort(&self, room: RoomId, envelope: &SessionEnvelope) {
-        if let Err(error) = self.reset_kept_session_state(room, envelope).await {
-            tracing::warn!(%room, %error, "failed clearing stale ACP session setting");
+    async fn clear_kept_session_best_effort(
+        &self,
+        room: RoomId,
+        lane: &ExecutionLaneKey,
+        envelope: &SessionEnvelope,
+    ) {
+        if let Err(error) = self.reset_kept_session_state(room, lane, envelope).await {
+            tracing::warn!(%room, %lane, %error, "failed clearing stale ACP session setting");
         }
     }
 
     async fn restart_fresh_session(
         &self,
         room: RoomId,
+        lane: &ExecutionLaneKey,
         live: &LiveSink,
         prefix: &StaticPrefix,
         envelope: &SessionEnvelope,
         token: Option<&str>,
     ) -> Result<Session, AcpError> {
-        self.reset_kept_session_state(room, envelope).await?;
+        self.reset_kept_session_state(room, lane, envelope).await?;
         live.clear_trace();
         live.text_start();
         live.doing("Starting a fresh Gemini session");
-        self.make_room().await;
-        let mut session = self.start(room, prefix, envelope, token).await?;
+        self.make_room(lane).await;
+        let start_at = tokio::time::Instant::now();
+        let mut session = self.start(room, lane, prefix, envelope, token).await?;
+        live.timing().record_session_start(start_at.elapsed(), true);
         session.lost_kept = false;
         session.retired = false;
         Ok(session)
@@ -916,12 +982,13 @@ impl AcpAssistant {
         (delivery, text)
     }
 
-    /// Starts `room`'s session: the agent, then the conversation kept for the room resumed
+    /// Starts `lane`'s session: the agent, then the conversation kept for the lane resumed
     /// with the bytes it was started with (or a new one with `prefix`), and the server's MCP
     /// endpoint on `token`.
     async fn start(
         &self,
         room: RoomId,
+        lane: &ExecutionLaneKey,
         prefix: &StaticPrefix,
         envelope: &SessionEnvelope,
         token: Option<&str>,
@@ -939,7 +1006,7 @@ impl AcpAssistant {
         let (client, events) = wire::connect(&mut pipes);
         let started = tokio::time::timeout(
             START_WITHIN,
-            self.open(&client, room, prefix, envelope, token),
+            self.open(&client, room, lane, prefix, envelope, token),
         )
         .await;
         let opened = match started {
@@ -955,7 +1022,7 @@ impl AcpAssistant {
                 return Err(AcpError::Ended);
             }
         };
-        tracing::info!(%room, session = %opened.id, "the room's ACP session started");
+        tracing::info!(%room, %lane, session = %opened.id, "the lane's ACP session started");
         let made_with = fingerprint(&opened.prefix, token);
         Ok(Session {
             client,
@@ -972,14 +1039,15 @@ impl AcpAssistant {
         })
     }
 
-    /// Opens `room`'s session on `client`: initialized, then the conversation kept for the
-    /// room resumed with its frozen prefix (or a new one with `prefix`, kept), and the server's
+    /// Opens `lane`'s session on `client`: initialized, then the conversation kept for the
+    /// lane resumed with its frozen prefix (or a new one with `prefix`, kept), and the server's
     /// MCP endpoint on `token`. A kept one made under an older prefix epoch is retired: a new
     /// one is made in its place.
     async fn open(
         &self,
         client: &Client,
         room: RoomId,
+        lane: &ExecutionLaneKey,
         prefix: &StaticPrefix,
         envelope: &SessionEnvelope,
         token: Option<&str>,
@@ -999,12 +1067,13 @@ impl AcpAssistant {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
+        let key = lane_kept_key(lane);
         let mut replaced_kept = false;
         let mut retired = false;
-        if let Some(kept) = self.settings.get(&kept_key(room)).await? {
+        if let Some(kept) = self.settings.get(&key).await? {
             match envelope.frozen_prefix(Some(&kept), prefix).await? {
                 Frozen::Retire => {
-                    tracing::info!(%room, session = kept, "retiring an ACP session made under an older prefix epoch");
+                    tracing::info!(%room, %lane, session = kept, "retiring an ACP session made under an older prefix epoch");
                     envelope.forget(&kept).await;
                     retired = true;
                 }
@@ -1029,7 +1098,7 @@ impl AcpAssistant {
                             replaced_kept = true;
                             envelope.forget(&kept).await;
                             let message = error.rpc_message().unwrap_or_default();
-                            tracing::info!(%room, %message, "the kept ACP session wasn't resumed: a new one");
+                            tracing::info!(%room, %lane, %message, "the kept ACP session wasn't resumed: a new one");
                         }
                         Err(error) => return Err(wire::acp_error("session/resume", &error)),
                     }
@@ -1041,8 +1110,9 @@ impl AcpAssistant {
             .new_session(&params)
             .await
             .map_err(|e| wire::acp_error("session/new", &e))?;
-        self.settings.set(&kept_key(room), &made.id).await?;
+        self.settings.set(&key, &made.id).await?;
         if (replaced_kept || retired)
+            && !matches!(lane, ExecutionLaneKey::BackgroundEvents { .. })
             && let Some(ctx) = self.room_context.get()
             && let Err(error) = ctx.clear(room).await
         {
@@ -1139,16 +1209,26 @@ impl AcpAssistant {
                 }
             };
             match heard {
-                Heard::Event(Some(event)) => self.on_event(turn.room, event, &mut reading).await,
+                Heard::Event(Some(event)) => {
+                    self.on_event(turn.room, &turn.lane, event, &mut reading)
+                        .await;
+                }
                 Heard::Event(None) => listening = false,
                 Heard::Done(done) => {
                     stop_watcher.cancel();
                     // What the agent sent before its answer is read first.
                     while let Ok(event) = session.events.try_recv() {
-                        self.on_event(turn.room, event, &mut reading).await;
+                        self.on_event(turn.room, &turn.lane, event, &mut reading)
+                            .await;
                     }
                     return self
-                        .finish_prompt_response(turn.room, done, cancelled_at.is_some(), reading)
+                        .finish_prompt_response(
+                            turn.room,
+                            &turn.lane,
+                            done,
+                            cancelled_at.is_some(),
+                            reading,
+                        )
                         .await;
                 }
             }
@@ -1156,11 +1236,17 @@ impl AcpAssistant {
     }
 
     /// Takes one thing the agent sent during a turn into its reading.
-    async fn on_event(&self, room: RoomId, event: Event, reading: &mut Reading) {
+    async fn on_event(
+        &self,
+        room: RoomId,
+        lane: &ExecutionLaneKey,
+        event: Event,
+        reading: &mut Reading,
+    ) {
         match event {
             Event::Update { update, .. } => {
                 if update.get("sessionUpdate").and_then(Value::as_str) == Some("usage_update") {
-                    self.on_usage_update(room, &update, reading).await;
+                    self.on_usage_update(room, lane, &update, reading).await;
                 } else {
                     on_update(&update, reading);
                 }
@@ -1176,13 +1262,14 @@ impl AcpAssistant {
     async fn finish_prompt_response(
         &self,
         room: RoomId,
+        lane: &ExecutionLaneKey,
         result: Result<PromptAnswer, opensecond_acp::Error>,
         cancelled: bool,
         mut reading: Reading,
     ) -> Result<Option<Reading>, Box<ReadFailure>> {
         match result {
             Ok(done) => {
-                self.on_prompt_usage(room, &done.raw, &reading).await;
+                self.on_prompt_usage(room, lane, &done.raw, &reading).await;
                 if done.stop_reason == StopReason::Cancelled || cancelled {
                     Ok(None)
                 } else {
@@ -1209,36 +1296,62 @@ impl AcpAssistant {
         }
     }
 
-    /// Closes the session idle longest while as many as allowed are open, so one more fits.
-    async fn make_room(&self) {
+    /// Closes the session idle longest (never a pinned lane such as Main's, never `lane`'s,
+    /// never one in a turn) while the open ones, those in a turn included, would be more than
+    /// [`AcpConfig::max_sessions`] with `lane`'s. When every other one is pinned or in a turn,
+    /// `lane`'s starts anyway.
+    async fn make_room(&self, lane: &ExecutionLaneKey) {
         let closing = {
             let mut state = self.state();
-            let open = state.open.len() + state.busy.len();
-            if open < self.config.max_sessions.max(1) {
-                None
-            } else {
-                let oldest = state
-                    .open
+            let Rooms { open, busy, .. } = &mut *state;
+            let mut evicted = Vec::new();
+            loop {
+                let others = open
+                    .keys()
+                    .chain(busy.iter())
+                    .filter(|other| *other != lane)
+                    .collect::<HashSet<_>>()
+                    .len();
+                if others < self.config.max_sessions.max(1) {
+                    break;
+                }
+                let oldest = open
                     .iter()
+                    .filter(|(idle, _)| {
+                        !is_pinned_lane(idle) && *idle != lane && !busy.contains(*idle)
+                    })
                     .min_by_key(|(_, session)| session.used_at)
-                    .map(|(lane, _)| lane.clone());
-                oldest.and_then(|lane| state.open.remove(&lane))
+                    .map(|(idle, _)| idle.clone());
+                let Some(oldest) = oldest else {
+                    tracing::debug!(
+                        %lane,
+                        others,
+                        "every other ACP session is pinned or in a turn"
+                    );
+                    break;
+                };
+                if let Some(session) = open.remove(&oldest) {
+                    tracing::info!(lane = %oldest, "closed an ACP session to make room");
+                    evicted.push(session);
+                }
             }
+            evicted
         };
-        if let Some(session) = closing {
+        for session in closing {
             session.close().await;
         }
     }
 
-    /// Closes the sessions idle for [`IDLE`].
+    /// Closes the sessions idle for [`IDLE`] (never pinned lanes such as Main).
     pub fn close_idle(&self) {
         let now = self.clock.now();
-        let idle = jiff::SignedDuration::try_from(IDLE).unwrap_or_default();
         let mut state = self.state();
         let lanes: Vec<ExecutionLaneKey> = state
             .open
             .iter()
-            .filter(|(_, session)| now.duration_since(session.used_at) >= idle)
+            .filter(|(lane, session)| {
+                should_evict_idle(lane, now.duration_since(session.used_at), IDLE)
+            })
             .map(|(lane, _)| lane.clone())
             .collect();
         for lane in lanes {
@@ -1257,7 +1370,13 @@ impl AcpAssistant {
         }
     }
 
-    async fn on_usage_update(&self, room: RoomId, update: &Value, reading: &mut Reading) {
+    async fn on_usage_update(
+        &self,
+        room: RoomId,
+        lane: &ExecutionLaneKey,
+        update: &Value,
+        reading: &mut Reading,
+    ) {
         let Some((used, size, update_model)) = parse_acp_usage_update(update) else {
             return;
         };
@@ -1274,6 +1393,9 @@ impl AcpAssistant {
             max: max_tokens,
             estimated,
         });
+        if matches!(lane, ExecutionLaneKey::BackgroundEvents { .. }) {
+            return;
+        }
         let Some(service) = self.room_context.get() else {
             return;
         };
@@ -1296,14 +1418,37 @@ impl AcpAssistant {
         }
     }
 
-    async fn on_prompt_usage(&self, room: RoomId, done: &Value, reading: &Reading) {
+    async fn on_prompt_usage(
+        &self,
+        room: RoomId,
+        lane: &ExecutionLaneKey,
+        done: &Value,
+        reading: &Reading,
+    ) {
         let Some(service) = self.room_context.get() else {
             return;
         };
         let pu = parse_acp_prompt_usage(done);
-        let recorded_context = self
-            .record_prompt_context(service, room, reading, pu.as_ref())
-            .await;
+        let recorded_context = if matches!(lane, ExecutionLaneKey::BackgroundEvents { .. }) {
+            reading.last_usage.map(|prev| prev.used).or_else(|| {
+                let pu = pu.as_ref()?;
+                let used =
+                    if pu.input.is_some() || pu.cache_read.is_some() || pu.cache_write.is_some() {
+                        pu.input
+                            .unwrap_or(0)
+                            .saturating_add(pu.cache_read.unwrap_or(0))
+                            .saturating_add(pu.cache_write.unwrap_or(0))
+                    } else if let Some(total) = pu.total {
+                        total.saturating_sub(pu.output.saturating_add(pu.thought))
+                    } else {
+                        0
+                    };
+                (used > 0).then_some(used)
+            })
+        } else {
+            self.record_prompt_context(service, room, reading, pu.as_ref())
+                .await
+        };
         let cache_read_tokens = pu.as_ref().and_then(|p| p.cache_read).unwrap_or(0);
         let cache_write_tokens = pu.as_ref().and_then(|p| p.cache_write).unwrap_or(0);
         let output_tokens = pu
@@ -2324,8 +2469,13 @@ mod tests {
             }),
             &mut reading,
         );
+        let dm_lane = ExecutionLaneKey::DirectDm {
+            room_id: room,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
         acp.on_usage_update(
             room,
+            &dm_lane,
             &json!({
                 "sessionUpdate": "usage_update",
                 "used": 14_388,
@@ -2337,6 +2487,7 @@ mod tests {
         .await;
         acp.on_prompt_usage(
             room,
+            &dm_lane,
             &json!({
                 "stopReason": "end_turn",
                 "usage": {
@@ -2416,5 +2567,587 @@ mod tests {
             "All done. NOT_FOUND (code 404): Requested entity was not found.",
         )]);
         assert!(mention.model_error().is_none());
+    }
+
+    fn dummy_session(id: &str, used_at: Timestamp) -> Session {
+        let (in_tx, _in_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+        let exited = CancellationToken::new();
+        exited.cancel();
+        let mut pipes = CliPipes {
+            input: in_tx,
+            output: out_rx,
+            stop: CancellationToken::new(),
+            exited,
+            killed: CancellationToken::new(),
+        };
+        let (client, events) = wire::connect(&mut pipes);
+        Session {
+            client,
+            events,
+            pipes,
+            id: id.to_owned(),
+            prefix: StaticPrefix::new(
+                String::new(),
+                opensecond_core::agents::AgentId::MAIN.as_str().to_owned(),
+            ),
+            made_with: 0,
+            model: None,
+            fresh_next_turn: false,
+            lost_kept: false,
+            retired: false,
+            used_at,
+        }
+    }
+
+    async fn acp_with_clock(
+        max_sessions: usize,
+        t0: Timestamp,
+    ) -> (
+        tempfile::TempDir,
+        Arc<opensecond_core::ManualClock>,
+        AcpAssistant,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let url =
+            opensecond_db::DatabaseUrl::from_path(&dir.path().join("acp-lifecycle.db")).unwrap();
+        let db = opensecond_db::Database::connect(&url).await.unwrap();
+        let clock = Arc::new(opensecond_core::ManualClock::new(t0));
+        let acp = AcpAssistant::new(
+            AcpConfig {
+                command: PathBuf::from("agy"),
+                args: Vec::new(),
+                model: None,
+                workdir: None,
+                mcp_url: "http://127.0.0.1:0/mcp".to_owned(),
+                max_sessions,
+            },
+            Arc::new(NoopSpawner),
+            db.settings(),
+            Arc::clone(&clock) as Arc<dyn Clock>,
+        );
+        (dir, clock, acp)
+    }
+
+    #[tokio::test]
+    async fn close_idle_keeps_pinned_main_and_evicts_non_main_rooms() {
+        let t0 = Timestamp::from_second(1_800_000_000).unwrap();
+        let (_dir, clock, acp) = acp_with_clock(4, t0).await;
+
+        let main_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let atlas_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::new(2),
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let birch_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::new(3),
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+
+        {
+            let mut state = acp.state();
+            state
+                .open
+                .insert(main_lane.clone(), dummy_session("s-main", t0));
+            state
+                .open
+                .insert(atlas_lane.clone(), dummy_session("s-atlas", t0));
+            state.open.insert(
+                birch_lane.clone(),
+                dummy_session("s-birch", t0 + jiff::SignedDuration::from_mins(10)),
+            );
+        }
+
+        // At 29 minutes, nothing has reached SERVER_IDLE_TIMEOUT (30m).
+        clock.advance(jiff::SignedDuration::from_mins(29));
+        acp.close_idle();
+        assert_eq!(acp.state().open.len(), 3);
+
+        // At 30 minutes, Atlas is evicted, Birch (idle 20m) stays, and Main stays pinned.
+        clock.advance(jiff::SignedDuration::from_mins(1));
+        acp.close_idle();
+        {
+            let state = acp.state();
+            assert!(
+                state.open.contains_key(&main_lane),
+                "Main stays pinned warm"
+            );
+            assert!(
+                !state.open.contains_key(&atlas_lane),
+                "Atlas evicted at 30m idle"
+            );
+            assert!(
+                state.open.contains_key(&birch_lane),
+                "Birch only idle 20m so far"
+            );
+        }
+
+        // Even hours later, Main stays open while Birch is evicted.
+        clock.advance(jiff::SignedDuration::from_hours(4));
+        acp.close_idle();
+        let state = acp.state();
+        assert!(
+            state.open.contains_key(&main_lane),
+            "Main never closes on idle"
+        );
+        assert!(!state.open.contains_key(&birch_lane));
+    }
+
+    #[tokio::test]
+    async fn make_room_never_evicts_pinned_main_and_evicts_oldest_non_main() {
+        let t0 = Timestamp::from_second(1_800_000_000).unwrap();
+        let (_dir, _clock, acp) = acp_with_clock(2, t0).await;
+
+        let main_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let atlas_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::new(2),
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let birch_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::new(3),
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+
+        // Main is older than Atlas, yet Atlas must be evicted when Birch needs a slot.
+        {
+            let mut state = acp.state();
+            state
+                .open
+                .insert(main_lane.clone(), dummy_session("s-main", t0));
+            state.open.insert(
+                atlas_lane.clone(),
+                dummy_session("s-atlas", t0 + jiff::SignedDuration::from_mins(5)),
+            );
+            state.busy.insert(birch_lane.clone());
+        }
+
+        acp.make_room(&birch_lane).await;
+        {
+            let state = acp.state();
+            assert!(
+                state.open.contains_key(&main_lane),
+                "Main must not be evicted by make_room even when oldest"
+            );
+            assert!(
+                !state.open.contains_key(&atlas_lane),
+                "Oldest non-Main session should be evicted"
+            );
+        }
+
+        // When only Main is open (even with max_sessions == 1), Main is never evicted.
+        let (_dir1, _clock1, acp1) = acp_with_clock(1, t0).await;
+        {
+            let mut state = acp1.state();
+            state
+                .open
+                .insert(main_lane.clone(), dummy_session("s-main", t0));
+            state.busy.insert(atlas_lane.clone());
+        }
+        acp1.make_room(&atlas_lane).await;
+        assert!(
+            acp1.state().open.contains_key(&main_lane),
+            "Main stays open when every other session is pinned"
+        );
+    }
+
+    #[test]
+    fn lane_kept_key_isolates_background_events_from_direct_dm() {
+        let dm = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let bg_main = ExecutionLaneKey::BackgroundEvents {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let bg_specialist = ExecutionLaneKey::BackgroundEvents {
+            room_id: RoomId::new(5),
+            agent_id: opensecond_core::agents::AgentId::parse("lead").unwrap(),
+        };
+        assert_eq!(lane_kept_key(&dm).name(), "acpSession:1");
+        assert_eq!(lane_kept_key(&bg_main).name(), "acpSession:event:1");
+        assert_eq!(
+            lane_kept_key(&bg_specialist).name(),
+            "acpSession:event:5:agent:lead"
+        );
+    }
+
+    #[tokio::test]
+    async fn close_idle_evicts_main_background_events_while_keeping_direct_dm_pinned() {
+        let t0 = Timestamp::from_second(1_800_000_000).unwrap();
+        let (_dir, clock, acp) = acp_with_clock(4, t0).await;
+
+        let main_dm = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let main_bg = ExecutionLaneKey::BackgroundEvents {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+
+        {
+            let mut state = acp.state();
+            state
+                .open
+                .insert(main_dm.clone(), dummy_session("s-main", t0));
+            state
+                .open
+                .insert(main_bg.clone(), dummy_session("s-event", t0));
+        }
+
+        clock.advance(jiff::SignedDuration::from_mins(30));
+        acp.close_idle();
+        let state = acp.state();
+        assert!(
+            state.open.contains_key(&main_dm),
+            "DirectDm Main stays pinned"
+        );
+        assert!(
+            !state.open.contains_key(&main_bg),
+            "BackgroundEvents Main evicts on idle"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_events_usage_records_turn_without_overwriting_room_context() {
+        let (_dir, room, db, context, live, acp) = acp_test_harness().await;
+
+        let dm_lane = ExecutionLaneKey::DirectDm {
+            room_id: room,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let bg_lane = ExecutionLaneKey::BackgroundEvents {
+            room_id: room,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+
+        let mut dm_reading = Reading::new(
+            Activity::new(LiveSink::new(live.clone(), room)),
+            None,
+            Some("gemini-4-neon-high".to_owned()),
+        );
+        dm_reading.session_id = Some("acp-dm".to_owned());
+        acp.on_usage_update(
+            room,
+            &dm_lane,
+            &json!({
+                "sessionUpdate": "usage_update",
+                "used": 12_000,
+                "size": 1_000_000,
+                "model": "gemini-4-neon-high"
+            }),
+            &mut dm_reading,
+        )
+        .await;
+        acp.on_prompt_usage(
+            room,
+            &dm_lane,
+            &json!({
+                "stopReason": "end_turn",
+                "usage": { "inputTokens": 12_000, "outputTokens": 100 }
+            }),
+            &dm_reading,
+        )
+        .await;
+
+        let mut bg_reading = Reading::new(
+            Activity::new(LiveSink::new(live, room)),
+            None,
+            Some("gemini-4-neon-low".to_owned()),
+        );
+        bg_reading.session_id = Some("acp-event".to_owned());
+        acp.on_usage_update(
+            room,
+            &bg_lane,
+            &json!({
+                "sessionUpdate": "usage_update",
+                "used": 450_000,
+                "size": 1_000_000,
+                "model": "gemini-4-neon-low"
+            }),
+            &mut bg_reading,
+        )
+        .await;
+        acp.on_prompt_usage(
+            room,
+            &bg_lane,
+            &json!({
+                "stopReason": "end_turn",
+                "usage": { "inputTokens": 450_000, "outputTokens": 50 }
+            }),
+            &bg_reading,
+        )
+        .await;
+
+        let meter = context
+            .get(room)
+            .await
+            .unwrap()
+            .expect("interactive context present");
+        assert_eq!(meter.used_tokens, 12_000);
+        assert_eq!(meter.model.as_deref(), Some("gemini-4-neon-high"));
+
+        let rows = db
+            .turn_usage()
+            .since(Timestamp::from_second(0).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.len(),
+            2,
+            "both interactive and background turns recorded"
+        );
+    }
+
+    #[derive(Debug, Default)]
+    struct ScriptedAcpSpawner {
+        next_session: std::sync::atomic::AtomicUsize,
+        set_models: Arc<Mutex<Vec<(String, String)>>>,
+        prompts: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    impl CliSpawner for ScriptedAcpSpawner {
+        fn spawn(&self, _launch: &Launch) -> Result<CliPipes, SpawnError> {
+            let session_num = self
+                .next_session
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            let session_id = format!("acp-s-{session_num}");
+            let (in_tx, mut in_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+            let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+            let stop = CancellationToken::new();
+            let exited = CancellationToken::new();
+            let killed = CancellationToken::new();
+            let exited_bg = exited.clone();
+            let set_models = Arc::clone(&self.set_models);
+            let prompts = Arc::clone(&self.prompts);
+            tokio::spawn(async move {
+                while let Some(line) = in_rx.recv().await {
+                    let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    let id = msg["id"].clone();
+                    let method = msg["method"].as_str().unwrap_or_default();
+                    let reply = |result: Value| {
+                        json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
+                    };
+                    match method {
+                        "initialize" => {
+                            drop(out_tx.send(reply(json!({ "protocolVersion": 1 }))));
+                        }
+                        "session/new" => {
+                            drop(out_tx.send(reply(json!({ "sessionId": session_id }))));
+                        }
+                        "session/resume" => {
+                            drop(out_tx.send(reply(json!({}))));
+                        }
+                        "session/set_model" => {
+                            let sid = msg["params"]["sessionId"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned();
+                            let model = msg["params"]["modelId"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned();
+                            set_models.lock().unwrap().push((sid, model));
+                            drop(out_tx.send(reply(json!({}))));
+                        }
+                        "session/prompt" => {
+                            let sid = msg["params"]["sessionId"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned();
+                            let text = msg["params"]["prompt"][0]["text"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned();
+                            prompts.lock().unwrap().push((sid.clone(), text));
+                            let update = json!({
+                                "jsonrpc": "2.0",
+                                "method": "session/update",
+                                "params": {
+                                    "sessionId": sid,
+                                    "update": {
+                                        "sessionUpdate": "agent_message_chunk",
+                                        "content": { "type": "text", "text": format!("ok:{sid}") }
+                                    }
+                                }
+                            })
+                            .to_string();
+                            drop(out_tx.send(update));
+                            drop(out_tx.send(reply(json!({ "stopReason": "end_turn" }))));
+                        }
+                        _ => {}
+                    }
+                }
+                exited_bg.cancel();
+            });
+            Ok(CliPipes {
+                input: in_tx,
+                output: out_rx,
+                stop,
+                exited,
+                killed,
+            })
+        }
+    }
+
+    fn make_acp_test_turn(
+        clock: &dyn Clock,
+        id: i64,
+        text: &str,
+        is_event: bool,
+        lane: ExecutionLaneKey,
+    ) -> Turn {
+        Turn {
+            room: RoomId::MAIN,
+            said: opensecond_core::message::Message {
+                id: opensecond_core::MessageId::new(id),
+                room: RoomId::MAIN,
+                author: if is_event {
+                    Author::Event
+                } else {
+                    Author::User
+                },
+                text: text.to_owned(),
+                created_at: clock.now(),
+                reply_to: None,
+                author_agent_id: None,
+                author_is_guest: false,
+                hop: 0,
+                run_id: None,
+                client_id: None,
+            },
+            history: Vec::new(),
+            files: Vec::new(),
+            stopping: CancellationToken::new(),
+            prompt: text.to_owned(),
+            from_owner: !is_event,
+            allow_no_reply: is_event,
+            is_event,
+            interrupt: CancellationToken::new(),
+            agent_token: None,
+            fresh_session: false,
+            is_guest: false,
+            lane,
+            scope_snapshot: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn acp_keeps_separate_sessions_and_models_for_direct_dm_and_background_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("acp-lanes.db")).unwrap();
+        let db = opensecond_db::Database::connect(&url).await.unwrap();
+        let clock: Arc<dyn Clock> = Arc::new(opensecond_core::SystemClock);
+        let spawner = Arc::new(ScriptedAcpSpawner::default());
+        let acp = AcpAssistant::new(
+            AcpConfig {
+                command: PathBuf::from("agy"),
+                args: Vec::new(),
+                model: None,
+                workdir: None,
+                mcp_url: "http://127.0.0.1:0/mcp".to_owned(),
+                max_sessions: 4,
+            },
+            Arc::clone(&spawner) as Arc<dyn CliSpawner>,
+            db.settings(),
+            Arc::clone(&clock),
+        );
+        let envelope = SessionEnvelope::new(
+            db.rooms(),
+            None,
+            None,
+            None,
+            crate::services::session_envelope::Ledger::default(),
+            Arc::clone(&clock),
+        );
+        let prefix = StaticPrefix::new(
+            "system".to_owned(),
+            opensecond_core::agents::AgentId::MAIN.as_str().to_owned(),
+        );
+        let live = LiveSink::new(LiveHub::default(), RoomId::MAIN);
+
+        let dm_lane = ExecutionLaneKey::DirectDm {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+        let bg_lane = ExecutionLaneKey::BackgroundEvents {
+            room_id: RoomId::MAIN,
+            agent_id: opensecond_core::agents::AgentId::MAIN,
+        };
+
+        // 1. Interactive DM turn on high model -> session acp-s-1.
+        let r1 = acp
+            .respond(
+                &make_acp_test_turn(clock.as_ref(), 1, "hello", false, dm_lane.clone()),
+                &live,
+                &prefix,
+                &envelope,
+                Some("gemini-4-neon-high"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.as_deref(), Some("ok:acp-s-1"));
+
+        // 2. Background Event turn on low model -> separate session acp-s-2.
+        let r2 = acp
+            .respond(
+                &make_acp_test_turn(clock.as_ref(), 2, "Event: check-in", true, bg_lane.clone()),
+                &live,
+                &prefix,
+                &envelope,
+                Some("gemini-4-neon-low"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.as_deref(), Some("ok:acp-s-2"));
+
+        // 3. Next interactive DM turn on high model -> reuses acp-s-1 with NO set_model flip!
+        let r3 = acp
+            .respond(
+                &make_acp_test_turn(clock.as_ref(), 3, "follow-up", false, dm_lane.clone()),
+                &live,
+                &prefix,
+                &envelope,
+                Some("gemini-4-neon-high"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r3.as_deref(), Some("ok:acp-s-1"));
+
+        assert_eq!(
+            db.settings()
+                .get(&SettingKey::<String>::new("acpSession:1"))
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("acp-s-1")
+        );
+        assert_eq!(
+            db.settings()
+                .get(&SettingKey::<String>::new("acpSession:event:1"))
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("acp-s-2")
+        );
+        assert_eq!(
+            *spawner.set_models.lock().unwrap(),
+            vec![
+                ("acp-s-1".to_owned(), "gemini-4-neon-high".to_owned()),
+                ("acp-s-2".to_owned(), "gemini-4-neon-low".to_owned()),
+            ],
+            "interactive session must never receive a set_model flip from background Event turns"
+        );
+        acp.close_all().await;
     }
 }

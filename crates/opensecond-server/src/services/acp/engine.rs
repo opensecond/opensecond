@@ -56,11 +56,17 @@ impl EngineSwitch {
         if !matches!(
             turn.lane,
             opensecond_core::execution::ExecutionLaneKey::DirectDm { .. }
+                | opensecond_core::execution::ExecutionLaneKey::BackgroundEvents { .. }
         ) {
             live.set_executed_target(crate::services::talk::ExecutedTarget::Local);
             return Assistant::respond(&*self.cli, turn, live).await;
         }
-        if let Some((runner_turns, targets)) = self.runner_turns.get()
+        // Keep background Event: turns on the local engine so they stay off a hut's interactive
+        // session (which only persists one session per room in `kept.huts`).
+        if matches!(
+            turn.lane,
+            opensecond_core::execution::ExecutionLaneKey::DirectDm { .. }
+        ) && let Some((runner_turns, targets)) = self.runner_turns.get()
             && !targets.take_server_once(room)
             && matches!(
                 targets

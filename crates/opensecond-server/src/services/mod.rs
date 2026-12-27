@@ -118,6 +118,7 @@ pub mod theme;
 pub mod threads;
 pub mod traces;
 pub mod transfer;
+pub mod turn_timing;
 pub mod uploads;
 pub mod voice;
 pub mod waitlist;

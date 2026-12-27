@@ -3,9 +3,11 @@ import { useEffect, useMemo, useRef } from "react";
 import { AppState } from "react-native";
 import {
   ApiError,
+  LIVE_DELIVERY_BUFFERED,
   failureKindOf,
   followRoomLive,
   isUnsupportedThreadRoute,
+  type LiveDeliveryMode,
   type AcpRegistryQuery,
   type AgentBrainView,
   type AgentBrainWrite,
@@ -1703,7 +1705,8 @@ export function useRenameEmber() {
  * chat: the state is fetched again so the answer and the end of the working sign land together. An approval request's
  * change (the stream's `approvals` event) fetches the states and the approvals pages again.
  */
-export function useRoomLive(room: number) {
+export function useRoomLive(room: number, options?: { delivery?: LiveDeliveryMode }) {
+  const delivery = options?.delivery ?? LIVE_DELIVERY_BUFFERED;
   const client = useQueryClient();
   const ready = useSession((s) => s.status !== "starting" && s.serverUrl !== null);
   const server = useServerInUse();
@@ -1820,6 +1823,7 @@ export function useRoomLive(room: number) {
         },
         {
           signal: controller.signal,
+          delivery,
           decompressZstd: (data) => getNativeCryptoBackend().decompressZstd(data),
           getLastEventId: () => {
             const seq = syncEngine?.gapTracker?.getAppliedSeq?.() ?? 0;
@@ -1924,7 +1928,7 @@ export function useRoomLive(room: number) {
       liveStore.getState().setFollowing(room, false);
       controller.abort();
     };
-  }, [client, room, ready, server, ssePaused, reconnectSeq, roomReconnectSeq, useLegacyRoomStream]);
+  }, [client, room, delivery, ready, server, ssePaused, reconnectSeq, roomReconnectSeq, useLegacyRoomStream]);
 }
 
 export {

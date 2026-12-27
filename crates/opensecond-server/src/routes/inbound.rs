@@ -179,16 +179,16 @@ pub(super) async fn mcp_external(
 /// The tools outside clients get: the room's connection-bound tools plus the Space-scoped
 /// external memory tools (filtered per-caller and kill-switch on `tools/list`).
 fn external_tools(app: &AppState) -> ToolSet {
-    let all = app.plugins().tools().room_tools();
-    let others: Vec<String> = all
-        .iter()
-        .map(|tool| tool.name().to_owned())
-        .filter(|name| !EXTERNAL_TOOLS.contains(&name.as_str()))
+    let mut tools: Vec<Box<dyn mcp::tools::AnyTool>> = app
+        .plugins()
+        .tools()
+        .room_tools()
+        .into_all_tools()
+        .into_iter()
+        .filter(|tool| EXTERNAL_TOOLS.contains(&tool.name()))
         .collect();
-    let others: Vec<&str> = others.iter().map(String::as_str).collect();
-    let mut set = all.without(&others);
-    set.extend(mcp::tools::external_memory_tools());
-    set
+    tools.extend(mcp::tools::external_memory_tools());
+    ToolSet::new(tools)
 }
 
 /// Filters a `tools/list` result to the caller's scopes and external memory opt-in, and attaches

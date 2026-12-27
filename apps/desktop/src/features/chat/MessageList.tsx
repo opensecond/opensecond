@@ -287,7 +287,7 @@ export function MessageList({
 
   const totalVirtualHeight = virtualizer.getTotalSize();
   const shownLive: readonly AttributedLive[] = liveTurns ?? (liveTurn ? [{ live: liveTurn, agent: null }] : []);
-  const liveSplit = splitLiveTurns(shownLive);
+  const liveSplit = splitLiveTurns(shownLive, { streamLive: isDirectDm });
   const [settlingHold, setSettlingHold] = useState(false);
   const prevWorkingLenRef = useRef(liveSplit.working.length);
   const prevHandedRef = useRef<number | null>(handedOffId);
@@ -305,8 +305,8 @@ export function MessageList({
     const timer = setTimeout(() => setSettlingHold(false), SETTLE_TOTAL_MS);
     return () => clearTimeout(timer);
   }, [handedOffId, liveSplit.working.length, reducedMotion]);
-  // Client-buffered Phase 1: exclude per-token live text length so SSE deltas never trigger scroll thrash.
-  const tailSignature = `${roomId}:${rows.length}:${messages.length}:${shownLive.length}:${lastOutcome ? lastOutcome.kind : ""}:${failedSends.length}:${totalVirtualHeight}`;
+  // Exclude per-token live text length from tailSignature so ResizeObserver follows height growth smoothly without scroll thrash.
+  const tailSignature = `${roomId}:${rows.length}:${messages.length}:${shownLive.length}:${liveSplit.streaming.length}:${lastOutcome ? lastOutcome.kind : ""}:${failedSends.length}:${totalVirtualHeight}`;
   const prevMsgCountRef = useRef(messages.length);
   useEffect(() => {
     const grew = messages.length > prevMsgCountRef.current;
@@ -671,6 +671,7 @@ export function MessageList({
                   agent={agent}
                   resolveTaskTitle={resolveTaskTitle}
                   onOpenLink={openLiveLink}
+                  streamRaw={isDirectDm && live.text.trim().length > 0}
                 />
               ))}
               {(liveSplit.working.length > 0 || settlingHold) && <WorkingGroupRow turns={liveSplit.working} handedOffId={handedOffId} />}

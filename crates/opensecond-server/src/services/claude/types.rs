@@ -17,7 +17,7 @@ use crate::services::agent_provider::ProviderEnv;
 use crate::services::session_envelope::StaticPrefix;
 
 /// A room's session closes after this long without a turn (Main's never does).
-pub const IDLE: Duration = Duration::from_mins(30);
+pub const IDLE: Duration = opensecond_core::session_lifecycle::SERVER_IDLE_TIMEOUT;
 
 /// How long a tool call may take before the CLI gives up on it (`MCP_TOOL_TIMEOUT`): a tool that
 /// never answers would hold the turn and every turn behind it.

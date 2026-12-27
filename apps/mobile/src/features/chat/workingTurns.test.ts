@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LiveStep } from "@/api";
 import {
+  TOOL_HINT_DELAY_MS,
   groupLabel,
   groupNames,
   groupSpoken,
@@ -22,10 +23,19 @@ const turn = (name: string, doing: string | null = null, steps: LiveStep[] = [])
 });
 
 describe("the grouped working pill", () => {
-  it("keeps all turns buffered in waiting until complete (no mid-word streaming)", () => {
+  it("keeps all turns buffered in waiting in group channels until complete (no mid-word streaming)", () => {
     const { streaming, waiting } = splitLiveTurns([{ text: "Here is" }, { text: "" }, { text: "   " }, { text: "Done." }]);
     expect(streaming).toEqual([]);
     expect(waiting).toHaveLength(4);
+  });
+
+  it("streams non-empty turns live in 1:1 direct chats while keeping empty turns in waiting", () => {
+    const { streaming, waiting } = splitLiveTurns([{ text: "Here is" }, { text: "" }, { text: "   " }, { text: "Done." }], {
+      streamLive: true,
+    });
+    expect(streaming.map((t) => t.text)).toEqual(["Here is", "Done."]);
+    expect(waiting.map((t) => t.text)).toEqual(["", "   "]);
+    expect(TOOL_HINT_DELAY_MS).toBe(400);
   });
 
   it("formats WhatsApp-style typing captions and plain tool hints", () => {

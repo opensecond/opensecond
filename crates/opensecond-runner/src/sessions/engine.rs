@@ -35,6 +35,7 @@ use opensecond_core::providers::{
     AcpModelError, CompactionPolicy, DriverKind, IdleCompactionMode, ProviderRecord, compaction,
     continuation_family, is_invalid_argument_error, is_not_found_error,
 };
+use opensecond_core::session_lifecycle::RUNNER_IDLE_TIMEOUT;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc};
 
@@ -55,7 +56,7 @@ use crate::text::{clip, diff_of_limit, doing, mb, tool_summary};
 use crate::wire::{self, Refused, event as ev, live};
 
 /// A session with nothing to do closes its agent process after this long; its next turn resumes it.
-const IDLE: Duration = Duration::from_mins(10);
+const IDLE: Duration = RUNNER_IDLE_TIMEOUT;
 /// How often the sessions waiting for a free account look for one.
 const RESUME_EVERY: Duration = Duration::from_mins(1);
 /// How often the watchdog looks for a running turn whose agent has gone quiet.
@@ -1030,7 +1031,11 @@ impl Sessions {
         let Some(policy) = self.compaction_policy(s) else {
             return IDLE;
         };
-        compaction::effective_idle_timeout(Some(&policy))
+        if policy.idle_timeout_minutes.is_some() {
+            compaction::effective_idle_timeout(Some(&policy))
+        } else {
+            IDLE
+        }
     }
 
     /// Why `(instance_id, model)` can't run on a non-Claude engine here.
@@ -3219,7 +3224,7 @@ impl Sessions {
         let Some(policy) = self.compaction_policy(&s) else {
             return;
         };
-        let timeout = compaction::effective_idle_timeout(Some(&policy));
+        let timeout = self.idle_timeout(Some(&s));
         let idle_elapsed = l
             .last_turn_ended_at
             .or(Some(l.used_at))
@@ -6943,5 +6948,75 @@ mod tests {
         let third_launch = claude_launches.lock().unwrap()[2].clone();
         assert_eq!(third_launch.permission_mode.as_deref(), Some("dontAsk"));
         assert!(!third_launch.ask_runner);
+    }
+
+    #[tokio::test]
+    async fn default_runner_idle_timeout_is_unified_at_30_minutes() {
+        use opensecond_core::providers::{DriverKind, InstanceId, ProviderRecord};
+
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cred_dir = dir.path().join("claude-cfg");
+        std::fs::create_dir_all(&cred_dir).unwrap();
+        std::fs::write(cred_dir.join(".credentials.json"), "{}").unwrap();
+
+        let mut rec = ProviderRecord::new(
+            InstanceId::new("c-default").unwrap(),
+            DriverKind::Claude,
+            "c-default",
+        );
+        rec.config_dir = Some(cred_dir.display().to_string());
+
+        let said = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let claude_engine = Arc::new(CaptureEngine {
+            said: Arc::clone(&said),
+        });
+        let dummy = Arc::new(CaptureEngine {
+            said: Arc::default(),
+        });
+        let sessions =
+            make_test_sessions(dir.path(), vec![rec], claude_engine, dummy.clone(), dummy).await;
+
+        assert_eq!(sessions.idle_timeout(None), RUNNER_IDLE_TIMEOUT);
+
+        let opened = sessions
+            .open(&obj(
+                json!({ "cwd": work.display().to_string(), "account": "c-default" }),
+            ))
+            .await
+            .unwrap();
+        let id = opened["id"].as_str().unwrap().to_owned();
+        let row = sessions.session(&id).await.unwrap();
+        assert_eq!(sessions.idle_timeout(Some(&row)), RUNNER_IDLE_TIMEOUT);
+
+        // Idle for 15 minutes (previously closed at 10m): stays warm.
+        {
+            let live = sessions.live(&id);
+            let mut l = live.lock().await;
+            l.set_agent(Some(Agent::new(Arc::new(CaptureAgent::new(Arc::clone(
+                &said,
+            ))))));
+            l.used_at = Instant::now().checked_sub(Duration::from_mins(15)).unwrap();
+        }
+        sessions.idle_close(&id).await;
+        assert!(
+            sessions.live(&id).lock().await.agent.is_some(),
+            "session idle 15m must stay warm under 30m unified timeout"
+        );
+
+        // Idle for 30+ minutes: closes cleanly.
+        {
+            let live = sessions.live(&id);
+            let mut l = live.lock().await;
+            l.used_at = Instant::now()
+                .checked_sub(RUNNER_IDLE_TIMEOUT + Duration::from_secs(5))
+                .unwrap();
+        }
+        sessions.idle_close(&id).await;
+        assert!(
+            sessions.live(&id).lock().await.agent.is_none(),
+            "session idle past 30m should close"
+        );
     }
 }

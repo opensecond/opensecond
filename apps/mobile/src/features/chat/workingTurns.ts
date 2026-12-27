@@ -3,7 +3,7 @@ import { phaseWord } from "./agentSurfaces";
 import { resolveActivityGroups, visibleTrailSteps } from "./liveSteps";
 
 export const TYPING_DEBOUNCE_MS = 150;
-export const TOOL_HINT_DELAY_MS = 3_000;
+export const TOOL_HINT_DELAY_MS = 400;
 export const LONG_TURN_MS = 20_000;
 
 /** How many Agents' faces the working pill stacks before it folds the rest into a `+N` disc. */
@@ -32,12 +32,26 @@ export interface WorkingTurn {
 }
 
 /**
- * Splits a Channel's live turns for Phase 1 WhatsApp-style client-buffered delivery:
- * every turn stays in `waiting` (the typing bubble) until its full message lands, eliminating
- * char-by-char reflow in room chats.
+ * Splits a room's live turns:
+ * - In 1:1 direct chats (`streamLive: true`), turns with non-empty reply text stream live (`streaming`)
+ *   while turns still thinking/tooling stay in `waiting`.
+ * - In multi-agent group channels (`streamLive: false`, default), every turn stays calmly buffered in
+ *   `waiting` (the Hair Bot typing bubble) until its complete message lands.
  */
-export function splitLiveTurns<T extends { text: string }>(turns: readonly T[]): { streaming: T[]; waiting: T[] } {
-  return { streaming: [], waiting: [...turns] };
+export function splitLiveTurns<T extends { text: string }>(
+  turns: readonly T[],
+  options?: { streamLive?: boolean },
+): { streaming: T[]; waiting: T[] } {
+  if (!options?.streamLive) {
+    return { streaming: [], waiting: [...turns] };
+  }
+  const streaming: T[] = [];
+  const waiting: T[] = [];
+  for (const turn of turns) {
+    if (turn.text.trim().length > 0) streaming.push(turn);
+    else waiting.push(turn);
+  }
+  return { streaming, waiting };
 }
 
 /** The faces a stack shows, and how many more the `+N` disc stands for. */
@@ -68,7 +82,7 @@ export function turnPhase(turn: Pick<WorkingTurn, "doing" | "thinkingHeading" | 
   return phaseWord(turn.doing, turn.thinkingHeading, turn.steps, turn.groups);
 }
 
-/** Plain muted tool hint line shown after >3s, or null for generic `"Thinking"`/`"Working"`. */
+/** Plain muted tool hint line shown after >400ms, or null for generic `"Thinking"`/`"Working"`. */
 export function toolHintFor(turn: Pick<WorkingTurn, "doing" | "thinkingHeading" | "steps" | "groups">): string | null {
   const word = turnPhase(turn);
   if (!word || word.toLowerCase() === "thinking" || word.toLowerCase() === "working") return null;

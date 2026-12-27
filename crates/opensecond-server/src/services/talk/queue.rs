@@ -16,8 +16,9 @@ use super::quotes::{
 use super::types::{BUSY_SEND_MODE, MAX_WAITING, READING, REPLAY_WITHIN, Said, TalkError};
 use super::{
     ActiveTurn, OwnRouting, QueueGuard, QueuedEntry, QueuedUserMeta, Slot, Start, Taken,
-    TalkService, TurnTicket,
+    TalkService, TurnQueueKind, TurnTicket,
 };
+use crate::services::turn_timing::TurnTiming;
 use crate::services::uploads::{Attachment, describe};
 
 impl TalkService {
@@ -62,20 +63,22 @@ impl TalkService {
     /// User messages currently waiting in `room`'s queue behind an active turn.
     #[must_use]
     pub fn queued(&self, room: RoomId) -> Vec<QueuedMessage> {
-        self.turns().get(&room).map_or_default(|turns| {
-            turns
-                .queue
-                .iter()
-                .filter_map(|item| {
-                    item.user.as_ref().map(|meta| QueuedMessage {
-                        id: crate::convert::queued_to_api(meta.id),
-                        text: meta.preview.clone(),
-                        full_text: meta.text.clone(),
-                        at: meta.at.clone(),
+        self.turns()
+            .get(&(room, TurnQueueKind::Interactive))
+            .map_or_default(|turns| {
+                turns
+                    .queue
+                    .iter()
+                    .filter_map(|item| {
+                        item.user.as_ref().map(|meta| QueuedMessage {
+                            id: crate::convert::queued_to_api(meta.id),
+                            text: meta.preview.clone(),
+                            full_text: meta.text.clone(),
+                            at: meta.at.clone(),
+                        })
                     })
-                })
-                .collect()
-        })
+                    .collect()
+            })
     }
 
     fn broadcast_queue(&self, room: RoomId) {
@@ -90,7 +93,7 @@ impl TalkService {
     pub async fn cancel_queued(&self, room: RoomId, message: QueuedId) -> Result<bool, TalkError> {
         {
             let mut turns = self.turns();
-            let Some(entry) = turns.get_mut(&room) else {
+            let Some(entry) = turns.get_mut(&(room, TurnQueueKind::Interactive)) else {
                 return Ok(false);
             };
             let Some(pos) = entry
@@ -115,7 +118,7 @@ impl TalkService {
     pub fn run_queued_now(&self, room: RoomId, message: QueuedId) -> bool {
         let (running, started) = {
             let mut turns = self.turns();
-            let Some(entry) = turns.get_mut(&room) else {
+            let Some(entry) = turns.get_mut(&(room, TurnQueueKind::Interactive)) else {
                 return false;
             };
             let Some(pos) = entry
@@ -164,12 +167,15 @@ impl TalkService {
     ) -> Result<bool, TalkError> {
         let files = {
             let turns = self.turns();
-            let Some(meta) = turns.get(&room).and_then(|entry| {
-                entry
-                    .queue
-                    .iter()
-                    .find_map(|item| item.user.as_ref().filter(|meta| meta.id == message))
-            }) else {
+            let Some(meta) = turns
+                .get(&(room, TurnQueueKind::Interactive))
+                .and_then(|entry| {
+                    entry
+                        .queue
+                        .iter()
+                        .find_map(|item| item.user.as_ref().filter(|meta| meta.id == message))
+                })
+            else {
                 return Ok(false);
             };
             meta.files.clone()
@@ -188,7 +194,7 @@ impl TalkService {
         let edited = {
             let mut turns = self.turns();
             turns
-                .get_mut(&room)
+                .get_mut(&(room, TurnQueueKind::Interactive))
                 .and_then(|entry| {
                     entry
                         .queue
@@ -309,7 +315,7 @@ impl TalkService {
         let slot = if self.is_draining() {
             None
         } else {
-            Some(self.reserve(room)?)
+            Some(self.reserve(room, TurnQueueKind::Interactive)?)
         };
         let messages = &self.inner.messages;
         self.notice(room, &text).await;
@@ -426,7 +432,7 @@ impl TalkService {
         scope_snapshot: Option<Arc<crate::services::scopes::ScopeSnapshot>>,
         mark_seen: bool,
     ) {
-        let ticket = self.enqueue_turn(room, None, mode);
+        let ticket = self.enqueue_turn(room, TurnQueueKind::Interactive, None, mode);
         self.push_chat_message(
             room,
             None,
@@ -469,7 +475,7 @@ impl TalkService {
 
     fn waits(&self, room: RoomId) -> bool {
         self.turns()
-            .get(&room)
+            .get(&(room, TurnQueueKind::Interactive))
             .is_some_and(|entry| entry.active || !entry.queue.is_empty())
     }
 
@@ -489,7 +495,7 @@ impl TalkService {
             at: crate::convert::timestamp_to_api(held.created_at),
             files,
         };
-        let ticket = self.enqueue_turn(room, Some(meta), mode);
+        let ticket = self.enqueue_turn(room, TurnQueueKind::Interactive, Some(meta), mode);
         self.broadcast_queue(room);
         let turn = self.clone();
         let id = held.id;
@@ -499,7 +505,11 @@ impl TalkService {
     }
 
     async fn run_held(self, room: RoomId, id: QueuedId, _slot: Slot, ticket: TurnTicket) {
-        let active = match self.take_turn(room, ticket).await {
+        let timing = Arc::new(TurnTiming::new(room, false));
+        let active = match self
+            .take_turn(room, TurnQueueKind::Interactive, ticket)
+            .await
+        {
             Taken::Turn(active) if !self.is_draining() => active,
             Taken::Turn(_) | Taken::Draining => {
                 tracing::info!(
@@ -514,6 +524,7 @@ impl TalkService {
                 return;
             }
         };
+        timing.mark_dequeued();
         let said = match self
             .inner
             .held
@@ -584,7 +595,7 @@ impl TalkService {
             own_routing,
             scope_snapshot,
         };
-        self.answer_turn(said, files, start, active).await;
+        self.answer_turn(said, files, start, active, timing).await;
     }
 
     async fn loaded(
@@ -642,7 +653,7 @@ impl TalkService {
                     file,
                 })
                 .collect();
-            let slot = self.reserve(room)?;
+            let slot = self.reserve(room, TurnQueueKind::Interactive)?;
             self.hold_turn(room, &held, &quotes, files, slot, BusySendMode::Queue);
             resumed += 1;
         }
@@ -689,9 +700,9 @@ impl TalkService {
         }
     }
 
-    pub(super) fn reserve(&self, room: RoomId) -> Result<Slot, TalkError> {
+    pub(super) fn reserve(&self, room: RoomId, kind: TurnQueueKind) -> Result<Slot, TalkError> {
         let mut turns = self.turns();
-        let entry = turns.entry(room).or_default();
+        let entry = turns.entry((room, kind)).or_default();
         if entry.count >= MAX_WAITING {
             return Err(TalkError::Busy);
         }
@@ -700,22 +711,24 @@ impl TalkService {
         Ok(Slot {
             service: self.clone(),
             room,
+            kind,
         })
     }
 
-    pub(super) fn enqueue_system(&self, room: RoomId) -> TurnTicket {
-        self.enqueue_turn(room, None, BusySendMode::Queue)
+    pub(super) fn enqueue_system(&self, room: RoomId, kind: TurnQueueKind) -> TurnTicket {
+        self.enqueue_turn(room, kind, None, BusySendMode::Queue)
     }
 
     fn enqueue_turn(
         &self,
         room: RoomId,
+        kind: TurnQueueKind,
         user: Option<QueuedUserMeta>,
         mode: BusySendMode,
     ) -> TurnTicket {
         let (ticket, interrupt_active, interrupted_started) = {
             let mut turns = self.turns();
-            let entry = turns.entry(room).or_default();
+            let entry = turns.entry((room, kind)).or_default();
             if !entry.active && entry.queue.is_empty() {
                 let interrupt = CancellationToken::new();
                 entry.active = true;
@@ -724,6 +737,7 @@ impl TalkService {
                     TurnTicket::Active(ActiveTurn {
                         service: self.clone(),
                         room,
+                        kind,
                         interrupt,
                     }),
                     None,
@@ -771,19 +785,21 @@ impl TalkService {
     async fn wait_for_turn(
         &self,
         room: RoomId,
+        kind: TurnQueueKind,
         seq: u64,
         cancel: CancellationToken,
     ) -> Option<ActiveTurn> {
         let mut guard = QueueGuard {
             service: self.clone(),
             room,
+            kind,
             seq,
             armed: true,
         };
         loop {
             let notified = {
                 let mut turns = self.turns();
-                let entry = turns.entry(room).or_default();
+                let entry = turns.entry((room, kind)).or_default();
                 if self.is_draining() || cancel.is_cancelled() {
                     if let Some(pos) = entry.queue.iter().position(|item| item.seq == seq) {
                         entry.queue.remove(pos);
@@ -802,6 +818,7 @@ impl TalkService {
                     return Some(ActiveTurn {
                         service: self.clone(),
                         room,
+                        kind,
                         interrupt,
                     });
                 }
@@ -818,7 +835,12 @@ impl TalkService {
         }
     }
 
-    pub(super) async fn take_turn(&self, room: RoomId, ticket: TurnTicket) -> Taken {
+    pub(super) async fn take_turn(
+        &self,
+        room: RoomId,
+        kind: TurnQueueKind,
+        ticket: TurnTicket,
+    ) -> Taken {
         match ticket {
             TurnTicket::Active(turn) => {
                 if self.is_draining() {
@@ -828,7 +850,7 @@ impl TalkService {
                 }
             }
             TurnTicket::Queued { seq, cancel } => {
-                match self.wait_for_turn(room, seq, cancel.clone()).await {
+                match self.wait_for_turn(room, kind, seq, cancel.clone()).await {
                     Some(turn) => Taken::Turn(turn),
                     None if !self.is_draining() && cancel.is_cancelled() => Taken::Cancelled,
                     None => Taken::Draining,

@@ -273,6 +273,8 @@ describe("SSE v5 monotonic seq, 250 ms gap coalescing & Global Home SSE", () => 
           return Promise.resolve(
             sseStreamResponse([
               'event: snapshot\ndata: {"seq":1,"live":{"text":"Draft","doing":"Thinking","steps":[],"turn":7},"lanes":[]}\n\n',
+              'event: think\ndata: {"turn":7,"seq":2,"start":true,"text":"Checking notes"}\n\n',
+              'event: delta\ndata: {"turn":7,"seq":3,"start":true,"text":"Live answer"}\n\n',
               'event: step\ndata: {"turn":7,"doing":"Searching","steps":[]}\n\n',
               'event: typing\ndata: {"turn":7,"agentId":"main","agentName":"Core","state":"composing","startedAt":"2026-12-25T10:00:00Z","thinkingSteps":[]}\n\n',
               'event: turn_end\ndata: {"turn":7,"reason":"replied"}\n\n',
@@ -311,18 +313,23 @@ describe("SSE v5 monotonic seq, 250 ms gap coalescing & Global Home SSE", () => 
     });
 
     expect(readyStreamId).toBe("mobile-stream-test");
+    expect(seenUrls[0]).toContain("delivery=streaming");
     expect(seenUrls[0]).toContain("streamId=mobile-stream-test");
     expect(seenUrls[0]).toContain("focusRoom=10");
-    expect(receivedStreamEvents.map((e) => e.event.kind)).toEqual(["snapshot", "step", "typing", "turn_end"]);
+    expect(receivedStreamEvents.map((e) => e.event.kind)).toEqual(["snapshot", "think", "delta", "step", "typing", "turn_end"]);
 
     const liveStore = createLiveStore();
     liveStore.getState().setFollowing(10, true);
     applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[0]!.event, liveStore });
     applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[1]!.event, liveStore });
-    expect(liveStore.getState().byRoom[10]?.doing).toBe("Searching");
+    expect(liveStore.getState().byRoom[10]?.thinking).toBe("Checking notes");
     applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[2]!.event, liveStore });
-    expect(liveStore.getState().typingStateByRoom[10]?.main).toBe("composing");
+    expect(liveStore.getState().byRoom[10]?.text).toBe("Live answer");
     applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[3]!.event, liveStore });
+    expect(liveStore.getState().byRoom[10]?.doing).toBe("Searching");
+    applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[4]!.event, liveStore });
+    expect(liveStore.getState().typingStateByRoom[10]?.main).toBe("composing");
+    applyRoomStreamEvent({ room: 10, event: receivedStreamEvents[5]!.event, liveStore });
     expect(liveStore.getState().byRoom[10]).toBeNull();
 
     focusRoom = 22;

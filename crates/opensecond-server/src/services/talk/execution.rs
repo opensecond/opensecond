@@ -14,8 +14,12 @@ use super::quotes::{count_trace_tools, error_chain};
 use super::types::{
     AssistantError, CUT_OFF_WAIT, LiveSink, QUIET_TURN_LINE, TalkError, Turn, TurnStart,
 };
-use super::{ActiveTurn, EndOfTurn, Ended, Outgoing, Slot, Start, Taken, TalkService, TurnTicket};
+use super::{
+    ActiveTurn, EndOfTurn, Ended, Outgoing, Slot, Start, Taken, TalkService, TurnQueueKind,
+    TurnTicket,
+};
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
+use crate::services::turn_timing::TurnTiming;
 use crate::services::uploads::Attachment;
 
 struct BuiltTurn {
@@ -108,12 +112,14 @@ impl TalkService {
         self,
         said: Message,
         files: Vec<Attachment>,
-        _slot: Slot,
+        slot: Slot,
         start: Start,
         ticket: TurnTicket,
     ) {
         let room = said.room;
-        let active_turn = match self.take_turn(room, ticket).await {
+        let kind = slot.kind;
+        let timing = Arc::new(TurnTiming::new(room, start.is_event));
+        let active_turn = match self.take_turn(room, kind, ticket).await {
             Taken::Turn(turn) if !self.is_draining() => turn,
             Taken::Cancelled => {
                 tracing::info!(%room, message = %said.id, "cancelled a queued turn before it started");
@@ -130,7 +136,10 @@ impl TalkService {
                 return;
             }
         };
-        self.answer_turn(said, files, start, active_turn).await;
+        timing.mark_dequeued();
+        let _slot = slot;
+        self.answer_turn(said, files, start, active_turn, timing)
+            .await;
     }
 
     pub(super) async fn answer_turn(
@@ -139,34 +148,61 @@ impl TalkService {
         files: Vec<Attachment>,
         start: Start,
         active_turn: ActiveTurn,
+        timing: Arc<TurnTiming>,
     ) {
         let room = said.room;
+        let kind = active_turn.kind;
         let interrupt = active_turn.interrupt.clone();
         let agent = self
             .live_agent(room, None, start.scope_snapshot.as_deref())
             .await;
-        let turn_id = self.inner.live.begin_turn_as(
-            room,
-            crate::convert::timestamp_to_api(self.inner.clock.now()),
-            Some(start.doing.clone()),
-            Some(&agent),
-        );
+        // Background Event: turns must never clobber an active interactive turn's live state.
+        let turn_id = if start.is_event && self.is_interactive_active(room) {
+            None
+        } else {
+            Some(self.inner.live.begin_turn_as(
+                room,
+                crate::convert::timestamp_to_api(self.inner.clock.now()),
+                Some(start.doing.clone()),
+                Some(&agent),
+            ))
+        };
         let _active = active_turn;
         let _end = EndOfTurn {
             service: self.clone(),
             room,
+            kind,
             turn_id,
         };
         let said_id = said.id;
-        let ended = match self.answer(said, files, &start, turn_id, interrupt).await {
-            Ok(ended) => ended,
+        let ended = match self
+            .answer(
+                said,
+                files,
+                &start,
+                kind,
+                turn_id,
+                interrupt,
+                Arc::clone(&timing),
+            )
+            .await
+        {
+            Ok((ended, outcome)) => {
+                timing.emit(outcome);
+                ended
+            }
             Err(error) => {
+                timing.emit("failed");
                 tracing::error!(%room, error = %error_chain(&error), "a turn failed");
-                self.finish_own_lane(room, said_id, opensecond_agent_turn::TurnOutcome::Failed)
-                    .await;
-                self.inner
-                    .live
-                    .end_turn(room, Some(turn_id), TurnEndReason::Failed, None);
+                if !start.is_event {
+                    self.finish_own_lane(room, said_id, opensecond_agent_turn::TurnOutcome::Failed)
+                        .await;
+                }
+                if let Some(turn_id) = turn_id {
+                    self.inner
+                        .live
+                        .end_turn(room, Some(turn_id), TurnEndReason::Failed, None);
+                }
                 Ended::Settled
             }
         };
@@ -212,6 +248,7 @@ impl TalkService {
         files: Vec<Attachment>,
         start: &Start,
         interrupt: CancellationToken,
+        timing: &TurnTiming,
     ) -> BuiltTurn {
         let room = said.room;
         let prompt_message_id = said.id;
@@ -232,6 +269,11 @@ impl TalkService {
         let lane = if thread_id.is_some() {
             opensecond_core::execution::ExecutionLaneKey::ThreadWork {
                 thread_id: room,
+                agent_id: actor_agent_id.clone(),
+            }
+        } else if start.is_event {
+            opensecond_core::execution::ExecutionLaneKey::BackgroundEvents {
+                room_id: room,
                 agent_id: actor_agent_id.clone(),
             }
         } else {
@@ -283,7 +325,7 @@ impl TalkService {
         let need_context_input = self.inner.hooks.get().is_some_and(|hooks| {
             hooks.has_before_turn_compact_hooks() || hooks.has_before_turn_context_hooks()
         });
-        let (prompt, fresh_session) = if need_context_input {
+        let (prompt, fresh_session, hook_timeouts) = if need_context_input {
             let input = self
                 .turn_context_input_with_scope(
                     room,
@@ -301,13 +343,14 @@ impl TalkService {
                 true
             };
             let (prompt, fresh) = self.with_compact_gate_input(&input, prompt).await;
-            let prompt = self
-                .with_plugin_context_input(&input, prompt, space_memory)
+            let (prompt, hook_timeouts) = self
+                .with_plugin_context_input_with_stats(&input, prompt, space_memory)
                 .await;
-            (prompt, fresh)
+            (prompt, fresh, hook_timeouts)
         } else {
-            (prompt, false)
+            (prompt, false, 0)
         };
+        timing.mark_hooks_done(hook_timeouts);
         let turn = Turn {
             room,
             said,
@@ -332,14 +375,20 @@ impl TalkService {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "runs a single room turn with its queue kind, live turn id, interrupt token, and passive timing tracker"
+    )]
     async fn answer(
         &self,
         said: Message,
         files: Vec<Attachment>,
         start: &Start,
-        turn_id: u64,
+        kind: TurnQueueKind,
+        turn_id: Option<u64>,
         interrupt: CancellationToken,
-    ) -> Result<Ended, TalkError> {
+        timing: Arc<TurnTiming>,
+    ) -> Result<(Ended, &'static str), TalkError> {
         let room = said.room;
         let history = self
             .inner
@@ -354,7 +403,7 @@ impl TalkService {
             .await?;
         {
             let mut turns = self.turns();
-            let turn = turns.entry(room).or_default();
+            let turn = turns.entry((room, kind)).or_default();
             turn.started = Some(TurnStart {
                 by_owner: start.from_owner,
                 message: said.id,
@@ -363,9 +412,11 @@ impl TalkService {
         }
         let prompt_message_id = said.id;
         if interrupt.is_cancelled() {
-            self.inner
-                .live
-                .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+            if let Some(turn_id) = turn_id {
+                self.inner
+                    .live
+                    .end_turn(room, Some(turn_id), TurnEndReason::Stopped, None);
+            }
             self.emit_after_turn(
                 room,
                 prompt_message_id,
@@ -374,14 +425,19 @@ impl TalkService {
                 None,
                 0,
             );
-            return Ok(Ended::Settled);
+            return Ok((Ended::Settled, "stopped"));
         }
         let built = self
-            .build_room_turn(said, history, files, start, interrupt)
+            .build_room_turn(said, history, files, start, interrupt, &timing)
             .await;
         let interrupt_token = built.turn.interrupt.clone();
         let assistant = Arc::clone(&self.inner.assistant);
-        let sink = self.sink(room);
+        let sink = if turn_id.is_some() {
+            self.sink(room)
+        } else {
+            self.detached_sink(room)
+        }
+        .with_timing(timing);
         let turn_sink = sink.clone();
         let pre_turn_hut = self.turn_hut_target(room).await;
         let turn = built.turn;
@@ -396,6 +452,7 @@ impl TalkService {
         }
         self.finish_answer(
             room,
+            kind,
             turn_id,
             start,
             &sink,
@@ -503,31 +560,43 @@ impl TalkService {
         prompt: String,
         space_memory_allowed: bool,
     ) -> String {
+        self.with_plugin_context_input_with_stats(input, prompt, space_memory_allowed)
+            .await
+            .0
+    }
+
+    async fn with_plugin_context_input_with_stats(
+        &self,
+        input: &opensecond_plugin_sdk::TurnContextInput,
+        prompt: String,
+        space_memory_allowed: bool,
+    ) -> (String, u32) {
         let Some(hooks) = self.inner.hooks.get() else {
-            return prompt;
+            return (prompt, 0);
         };
         if !hooks.has_before_turn_context_hooks() {
-            return prompt;
+            return (prompt, 0);
         }
         if input.has_guests_in_room
             || input.readable_scope.is_denied()
             || input.readable_scope.is_guest()
         {
-            return prompt;
+            return (prompt, 0);
         }
-        let mut frames = hooks.before_turn_context(input).await;
+        let (mut frames, timed_out) = hooks.before_turn_context_with_stats(input).await;
         if !space_memory_allowed {
             frames
                 .retain(|frame| frame.source_plugin != opensecond_plugin_memory::MEMORY_PLUGIN_ID);
         }
         let plugin_context = crate::plugins::format_context_frames(&frames);
-        if plugin_context.is_empty() {
+        let prompt = if plugin_context.is_empty() {
             prompt
         } else if prompt.starts_with("Event:") {
             format!("{prompt}\n\n{plugin_context}")
         } else {
             format!("{plugin_context}\n\n{prompt}")
-        }
+        };
+        (prompt, timed_out)
     }
 
     #[expect(
@@ -537,7 +606,8 @@ impl TalkService {
     async fn finish_answer(
         &self,
         room: RoomId,
-        turn_id: u64,
+        kind: TurnQueueKind,
+        turn_id: Option<u64>,
         start: &Start,
         sink: &LiveSink,
         pre_turn_hut: Option<String>,
@@ -545,19 +615,27 @@ impl TalkService {
         reply_agent_id: opensecond_core::agents::AgentId,
         interrupted: bool,
         answered: Result<Result<Option<String>, AssistantError>, tokio::task::JoinError>,
-    ) -> Result<Ended, TalkError> {
+    ) -> Result<(Ended, &'static str), TalkError> {
         let reply = match self.reply_of(room, turn_id, interrupted, answered).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(ended)) => {
-                let (outcome, turn_outcome) = if interrupted || matches!(ended, Ended::CutOff) {
+                let (outcome, turn_outcome, timing_outcome) = if matches!(ended, Ended::CutOff) {
                     (
                         opensecond_plugin_sdk::TurnOutcome::Stopped,
                         opensecond_agent_turn::TurnOutcome::Interrupted,
+                        "cut_off",
+                    )
+                } else if interrupted {
+                    (
+                        opensecond_plugin_sdk::TurnOutcome::Stopped,
+                        opensecond_agent_turn::TurnOutcome::Interrupted,
+                        "stopped",
                     )
                 } else {
                     (
                         opensecond_plugin_sdk::TurnOutcome::Failed,
                         opensecond_agent_turn::TurnOutcome::Failed,
+                        "failed",
                     )
                 };
                 self.emit_after_turn(
@@ -568,9 +646,11 @@ impl TalkService {
                     None,
                     count_trace_tools(sink.take_trace().as_ref()),
                 );
-                self.finish_own_lane(room, prompt_message_id, turn_outcome)
-                    .await;
-                return Ok(ended);
+                if !start.is_event {
+                    self.finish_own_lane(room, prompt_message_id, turn_outcome)
+                        .await;
+                }
+                return Ok((ended, timing_outcome));
             }
             Err(error) => {
                 self.emit_after_turn(
@@ -581,18 +661,20 @@ impl TalkService {
                     None,
                     count_trace_tools(sink.take_trace().as_ref()),
                 );
-                self.finish_own_lane(
-                    room,
-                    prompt_message_id,
-                    opensecond_agent_turn::TurnOutcome::Failed,
-                )
-                .await;
+                if !start.is_event {
+                    self.finish_own_lane(
+                        room,
+                        prompt_message_id,
+                        opensecond_agent_turn::TurnOutcome::Failed,
+                    )
+                    .await;
+                }
                 return Err(error);
             }
         };
         let (sent, proposed, mut replies, blocks) = {
             let mut turns = self.turns();
-            let entry = turns.entry(room).or_default();
+            let entry = turns.entry((room, kind)).or_default();
             (
                 std::mem::take(&mut entry.outbox),
                 std::mem::take(&mut entry.proposals),
@@ -633,7 +715,7 @@ impl TalkService {
     async fn settle_reply_or_silence(
         &self,
         room: RoomId,
-        turn_id: u64,
+        turn_id: Option<u64>,
         start: &Start,
         sink: &LiveSink,
         pre_turn_hut: Option<String>,
@@ -643,11 +725,13 @@ impl TalkService {
         text: String,
         quiet: bool,
         outgoing: Outgoing,
-    ) -> Result<Ended, TalkError> {
+    ) -> Result<(Ended, &'static str), TalkError> {
         if quiet && outgoing.is_empty() {
-            self.inner
-                .live
-                .end_turn(room, Some(turn_id), TurnEndReason::NoReply, None);
+            if let Some(turn_id) = turn_id {
+                self.inner
+                    .live
+                    .end_turn(room, Some(turn_id), TurnEndReason::NoReply, None);
+            }
             let tools = count_trace_tools(sink.take_trace().as_ref());
             self.emit_after_turn(
                 room,
@@ -658,38 +742,46 @@ impl TalkService {
                 tools,
             );
             self.inner.activity.note(QUIET_TURN_LINE).await?;
-            self.finish_own_lane(
-                room,
-                prompt_message_id,
-                opensecond_agent_turn::TurnOutcome::NoReply,
-            )
-            .await;
-            return Ok(Ended::Settled);
+            if !start.is_event {
+                self.finish_own_lane(
+                    room,
+                    prompt_message_id,
+                    opensecond_agent_turn::TurnOutcome::NoReply,
+                )
+                .await;
+            }
+            return Ok((Ended::Settled, "no_reply"));
         }
         if text.is_empty() && outgoing.is_empty() {
-            let (reason, outcome, turn_outcome) = if interrupted {
+            let (reason, outcome, turn_outcome, timing_outcome) = if interrupted {
                 (
                     TurnEndReason::Stopped,
                     opensecond_plugin_sdk::TurnOutcome::Stopped,
                     opensecond_agent_turn::TurnOutcome::Interrupted,
+                    "stopped",
                 )
             } else {
                 (
                     TurnEndReason::NoReply,
                     opensecond_plugin_sdk::TurnOutcome::NoReply,
                     opensecond_agent_turn::TurnOutcome::NoReply,
+                    "no_reply",
                 )
             };
-            self.inner.live.end_turn(room, Some(turn_id), reason, None);
+            if let Some(turn_id) = turn_id {
+                self.inner.live.end_turn(room, Some(turn_id), reason, None);
+            }
             let tools = count_trace_tools(sink.take_trace().as_ref());
             self.emit_after_turn(room, prompt_message_id, None, outcome, None, tools);
             self.inner
                 .activity
                 .note("Turn ended without a reply")
                 .await?;
-            self.finish_own_lane(room, prompt_message_id, turn_outcome)
-                .await;
-            return Ok(Ended::Settled);
+            if !start.is_event {
+                self.finish_own_lane(room, prompt_message_id, turn_outcome)
+                    .await;
+            }
+            return Ok((Ended::Settled, timing_outcome));
         }
         let reply_preview =
             (!text.is_empty()).then(|| opensecond_core::message::preview(&text, 240));
@@ -716,14 +808,16 @@ impl TalkService {
                     reply_preview,
                     tool_count,
                 );
-                self.finish_own_lane(
-                    room,
-                    prompt_message_id,
-                    opensecond_agent_turn::TurnOutcome::Replied,
-                )
-                .await;
+                if !start.is_event {
+                    self.finish_own_lane(
+                        room,
+                        prompt_message_id,
+                        opensecond_agent_turn::TurnOutcome::Replied,
+                    )
+                    .await;
+                }
                 self.route_own_reply(room, prompt_message_id, reply_message_id);
-                Ok(Ended::Settled)
+                Ok((Ended::Settled, "replied"))
             }
             Err(error) => {
                 self.emit_after_turn(
@@ -734,12 +828,14 @@ impl TalkService {
                     None,
                     0,
                 );
-                self.finish_own_lane(
-                    room,
-                    prompt_message_id,
-                    opensecond_agent_turn::TurnOutcome::Failed,
-                )
-                .await;
+                if !start.is_event {
+                    self.finish_own_lane(
+                        room,
+                        prompt_message_id,
+                        opensecond_agent_turn::TurnOutcome::Failed,
+                    )
+                    .await;
+                }
                 Err(error)
             }
         }

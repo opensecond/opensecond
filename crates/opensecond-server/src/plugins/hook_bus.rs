@@ -293,11 +293,20 @@ impl HookBus {
     /// per-plugin (`150 ms`) and total (`250 ms`) caps, panic containment, deterministic
     /// `(priority DESC, source_plugin ASC, id ASC)` ordering, and `remaining_token_budget`.
     pub async fn before_turn_context(&self, input: &TurnContextInput) -> Vec<ContextFrame> {
+        self.before_turn_context_with_stats(input).await.0
+    }
+
+    /// Like [`Self::before_turn_context`], also returning the number of plugins that timed out
+    /// (per-plugin or total-phase cap) for passive turn timing tracepoints.
+    pub async fn before_turn_context_with_stats(
+        &self,
+        input: &TurnContextInput,
+    ) -> (Vec<ContextFrame>, u32) {
         if input.has_guests_in_room
             || input.readable_scope.is_denied()
             || input.readable_scope.is_guest()
         {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
         let entries = {
             let slots = self
@@ -307,13 +316,14 @@ impl HookBus {
             slots.before_turn_context.clone()
         };
         if entries.is_empty() {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
 
         let per_plugin_timeout = self.config.per_plugin_timeout;
         let total_timeout = self.config.total_context_timeout;
         let mut set = JoinSet::new();
         let mut pending_plugins = std::collections::HashSet::new();
+        let mut timed_out_plugins: u32 = 0;
 
         for entry in entries {
             if self.health.is_circuit_open(entry.plugin_id.as_ref()) {
@@ -327,13 +337,18 @@ impl HookBus {
                 let inner =
                     tokio::spawn(async move { hook.before_turn_context(&input_clone).await });
                 match tokio::time::timeout(per_plugin_timeout, inner).await {
-                    Ok(Ok(Ok(frames))) => (plugin_id, Ok(frames)),
-                    Ok(Ok(Err(err))) => (plugin_id, Err(format!("hook error: {err}"))),
+                    Ok(Ok(Ok(frames))) => (plugin_id, Ok(frames), false),
+                    Ok(Ok(Err(err))) => (plugin_id, Err(format!("hook error: {err}")), false),
                     Ok(Err(join_err)) => (
                         plugin_id,
                         Err(format!("hook panicked: {}", join_error_text(join_err))),
+                        false,
                     ),
-                    Err(_) => (plugin_id, Err("before_turn_context timed out".to_owned())),
+                    Err(_) => (
+                        plugin_id,
+                        Err("before_turn_context timed out".to_owned()),
+                        true,
+                    ),
                 }
             });
         }
@@ -343,13 +358,16 @@ impl HookBus {
             tokio::time::timeout(total_timeout, async {
                 while let Some(res) = set.join_next().await {
                     match res {
-                        Ok((plugin_id, Ok(frames))) => {
+                        Ok((plugin_id, Ok(frames), _)) => {
                             pending_plugins.remove(plugin_id.as_ref());
                             self.health.record_success(plugin_id.as_ref());
                             collected.extend(frames);
                         }
-                        Ok((plugin_id, Err(reason))) => {
+                        Ok((plugin_id, Err(reason), timed_out)) => {
                             pending_plugins.remove(plugin_id.as_ref());
+                            if timed_out {
+                                timed_out_plugins = timed_out_plugins.saturating_add(1);
+                            }
                             tracing::warn!(plugin = %plugin_id, %reason, "before_turn_context hook failed");
                             self.health.record_failure(plugin_id.as_ref(), reason);
                         }
@@ -364,6 +382,8 @@ impl HookBus {
 
         if !pending_plugins.is_empty() {
             set.abort_all();
+            timed_out_plugins = timed_out_plugins
+                .saturating_add(u32::try_from(pending_plugins.len()).unwrap_or(u32::MAX));
             for plugin_id in pending_plugins {
                 tracing::warn!(
                     plugin = %plugin_id,
@@ -376,7 +396,10 @@ impl HookBus {
             }
         }
 
-        pack_context_frames(collected, input.remaining_token_budget)
+        (
+            pack_context_frames(collected, input.remaining_token_budget),
+            timed_out_plugins,
+        )
     }
 
     /// Dispatches `after_turn` asynchronously off the critical reply path inside tracked,

@@ -10,8 +10,7 @@ import { useTextPacer } from "./useTextPacer";
 import { useWarmChat } from "./warmChat";
 
 /**
- * @deprecated Retired from room chats in favor of WhatsApp-style client-buffered single-bubble delivery (`WorkingGroup`).
- * Retained solely for opt-in raw log streaming.
+ * Live token-streaming assistant bubble for 1:1 direct chats (multi-agent group channels stay buffered in `WorkingGroup`).
  */
 export const StreamingBubble = memo(function StreamingBubble({
   text,

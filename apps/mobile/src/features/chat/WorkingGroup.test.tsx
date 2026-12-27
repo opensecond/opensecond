@@ -184,6 +184,7 @@ vi.mock("@/ui", async () => {
     castRoleFor,
     Text,
     Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+    StreamingMarkdown: ({ text }: { text: string }) => <div data-testid="streaming-markdown">{text}</div>,
   };
 });
 
@@ -281,13 +282,28 @@ describe("Mobile W12.6 Hair Bot waiting row & Thinking sheet", () => {
     expect(multi).toContain("Theo · Working on a reply");
   });
 
-  it("buffers text deltas quietly into J-swap typing dots with no mid-word streaming", () => {
+  it("buffers text deltas quietly into J-swap typing dots in multi-agent group channels", () => {
     const writer = turn("writer", "Launch Writer", { text: "Here is the draft announcement.", typingState: "composing" });
     const html = renderToStaticMarkup(<LiveTurns turns={splitLiveTurns([writer, analyst, ops])} onLink={vi.fn()} />);
     expect(html).not.toContain("Here is the draft announcement.");
+    expect(html).not.toContain('data-testid="streaming-bubble"');
     expect(html).not.toContain('data-testid="waiting-shimmer-pill"');
     expect(html).toContain('aria-label="Launch Writer, typing"');
     expect(html).toContain('r="12.6"');
+  });
+
+  it("streams reply text live via StreamingBubble in 1:1 direct chats while keeping waiting turns in WorkingGroup", () => {
+    state.reduced = true;
+    const waitingTurn = turn("main", "Your assistant", { text: "", typingState: "thinking" });
+    const waitingHtml = renderToStaticMarkup(<LiveTurns turns={splitLiveTurns([waitingTurn], { streamLive: true })} onLink={vi.fn()} />);
+    expect(waitingHtml).toContain('data-testid="working-group"');
+    expect(waitingHtml).not.toContain('data-testid="streaming-bubble"');
+
+    const streamingTurn = turn("main", "Your assistant", { text: "Streaming live in 1:1 DM.", typingState: "composing" });
+    const streamHtml = renderToStaticMarkup(<LiveTurns turns={splitLiveTurns([streamingTurn], { streamLive: true })} onLink={vi.fn()} />);
+    expect(streamHtml).toContain('data-testid="streaming-bubble"');
+    expect(streamHtml).toContain("Streaming live in 1:1 DM.");
+    expect(streamHtml).not.toContain('data-testid="working-group"');
   });
 
   it("renders separate space bun paths for Sam and happy curved ^ ^ eyes when LivingHairBot settles", () => {

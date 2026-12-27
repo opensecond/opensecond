@@ -16,13 +16,13 @@ export interface LiveTurnViewProps {
   agent?: LiveAgentLabel | null;
   onOpenLink: (href: string) => void;
   resolveTaskTitle?: (taskId: number) => string | undefined;
-  /** Opt-in raw streaming mode for terminal/code-inspection logs only; room chats buffer client-side. */
+  /** Live token streaming mode (enabled in 1:1 direct chats and raw log views; group channels stay buffered). */
   streamRaw?: boolean;
 }
 
 /**
  * Room-chat live turn renderer: delegates to the calm WhatsApp-style client-buffered `WorkingGroupRow` typing bubble
- * by default. Raw char-by-char `TextPacer` streaming only runs when `streamRaw={true}` is explicitly requested.
+ * by default (multi-agent group channels), and streams live tokens via `TextPacer` when `streamRaw={true}` (1:1 direct chats).
  */
 export function LiveTurnView({ live, agent, onOpenLink, resolveTaskTitle, streamRaw = false }: LiveTurnViewProps) {
   if (!streamRaw) {

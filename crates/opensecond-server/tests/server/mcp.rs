@@ -68,13 +68,25 @@ pub(crate) async fn initialize_then_list_then_call_a_tool() {
             .unwrap(),
     )
     .unwrap();
-    let theme = list
+    assert!(
+        !list.tools.iter().any(|tool| tool.name == "theme"),
+        "theme plugin tool is lazy by default"
+    );
+    let more = list
         .tools
         .iter()
-        .find(|tool| tool.name == "theme")
-        .expect("the theme tool is listed");
-    assert_ne!(theme.description, "");
-    assert_eq!(theme.input_schema["type"], "object");
+        .find(|tool| tool.name == "more_tools")
+        .expect("more_tools is listed");
+    assert!(more.description.contains("theme"), "{}", more.description);
+    let theme_info = app
+        .call_tool("more_tools", json!({ "name": "theme" }))
+        .await;
+    assert_ne!(theme_info.is_error, Some(true), "{theme_info:?}");
+    let (_, schema_raw) = text(&theme_info)
+        .split_once("Arguments (JSON schema): ")
+        .expect("more_tools returns theme schema");
+    let theme_schema: Value = serde_json::from_str(schema_raw).unwrap();
+    assert_eq!(theme_schema["type"], "object");
     for property in [
         "preset",
         "appearance",
@@ -86,9 +98,8 @@ pub(crate) async fn initialize_then_list_then_call_a_tool() {
         "chatStyle",
     ] {
         assert!(
-            theme.input_schema["properties"][property].is_object(),
-            "{property}: {}",
-            theme.input_schema
+            theme_schema["properties"][property].is_object(),
+            "{property}: {theme_schema}"
         );
     }
 
@@ -573,6 +584,40 @@ async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool
     }
     for kept in KEPT_EAGER {
         assert!(std_names.contains(&kept), "{kept} missing from eager list");
+    }
+    for eager_plugin in [
+        "recall",
+        "facts",
+        "fact_set",
+        "person_set",
+        "fact_drop",
+        "calendar",
+        "reminders",
+        "add_event",
+        "add_reminder",
+        "notes",
+        "note_search",
+    ] {
+        assert!(
+            std_names.contains(&eager_plugin),
+            "allowlisted plugin tool {eager_plugin} missing from eager list"
+        );
+    }
+    for lazy_plugin in [
+        "theme",
+        "health",
+        "browser_open",
+        "messages_chats",
+        "mcp_call",
+    ] {
+        assert!(
+            !std_names.contains(&lazy_plugin),
+            "plugin tool {lazy_plugin} leaked eagerly"
+        );
+        assert!(
+            std_more_desc.contains(lazy_plugin),
+            "plugin tool {lazy_plugin} missing from more_tools description"
+        );
     }
 
     // Flat mode emits a single more_tools / use_tool pair covering both deferred and overflow tools.

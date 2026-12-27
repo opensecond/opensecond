@@ -26,6 +26,7 @@ use crate::services::notes::NoteService;
 use crate::services::private::PrivatePaths;
 use crate::services::push::PushService;
 use crate::services::routines::RoutineService;
+use crate::services::turn_timing::TurnTiming;
 use crate::services::uploads::{Attachment, UploadService};
 
 /// Turns a room may have at once, the running one included; one more message is refused.
@@ -134,6 +135,7 @@ pub struct LiveSink {
     private: PrivatePaths,
     trace: Arc<Mutex<Option<RecordedTrace>>>,
     executed_target: Arc<Mutex<Option<ExecutedTarget>>>,
+    timing: Arc<TurnTiming>,
 }
 
 impl LiveSink {
@@ -147,7 +149,21 @@ impl LiveSink {
             private: PrivatePaths::default(),
             trace: Arc::new(Mutex::new(None)),
             executed_target: Arc::new(Mutex::new(None)),
+            timing: Arc::new(TurnTiming::new(room, false)),
         }
+    }
+
+    /// Attaches a turn timing tracker so streaming events automatically capture TTFT and activity.
+    #[must_use]
+    pub fn with_timing(mut self, timing: Arc<TurnTiming>) -> Self {
+        self.timing = timing;
+        self
+    }
+
+    /// The turn timing tracker attached to this sink.
+    #[must_use]
+    pub const fn timing(&self) -> &Arc<TurnTiming> {
+        &self.timing
     }
 
     /// Sends the turn's steps to `agent`'s own lane in the room.
@@ -216,6 +232,9 @@ impl LiveSink {
         steps: &[LiveStep],
         groups: &[LiveActivityGroup],
     ) {
+        if doing.is_some() || !steps.is_empty() {
+            self.timing.mark_first_activity();
+        }
         self.hub
             .push_activity_in(self.room, self.lane.as_deref(), doing, steps, groups);
     }
@@ -234,8 +253,12 @@ impl LiveSink {
 
     /// Shows the answer as it is written so far.
     pub fn writing(&self, text: impl Into<String>) {
+        let text = text.into();
+        if !text.is_empty() {
+            self.timing.mark_first_token();
+        }
         self.hub
-            .push_delta_in(self.room, self.lane.as_deref(), true, &text.into());
+            .push_delta_in(self.room, self.lane.as_deref(), true, &text);
     }
 
     /// Starts a fresh answer text block on the live stream.
@@ -246,6 +269,9 @@ impl LiveSink {
 
     /// Appends an incremental reply text delta to the live stream.
     pub fn text_delta(&self, delta: &str) {
+        if !delta.is_empty() {
+            self.timing.mark_first_token();
+        }
         self.hub
             .push_delta_in(self.room, self.lane.as_deref(), false, delta);
     }
@@ -258,6 +284,9 @@ impl LiveSink {
 
     /// Appends an incremental thinking summary delta to the live stream.
     pub fn think_delta(&self, delta: &str, heading: Option<String>) {
+        if !delta.is_empty() {
+            self.timing.mark_first_activity();
+        }
         self.hub
             .push_think_in(self.room, self.lane.as_deref(), false, delta, heading);
     }

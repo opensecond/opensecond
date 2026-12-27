@@ -1,6 +1,8 @@
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { BusySendMode, ChatMsg, OpenSecondState, RoomNotificationPrefs } from "@/api/types.ts";
+import type { BusySendMode, ChatMsg, LiveDeliveryMode, OpenSecondState, RoomNotificationPrefs } from "@/api/types.ts";
+import { LIVE_DELIVERY_BUFFERED, LIVE_DELIVERY_STREAMING } from "@/api/wire.ts";
 import { resolveRoomNotificationIconDataUrl } from "@/features/notifications/roomIconRenderer.ts";
+import { agentDmRoomId, isDirectDmRoom } from "@/features/shell/sidebarRooms.ts";
 import { reconcilePolledState } from "../liveStore.ts";
 import { persistRoomSnapshot, persistWorkspaceSnapshot, reconcileHydratedRoomMessages } from "../offlineCache.ts";
 import { isWithinQuietHours } from "../quietHours.ts";
@@ -8,7 +10,16 @@ import { evaluateRoomNotification } from "../roomNotifications.ts";
 import { extractRoomNotificationsMap, mergeMessagesById, syncMessagePinFlags } from "./helpers.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceSyncController } from "./types.ts";
 
+/** Selects live token streaming for 1:1 direct chats and calm buffered typing heartbeats for group channels. */
+export function resolveRoomLiveDelivery(roomId: number, state: OpenSecondState | null | undefined): LiveDeliveryMode {
+  const roomRow = state?.rooms?.find((r) => r.id === roomId);
+  const agents = state?.agents;
+  const isDirect = roomRow ? isDirectDmRoom(roomRow, agents) : (agents ?? []).some((a) => agentDmRoomId(a) === roomId) || roomId === 1;
+  return isDirect ? LIVE_DELIVERY_STREAMING : LIVE_DELIVERY_BUFFERED;
+}
+
 export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, get: WorkspaceGet): WorkspaceSyncController {
+  let activeStream: { client: OpenSecondApiClient; room: number; delivery: LiveDeliveryMode } | null = null;
   const notifyRoomOs = (opts: {
     roomId: number;
     importance: "normal" | "important";
@@ -71,6 +82,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
   };
 
   const stopRoomStream = () => {
+    activeStream = null;
     rt.sseAbort?.abort();
     rt.sseAbort = null;
     if (rt.pollTimer !== null) {
@@ -270,16 +282,26 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
         })
         .catch(() => undefined);
     }
+
+    if (activeStream && activeStream.room === prev.activeRoom && rt.client === activeStream.client) {
+      const desiredDelivery = resolveRoomLiveDelivery(activeStream.room, nextState);
+      if (desiredDelivery !== activeStream.delivery) {
+        startRoomStream(activeStream.client, activeStream.room);
+      }
+    }
   };
 
   const startRoomStream = (activeClient: OpenSecondApiClient, room: number) => {
     stopRoomStream();
     const controller = new AbortController();
     rt.sseAbort = controller;
+    const delivery = resolveRoomLiveDelivery(room, get().state);
+    activeStream = { client: activeClient, room, delivery };
 
     activeClient
       .followRoomLive({
         room,
+        delivery,
         signal: controller.signal,
         onConnection: (following) => {
           rt.liveStore.getState().setFollowing(room, following);

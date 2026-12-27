@@ -895,3 +895,143 @@ async fn queue_run_now_interrupts_active_turn_and_runs_selected_message_next() {
 
     let _ = RoomId::MAIN;
 }
+
+#[derive(Debug, Default)]
+struct DualLaneAssistant {
+    turns: Mutex<Vec<(bool, opensecond_core::execution::ExecutionLaneKey, String)>>,
+    event_gate: Arc<Notify>,
+    user_gate: Arc<Notify>,
+    started: Notify,
+}
+
+impl DualLaneAssistant {
+    async fn wait_started(&self, expected: usize) {
+        loop {
+            let notified = self.started.notified();
+            if self.turns.lock().unwrap().len() >= expected {
+                return;
+            }
+            tokio::time::timeout(Duration::from_secs(5), notified)
+                .await
+                .expect("expected turn to start within 5s");
+        }
+    }
+}
+
+impl Assistant for DualLaneAssistant {
+    fn respond(
+        &self,
+        turn: Turn,
+        live: LiveSink,
+    ) -> BoxFuture<'_, Result<Option<String>, AssistantError>> {
+        let is_event = turn.is_event;
+        let lane = turn.lane.clone();
+        let text = turn.said.text.clone();
+        let gate = if is_event {
+            Arc::clone(&self.event_gate)
+        } else {
+            Arc::clone(&self.user_gate)
+        };
+        let label = if is_event {
+            "Checking background event"
+        } else {
+            "Answering owner"
+        };
+        Box::pin(async move {
+            self.turns
+                .lock()
+                .unwrap()
+                .push((is_event, lane, text.clone()));
+            self.started.notify_waiters();
+            live.doing(label);
+            gate.notified().await;
+            Ok(Some(format!("Reply({is_event}): {text}")))
+        })
+    }
+}
+
+#[tokio::test]
+async fn background_event_turn_does_not_queue_interactive_user_message_and_uses_isolated_lane() {
+    use opensecond_core::agents::AgentId;
+    use opensecond_core::execution::ExecutionLaneKey;
+    use opensecond_server::services::talk::Said;
+
+    let agent = Arc::new(DualLaneAssistant::default());
+    let app = TestApp::with_agent({
+        let agent = Arc::clone(&agent);
+        move |_, _| agent
+    })
+    .await;
+    let talk = app.state.talk();
+
+    // Start a long-running background Event: turn in Main.
+    talk.post(RoomId::MAIN, "check-in: morning scan".to_owned())
+        .await
+        .unwrap();
+    agent.wait_started(1).await;
+    assert!(talk.busy(RoomId::MAIN), "busy is true during event turn");
+
+    // While the background Event: turn is held, an interactive user message must NOT be queued.
+    let said = talk
+        .talk(RoomId::MAIN, "Quick owner question".to_owned(), None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(said, Said::Posted(_)),
+        "owner turn must start immediately rather than queue behind background Event: {said:?}"
+    );
+    assert_eq!(talk.queued(RoomId::MAIN), Vec::new());
+
+    // Both turns are now running concurrently on separate execution lanes!
+    agent.wait_started(2).await;
+    let recorded = agent.turns.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(
+        recorded[0],
+        (
+            true,
+            ExecutionLaneKey::BackgroundEvents {
+                room_id: RoomId::MAIN,
+                agent_id: AgentId::MAIN,
+            },
+            "check-in: morning scan".to_owned(),
+        )
+    );
+    assert_eq!(
+        recorded[1],
+        (
+            false,
+            ExecutionLaneKey::DirectDm {
+                room_id: RoomId::MAIN,
+                agent_id: AgentId::MAIN,
+            },
+            "Quick owner question".to_owned(),
+        )
+    );
+
+    // Finish the background Event: turn while the interactive turn is still active;
+    // the interactive turn's live status must remain intact and not be cleared!
+    agent.event_gate.notify_waiters();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(talk.busy(RoomId::MAIN), "interactive turn still running");
+    let live_now = app.state.live().now(RoomId::MAIN);
+    assert!(
+        live_now.is_some(),
+        "finishing background Event turn must not clear active interactive live status"
+    );
+
+    // Finish the interactive turn and verify both replies landed cleanly.
+    agent.user_gate.notify_waiters();
+    app.settle().await;
+    assert!(!talk.busy(RoomId::MAIN));
+    let state = app.state.state().state(RoomId::MAIN).await.unwrap();
+    let texts: Vec<&str> = state.chat.iter().map(|m| m.text.as_str()).collect();
+    assert!(
+        texts.contains(&"Reply(true): check-in: morning scan"),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&"Reply(false): Quick owner question"),
+        "{texts:?}"
+    );
+}

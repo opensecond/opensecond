@@ -1067,6 +1067,17 @@ async fn focus_mcp_tools_execute_end_to_end_and_coexist_with_legacy_watch_tools(
     let list_val = mcp_call(&router, &agent_bearer, 2, "tools/list", json!({})).await;
     let tools_list: ToolsList = serde_json::from_value(list_val).unwrap();
     let tool_names: BTreeSet<&str> = tools_list.tools.iter().map(|t| t.name.as_str()).collect();
+    let more_desc = tools_list
+        .tools
+        .iter()
+        .find(|t| t.name == "more_tools")
+        .map_or_default(|t| t.description.as_str());
+    for expected in ["focus_set", "focus_drop"] {
+        assert!(
+            tool_names.contains(expected),
+            "missing eager tool {expected}"
+        );
+    }
     for expected in [
         "focus_stack_status",
         "focus_stack_push",
@@ -1074,10 +1085,17 @@ async fn focus_mcp_tools_execute_end_to_end_and_coexist_with_legacy_watch_tools(
         "focus_frame_create",
         "focus_step_update",
         "focus_dag_link",
-        "focus_set",
-        "focus_drop",
     ] {
-        assert!(tool_names.contains(expected), "missing tool {expected}");
+        assert!(
+            !tool_names.contains(expected),
+            "{expected} should be lazy, not eager"
+        );
+        assert!(
+            more_desc
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|tok| tok == expected),
+            "missing lazy tool {expected} from more_tools: {more_desc}"
+        );
     }
 
     // Create base frame + two steps + precedence link + cycle rejection.
