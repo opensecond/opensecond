@@ -1,8 +1,10 @@
+import type { ClientCommandDecl, ClientRouteDecl } from "./host";
+
 /** Target client shells supported by a client plugin. */
 export type ClientPlatform = "mobile" | "desktop" | "web";
 
 /** Explicit capability declarations checked by the client microkernel before invoking privileged hooks. */
-export type ClientCapability = "ui_slots" | "lifecycle" | "services" | "sync" | "storage" | "commands";
+export type ClientCapability = "ui_slots" | "lifecycle" | "services" | "sync" | "storage" | "commands" | "events" | "routes";
 
 /** Well-known UI mount slots exposed by client shells. */
 export type ClientSlotKind =
@@ -36,6 +38,9 @@ export interface ClientPluginManifest {
   readonly capabilities: readonly ClientCapability[];
   readonly dependsOn?: readonly string[];
   readonly uiSlots?: readonly ClientUiSlotDecl[];
+  readonly routes?: readonly ClientRouteDecl[];
+  readonly commands?: readonly ClientCommandDecl[];
+  readonly serverManaged?: boolean;
   readonly defaultEnabled?: boolean;
 }
 
@@ -85,6 +90,46 @@ export function validateClientManifest(manifest: ClientPluginManifest): void {
     }
     if (!Number.isFinite(decl.priority)) {
       throw new ManifestValidationError(id, `uiSlot "${slotId}" priority must be a finite number.`);
+    }
+  }
+
+  const routes = manifest.routes ?? [];
+  if (routes.length > 0 && !manifest.capabilities.includes("routes")) {
+    throw new ManifestValidationError(id, 'plugins declaring routes must include the "routes" capability.');
+  }
+
+  const seenRouteIds = new Set<string>();
+  for (const decl of routes) {
+    const routeId = decl.routeId.trim();
+    if (routeId === "" || routeId !== decl.routeId) {
+      throw new ManifestValidationError(id, "routes entries must have a non-empty trimmed routeId.");
+    }
+    if (seenRouteIds.has(routeId)) {
+      throw new ManifestValidationError(id, `duplicate routeId "${routeId}".`);
+    }
+    seenRouteIds.add(routeId);
+    if (decl.title.trim() === "") {
+      throw new ManifestValidationError(id, `route "${routeId}" must have a non-empty title.`);
+    }
+  }
+
+  const commands = manifest.commands ?? [];
+  if (commands.length > 0 && !manifest.capabilities.includes("commands")) {
+    throw new ManifestValidationError(id, 'plugins declaring commands must include the "commands" capability.');
+  }
+
+  const seenCommandIds = new Set<string>();
+  for (const decl of commands) {
+    const commandId = decl.id.trim();
+    if (commandId === "" || commandId !== decl.id) {
+      throw new ManifestValidationError(id, "commands entries must have a non-empty trimmed id.");
+    }
+    if (seenCommandIds.has(commandId)) {
+      throw new ManifestValidationError(id, `duplicate command id "${commandId}".`);
+    }
+    seenCommandIds.add(commandId);
+    if (decl.title.trim() === "") {
+      throw new ManifestValidationError(id, `command "${commandId}" must have a non-empty title.`);
     }
   }
 

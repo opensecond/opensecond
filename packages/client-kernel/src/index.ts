@@ -8,6 +8,9 @@ export {
   type ClientUiSlotDecl,
 } from "./manifest";
 export {
+  HOST_HTTP_TOKEN,
+  HOST_NAVIGATION_TOKEN,
+  HOST_STORAGE_TOKEN,
   createServiceToken,
   type ClientLifecycleEvent,
   type ClientNetworkLinkKind,
@@ -16,6 +19,29 @@ export {
   type ClientPluginHooks,
   type ServiceToken,
 } from "./lifecycle";
+export {
+  CompositeDisposable,
+  createMemoryHostStorage,
+  createNamespacedStorage,
+  matchesClientEventFilter,
+  toDisposable,
+  type ClientCommandDecl,
+  type ClientCommandEntry,
+  type ClientContributionEntry,
+  type ClientEventFilter,
+  type ClientLiveEvent,
+  type ClientRouteDecl,
+  type ClientRouteEntry,
+  type ClientRoutePresentation,
+  type Disposable,
+  type HostHttpClient,
+  type HostHttpOptions,
+  type HostNavigation,
+  type HostQueryValue,
+  type HostSettingsTarget,
+  type HostStorage,
+  type ServerPluginDescriptor,
+} from "./host";
 export {
   createClientKernel,
   type ClientKernel,

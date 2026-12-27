@@ -1,4 +1,18 @@
-import type { ClientLifecycleEvent, ClientPlugin, ClientPluginContext, ServiceToken } from "./lifecycle";
+import {
+  CompositeDisposable,
+  createNamespacedStorage,
+  matchesClientEventFilter,
+  toDisposable,
+  type ClientCommandEntry,
+  type ClientContributionEntry,
+  type ClientEventFilter,
+  type ClientLiveEvent,
+  type ClientRouteEntry,
+  type Disposable,
+  type HostStorage,
+  type ServerPluginDescriptor,
+} from "./host";
+import { HOST_STORAGE_TOKEN, type ClientLifecycleEvent, type ClientPlugin, type ClientPluginContext, type ServiceToken } from "./lifecycle";
 import {
   validateClientManifest,
   type ClientPlatform,
@@ -35,9 +49,10 @@ export interface LifecycleDispatchResult {
 export interface ClientKernelOptions {
   readonly platform: ClientPlatform;
   readonly onPluginError?: (pluginId: string, event: ClientLifecycleEvent, error: unknown) => void;
+  readonly onEventError?: (pluginId: string, event: ClientLiveEvent, error: unknown) => void;
 }
 
-/** Domain-neutral client microkernel managing services, plugins, slots, and lifecycle dispatch. */
+/** Domain-neutral client microkernel managing services, plugins, slots, routes, commands, contributions, events, and lifecycle dispatch. */
 export interface ClientKernel {
   readonly platform: ClientPlatform;
   registerService<T>(token: ServiceToken<T>, value: T): void;
@@ -45,13 +60,21 @@ export interface ClientKernel {
   requireService<T>(token: ServiceToken<T>): T;
   hasService<T>(token: ServiceToken<T>): boolean;
   registerPlugin(plugin: ClientPlugin): boolean;
+  unregisterPlugin(pluginId: string): boolean;
   enablePlugin(pluginId: string): boolean;
   disablePlugin(pluginId: string): boolean;
   isPluginEnabled(pluginId: string): boolean;
+  syncServerPlugins(descriptors: readonly ServerPluginDescriptor[]): void;
   listPlugins(): readonly ClientPluginRecord[];
   registerSlot<TComponent = unknown>(pluginId: string, slotId: string, loader: ClientSlotLoader<TComponent>): void;
   unregisterSlot(pluginId: string, slotId: string): boolean;
   resolveSlots<TComponent = unknown>(slotKind: ClientSlotKind): readonly ClientSlotEntry<TComponent>[];
+  resolveRoute<TComponent = unknown>(routeId: string): ClientRouteEntry<TComponent> | undefined;
+  resolveRoutes<TComponent = unknown>(): readonly ClientRouteEntry<TComponent>[];
+  listCommands(): readonly ClientCommandEntry[];
+  executeCommand(commandId: string, context?: Readonly<Record<string, unknown>>): Promise<boolean>;
+  resolveContributions<T = unknown>(point: string): readonly ClientContributionEntry<T>[];
+  emitEvent(event: ClientLiveEvent): number;
   dispatchLifecycle(event: ClientLifecycleEvent): Promise<LifecycleDispatchResult>;
   subscribe(listener: () => void): () => void;
   getVersion(): number;
@@ -62,6 +85,7 @@ interface StoredPlugin {
   enabled: boolean;
   readonly order: number;
   readonly context: ClientPluginContext;
+  readonly disposables: CompositeDisposable;
 }
 
 interface StoredSlot {
@@ -71,8 +95,42 @@ interface StoredSlot {
   readonly order: number;
 }
 
+interface StoredRoute {
+  readonly pluginId: string;
+  readonly routeId: string;
+  readonly loader: ClientSlotLoader;
+  readonly order: number;
+}
+
+interface StoredCommand {
+  readonly pluginId: string;
+  readonly commandId: string;
+  readonly handler: (context?: Readonly<Record<string, unknown>>) => void | Promise<void>;
+  readonly order: number;
+}
+
+interface StoredContribution {
+  readonly pluginId: string;
+  readonly point: string;
+  readonly id: string;
+  readonly priority: number;
+  readonly value: unknown;
+  readonly order: number;
+}
+
+interface StoredEventSub {
+  readonly subId: number;
+  readonly pluginId: string;
+  readonly filter: ClientEventFilter;
+  readonly handler: (event: ClientLiveEvent) => void;
+}
+
 function slotKey(pluginId: string, slotId: string): string {
   return `${pluginId}:${slotId}`;
+}
+
+function contributionKey(pluginId: string, point: string, id: string): string {
+  return `${pluginId}:${point}:${id}`;
 }
 
 function isPlatformSupported(manifest: ClientPluginManifest, platform: ClientPlatform): boolean {
@@ -153,10 +211,18 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
   const services = new Map<string, unknown>();
   const plugins = new Map<string, StoredPlugin>();
   const slots = new Map<string, StoredSlot>();
+  const routes = new Map<string, StoredRoute>();
+  const commands = new Map<string, StoredCommand>();
+  const contributions = new Map<string, StoredContribution>();
+  const eventSubs = new Map<number, StoredEventSub>();
   const listeners = new Set<() => void>();
   let version = 0;
   let nextPluginOrder = 0;
   let nextSlotOrder = 0;
+  let nextRouteOrder = 0;
+  let nextCommandOrder = 0;
+  let nextContributionOrder = 0;
+  let nextEventSubId = 0;
 
   const notify = (): void => {
     version += 1;
@@ -208,6 +274,24 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     return removed;
   };
 
+  const clearPluginRegistrations = (pluginId: string): void => {
+    for (const [k, s] of slots) {
+      if (s.pluginId === pluginId) slots.delete(k);
+    }
+    for (const [k, r] of routes) {
+      if (r.pluginId === pluginId) routes.delete(k);
+    }
+    for (const [k, c] of commands) {
+      if (c.pluginId === pluginId) commands.delete(k);
+    }
+    for (const [k, item] of contributions) {
+      if (item.pluginId === pluginId) contributions.delete(k);
+    }
+    for (const [k, sub] of eventSubs) {
+      if (sub.pluginId === pluginId) eventSubs.delete(k);
+    }
+  };
+
   const registerPlugin = (plugin: ClientPlugin): boolean => {
     validateClientManifest(plugin.manifest);
     const id = plugin.manifest.id;
@@ -218,16 +302,104 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
       return false;
     }
 
+    const disposables = new CompositeDisposable();
+    const namespacedStorageCache = new WeakMap<HostStorage, HostStorage>();
+
+    const getStorage = (): HostStorage | undefined => {
+      const base = getService(HOST_STORAGE_TOKEN);
+      if (!base) return undefined;
+      const existing = namespacedStorageCache.get(base);
+      if (existing) return existing;
+      const wrapped = createNamespacedStorage(base, id);
+      namespacedStorageCache.set(base, wrapped);
+      return wrapped;
+    };
+
+    const onEvent = (filter: ClientEventFilter, handler: (event: ClientLiveEvent) => void): Disposable => {
+      if (!plugin.manifest.capabilities.includes("events")) {
+        throw new Error(`Plugin "${id}" must declare the "events" capability before subscribing via onEvent.`);
+      }
+      const subId = nextEventSubId++;
+      eventSubs.set(subId, { subId, pluginId: id, filter, handler });
+      return toDisposable(() => {
+        eventSubs.delete(subId);
+      });
+    };
+
+    const registerRoute = <TComponent = unknown>(routeId: string, loader: () => Promise<{ default: TComponent }>): Disposable => {
+      const decl = plugin.manifest.routes?.find((r) => r.routeId === routeId);
+      if (!decl) {
+        throw new Error(`Plugin "${id}" does not declare route "${routeId}" in its manifest.`);
+      }
+      const key = slotKey(id, routeId);
+      routes.set(key, { pluginId: id, routeId, loader, order: nextRouteOrder++ });
+      notify();
+      return toDisposable(() => {
+        if (routes.delete(key)) notify();
+      });
+    };
+
+    const registerCommand = (
+      commandId: string,
+      handler: (context?: Readonly<Record<string, unknown>>) => void | Promise<void>,
+    ): Disposable => {
+      const decl = plugin.manifest.commands?.find((c) => c.id === commandId);
+      if (!decl) {
+        throw new Error(`Plugin "${id}" does not declare command "${commandId}" in its manifest.`);
+      }
+      const key = slotKey(id, commandId);
+      commands.set(key, { pluginId: id, commandId, handler, order: nextCommandOrder++ });
+      notify();
+      return toDisposable(() => {
+        if (commands.delete(key)) notify();
+      });
+    };
+
+    const registerContribution = <T>(point: string, contribId: string, value: T, priority = 0): Disposable => {
+      const trimmedPoint = point.trim();
+      const trimmedId = contribId.trim();
+      if (trimmedPoint === "" || trimmedPoint !== point) {
+        throw new Error(`Plugin "${id}" contribution point "${point}" must be non-empty and trimmed.`);
+      }
+      if (trimmedId === "" || trimmedId !== contribId) {
+        throw new Error(`Plugin "${id}" contribution id "${contribId}" must be non-empty and trimmed.`);
+      }
+      if (!Number.isFinite(priority)) {
+        throw new Error(`Plugin "${id}" contribution "${point}:${contribId}" priority must be a finite number.`);
+      }
+      const key = contributionKey(id, point, contribId);
+      contributions.set(key, {
+        pluginId: id,
+        point,
+        id: contribId,
+        priority,
+        value,
+        order: nextContributionOrder++,
+      });
+      notify();
+      return toDisposable(() => {
+        if (contributions.delete(key)) notify();
+      });
+    };
+
     const context: ClientPluginContext = {
       platform: options.platform,
       pluginId: id,
       getService,
       requireService,
       hasService,
+      getStorage,
+      addDisposable: (item) => {
+        disposables.add(item);
+      },
       registerSlot: (slotId, loader) => registerSlot(id, slotId, loader),
       unregisterSlot: (slotId) => {
         unregisterSlot(id, slotId);
       },
+      onEvent,
+      registerRoute,
+      registerCommand,
+      registerContribution,
     };
 
     const stored: StoredPlugin = {
@@ -235,16 +407,39 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
       enabled: plugin.manifest.defaultEnabled ?? true,
       order: nextPluginOrder++,
       context,
+      disposables,
     };
     plugins.set(id, stored);
     try {
       plugin.setup?.(context);
     } catch (error) {
       plugins.delete(id);
-      for (const [k, s] of slots) {
-        if (s.pluginId === id) slots.delete(k);
+      clearPluginRegistrations(id);
+      try {
+        disposables.dispose();
+      } catch {
+        // Preserve the original setup error during rollback.
       }
       throw error;
+    }
+    notify();
+    return true;
+  };
+
+  const unregisterPlugin = (pluginId: string): boolean => {
+    const entry = plugins.get(pluginId);
+    if (!entry) return false;
+    plugins.delete(pluginId);
+    clearPluginRegistrations(pluginId);
+    try {
+      entry.disposables.dispose();
+    } catch {
+      // Unregistration must always finish detaching plugin state.
+    }
+    try {
+      entry.plugin.dispose?.();
+    } catch {
+      // Unregistration must always finish detaching plugin state.
     }
     notify();
     return true;
@@ -257,6 +452,124 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     entry.enabled = enabled;
     notify();
     return true;
+  };
+
+  const syncServerPlugins = (descriptors: readonly ServerPluginDescriptor[]): void => {
+    const byId = new Map<string, boolean>();
+    for (const desc of descriptors) {
+      byId.set(desc.id, desc.enabled);
+    }
+    let changed = false;
+    for (const [id, entry] of plugins) {
+      let nextEnabled: boolean | undefined;
+      if (byId.has(id)) {
+        nextEnabled = byId.get(id);
+      } else if (entry.plugin.manifest.serverManaged === true) {
+        nextEnabled = false;
+      }
+      if (nextEnabled !== undefined && entry.enabled !== nextEnabled) {
+        entry.enabled = nextEnabled;
+        changed = true;
+      }
+    }
+    if (changed) notify();
+  };
+
+  const resolveRoutes = <TComponent = unknown>(): readonly ClientRouteEntry<TComponent>[] => {
+    const matched: { entry: ClientRouteEntry<TComponent>; order: number }[] = [];
+    for (const stored of routes.values()) {
+      const pluginEntry = plugins.get(stored.pluginId);
+      if (!pluginEntry || !pluginEntry.enabled) continue;
+      const decl = pluginEntry.plugin.manifest.routes?.find((r) => r.routeId === stored.routeId);
+      if (!decl) continue;
+      matched.push({
+        entry: {
+          pluginId: stored.pluginId,
+          manifest: pluginEntry.plugin.manifest,
+          declaration: decl,
+          loader: stored.loader as ClientSlotLoader<TComponent>,
+        },
+        order: stored.order,
+      });
+    }
+    matched.sort((a, b) => a.order - b.order);
+    return matched.map((item) => item.entry);
+  };
+
+  const resolveRoute = <TComponent = unknown>(routeId: string): ClientRouteEntry<TComponent> | undefined =>
+    resolveRoutes<TComponent>().find((entry) => entry.declaration.routeId === routeId);
+
+  const listCommands = (): readonly ClientCommandEntry[] => {
+    const matched: { entry: ClientCommandEntry; order: number }[] = [];
+    for (const stored of commands.values()) {
+      const pluginEntry = plugins.get(stored.pluginId);
+      if (!pluginEntry || !pluginEntry.enabled) continue;
+      const decl = pluginEntry.plugin.manifest.commands?.find((c) => c.id === stored.commandId);
+      if (!decl) continue;
+      matched.push({
+        entry: {
+          pluginId: stored.pluginId,
+          manifest: pluginEntry.plugin.manifest,
+          declaration: decl,
+        },
+        order: stored.order,
+      });
+    }
+    matched.sort((a, b) => a.order - b.order);
+    return matched.map((item) => item.entry);
+  };
+
+  const executeCommand = async (commandId: string, context?: Readonly<Record<string, unknown>>): Promise<boolean> => {
+    const candidates = [...commands.values()]
+      .filter((stored) => {
+        if (stored.commandId !== commandId) return false;
+        const pluginEntry = plugins.get(stored.pluginId);
+        return Boolean(pluginEntry && pluginEntry.enabled);
+      })
+      .sort((a, b) => a.order - b.order);
+    const target = candidates[0];
+    if (!target) return false;
+    await target.handler(context);
+    return true;
+  };
+
+  const resolveContributions = <T = unknown>(point: string): readonly ClientContributionEntry<T>[] => {
+    const matched: { entry: ClientContributionEntry<T>; order: number }[] = [];
+    for (const stored of contributions.values()) {
+      if (stored.point !== point) continue;
+      const pluginEntry = plugins.get(stored.pluginId);
+      if (!pluginEntry || !pluginEntry.enabled) continue;
+      matched.push({
+        entry: {
+          pluginId: stored.pluginId,
+          point: stored.point,
+          id: stored.id,
+          priority: stored.priority,
+          value: stored.value as T,
+        },
+        order: stored.order,
+      });
+    }
+    matched.sort((a, b) => b.entry.priority - a.entry.priority || a.order - b.order);
+    return matched.map((item) => item.entry);
+  };
+
+  const emitEvent = (event: ClientLiveEvent): number => {
+    let delivered = 0;
+    const snapshot = [...eventSubs.values()];
+    for (const sub of snapshot) {
+      if (!eventSubs.has(sub.subId)) continue;
+      const pluginEntry = plugins.get(sub.pluginId);
+      if (!pluginEntry || !pluginEntry.enabled) continue;
+      if (!matchesClientEventFilter(sub.filter, event)) continue;
+      delivered += 1;
+      try {
+        sub.handler(event);
+      } catch (error) {
+        options.onEventError?.(sub.pluginId, event, error);
+      }
+    }
+    return delivered;
   };
 
   const listPlugins = (): readonly ClientPluginRecord[] =>
@@ -316,13 +629,21 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     requireService,
     hasService,
     registerPlugin,
+    unregisterPlugin,
     enablePlugin: (id) => setPluginEnabled(id, true),
     disablePlugin: (id) => setPluginEnabled(id, false),
     isPluginEnabled: (id) => plugins.get(id)?.enabled ?? false,
+    syncServerPlugins,
     listPlugins,
     registerSlot,
     unregisterSlot,
     resolveSlots,
+    resolveRoute,
+    resolveRoutes,
+    listCommands,
+    executeCommand,
+    resolveContributions,
+    emitEvent,
     dispatchLifecycle,
     subscribe,
     getVersion: () => version,
