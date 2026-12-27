@@ -398,6 +398,17 @@ const browserFallbackBridge: OpenSecondBridge = {
       return Promise.resolve();
     },
   },
+  mirror: {
+    hydrateColdState: () => Promise.resolve(null),
+    listRoomMessages: () => Promise.resolve([]),
+    getRoom: () => Promise.resolve(null),
+    applySyncEnvelope: () => Promise.resolve(null),
+    ingestLegacyState: () => Promise.resolve(false),
+    upsertRoomMessages: () => Promise.resolve(false),
+    searchMessages: () => Promise.resolve([]),
+    clearServer: () => Promise.resolve(),
+    clearAll: () => Promise.resolve(),
+  },
   // Desktop CLI probing/launching only exists in Electron; browser mode probes via the connected Hut HTTP API.
   claude: undefined,
 };

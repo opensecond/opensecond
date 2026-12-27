@@ -38,6 +38,7 @@ import {
 } from "./runnerSidecar.ts";
 import { normalizeExternalUrl, registerIpcHandlers } from "./ipc.ts";
 import { AppLockController, createElectronLockBackend } from "./lock.ts";
+import { DesktopMirrorHost } from "./mirrorCache.ts";
 import { SnapshotCacheStore } from "./snapshotCache.ts";
 import { parseReleaseTag, UpdaterManager } from "./updater.ts";
 import { safeStorageNameAfter } from "./safeStorageName.ts";
@@ -53,6 +54,7 @@ let closeToTray = false;
 let menuState: MenuSyncState = { sidebarOpen: true, emberName: null };
 let appLock: AppLockController | null = null;
 let accountAuth: AccountAuthManager | null = null;
+let mirrorHost: DesktopMirrorHost | null = null;
 const htmlPreviewStore = new HtmlPreviewStore();
 
 protocol.registerSchemesAsPrivileged([
@@ -847,6 +849,8 @@ if (!gotSingleInstance) {
       accountAuth = accountManager;
 
       const snapshotCache = new SnapshotCacheStore(path.join(app.getPath("userData"), "offline-cache"));
+      const desktopMirrorHost = new DesktopMirrorHost(path.join(app.getPath("userData"), "mirror"));
+      mirrorHost = desktopMirrorHost;
 
       registerIpcHandlers({
         getWindow: () => mainWindow,
@@ -869,6 +873,7 @@ if (!gotSingleInstance) {
             isExecutableFile: nodeSidecarFs.isExecutableFile,
           }),
         snapshotCache,
+        mirrorHost: desktopMirrorHost,
         htmlPreview: htmlPreviewStore,
         sealedHomes: () => loadSealedHomes().homes,
         consumePendingDeepLink: () => {
@@ -958,6 +963,11 @@ if (!gotSingleInstance) {
     htmlPreviewStore.clear();
     accountAuth?.dispose();
     sealedHomes?.close();
+    try {
+      mirrorHost?.closeAll();
+    } catch {
+      // Ignore SQLite close errors during app quit
+    }
     runnerSidecar.letGoOnQuit();
   });
 }

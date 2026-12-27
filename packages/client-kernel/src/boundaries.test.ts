@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ const PURE_PACKAGES = [
   "content-core",
   "client-api",
   "client-kernel",
+  "client-live",
   "client-sync",
   "design-tokens",
   "tool-lines",
@@ -116,9 +117,9 @@ describe("client workspace microkernel boundaries (ADR 0049)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("keeps @opensecond/client-kernel, @opensecond/client-sync, and @opensecond/client-api framework-neutral (no React, RN, Expo, Electron, or Node I/O)", () => {
+  it("keeps @opensecond/client-kernel, @opensecond/client-sync, @opensecond/client-api, and @opensecond/client-live framework-neutral (no React, RN, Expo, Electron, or Node I/O)", () => {
     const violations: string[] = [];
-    for (const pkg of ["client-kernel", "client-sync", "client-api"] as const) {
+    for (const pkg of ["client-kernel", "client-sync", "client-api", "client-live"] as const) {
       const srcDir = path.join(REPO_ROOT, "packages", pkg, "src");
       for (const file of walkSourceFiles(srcDir)) {
         const rel = path.relative(REPO_ROOT, file);
@@ -197,5 +198,48 @@ describe("client workspace microkernel boundaries (ADR 0049)", () => {
       }
     }
     expect(violations).toEqual([]);
+  });
+
+  it("restricts @opensecond/client-sync-node imports strictly to node:sqlite, @opensecond/client-sync, and local relative modules", () => {
+    const srcDir = path.join(REPO_ROOT, "packages", "client-sync-node", "src");
+    const violations: string[] = [];
+    for (const file of walkSourceFiles(srcDir)) {
+      const rel = path.relative(REPO_ROOT, file);
+      const content = readFileSync(file, "utf8");
+      for (const spec of extractImportSpecifiers(content)) {
+        if (spec === "node:sqlite" || spec === "@opensecond/client-sync" || spec.startsWith("@opensecond/client-sync/")) {
+          continue;
+        }
+        if (spec.startsWith("./") || spec.startsWith("../")) {
+          const target = path.resolve(path.dirname(file), spec);
+          const relToSrc = path.relative(srcDir, target);
+          if (!relToSrc.startsWith("..") && !path.isAbsolute(relToSrc)) {
+            continue;
+          }
+        }
+        violations.push(`${rel} -> ${spec}`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("requires every non-stub pure package to declare an explicit exports map in package.json", () => {
+    const missing: string[] = [];
+    let checkedCount = 0;
+    for (const pkg of PURE_PACKAGES) {
+      const pkgJsonPath = path.join(REPO_ROOT, "packages", pkg, "package.json");
+      if (!existsSync(pkgJsonPath)) continue;
+      checkedCount += 1;
+      const pkgJson = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as { exports?: unknown };
+      const exportsField = pkgJson.exports;
+      const hasValidExports =
+        (typeof exportsField === "string" && exportsField.trim().length > 0) ||
+        (typeof exportsField === "object" && exportsField !== null && !Array.isArray(exportsField) && Object.keys(exportsField).length > 0);
+      if (!hasValidExports) {
+        missing.push(`packages/${pkg}/package.json`);
+      }
+    }
+    expect(checkedCount).toBeGreaterThan(0);
+    expect(missing).toEqual([]);
   });
 });
