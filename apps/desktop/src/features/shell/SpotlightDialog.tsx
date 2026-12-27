@@ -5,6 +5,7 @@ import { CastTile, Dialog, Icon, InitialsTile, cn, useTheme, type IconName } fro
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { desktopPerf } from "@/state/clientPerf.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
@@ -442,8 +443,13 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         if (!cancelled && reqId === searchSeqRef.current) setMessageHits([]);
         return;
       }
+      const endSearch = desktopPerf.startSpan("fts_search", { queryLen: trimmedQuery.length });
       searchFn(primaryUrl, trimmedQuery)
         .then((hits) => {
+          endSearch({
+            hitCount: Array.isArray(hits) ? hits.length : 0,
+            stale: cancelled || reqId !== searchSeqRef.current,
+          });
           if (cancelled || reqId !== searchSeqRef.current) return;
           setMessageHits(
             Array.isArray(hits)
@@ -455,6 +461,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
           );
         })
         .catch(() => {
+          endSearch({ hitCount: 0, error: true });
           if (!cancelled && reqId === searchSeqRef.current) setMessageHits([]);
         });
     }, MESSAGE_SEARCH_DEBOUNCE_MS);

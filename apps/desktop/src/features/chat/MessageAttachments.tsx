@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState, type CSSProperties } from "react";
 import type { ChatFile, TaskArtifact } from "@/api/types.ts";
 import { cn, useToast, Icon } from "@/design-system/index.ts";
 import { inferFileMimeType } from "@/features/fileViewer/fileViewerUtils.ts";
@@ -6,6 +6,25 @@ import { decodeHeicBytesToBlobUrl, isHeicFile } from "@/features/fileViewer/heic
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 const LazyInlineVideoPlayer = lazy(() => import("./InlineVideoPlayer.tsx").then((m) => ({ default: m.InlineVideoPlayer })));
 const LazyXReplyCard = lazy(() => import("./XReplyCard.tsx").then((m) => ({ default: m.XReplyCard })));
+
+const MAX_IMAGE_WIDTH = 300;
+const MAX_IMAGE_HEIGHT = 240;
+const FALLBACK_IMAGE_RATIO = 4 / 3;
+
+const pos = (n?: number | null): number | null => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null);
+
+function isDirectNonHeicUrl(url: string, isHeic: boolean): boolean {
+  return !isHeic && (url.startsWith("data:") || url.startsWith("blob:") || (/^https?:\/\//i.test(url) && !url.includes("/uploads/")));
+}
+
+function computeFrameStyle(file: ChatFile, ratio: number | null, loading: boolean): CSSProperties | undefined {
+  const effectiveRatio = ratio ?? (loading ? FALLBACK_IMAGE_RATIO : null);
+  if (effectiveRatio === null) return undefined;
+  const clamped = Math.min(4, Math.max(0.25, effectiveRatio));
+  const naturalW = pos(file.width);
+  const maxW = Math.min(MAX_IMAGE_WIDTH, Math.round(MAX_IMAGE_HEIGHT * clamped));
+  return { width: `${Math.max(1, naturalW !== null ? Math.min(naturalW, maxW) : maxW)}px`, aspectRatio: String(effectiveRatio) };
+}
 
 function FileAttachmentChip({ file, mine, onClick }: { file: ChatFile; mine: boolean; onClick: () => void }) {
   return (
@@ -26,40 +45,42 @@ function FileAttachmentChip({ file, mine, onClick }: { file: ChatFile; mine: boo
 function ChatImageAttachment({ file, mine, onOpenFile }: { file: ChatFile; mine: boolean; onOpenFile: (file: ChatFile) => void }) {
   const store = useWorkspaceStoreApi();
   const isHeic = isHeicFile(file.name || file.url);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(() => {
-    if (isHeic) return null;
-    if (
-      file.url.startsWith("data:") ||
-      file.url.startsWith("blob:") ||
-      (/^https?:\/\//i.test(file.url) && !file.url.includes("/uploads/"))
-    ) {
-      return file.url;
-    }
-    return null;
-  });
-  const [fallbackToChip, setFallbackToChip] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(() => (isDirectNonHeicUrl(file.url, isHeic) ? file.url : null));
+  const [fallbackToChip, setFallbackToChip] = useState<boolean>(() =>
+    isDirectNonHeicUrl(file.url, isHeic) ? false : !file.url || file.url.startsWith("preview://") || !store.getState().getClient(),
+  );
+  const rawThumbHash = file.thumbhash?.trim() ?? "";
+  const w = pos(file.width);
+  const h = pos(file.height);
+  const knownAspectRatio = w !== null && h !== null ? w / h : null;
+  const [thumbPlaceholder, setThumbPlaceholder] = useState<{
+    hash: string;
+    dataUri: string | null;
+    aspectRatio: number | null;
+  } | null>(null);
 
   useEffect(() => {
-    const directNonHeic =
-      !isHeic &&
-      (file.url.startsWith("data:") || file.url.startsWith("blob:") || (/^https?:\/\//i.test(file.url) && !file.url.includes("/uploads/")));
-    if (directNonHeic) {
+    if (isDirectNonHeicUrl(file.url, isHeic)) {
       setPreviewUrl(file.url);
       setFallbackToChip(false);
       return undefined;
     }
 
     if (file.url.startsWith("preview://")) {
+      setPreviewUrl(null);
       setFallbackToChip(true);
       return undefined;
     }
 
     const client = store.getState().getClient();
     if (!client || !file.url) {
+      setPreviewUrl(null);
       setFallbackToChip(true);
       return undefined;
     }
 
+    setPreviewUrl(null);
+    setFallbackToChip(false);
     const controller = new AbortController();
     let createdBlob: string | null = null;
     client
@@ -92,22 +113,61 @@ function ChatImageAttachment({ file, mine, onOpenFile }: { file: ChatFile; mine:
     };
   }, [file.name, file.url, isHeic, store]);
 
-  if (fallbackToChip || !previewUrl) {
+  useEffect(() => {
+    if (!rawThumbHash || previewUrl || fallbackToChip) return undefined;
+    let cancelled = false;
+    import("@opensecond/content-core/thumbHash")
+      .then((mod) => {
+        if (cancelled) return;
+        const dataUri = mod.thumbHashToDataUri(rawThumbHash);
+        const aspectRatio = knownAspectRatio ?? mod.resolveImageAspectRatio({ thumbhash: rawThumbHash });
+        setThumbPlaceholder({ hash: rawThumbHash, dataUri, aspectRatio });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [rawThumbHash, previewUrl, fallbackToChip, knownAspectRatio]);
+
+  if (fallbackToChip) {
     return <FileAttachmentChip file={file} mine={mine} onClick={() => onOpenFile(file)} />;
   }
+
+  const activeThumb = thumbPlaceholder?.hash === rawThumbHash ? thumbPlaceholder : null;
+  const aspectRatio = knownAspectRatio ?? activeThumb?.aspectRatio ?? null;
+  const frameStyle = computeFrameStyle(file, previewUrl ? knownAspectRatio : aspectRatio, !previewUrl);
 
   return (
     <button
       type="button"
+      data-testid="chat-image-frame"
+      aria-label={previewUrl ? undefined : file.name}
+      style={frameStyle}
       onClick={() => onOpenFile(file)}
       className="group/img relative block max-w-[300px] overflow-hidden rounded-[10px] border border-[var(--eh-border-subtle)] bg-black/5 text-left"
     >
-      <img
-        src={previewUrl}
-        alt={file.name}
-        onError={() => setFallbackToChip(true)}
-        className="max-h-[240px] max-w-full rounded-[10px] object-cover transition-transform duration-150 group-hover/img:scale-[1.01]"
-      />
+      {previewUrl ? (
+        <img
+          src={previewUrl}
+          alt={file.name}
+          onError={() => setFallbackToChip(true)}
+          className={cn(
+            "max-h-[240px] rounded-[10px] object-cover transition-transform duration-150 group-hover/img:scale-[1.01]",
+            frameStyle ? "h-full w-full" : "max-w-full",
+          )}
+        />
+      ) : activeThumb?.dataUri ? (
+        <img
+          src={activeThumb.dataUri}
+          alt=""
+          aria-hidden="true"
+          data-testid="chat-image-placeholder"
+          className="h-full w-full scale-110 object-cover"
+          style={{ filter: "blur(10px)" }}
+        />
+      ) : (
+        <span aria-hidden="true" className="block h-full w-full animate-pulse bg-[var(--eh-surface-raised)]" />
+      )}
     </button>
   );
 }

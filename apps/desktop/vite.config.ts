@@ -247,6 +247,9 @@ export default defineConfig({
           ) {
             return "mirror-sync-lazy";
           }
+          if (/[\\/]packages[\\/]content-core[\\/]src[\\/]thumbHash\.ts$/.test(id)) {
+            return "thumbhash-lazy";
+          }
           return undefined;
         },
       },

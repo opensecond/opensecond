@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, OpenSecondApiClient, apiErrorCode, fileForSend } from "./client.ts";
-import { FailoverController } from "./failover.ts";
+import { FailoverController, isTransportFailure } from "./failover.ts";
 import { LIVE_DELIVERY_BUFFERED, LIVE_DELIVERY_STREAMING } from "./wire.ts";
 import { resolveRoomLiveDelivery } from "@/state/workspaceStore/sync.ts";
 
@@ -512,6 +512,139 @@ describe("FailoverController", () => {
 
     ctrl.stop();
     soloCtrl.stop();
+  });
+
+  it("recovers automatically to primary when fallback also fails repeatedly and primary answers", async () => {
+    let primaryUp = false;
+    let fallbackUp = false;
+    const ctrl = new FailoverController({
+      primary: { baseUrl: "http://primary.local:18990" },
+      fallback: { baseUrl: "http://fallback.local:18990" },
+      failureThreshold: 2,
+      initialRole: "fallback",
+      fetchImpl: (input) => {
+        const url = urlString(input);
+        if (url.startsWith("http://primary.local:18990")) {
+          return primaryUp ? Promise.resolve(jsonResponse(200, { ok: true })) : Promise.reject(new Error("primary down"));
+        }
+        return fallbackUp ? Promise.resolve(jsonResponse(200, { ok: true })) : Promise.reject(new Error("fallback down"));
+      },
+    });
+
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().role).toBe("fallback");
+    expect(ctrl.getSnapshot().health).toBe("degraded");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(1);
+
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().role).toBe("fallback");
+    expect(ctrl.getSnapshot().health).toBe("offline");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(2);
+
+    primaryUp = true;
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().role).toBe("primary");
+    expect(ctrl.getSnapshot().health).toBe("healthy");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(0);
+    expect(ctrl.getActiveClient().getBaseUrl()).toBe("http://primary.local:18990");
+    fallbackUp = true;
+    ctrl.stop();
+  });
+
+  it("stays on primary offline when fallback health probe also fails, then switches once fallback answers", async () => {
+    let fallbackUp = false;
+    const ctrl = new FailoverController({
+      primary: { baseUrl: "http://primary.local:18990" },
+      fallback: { baseUrl: "http://fallback.local:18990" },
+      failureThreshold: 2,
+      fetchImpl: (input) => {
+        const url = urlString(input);
+        if (url.startsWith("http://primary.local:18990")) {
+          return Promise.reject(new Error("primary down"));
+        }
+        return fallbackUp ? Promise.resolve(jsonResponse(200, { ok: true })) : Promise.reject(new Error("fallback unreachable"));
+      },
+    });
+
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().role).toBe("primary");
+    expect(ctrl.getSnapshot().health).toBe("degraded");
+
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().role).toBe("primary");
+    expect(ctrl.getSnapshot().health).toBe("offline");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(2);
+    expect(ctrl.getSnapshot().lastError).toContain("fallback unreachable");
+
+    fallbackUp = true;
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().role).toBe("fallback");
+    expect(ctrl.getSnapshot().health).toBe("healthy");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(0);
+    ctrl.stop();
+  });
+
+  it("reports slow_connecting for non-loopback solo transport errors at threshold", async () => {
+    const ctrl = new FailoverController({
+      primary: { baseUrl: "https://home.example.com" },
+      failureThreshold: 2,
+      isOsOnline: () => true,
+      probeInternet: () => Promise.resolve(true),
+      fetchImpl: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("degraded");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(1);
+
+    await ctrl.checkOnce();
+    expect(ctrl.getSnapshot().health).toBe("slow_connecting");
+    expect(ctrl.getSnapshot().consecutiveFailures).toBe(2);
+    expect(ctrl.getSnapshot().failureKind).toBe("transport");
+    ctrl.stop();
+  });
+
+  it("preserves exact FailoverSnapshot keys, keeps fallback healthy on failed tryPrimary, and wraps ApiError in isTransportFailure", async () => {
+    const ctrl = new FailoverController({
+      primary: { baseUrl: "http://primary.local:18990" },
+      fallback: { baseUrl: "http://fallback.local:18990" },
+      initialRole: "fallback",
+      fetchImpl: () => Promise.reject(new ApiError(503, "Primary offline", { code: "home_offline" }, "home_offline")),
+    });
+
+    const snap = ctrl.getSnapshot();
+    expect(Object.keys(snap).sort()).toEqual([
+      "activeUrl",
+      "checkedAt",
+      "consecutiveFailures",
+      "failureKind",
+      "fallbackUrl",
+      "health",
+      "lastError",
+      "primaryUrl",
+      "role",
+    ]);
+
+    const manual = await ctrl.tryPrimary();
+    expect(manual.switched).toBe(false);
+    expect(manual.snapshot.role).toBe("fallback");
+    expect(manual.snapshot.health).toBe("healthy");
+    expect(manual.snapshot.consecutiveFailures).toBe(0);
+    expect(manual.snapshot.failureKind).toBe("home_offline");
+    expect(manual.snapshot.lastError).toBe("Primary offline");
+
+    expect(isTransportFailure(new TypeError("Failed to fetch"))).toBe(true);
+    expect(isTransportFailure(new ApiError(0, "network"))).toBe(true);
+    expect(isTransportFailure(new ApiError(408, "timeout"))).toBe(true);
+    expect(isTransportFailure(new ApiError(502, "bad gateway"))).toBe(true);
+    expect(isTransportFailure(new ApiError(503, "unavailable"))).toBe(true);
+    expect(isTransportFailure(new ApiError(504, "gateway timeout"))).toBe(true);
+    expect(isTransportFailure(new ApiError(500, "request timed out"))).toBe(true);
+    expect(isTransportFailure(new ApiError(400, "bad request"))).toBe(false);
+    expect(isTransportFailure(new ApiError(401, "unauthorized"))).toBe(false);
+    expect(isTransportFailure(new ApiError(404, "not found"))).toBe(false);
+    expect(isTransportFailure(new ApiError(500, "server bug"))).toBe(false);
+    ctrl.stop();
   });
 });
 

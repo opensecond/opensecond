@@ -13,6 +13,7 @@ import { clearRoomIconCaches } from "@/features/notifications/roomIconRenderer.t
 import { applyScopeView } from "@/features/shell/channels.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { SessionTokens } from "@/shared/ipc.ts";
+import { desktopPerf } from "../clientPerf.ts";
 import { clearServerOfflineCache, hydrateWorkspaceFromMirrorOrCache } from "../offlineCache.ts";
 import { extractRoomNotificationsMap, revokeAllAttachments } from "./helpers.ts";
 import { rememberLastServer } from "./preferences.ts";
@@ -254,8 +255,10 @@ export function createConnectionSlice(
 
       const room = get().activeRoom;
       const normalizedCacheUrl = ctrl.getPrimaryClient().getBaseUrl();
+      const endColdBoot = desktopPerf.startSpan("cold_boot", { roomId: room });
       hydrateWorkspaceFromMirrorOrCache(normalizedCacheUrl, room)
         .then((hydrated) => {
+          endColdBoot({ source: hydrated.source, hydratedRooms: Object.keys(hydrated.roomMessagesByRoom ?? {}).length });
           if (myConnectGen !== rt.connectGeneration || rt.liveStateArrived) return;
           if (!hydrated.workspace && !hydrated.room && !hydrated.roomMessagesByRoom) return;
           set((prev) => {
@@ -293,7 +296,9 @@ export function createConnectionSlice(
             };
           });
         })
-        .catch(() => undefined);
+        .catch(() => {
+          endColdBoot({ source: "error" });
+        });
 
       rt.lastThemeSyncCallback = onThemePage ?? rt.options.onThemeSync ?? rt.lastThemeSyncCallback;
       rt.lastSeenThemeAt = null;

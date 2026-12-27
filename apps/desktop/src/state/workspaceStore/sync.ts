@@ -4,6 +4,7 @@ import { LIVE_DELIVERY_BUFFERED, LIVE_DELIVERY_STREAMING } from "@/api/wire.ts";
 import { resolveRoomNotificationIconDataUrl } from "@/features/notifications/roomIconRenderer.ts";
 import { agentDmRoomId, isDirectDmRoom } from "@/features/shell/sidebarRooms.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { desktopPerf } from "../clientPerf.ts";
 import { reconcilePolledState } from "../liveStore.ts";
 import {
   hasMirrorPersistence,
@@ -337,6 +338,9 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
         delivery,
         signal: controller.signal,
         onConnection: (following) => {
+          if (!following && !controller.signal.aborted && get().sseConnected) {
+            desktopPerf.incrementCounter("sse_reconnect");
+          }
           rt.liveStore.getState().setFollowing(room, following);
           set((s) => ({
             sseConnected: following,
