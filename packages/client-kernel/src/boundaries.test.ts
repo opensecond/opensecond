@@ -47,6 +47,28 @@ const FORBIDDEN_PURE_NODE_IMPORTS = new Set([
   "node:sqlite",
 ]);
 
+const FORBIDDEN_EXTRA_NODE_IMPORTS = new Set(["buffer", "crypto", "os", "stream", "tls", "url", "util", "zlib"]);
+
+const DOM_GLOBAL_RE =
+  /(?<![.\w$])(?:window|document|HTMLElement|HTMLCanvasElement|CanvasRenderingContext2D|ImageData|OffscreenCanvas|DOMParser|localStorage|sessionStorage|navigator)\b/g;
+
+const WAVE_SHARED_SUBPATHS = [
+  { pkg: "content-core", subpath: "./thumbHash", expectedTarget: "./src/thumbHash.ts", layer: 0 },
+  { pkg: "connect", subpath: "./failover", expectedTarget: "./src/failoverMachine.ts", layer: 1 },
+  { pkg: "client-kernel", subpath: "./perf", expectedTarget: "./src/perf.ts", layer: 1 },
+] as const;
+
+const SSE_V5_ENTITY_EVENT_LITERALS = [
+  { name: "AGENT_UPDATED_EVENT", literal: "agent_updated" },
+  { name: "ROOM_UPDATED_EVENT", literal: "room_updated" },
+  { name: "GROUP_INFO_UPDATED_EVENT", literal: "group_info_updated" },
+  { name: "THREAD_UPDATED_EVENT", literal: "thread_updated" },
+  { name: "APPROVAL_UPDATED_EVENT", literal: "approval_updated" },
+  { name: "SPACE_UPDATED_EVENT", literal: "space_updated" },
+] as const;
+
+const SSE_V5_ENTITY_EVENT_NAMES = [...SSE_V5_ENTITY_EVENT_LITERALS.map((c) => c.name), "HOME_ENTITY_SSE_EVENTS"] as const;
+
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 
 function walkSourceFiles(dir: string): string[] {
@@ -73,14 +95,92 @@ function walkSourceFiles(dir: string): string[] {
 const IMPORT_RE =
   /(?:^|[\s;])(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
 
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
 function extractImportSpecifiers(source: string): string[] {
-  const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const withoutComments = stripComments(source);
   const specs: string[] = [];
   for (const match of withoutComments.matchAll(IMPORT_RE)) {
     const spec = match[1] ?? match[2];
     if (spec) specs.push(spec);
   }
   return specs;
+}
+
+function isDomOrReactImport(spec: string): boolean {
+  return (
+    spec === "react" ||
+    spec.startsWith("react/") ||
+    spec === "react-dom" ||
+    spec.startsWith("react-dom/") ||
+    spec === "jsdom" ||
+    spec.startsWith("jsdom/") ||
+    spec === "happy-dom" ||
+    spec.startsWith("happy-dom/") ||
+    spec === "linkedom" ||
+    spec.startsWith("linkedom/")
+  );
+}
+
+function resolveLocalModule(fromFile: string, spec: string): string | null {
+  const base = path.resolve(path.dirname(fromFile), spec);
+  const candidates: string[] = [base, `${base}.ts`, `${base}.tsx`, `${base}.mts`, path.join(base, "index.ts")];
+  if (base.endsWith(".js")) {
+    candidates.push(`${base.slice(0, -3)}.ts`);
+  } else if (base.endsWith(".mjs")) {
+    candidates.push(`${base.slice(0, -4)}.mts`);
+  }
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate) && statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Ignore unreadable candidate paths
+    }
+  }
+  return null;
+}
+
+function collectLocalModuleGraph(entryFile: string, srcRoot: string): { files: string[]; escapingImports: string[] } {
+  const visited = new Set<string>();
+  const stack = [entryFile];
+  const escapingImports: string[] = [];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || visited.has(current)) continue;
+    visited.add(current);
+    const content = readFileSync(current, "utf8");
+    const rel = path.relative(REPO_ROOT, current);
+    for (const spec of extractImportSpecifiers(content)) {
+      if (!spec.startsWith("./") && !spec.startsWith("../")) continue;
+      const resolved = resolveLocalModule(current, spec);
+      const target = resolved ?? path.resolve(path.dirname(current), spec);
+      const relToSrc = path.relative(srcRoot, target);
+      if (relToSrc.startsWith("..") || path.isAbsolute(relToSrc)) {
+        escapingImports.push(`${rel} -> ${spec}`);
+        continue;
+      }
+      if (resolved && !visited.has(resolved)) {
+        stack.push(resolved);
+      }
+    }
+  }
+
+  return { files: [...visited], escapingImports };
+}
+
+function resolveExportEntryTarget(entry: unknown): string | null {
+  if (typeof entry === "string") return entry;
+  if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+    const record = entry as Record<string, unknown>;
+    const candidate = record.import ?? record.default ?? record.types;
+    return typeof candidate === "string" ? candidate : null;
+  }
+  return null;
 }
 
 function isPlatformImport(spec: string): boolean {
@@ -341,6 +441,99 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
       for (const spec of extractImportSpecifiers(content)) {
         if (matchesPackage(spec, "@opensecond/client-sync-node") || devShimImportRe.test(spec)) {
           violations.push(`${rel} -> ${spec}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("exposes @opensecond/content-core/thumbHash, @opensecond/connect/failover, and @opensecond/client-kernel/perf in package.json exports and enforces Layer 0/1 purity", () => {
+    const violations: string[] = [];
+    for (const entry of WAVE_SHARED_SUBPATHS) {
+      if (entry.layer === 0) {
+        expect((LAYER0_PACKAGES as readonly string[]).includes(entry.pkg)).toBe(true);
+      } else {
+        expect((LAYER1_PACKAGES as readonly string[]).includes(entry.pkg)).toBe(true);
+      }
+
+      const pkgDir = path.join(REPO_ROOT, "packages", entry.pkg);
+      const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { exports?: unknown };
+      const exportsField = pkgJson.exports;
+      expect(typeof exportsField === "object" && exportsField !== null && !Array.isArray(exportsField)).toBe(true);
+      const exportsObj = exportsField as Record<string, unknown>;
+      expect(entry.subpath in exportsObj).toBe(true);
+      const target = resolveExportEntryTarget(exportsObj[entry.subpath]);
+      expect(target).toBe(entry.expectedTarget);
+
+      const entryPath = path.resolve(pkgDir, target!);
+      expect(existsSync(entryPath)).toBe(true);
+
+      const { files, escapingImports } = collectLocalModuleGraph(entryPath, path.join(pkgDir, "src"));
+      violations.push(...escapingImports);
+
+      const forbiddenLayerImports =
+        entry.layer === 0 ? [...LAYER1_IMPORTS, ...LAYER2_IMPORTS, ...ADAPTER_IMPORTS] : [...LAYER2_IMPORTS, ...ADAPTER_IMPORTS];
+
+      for (const file of files) {
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (
+            spec.startsWith("node:") ||
+            FORBIDDEN_PURE_NODE_IMPORTS.has(spec) ||
+            FORBIDDEN_EXTRA_NODE_IMPORTS.has(spec) ||
+            isPlatformImport(spec) ||
+            isDomOrReactImport(spec) ||
+            forbiddenLayerImports.some((forbidden) => matchesPackage(spec, forbidden))
+          ) {
+            violations.push(`${rel} -> ${spec}`);
+          }
+        }
+        const stripped = stripComments(content);
+        for (const match of stripped.matchAll(DOM_GLOBAL_RE)) {
+          violations.push(`${rel} -> DOM global "${match[0]}"`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("defines SSE v=5 entity event constants in packages/client-api/src/wire.ts and forbids literal re-declarations in homeLive.ts or syncTypes.ts", () => {
+    const clientApiPkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "packages", "client-api", "package.json"), "utf8")) as {
+      exports?: unknown;
+    };
+    const clientApiExports = clientApiPkg.exports as Record<string, unknown> | undefined;
+    expect(resolveExportEntryTarget(clientApiExports?.["./wire"])).toBe("./src/wire.ts");
+
+    const wireStripped = stripComments(readFileSync(path.join(REPO_ROOT, "packages", "client-api", "src", "wire.ts"), "utf8"));
+    for (const { name, literal } of SSE_V5_ENTITY_EVENT_LITERALS) {
+      expect(wireStripped).toMatch(new RegExp(`\\bexport\\s+const\\s+${name}\\s*=\\s*["']${literal}["']\\s*;`));
+    }
+    expect(wireStripped).toMatch(/\bexport\s+const\s+HOME_ENTITY_SSE_EVENTS\s*=\s*\{[\s\S]*?\}\s*as\s+const\s*;/);
+
+    const consumers = ["packages/client-live/src/homeLive.ts", "packages/client-sync/src/syncTypes.ts"] as const;
+    const violations: string[] = [];
+
+    for (const relPath of consumers) {
+      const content = readFileSync(path.join(REPO_ROOT, relPath), "utf8");
+      const stripped = stripComments(content);
+      expect(extractImportSpecifiers(content).some((spec) => matchesPackage(spec, "@opensecond/client-api"))).toBe(true);
+
+      for (const constName of SSE_V5_ENTITY_EVENT_NAMES) {
+        if (new RegExp(`\\b(?:export\\s+)?(?:const|let|var)\\s+${constName}\\b`).test(stripped)) {
+          violations.push(`${relPath} re-declares ${constName}`);
+        }
+      }
+      for (const { literal } of SSE_V5_ENTITY_EVENT_LITERALS) {
+        if (new RegExp(`\\b(?:export\\s+)?(?:const|let|var)\\s+\\w+\\s*(?::[^=]+)?=\\s*["']${literal}["']`).test(stripped)) {
+          violations.push(`${relPath} re-declares literal "${literal}"`);
+        }
+      }
+
+      const exportedNames = [...stripped.matchAll(/\bexport\s*\{([\s\S]*?)\}/g)].map((m) => m[1] ?? "").join("\n");
+      for (const constName of SSE_V5_ENTITY_EVENT_NAMES) {
+        if (!new RegExp(`\\b${constName}\\b`).test(exportedNames)) {
+          violations.push(`${relPath} does not re-export ${constName}`);
         }
       }
     }
