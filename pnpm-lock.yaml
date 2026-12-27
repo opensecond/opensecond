@@ -229,6 +229,12 @@ importers:
       '@opensecond/content-core':
         specifier: workspace:*
         version: link:../../packages/content-core
+      '@opensecond/ext-focus':
+        specifier: workspace:*
+        version: link:../../packages/ext-focus
+      '@opensecond/ext-health':
+        specifier: workspace:*
+        version: link:../../packages/ext-health
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines
@@ -409,6 +415,12 @@ importers:
       '@opensecond/content-core':
         specifier: workspace:*
         version: link:../../packages/content-core
+      '@opensecond/ext-focus':
+        specifier: workspace:*
+        version: link:../../packages/ext-focus
+      '@opensecond/ext-health':
+        specifier: workspace:*
+        version: link:../../packages/ext-health
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines
