@@ -6,6 +6,7 @@ import { createApi, OpenSecondHttp, type ChatMsg, type OpenSecondState, type Roo
 import { createMirrorDb, type MirrorDb } from "@/mirror";
 import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
 import { createChatStore } from "@/state/chat";
+import { createConnectionStore } from "@/state/connection";
 import { createLiveStore } from "@/state/live";
 import { queryKeys } from "@/state/query";
 import { createRoomSyncStore } from "@/state/roomSync";
@@ -23,8 +24,11 @@ const harness = vi.hoisted(() => ({
   syncEngine: null as unknown as SyncEngine,
   queryClient: null as unknown as QueryClient,
   liveStore: null as unknown as ReturnType<typeof createLiveStore>,
+  connectionStore: null as unknown as ReturnType<typeof createConnectionStore>,
   roomSyncStore: null as unknown as ReturnType<typeof createRoomSyncStore>,
   pendingStateData: undefined as OpenSecondState | undefined,
+  stateIsError: false,
+  fallbackUsing: "primary" as "primary" | "fallback",
   activeRoom: 1,
 }));
 
@@ -44,8 +48,8 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
   Alert: { alert: vi.fn() },
   Linking: { openURL: vi.fn(async () => undefined) },
-  StyleSheet: { create: <T,>(s: T) => s },
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
+  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
 }));
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardStickyView: ({ children }: { children?: ReactNode }) => <footer>{children}</footer>,
@@ -68,7 +72,27 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 vi.mock("@/config", () => ({ mainRoom: 1 }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
 vi.mock("@/navigation/links", () => ({ useOpenLink: () => vi.fn() }));
-vi.mock("@/theme", () => ({ useTheme: () => ({ colors: { background: "#0C0C0C", text: "#FFFFFF" }, warm: { circle: 44, capsule: 44 } }) }));
+vi.mock("@/theme", () => ({
+  useTheme: () => ({
+    colors: {
+      background: "#0C0C0C",
+      surface: "#161616",
+      surfaceL2: "#181818",
+      surfaceL3: "#242424",
+      borderLight: "#202020",
+      bubbleMine: "#282828",
+      onBubbleMine: "#FFFFFF",
+      bubbleTheirs: "#181818",
+      bubbleTheirsEdge: "#2A2A2A",
+      text: "#FFFFFF",
+      textSecondary: "#BBBBBB",
+      textTertiary: "#888888",
+    },
+    spacing: { xs: 4, sm: 8, md: 12, lg: 16 },
+    radius: { sm: 8, md: 12, lg: 16, pill: 999, bubble: 22, composer: 28 },
+    warm: { circle: 44, capsule: 44, userBubble: "#332E27" },
+  }),
+}));
 vi.mock("@/ui", () => ({
   Button: capture("Button"),
   ErrorState: capture("ErrorState"),
@@ -88,8 +112,8 @@ vi.mock("@/state/hooks", () => ({
   useActiveAgentIds: () => new Set<string>(),
   useLiveTurns: () => [],
   useChat: <T,>(select: (s: ReturnType<typeof harness.chatStore.getState>) => T) => select(harness.chatStore.getState()),
-  useConnection: () => null,
-  useFallback: <T,>(select: (s: { using: string }) => T) => select({ using: "primary" }),
+  useConnection: <T,>(select: (s: ReturnType<typeof harness.connectionStore.getState>) => T) => select(harness.connectionStore.getState()),
+  useFallback: <T,>(select: (s: { using: string }) => T) => select({ using: harness.fallbackUsing }),
   useLite: <T,>(select: (s: { mobileFirstMode: boolean; sending: boolean }) => T) => select({ mobileFirstMode: false, sending: false }),
   useLive: <T,>(select: (s: ReturnType<typeof harness.liveStore.getState>) => T) => select(harness.liveStore.getState()),
   useMirror: <T,>(select: (s: MirrorStoreState) => T) => select(harness.syncEngine.mirrorStore.getState()),
@@ -111,7 +135,7 @@ vi.mock("@/state/queries", () => {
   return {
     useApplySettings: change,
     useDeleteRoom: change,
-    useOpenSecondState: () => ({ data: harness.pendingStateData, isError: false, refetch: vi.fn() }),
+    useOpenSecondState: () => ({ data: harness.pendingStateData, isError: harness.stateIsError, refetch: vi.fn() }),
     useMessagePin: () => ({ pin: change(), unpin: change() }),
     usePicker: nothing,
     usePools: nothing,
@@ -260,8 +284,11 @@ describe("instant frame-0 local chat & task-thread hydration", () => {
   beforeEach(() => {
     harness.captured.clear();
     harness.pendingStateData = undefined;
+    harness.stateIsError = false;
+    harness.fallbackUsing = "primary";
     harness.activeRoom = 1;
     harness.liveStore = createLiveStore();
+    harness.connectionStore = createConnectionStore();
     harness.roomSyncStore = createRoomSyncStore();
     adapter = createNodeSqliteAdapter(":memory:");
     mirror = createMirrorDb(adapter);
@@ -367,15 +394,17 @@ describe("instant frame-0 local chat & task-thread hydration", () => {
     expect(harness.queryClient.getQueryData(queryKeys.state(1))).toBeDefined();
   });
 
-  it("keeps genuinely uncached rooms in opening state and renders confirmed synced-empty rooms immediately", () => {
+  it("renders a zero-spinner cold-open preview with latest message for cached-metadata uncached rooms and keeps confirmed empty rooms instant", () => {
     mirror.applySyncEnvelope(
       sid,
       {
         seq: 5,
         hasMore: false,
         rooms: [
-          // Room 99 has server activity (lastId=500) but no cached messages -> MUST stay opening (undefined).
+          // Room 99 has server activity (lastId=500) but no cached messages -> stays undefined with calm preview.
           makeRoom(99, "Uncached busy room", { lastId: 500, last: "Unread stuff", lastAt: "2026-12-25T10:00:00Z" }),
+          // Room 98 has metadata activity but no text preview -> skeleton only, no spinner.
+          makeRoom(98, "Previewless room", { lastId: 450, lastAt: "2026-12-25T09:00:00Z" }),
           // Room 50 has no messages/activity in full bootstrap -> confirmed synced-empty.
           makeRoom(50, "Brand new empty room"),
         ],
@@ -385,11 +414,30 @@ describe("instant frame-0 local chat & task-thread hydration", () => {
     );
     harness.syncEngine.hydrateSync(sid, 50);
 
-    // Room 99: genuinely uncached -> never shows a fake empty welcome state.
+    // Room 99: uncached -> shows calm cold-open preview + cached title + interactive composer (no spinner).
     expect(harness.syncEngine.readCachedRoomChat(99, sid)).toBeUndefined();
     renderToStaticMarkup(<ChatScreen route={{ key: "Chat-99", name: "Chat", params: { room: 99 } }} navigation={nav} />);
+    const busyWaitingHtml = renderToStaticMarkup(harness.captured.get("MessageList")?.waiting as ReactElement);
     expect(harness.captured.get("MessageList")?.chat).toBeUndefined();
-    expect(harness.captured.get("MessageList")?.waiting).toBeDefined();
+    expect(busyWaitingHtml).toContain('data-testid="chat-cold-open-preview"');
+    expect(busyWaitingHtml).toContain('data-testid="chat-cold-open-skeleton"');
+    expect(busyWaitingHtml).toContain('data-testid="chat-cold-open-last-preview"');
+    expect(busyWaitingHtml).toContain("Unread stuff");
+    expect(busyWaitingHtml).not.toContain("Reaching OpenSecond");
+    expect(busyWaitingHtml).not.toContain("Opening the chat");
+    expect(harness.captured.get("ChatTitle")?.name).toBe("Uncached busy room");
+    expect(harness.captured.get("Composer")?.disabled).toBe(false);
+    expect(harness.captured.get("Composer")?.hidden).toBe(false);
+
+    // Room 98: cached metadata without last text -> skeleton preview without last-preview bubble, composer interactive.
+    harness.captured.clear();
+    renderToStaticMarkup(<ChatScreen route={{ key: "Chat-98", name: "Chat", params: { room: 98 } }} navigation={nav} />);
+    const previewlessWaitingHtml = renderToStaticMarkup(harness.captured.get("MessageList")?.waiting as ReactElement);
+    expect(previewlessWaitingHtml).toContain('data-testid="chat-cold-open-preview"');
+    expect(previewlessWaitingHtml).toContain('data-testid="chat-cold-open-skeleton"');
+    expect(previewlessWaitingHtml).not.toContain('data-testid="chat-cold-open-last-preview"');
+    expect(harness.captured.get("Composer")?.disabled).toBe(false);
+    expect(harness.captured.get("Composer")?.hidden).toBe(false);
 
     // Room 50: confirmed synced-empty -> opens immediately with [].
     harness.captured.clear();
@@ -397,5 +445,45 @@ describe("instant frame-0 local chat & task-thread hydration", () => {
     renderToStaticMarkup(<ChatScreen route={{ key: "Chat-50", name: "Chat", params: { room: 50 } }} navigation={nav} />);
     expect(harness.captured.get("MessageList")?.chat).toEqual([]);
     expect(harness.captured.get("MessageList")?.waiting).toBeUndefined();
+    expect(harness.captured.get("Composer")?.disabled).toBe(false);
+    expect(harness.captured.get("Composer")?.hidden).toBe(false);
+  });
+
+  it("preserves ErrorState for no-internet and offline failures and Loading for completely unknown rooms", () => {
+    mirror.upsertRooms(sid, [makeRoom(99, "Uncached busy room", { lastId: 500, last: "Unread stuff", lastAt: "2026-12-25T10:00:00Z" })]);
+    harness.syncEngine.hydrateSync(sid, 1);
+
+    // No internet -> ErrorState, composer hidden/disabled even when room metadata exists.
+    harness.connectionStore.getState().setOsOnline(false);
+    renderToStaticMarkup(<ChatScreen route={{ key: "Chat-99", name: "Chat", params: { room: 99 } }} navigation={nav} />);
+    const noInternetWaiting = harness.captured.get("MessageList")?.waiting as ReactElement;
+    expect(renderToStaticMarkup(noInternetWaiting)).toContain('data-piece="ErrorState"');
+    expect(harness.captured.get("Composer")?.disabled).toBe(true);
+    expect(harness.captured.get("Composer")?.hidden).toBe(true);
+
+    // Server unreachable error on fallback (emberLite inactive) -> ErrorState, composer hidden/disabled.
+    harness.captured.clear();
+    harness.fallbackUsing = "fallback";
+    harness.connectionStore = createConnectionStore();
+    harness.connectionStore.getState().noteFailure("Can't reach OpenSecond", 1_000, { failureKind: "home_offline" });
+    harness.connectionStore.getState().noteFailure("Can't reach OpenSecond", 15_000, { failureKind: "home_offline" });
+    harness.stateIsError = true;
+    renderToStaticMarkup(<ChatScreen route={{ key: "Chat-99", name: "Chat", params: { room: 99 } }} navigation={nav} />);
+    const offlineWaiting = harness.captured.get("MessageList")?.waiting as ReactElement;
+    expect(renderToStaticMarkup(offlineWaiting)).toContain('data-piece="ErrorState"');
+    expect(harness.captured.get("Composer")?.disabled).toBe(true);
+    expect(harness.captured.get("Composer")?.hidden).toBe(true);
+
+    // Completely unknown room while online -> Reaching OpenSecond spinner, composer hidden/disabled.
+    harness.captured.clear();
+    harness.fallbackUsing = "primary";
+    harness.connectionStore = createConnectionStore();
+    harness.stateIsError = false;
+    renderToStaticMarkup(<ChatScreen route={{ key: "Chat-777", name: "Chat", params: { room: 777 } }} navigation={nav} />);
+    const unknownWaiting = harness.captured.get("MessageList")?.waiting as ReactElement;
+    expect(unknownWaiting.props).toMatchObject({ label: "Reaching OpenSecond" });
+    expect(renderToStaticMarkup(unknownWaiting)).toContain('data-piece="Loading"');
+    expect(harness.captured.get("Composer")?.disabled).toBe(true);
+    expect(harness.captured.get("Composer")?.hidden).toBe(true);
   });
 });

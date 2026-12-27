@@ -46,7 +46,12 @@ export interface ChatState {
   loadEarlier: (room: number) => Promise<void>;
 }
 
-export function createChatStore(api: OpenSecondApi) {
+export interface CreateChatStoreOptions {
+  readLocalEarlier?: (room: number, beforeId: number, limit: number) => ChatMsg[];
+  onFetchedEarlier?: (room: number, messages: readonly ChatMsg[], hasEarlier: boolean) => void;
+}
+
+export function createChatStore(api: OpenSecondApi, options?: CreateChatStoreOptions) {
   const loading = new Map<number, Promise<void>>();
   return createStore<ChatState>()((set, get) => ({
     chats: {},
@@ -152,18 +157,35 @@ export function createChatStore(api: OpenSecondApi) {
     loadEarlier(room) {
       const running = loading.get(room);
       if (running) return running;
-      const load = (async () => {
+      let load!: Promise<void>;
+      load = (async () => {
         const before = get().chats[room]?.[0]?.id;
         if (before === undefined || get().complete[room]) return;
+        const local = options?.readLocalEarlier?.(room, before, pageSize) ?? [];
+        const localOlder = local.filter((m) => m.id > 0 && m.id < before);
+        if (localOlder.length > 0) {
+          set((s) => {
+            const held = s.chats[room] ?? [];
+            const first = held[0]?.id ?? before;
+            const older = localOlder.filter((m) => m.id < first);
+            if (older.length === 0) return s;
+            return { chats: { ...s.chats, [room]: [...older, ...held] } };
+          });
+          return;
+        }
         const page = await api.chat.history(room, { before });
+        const hasEarlier = page.chat.length >= pageSize;
         set((s) => {
           const held = s.chats[room] ?? [];
           // Only what is still older than the oldest held: the chat may have moved while the page came.
           const first = held[0]?.id ?? before;
-          const older = page.chat.filter((m) => m.id < first);
-          return { chats: { ...s.chats, [room]: [...older, ...held] }, complete: { ...s.complete, [room]: page.chat.length < pageSize } };
+          const older = page.chat.filter((m) => m.id > 0 && m.id < first);
+          return { chats: { ...s.chats, [room]: [...older, ...held] }, complete: { ...s.complete, [room]: !hasEarlier } };
         });
-      })().finally(() => loading.delete(room));
+        options?.onFetchedEarlier?.(room, page.chat, hasEarlier);
+      })().finally(() => {
+        if (loading.get(room) === load) loading.delete(room);
+      });
       loading.set(room, load);
       return load;
     },

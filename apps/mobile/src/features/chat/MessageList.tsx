@@ -2,6 +2,7 @@ import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
 import {
+  ActivityIndicator,
   Platform,
   Pressable,
   StyleSheet,
@@ -40,6 +41,7 @@ import { ActionSheet, Button, Icon, Loading, Text, type MentionMeta, type SheetA
 import { copyText } from "@/ui/markdownParse";
 import { USER_TURN_GAP, workedDurationMs } from "./agentSurfaces";
 import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
+import { ColdOpenPreview } from "./ColdOpenPreview";
 import { SCROLL_TO_BOTTOM_GAP } from "./composerSurface";
 import { EventBatch } from "./EventBatch";
 import { GroupEventPill } from "./GroupEventPill";
@@ -233,8 +235,8 @@ export interface MessageListProps {
   issues?: readonly Issue[];
   /** Rooms list for resolving a thread update's own room owner without falling back to the chat lead. */
   rooms?: readonly RoomRow[];
-  /** Current room metadata to distinguish multi-agent Channels from calm 1:1 DMs. */
-  roomRow?: Pick<RoomRow, "id" | "kind" | "agents">;
+  /** Current room metadata to distinguish multi-agent Channels from calm 1:1 DMs and show cold-open previews. */
+  roomRow?: Pick<RoomRow, "id" | "kind" | "agents"> & Partial<Pick<RoomRow, "name" | "last" | "lastAt" | "lastMine">>;
   isDirectDm?: boolean;
   onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
   onPickDecision?: (block: DecisionCardBlock, choice: string) => Promise<void> | void;
@@ -328,6 +330,9 @@ export function MessageList(props: MessageListProps) {
   const [holdingPosition, setHoldingPosition] = useState(false);
   const [unseen, setUnseen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [earlierFailed, setEarlierFailed] = useState(false);
+  const loadingEarlierRef = useRef(false);
+  const earlierGenRef = useRef(0);
   const [menu, setMenu] = useState<ChatMsg | null>(null);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const [pendingJump, setPendingJump] = useState<{ id: number; attempts: number } | null>(null);
@@ -673,11 +678,47 @@ export function MessageList(props: MessageListProps) {
     }
   }, [toGo, followSignature, applyAction, getPin]);
 
+  const oldestChatId = displayChat?.[0]?.id ?? null;
+  const [earlierScope, setEarlierScope] = useState(() => ({ room, oldestChatId }));
+  if (earlierScope.room !== room || earlierScope.oldestChatId !== oldestChatId) {
+    setEarlierScope({ room, oldestChatId });
+    if (earlierFailed) setEarlierFailed(false);
+    if (earlierScope.room !== room && loading) setLoading(false);
+  }
+  useEffect(() => {
+    earlierGenRef.current += 1;
+    loadingEarlierRef.current = false;
+    return () => {
+      earlierGenRef.current += 1;
+      loadingEarlierRef.current = false;
+    };
+  }, [room]);
+
   const earlier = useCallback(async () => {
+    if (loadingEarlierRef.current) return;
+    loadingEarlierRef.current = true;
+    const gen = earlierGenRef.current;
+    setEarlierFailed(false);
     setLoading(true);
-    await onLoadEarlier().catch(() => undefined);
-    setLoading(false);
+    try {
+      await onLoadEarlier();
+    } catch {
+      if (earlierGenRef.current === gen) {
+        setEarlierFailed(true);
+      }
+    } finally {
+      if (earlierGenRef.current === gen) {
+        loadingEarlierRef.current = false;
+        setLoading(false);
+      }
+    }
   }, [onLoadEarlier]);
+
+  const handleEndReached = useCallback(() => {
+    if (hasEarlier && !opening && items.length > 0 && !loadingEarlierRef.current && !earlierFailed) {
+      inBackground(earlier(), "MessageList: earlier");
+    }
+  }, [hasEarlier, opening, items.length, earlierFailed, earlier]);
 
   const jumpIndexOf = useCallback(
     (id: number) =>
@@ -1161,7 +1202,18 @@ export function MessageList(props: MessageListProps) {
       // that takes no style (Welcome) would show upside down.
       <View style={styles.fill}>
         {opening ? (
-          (props.waiting ?? <Loading label="Opening the chat" />)
+          (props.waiting ??
+          (props.roomRow ? (
+            <ColdOpenPreview
+              roomName={props.roomRow.name}
+              last={props.roomRow.last}
+              lastAt={props.roomRow.lastAt}
+              lastMine={props.roomRow.lastMine}
+              authorName={noticer}
+            />
+          ) : (
+            <Loading label="Opening the chat" />
+          )))
         ) : props.isThread && props.threadOrigin ? (
           <ThreadOriginBlock
             origin={props.threadOrigin}
@@ -1174,23 +1226,40 @@ export function MessageList(props: MessageListProps) {
         )}
       </View>
     ),
-    [opening, props.waiting, props.isThread, props.threadOrigin, anchorAlreadyShown, props.onOpenOrigin, props.onStarter, onLink],
+    [
+      opening,
+      props.waiting,
+      props.roomRow,
+      noticer,
+      props.isThread,
+      props.threadOrigin,
+      anchorAlreadyShown,
+      props.onOpenOrigin,
+      props.onStarter,
+      onLink,
+    ],
   );
   const listFooter = useMemo(() => {
     if (opening) return undefined;
-    const showEarlier = hasEarlier && rows.length > 0;
+    const showLoadingEarlier = hasEarlier && rows.length > 0 && loading;
+    const showRetryEarlier = hasEarlier && rows.length > 0 && earlierFailed && !loading;
+    const showEarlier = showLoadingEarlier || showRetryEarlier;
     const showOrigin = Boolean(props.isThread && props.threadOrigin && !hasEarlier && items.length > 0);
     if (!showEarlier && !showOrigin) return undefined;
     return (
       <View style={[styles.footer, showEarlier && showOrigin && { gap: rowGap }, showOrigin && { paddingBottom: rowGap }]}>
-        {showEarlier ? (
-          <View style={styles.earlier}>
-            <Button
-              label="Show earlier messages"
-              variant="plain"
-              loading={loading}
-              onPress={() => inBackground(earlier(), "MessageList: earlier")}
-            />
+        {showLoadingEarlier ? (
+          <View
+            testID="earlier-loading"
+            style={styles.earlier}
+            accessibilityRole="progressbar"
+            accessibilityLabel="Loading earlier messages"
+          >
+            <ActivityIndicator size="small" color={colors.textTertiary} />
+          </View>
+        ) : showRetryEarlier ? (
+          <View testID="earlier-retry" style={styles.earlier}>
+            <Button label="Retry earlier messages" variant="plain" onPress={() => inBackground(earlier(), "MessageList: earlier")} />
           </View>
         ) : null}
         {showOrigin && props.threadOrigin ? (
@@ -1214,6 +1283,8 @@ export function MessageList(props: MessageListProps) {
     props.onOpenOrigin,
     rowGap,
     loading,
+    earlierFailed,
+    colors.textTertiary,
     earlier,
     onLink,
   ]);
@@ -1245,6 +1316,8 @@ export function MessageList(props: MessageListProps) {
         onMomentumScrollBegin={onMomentumScrollBegin}
         onMomentumScrollEnd={onMomentumScrollEnd}
         onContentSizeChange={onContentSizeChange}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={1.5}
         scrollEventThrottle={16}
         // Always mounted so Fabric never toggles `collapsableChildren` mid-scroll and there is zero lag window when
         // scrolling up. While holding position above the newest edge, skips ephemeral head rows (`working`/`pending`)

@@ -216,7 +216,27 @@ export const sessionStore = createSessionStore({
 export const prefsStore = createPrefsStore(AsyncStorage);
 export const draftStore = createSqliteDraftStore({ mirror: mirrorDb, legacyStorage: AsyncStorage });
 export const themeStore = createThemeStore(api, prefsStore);
-export const chatStore = createChatStore(api);
+export const chatStore = createChatStore(api, {
+  readLocalEarlier: (room, beforeId, limit) => {
+    const sid = syncEngine.getActiveServerId() ?? activeServerId();
+    if (!sid) return [];
+    try {
+      return mirrorDb.listMessages(sid, room, limit, beforeId);
+    } catch (cause) {
+      logError("services: readLocalEarlier", cause);
+      return [];
+    }
+  },
+  onFetchedEarlier: (room, messages, hasEarlier) => {
+    const sid = syncEngine.getActiveServerId() ?? activeServerId();
+    if (!sid) return;
+    try {
+      mirrorDb.upsertMessages(sid, room, messages, { hasEarlier });
+    } catch (cause) {
+      logError("services: onFetchedEarlier", cause);
+    }
+  },
+});
 export const liveStore = createLiveStore();
 export const roomNotificationsStore = createRoomNotificationsStore();
 export const roomSyncStore = createRoomSyncStore();
