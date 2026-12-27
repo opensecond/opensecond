@@ -104,10 +104,17 @@ function cacheServerKey(serverUrl: string): string {
   return serverUrl.trim().replace(/\/+$/, "");
 }
 
+const ok = <T>(v: T) => Promise.resolve(v);
+const resolveVoid = () => ok(undefined);
+const resolveNull = () => ok(null);
+const resolveEmpty = () => ok([]);
+const resolveFalse = () => ok(false);
+const noopUnsub = () => () => undefined;
+
 const browserFallbackBridge: OpenSecondBridge = {
   platform: {
     getInfo: () =>
-      Promise.resolve({
+      ok({
         platform: typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "darwin" : "linux",
         arch: "x64",
         isElectron: false,
@@ -118,20 +125,20 @@ const browserFallbackBridge: OpenSecondBridge = {
       }),
   },
   window: {
-    minimize: () => Promise.resolve(),
-    toggleMaximize: () => Promise.resolve(),
-    close: () => Promise.resolve(),
-    syncTheme: () => Promise.resolve(),
-    onMaximizedChange: () => () => undefined,
-    setCloseToTray: () => Promise.resolve(),
-    setTitleBarHeight: () => Promise.resolve(),
-    onCloseToTray: () => () => undefined,
+    minimize: resolveVoid,
+    toggleMaximize: resolveVoid,
+    close: resolveVoid,
+    syncTheme: resolveVoid,
+    onMaximizedChange: noopUnsub,
+    setCloseToTray: resolveVoid,
+    setTitleBarHeight: resolveVoid,
+    onCloseToTray: noopUnsub,
   },
   credentials: {
-    getSession: (serverUrl) => Promise.resolve(memorySessions.get(cacheServerKey(serverUrl)) ?? null),
+    getSession: (serverUrl) => ok(memorySessions.get(cacheServerKey(serverUrl)) ?? null),
     setSession: (session) => {
       memorySessions.set(cacheServerKey(session.serverUrl), session);
-      return Promise.resolve();
+      return resolveVoid();
     },
     clearSession: (serverUrl) => {
       const key = cacheServerKey(serverUrl);
@@ -140,18 +147,18 @@ const browserFallbackBridge: OpenSecondBridge = {
       for (const roomKey of Array.from(roomSnapshots.keys())) {
         if (roomKey.startsWith(`${key}::`)) roomSnapshots.delete(roomKey);
       }
-      return Promise.resolve();
+      return resolveVoid();
     },
-    listServers: () => Promise.resolve(Array.from(memorySessions.keys())),
-    getLastServer: () => Promise.resolve(memoryLastServer),
+    listServers: () => ok(Array.from(memorySessions.keys())),
+    getLastServer: () => ok(memoryLastServer),
     setLastServer: (serverUrl) => {
       memoryLastServer = serverUrl === null ? null : cacheServerKey(serverUrl);
-      return Promise.resolve();
+      return resolveVoid();
     },
   },
   hut: {
     status: (): Promise<HutStatusSnapshot> =>
-      Promise.resolve({
+      ok({
         available: false,
         running: false,
         url: null,
@@ -166,7 +173,7 @@ const browserFallbackBridge: OpenSecondBridge = {
     pairCode: () => Promise.reject(new Error("Local hut pairing requires the Electron runtime")),
     stop: () => browserFallbackBridge.hut.status(),
     readLogs: () =>
-      Promise.resolve(
+      ok(
         [
           "[2026-12-03T06:00:00Z] INFO opensecond_server: listening on 127.0.0.1:18990",
           "[2026-12-03T06:01:12Z] INFO runner_hub: workstation-1 online (keep-alive 10s)",
@@ -179,8 +186,8 @@ const browserFallbackBridge: OpenSecondBridge = {
     },
   },
   files: {
-    pick: () => Promise.resolve([]),
-    readPicked: () => Promise.resolve(null),
+    pick: resolveEmpty,
+    readPicked: resolveNull,
     saveFile: (req: SaveFileRequest) => {
       if (typeof document !== "undefined") {
         const href = req.dataUrl ?? `data:${req.mimeType ?? "text/plain"};charset=utf-8,${encodeURIComponent(req.text ?? "")}`;
@@ -190,15 +197,15 @@ const browserFallbackBridge: OpenSecondBridge = {
         a.rel = "noopener noreferrer";
         a.click();
       }
-      return Promise.resolve({ saved: true, path: req.name });
+      return ok({ saved: true, path: req.name });
     },
     exportHtmlToPdf: () =>
-      Promise.resolve({
+      ok({
         saved: false,
         error: "PDF export requires the desktop runtime. Export as HTML and print to PDF from your browser.",
       }),
-    revealPath: () => Promise.resolve(false),
-    decodeHeic: () => Promise.resolve({ ok: false, reason: "HEIC decoding requires the desktop runtime." }),
+    revealPath: resolveFalse,
+    decodeHeic: () => ok({ ok: false, reason: "HEIC decoding requires the desktop runtime." }),
   },
   shell: {
     openExternal: (rawUrl) => {
@@ -206,20 +213,20 @@ const browserFallbackBridge: OpenSecondBridge = {
         const parsed = new URL(rawUrl);
         if (parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:") {
           window.open(parsed.toString(), "_blank", "noopener,noreferrer");
-          return Promise.resolve(true);
+          return ok(true);
         }
       } catch {
-        return Promise.resolve(false);
+        return resolveFalse();
       }
-      return Promise.resolve(false);
+      return resolveFalse();
     },
-    notify: () => Promise.resolve(),
-    setBadge: () => Promise.resolve(),
-    requestMicrophone: () => Promise.resolve("granted"),
+    notify: resolveVoid,
+    setBadge: resolveVoid,
+    requestMicrophone: () => ok("granted"),
   },
   updater: {
     getStatus: () =>
-      Promise.resolve({
+      ok({
         channel: previewChannel,
         currentVersion: "0.1.0",
         currentBuild: 0,
@@ -243,36 +250,35 @@ const browserFallbackBridge: OpenSecondBridge = {
     },
     download: () => browserFallbackBridge.updater.getStatus(),
     install: () => browserFallbackBridge.updater.getStatus(),
-    onStatus: () => () => undefined,
+    onStatus: noopUnsub,
   },
   deepLink: {
-    getPending: () => Promise.resolve(null),
-    onOpen: () => () => undefined,
+    getPending: resolveNull,
+    onOpen: noopUnsub,
   },
   menu: {
-    onAction: () => () => undefined,
-    syncState: () => Promise.resolve(),
+    onAction: noopUnsub,
+    syncState: resolveVoid,
   },
   lock: {
-    getStatus: () => Promise.resolve({ ...previewLockSnapshot, ...loadFallbackLockPrefs() }),
+    getStatus: () => ok({ ...previewLockSnapshot, ...loadFallbackLockPrefs() }),
     updatePrefs: (patch) => {
       const nextPrefs: LockPrefs = {
         ...loadFallbackLockPrefs(),
         ...patch,
       };
       saveFallbackLockPrefs(nextPrefs);
-      return Promise.resolve(setPreviewLock({ ...previewLockSnapshot, ...nextPrefs }));
+      return ok(setPreviewLock({ ...previewLockSnapshot, ...nextPrefs }));
     },
-    lockNow: () => Promise.resolve(setPreviewLock({ ...previewLockSnapshot, locked: true, covered: true, couldntAsk: false })),
-    unlock: () =>
-      Promise.resolve(setPreviewLock({ ...previewLockSnapshot, locked: false, covered: false, couldntAsk: false, unlocking: false })),
+    lockNow: () => ok(setPreviewLock({ ...previewLockSnapshot, locked: true, covered: true, couldntAsk: false })),
+    unlock: () => ok(setPreviewLock({ ...previewLockSnapshot, locked: false, covered: false, couldntAsk: false, unlocking: false })),
     onChange: (listener) => {
       lockListeners.add(listener);
       return () => lockListeners.delete(listener);
     },
   },
   account: {
-    getStatus: () => Promise.resolve({ ...previewAccountState }),
+    getStatus: () => ok({ ...previewAccountState }),
     startDeviceGrant: (config) => {
       const next = emitAccountState({
         ...previewAccountState,
@@ -287,7 +293,7 @@ const browserFallbackBridge: OpenSecondBridge = {
         },
         error: null,
       });
-      return Promise.resolve(next);
+      return ok(next);
     },
     startPkce: (config, provider) => {
       const base = (config?.issuer ?? "https://opensecond.ai").replace(/\/+$/, "");
@@ -304,7 +310,7 @@ const browserFallbackBridge: OpenSecondBridge = {
         },
         error: null,
       });
-      return Promise.resolve(next);
+      return ok(next);
     },
     cancelSignIn: () => {
       const next = emitAccountState({
@@ -312,7 +318,7 @@ const browserFallbackBridge: OpenSecondBridge = {
         phase: previewAccountState.activeAccount ? "signed_in" : "signed_out",
         signIn: null,
       });
-      return Promise.resolve(next);
+      return ok(next);
     },
     switchAccount: (key) => {
       const target = previewAccountState.accounts.find((a) => a.key === key) ?? previewAccountState.activeAccount;
@@ -321,7 +327,7 @@ const browserFallbackBridge: OpenSecondBridge = {
         activeAccount: target ?? null,
         phase: target ? "signed_in" : "signed_out",
       });
-      return Promise.resolve(next);
+      return ok(next);
     },
     signOut: (key) => {
       const remaining = key ? previewAccountState.accounts.filter((a) => a.key !== key) : [];
@@ -334,7 +340,7 @@ const browserFallbackBridge: OpenSecondBridge = {
         phase: activeAccount ? "signed_in" : "signed_out",
         machines: activeAccount ? previewAccountState.machines : null,
       });
-      return Promise.resolve(next);
+      return ok(next);
     },
     deleteAccount: (key) => {
       const target = key ? previewAccountState.accounts.find((a) => a.key === key) : previewAccountState.activeAccount;
@@ -345,7 +351,7 @@ const browserFallbackBridge: OpenSecondBridge = {
         openedManagementUrl: `${issuer}/user`,
       }));
     },
-    listMachines: () => Promise.resolve([...(previewAccountState.machines ?? [])]),
+    listMachines: () => ok([...(previewAccountState.machines ?? [])]),
     linkMachine: (signedLink) => {
       const machine: AccountLinkedMachine = {
         id: signedLink.publicKey.slice(0, 12),
@@ -358,31 +364,31 @@ const browserFallbackBridge: OpenSecondBridge = {
       };
       const existing = previewAccountState.machines ?? [];
       emitAccountState({ ...previewAccountState, machines: [...existing, machine] });
-      return Promise.resolve(machine);
+      return ok(machine);
     },
     unlinkMachine: (machineId) => {
       emitAccountState({
         ...previewAccountState,
         machines: (previewAccountState.machines ?? []).filter((m) => m.id !== machineId),
       });
-      return Promise.resolve();
+      return resolveVoid();
     },
-    getAccessToken: () => Promise.resolve(null),
+    getAccessToken: resolveNull,
     onChange: (listener) => {
       accountListeners.add(listener);
       return () => accountListeners.delete(listener);
     },
   },
   cache: {
-    readWorkspace: (serverUrl) => Promise.resolve(workspaceSnapshots.get(cacheServerKey(serverUrl)) ?? null),
+    readWorkspace: (serverUrl) => ok(workspaceSnapshots.get(cacheServerKey(serverUrl)) ?? null),
     writeWorkspace: (snapshot) => {
       workspaceSnapshots.set(cacheServerKey(snapshot.serverUrl), snapshot);
-      return Promise.resolve();
+      return resolveVoid();
     },
-    readRoom: (serverUrl, roomId) => Promise.resolve(roomSnapshots.get(`${cacheServerKey(serverUrl)}::${roomId}`) ?? null),
+    readRoom: (serverUrl, roomId) => ok(roomSnapshots.get(`${cacheServerKey(serverUrl)}::${roomId}`) ?? null),
     writeRoom: (snapshot) => {
       roomSnapshots.set(`${cacheServerKey(snapshot.serverUrl)}::${snapshot.roomId}`, snapshot);
-      return Promise.resolve();
+      return resolveVoid();
     },
     clearServer: (serverUrl) => {
       const key = cacheServerKey(serverUrl);
@@ -390,24 +396,25 @@ const browserFallbackBridge: OpenSecondBridge = {
       for (const roomKey of Array.from(roomSnapshots.keys())) {
         if (roomKey.startsWith(`${key}::`)) roomSnapshots.delete(roomKey);
       }
-      return Promise.resolve();
+      return resolveVoid();
     },
     clearAll: () => {
       workspaceSnapshots.clear();
       roomSnapshots.clear();
-      return Promise.resolve();
+      return resolveVoid();
     },
   },
   mirror: {
-    hydrateColdState: () => Promise.resolve(null),
-    listRoomMessages: () => Promise.resolve([]),
-    getRoom: () => Promise.resolve(null),
-    applySyncEnvelope: () => Promise.resolve(null),
-    ingestLegacyState: () => Promise.resolve(false),
-    upsertRoomMessages: () => Promise.resolve(false),
-    searchMessages: () => Promise.resolve([]),
-    clearServer: () => Promise.resolve(),
-    clearAll: () => Promise.resolve(),
+    hydrateColdState: resolveNull,
+    hydrateTopRooms: resolveNull,
+    listRoomMessages: resolveEmpty,
+    getRoom: resolveNull,
+    applySyncEnvelope: resolveNull,
+    ingestLegacyState: resolveFalse,
+    upsertRoomMessages: resolveFalse,
+    searchMessages: resolveEmpty,
+    clearServer: resolveVoid,
+    clearAll: resolveVoid,
   },
   // Desktop CLI probing/launching only exists in Electron; browser mode probes via the connected Hut HTTP API.
   claude: undefined,
@@ -419,4 +426,13 @@ export function getDesktopBridge(): OpenSecondBridge {
     return window.opensecond;
   }
   return browserFallbackBridge;
+}
+
+/** True only when backed by a real Electron preload bridge with SQLite mirror IPC (false for browser fallback). */
+export function isElectronMirrorBridge(bridge: OpenSecondBridge = getDesktopBridge()): boolean {
+  return (
+    bridge !== browserFallbackBridge &&
+    typeof bridge.mirror?.ingestLegacyState === "function" &&
+    typeof bridge.mirror?.upsertRoomMessages === "function"
+  );
 }

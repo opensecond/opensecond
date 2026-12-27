@@ -1,6 +1,12 @@
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import type { RoomStreamEvent } from "@opensecond/api-types";
-import { LIVE_DELIVERY_BUFFERED, OpenSecondHttp } from "@opensecond/client-api";
+import {
+  HOME_ENTITY_SSE_EVENTS as CLIENT_API_HOME_ENTITY_SSE_EVENTS,
+  LIVE_DELIVERY_BUFFERED,
+  OpenSecondHttp,
+  extractRoomId,
+  parseSseSeq,
+} from "@opensecond/client-api";
 import { describe, expect, it, vi } from "vitest";
 import {
   HOME_ENTITY_SSE_EVENTS,
@@ -73,6 +79,10 @@ describe("homeLive — IDs, seq, and room helpers", () => {
     expect(extractHomeLiveRoomId({ room: 9 }, 2)).toBe(9);
     expect(extractHomeLiveRoomId({}, 2)).toBe(2);
     expect(extractHomeLiveRoomId({})).toBeNull();
+
+    expect(HOME_ENTITY_SSE_EVENTS).toBe(CLIENT_API_HOME_ENTITY_SSE_EVENTS);
+    expect(parseHomeLiveSeq).toBe(parseSseSeq);
+    expect(extractHomeLiveRoomId).toBe(extractRoomId);
   });
 });
 

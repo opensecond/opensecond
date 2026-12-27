@@ -15,7 +15,8 @@
     "./latex": "./src/latexAst.ts",
     "./mathLayout": "./src/mathLayout.ts",
     "./mathDelimiters": "./src/mathDelimiters.ts",
-    "./storyText": "./src/storyText.ts"
+    "./storyText": "./src/storyText.ts",
+    "./thumbHash": "./src/thumbHash.ts"
   },
   "engines": {
     "node": "^22.18.0"

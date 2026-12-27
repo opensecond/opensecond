@@ -1,3 +1,4 @@
+import { createClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import { createRequire } from "node:module";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -150,7 +151,7 @@ vi.mock("./HomeParts", () => ({
 }));
 vi.mock("./IssueStoryModal", () => ({ IssueStoryModal: () => null }));
 
-const { HomeScreen, getHomeListItemType } = await import("./HomeScreen");
+const { HomeScreen, getHomeListItemType, searchHomeCachedMessages } = await import("./HomeScreen");
 const { homeStage } = await import("./model");
 
 const navigate = vi.fn();
@@ -293,6 +294,25 @@ describe("Chats screen before data arrives", () => {
     expect(world.flashListProps?.extraData).toBeDefined();
     expect(getHomeListItemType({ row: { kind: "teammate" }, matchedSnippet: null })).toBe("teammate:plain");
     expect(getHomeListItemType({ row: { kind: "channel" }, matchedSnippet: "match" })).toBe("channel:match");
+  });
+  it("records passive fts_search spans for cached message searches and skips empty or missing searches", () => {
+    const perf = createClientPerfBuffer({ capacity: 16 });
+    const hits = new Map<number, { messageId: number }>([[12, { messageId: 99 }]]);
+    const search = vi.fn(() => hits);
+
+    expect(searchHomeCachedMessages(undefined, "hello", [12], perf)).toBeUndefined();
+    expect(searchHomeCachedMessages(search, "", [12], perf)).toBeUndefined();
+    expect(search).not.toHaveBeenCalled();
+    expect(perf.snapshot().totalRecorded).toBe(0);
+
+    expect(searchHomeCachedMessages(search, "hello", [12], perf)).toBe(hits);
+    expect(search).toHaveBeenCalledWith("hello", [12]);
+    const snap = perf.snapshot();
+    expect(snap.spans).toHaveLength(1);
+    expect(snap.spans[0]).toMatchObject({
+      kind: "fts_search",
+      meta: { queryLength: 5, hitCount: 1 },
+    });
   });
 });
 

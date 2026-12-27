@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChatMsg } from "@/api";
+import { createMirrorDb } from "@/mirror";
+import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
 import { createChatStore, join, pageSize } from "@/state/chat";
 import { fakeApi, json } from "@/test/fakes";
 
@@ -162,5 +164,129 @@ describe("chat store", () => {
     expect(store.getState().chats[1]?.[0]?.blocks?.[0]?.payload).toMatchObject({
       state: "open",
     });
+  });
+
+  it("serves SQLite-first earlier rows without hitting the network or setting complete", async () => {
+    const { server, api } = fakeApi();
+    const readLocalEarlier = vi.fn(() => [msg(-1, "optimistic"), msg(95), msg(96), msg(100, "duplicate"), msg(101, "newer")]);
+    const onFetchedEarlier = vi.fn();
+    const store = createChatStore(api, { readLocalEarlier, onFetchedEarlier });
+    store.getState().hold(4, range(100, 105));
+
+    await store.getState().loadEarlier(4);
+
+    expect(readLocalEarlier).toHaveBeenCalledWith(4, 100, pageSize);
+    expect(server.to("/api/history")).toHaveLength(0);
+    expect(onFetchedEarlier).not.toHaveBeenCalled();
+    expect(store.getState().complete[4]).toBeUndefined();
+    expect(ids(store.getState().chats[4]!)).toEqual([95, 96, 100, 101, 102, 103, 104, 105]);
+  });
+
+  it("fetches from server on local miss, persists via onFetchedEarlier, and tracks complete accurately", async () => {
+    const { server, api } = fakeApi();
+    const fullOlder = range(40, 99);
+    const tailOlder = range(1, 39);
+    server.on("GET", "/api/history", (r) => {
+      const before = r.url.searchParams.get("before");
+      if (before === "100") return json(200, { chat: fullOlder });
+      if (before === "40") return json(200, { chat: tailOlder });
+      return json(400, { error: "unexpected" });
+    });
+    const readLocalEarlier = vi.fn(() => []);
+    const onFetchedEarlier = vi.fn();
+    const store = createChatStore(api, { readLocalEarlier, onFetchedEarlier });
+    store.getState().hold(6, range(100, 105));
+
+    await store.getState().loadEarlier(6);
+    expect(server.to("/api/history")).toHaveLength(1);
+    expect(store.getState().complete[6]).toBe(false);
+    expect(onFetchedEarlier).toHaveBeenLastCalledWith(6, fullOlder, true);
+
+    await store.getState().loadEarlier(6);
+    expect(server.to("/api/history")).toHaveLength(2);
+    expect(store.getState().complete[6]).toBe(true);
+    expect(onFetchedEarlier).toHaveBeenLastCalledWith(6, tailOlder, false);
+    expect(ids(store.getState().chats[6]!)).toEqual(ids(range(1, 105)));
+  });
+
+  it("persists fetched earlier pages into SQLite mirror and reads them locally on a fresh store", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const sid = "machine:chat-scroll";
+    mirror.upsertRooms(sid, [{ id: 8, name: "History", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 }]);
+    mirror.upsertMessages(sid, 8, range(100, 105), { hasEarlier: true });
+
+    const { server, api } = fakeApi();
+    server.on("GET", "/api/history", (r) => {
+      if (r.url.searchParams.get("before") === "100") return json(200, { chat: range(40, 99) });
+      return json(400, { error: "unexpected" });
+    });
+
+    const opts = {
+      readLocalEarlier: (room: number, beforeId: number, limit: number) => mirror.listMessages(sid, room, limit, beforeId),
+      onFetchedEarlier: (room: number, messages: readonly ChatMsg[], hasEarlier: boolean) =>
+        mirror.upsertMessages(sid, room, messages, { hasEarlier }),
+    };
+
+    try {
+      const store1 = createChatStore(api, opts);
+      store1.getState().hold(8, range(100, 105));
+      await store1.getState().loadEarlier(8);
+      expect(server.to("/api/history")).toHaveLength(1);
+      expect(store1.getState().complete[8]).toBe(false);
+      expect(mirror.getRoom(sid, 8)?.hasEarlier).toBe(true);
+
+      // Fresh chat store over the same SQLite DB gets [40..99] with zero network calls.
+      const store2 = createChatStore(api, opts);
+      store2.getState().hold(8, range(100, 105));
+      await store2.getState().loadEarlier(8);
+      expect(server.to("/api/history")).toHaveLength(1);
+      expect(ids(store2.getState().chats[8]!)).toEqual(ids(range(40, 105)));
+      expect(store2.getState().complete[8]).toBeUndefined();
+    } finally {
+      adapter.closeSync();
+    }
+  });
+
+  it("propagates errors and clears loading so a retry runs cleanly", async () => {
+    let fail = true;
+    const { server, api } = fakeApi();
+    server.on("GET", "/api/history", () => {
+      if (fail) return json(500, { error: "boom" });
+      return json(200, { chat: range(90, 99) });
+    });
+    const onFetchedEarlier = vi.fn();
+    const store = createChatStore(api, { readLocalEarlier: () => [], onFetchedEarlier });
+    store.getState().hold(9, range(100, 105));
+
+    await expect(store.getState().loadEarlier(9)).rejects.toThrow();
+    expect(onFetchedEarlier).not.toHaveBeenCalled();
+
+    fail = false;
+    await store.getState().loadEarlier(9);
+    expect(server.to("/api/history")).toHaveLength(2);
+    expect(ids(store.getState().chats[9]!)).toEqual(ids(range(90, 105)));
+    expect(store.getState().complete[9]).toBe(true);
+    expect(onFetchedEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it("propagates synchronous readLocalEarlier errors and clears loading", async () => {
+    let shouldThrow = true;
+    const { server, api } = fakeApi();
+    server.on("GET", "/api/history", () => json(200, { chat: range(95, 99) }));
+    const store = createChatStore(api, {
+      readLocalEarlier: () => {
+        if (shouldThrow) throw new Error("sqlite busy");
+        return [];
+      },
+    });
+    store.getState().hold(11, range(100, 102));
+
+    await expect(store.getState().loadEarlier(11)).rejects.toThrow("sqlite busy");
+
+    shouldThrow = false;
+    await store.getState().loadEarlier(11);
+    expect(server.to("/api/history")).toHaveLength(1);
+    expect(ids(store.getState().chats[11]!)).toEqual(ids(range(95, 102)));
   });
 });

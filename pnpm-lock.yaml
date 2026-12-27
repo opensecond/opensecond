@@ -211,6 +211,9 @@ importers:
       '@opensecond/client-api':
         specifier: workspace:*
         version: link:../../packages/client-api
+      '@opensecond/client-kernel':
+        specifier: workspace:*
+        version: link:../../packages/client-kernel
       '@opensecond/client-live':
         specifier: workspace:*
         version: link:../../packages/client-live

@@ -14,18 +14,118 @@ const captured = vi.hoisted(() => ({
   flashListProps: null as Props | null,
   swipeProps: [] as Props[],
   callbackDeps: new Map<unknown, readonly unknown[] | undefined>(),
+  buttonPresses: new Map<string, () => void>(),
   scrollViewProps: null as Props | null,
   scrollToOffset: vi.fn(),
   scrollToIndex: vi.fn(async () => undefined),
+  useCustomHooks: false,
+  hookSlots: [] as unknown[],
+  hookCursor: 0,
+  dirty: false,
+  effects: [] as { fn: () => void | (() => void); deps: unknown[] | undefined; cleanup?: () => void }[],
+  effectSlots: [] as { deps: unknown[] | undefined; cleanup?: () => void }[],
+  effectCursor: 0,
 }));
+
+function resetHookState() {
+  for (const slot of captured.effectSlots) slot.cleanup?.();
+  captured.hookSlots.length = 0;
+  captured.hookCursor = 0;
+  captured.dirty = false;
+  captured.effects.length = 0;
+  captured.effectSlots.length = 0;
+  captured.effectCursor = 0;
+}
+
+function flushEffects() {
+  const pending = captured.effects.splice(0, captured.effects.length);
+  for (const effect of pending) {
+    effect.cleanup?.();
+    const nextCleanup = effect.fn();
+    effect.cleanup = typeof nextCleanup === "function" ? nextCleanup : undefined;
+  }
+}
+
+function depsChanged(prev: unknown[] | undefined, next: unknown[] | undefined): boolean {
+  if (!prev || !next) return true;
+  if (prev.length !== next.length) return true;
+  return next.some((value, idx) => !Object.is(value, prev[idx]));
+}
 
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
+  const runEffect = (fn: () => void | (() => void), deps?: unknown[]) => {
+    const idx = captured.effectCursor++;
+    const slot = (captured.effectSlots[idx] ??= { deps: undefined });
+    if (!deps || slot.deps === undefined || depsChanged(slot.deps, deps)) {
+      slot.deps = deps;
+      const entry = { fn, deps, cleanup: slot.cleanup };
+      captured.effects.push({
+        fn: () => {
+          const cleanup = fn();
+          slot.cleanup = typeof cleanup === "function" ? cleanup : undefined;
+          return slot.cleanup;
+        },
+        deps,
+        cleanup: entry.cleanup,
+      });
+    }
+  };
   return {
     ...actual,
+    useState: <T,>(initial: T | (() => T)) => {
+      if (!captured.useCustomHooks) return actual.useState(initial);
+      const idx = captured.hookCursor++;
+      if (!(idx in captured.hookSlots)) {
+        captured.hookSlots[idx] = typeof initial === "function" ? (initial as () => T)() : initial;
+      }
+      const setState = (next: T | ((prev: T) => T)) => {
+        const prev = captured.hookSlots[idx] as T;
+        const resolved = typeof next === "function" ? (next as (prev: T) => T)(prev) : next;
+        if (!Object.is(prev, resolved)) {
+          captured.hookSlots[idx] = resolved;
+          captured.dirty = true;
+        }
+      };
+      return [captured.hookSlots[idx] as T, setState];
+    },
+    useRef: <T,>(initial: T) => {
+      if (!captured.useCustomHooks) return actual.useRef(initial);
+      const idx = captured.hookCursor++;
+      if (!(idx in captured.hookSlots)) {
+        captured.hookSlots[idx] = { current: initial };
+      }
+      return captured.hookSlots[idx] as { current: T };
+    },
+    useMemo: <T,>(fn: () => T, deps: unknown[]) => {
+      if (!captured.useCustomHooks) return actual.useMemo(fn, deps);
+      const idx = captured.hookCursor++;
+      const prev = captured.hookSlots[idx] as { value: T; deps: unknown[] } | undefined;
+      if (!prev || depsChanged(prev.deps, deps)) {
+        const value = fn();
+        captured.hookSlots[idx] = { value, deps };
+        return value;
+      }
+      return prev.value;
+    },
     useCallback: <T extends (...args: never[]) => unknown>(fn: T, deps: readonly unknown[]): T => {
       captured.callbackDeps.set(fn, deps);
-      return actual.useCallback(fn, deps);
+      if (!captured.useCustomHooks) return actual.useCallback(fn, deps);
+      const idx = captured.hookCursor++;
+      const prev = captured.hookSlots[idx] as { fn: T; deps: readonly unknown[] } | undefined;
+      if (!prev || depsChanged(prev.deps as unknown[], deps as unknown[])) {
+        captured.hookSlots[idx] = { fn, deps };
+        return fn;
+      }
+      return prev.fn;
+    },
+    useEffect: (fn: () => void | (() => void), deps?: unknown[]) => {
+      if (!captured.useCustomHooks) return actual.useEffect(fn, deps);
+      runEffect(fn, deps);
+    },
+    useLayoutEffect: (fn: () => void | (() => void), deps?: unknown[]) => {
+      if (!captured.useCustomHooks) return actual.useLayoutEffect(fn, deps);
+      runEffect(fn, deps);
     },
   };
 });
@@ -54,6 +154,9 @@ vi.mock("@shopify/flash-list", () => ({
 }));
 
 vi.mock("react-native", () => ({
+  ActivityIndicator: ({ size, color }: { size?: string; color?: string }) => (
+    <span data-testid="activity-indicator" data-size={size} data-color={color} />
+  ),
   Platform: { OS: "ios" },
   StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
   View: ({ children, testID }: { children?: ReactNode; testID?: string }) => <div data-testid={testID}>{children}</div>,
@@ -87,19 +190,37 @@ vi.mock("@/theme", () => ({
   useTheme: () => ({
     colors: {
       surface: "#111111",
+      surfaceL2: "#161616",
+      surfaceL3: "#202020",
       border: "#222222",
+      borderLight: "#1E1E1E",
+      borderDefault: "#2A2A2A",
+      bubbleMine: "#282828",
+      onBubbleMine: "#FFFFFF",
+      bubbleTheirs: "#171717",
+      bubbleTheirsEdge: "#2A2A2A",
       accent: "#3366FF",
       done: "#22AA66",
       danger: "#DD4444",
       text: "#FFFFFF",
+      textSecondary: "#BBBBBB",
       textTertiary: "#888888",
     },
     spacing: { xs: 4, sm: 8, md: 12, lg: 16 },
+    radius: { sm: 8, md: 12, lg: 16, pill: 999, bubble: 22, composer: 28 },
+    warm: { userBubble: "#332E27" },
   }),
 }));
 vi.mock("@/ui", () => ({
   ActionSheet: () => null,
-  Button: ({ label }: { label: string }) => <button type="button">{label}</button>,
+  Button: ({ label, onPress }: { label: string; onPress?: () => void }) => {
+    if (onPress) captured.buttonPresses.set(label, onPress);
+    return (
+      <button type="button" onClick={onPress}>
+        {label}
+      </button>
+    );
+  },
   Icon: () => null,
   Loading: ({ label }: { label: string }) => <div>{label}</div>,
   Markdown: ({ text }: { text: string }) => <div data-testid="markdown-body">{text}</div>,
@@ -189,9 +310,12 @@ describe("MessageList FlashList wiring", () => {
     captured.flashListProps = null;
     captured.swipeProps.length = 0;
     captured.callbackDeps.clear();
+    captured.buttonPresses.clear();
     captured.scrollViewProps = null;
     captured.scrollToOffset.mockClear();
     captured.scrollToIndex.mockClear();
+    captured.useCustomHooks = false;
+    resetHookState();
   });
 
   it("keeps maintainVisibleContentPosition always mounted with frame-accurate scroll throttling", () => {
@@ -208,6 +332,8 @@ describe("MessageList FlashList wiring", () => {
     expect(typeof flashList.onMomentumScrollBegin).toBe("function");
     expect(typeof flashList.onMomentumScrollEnd).toBe("function");
     expect(typeof flashList.onContentSizeChange).toBe("function");
+    expect(typeof flashList.onEndReached).toBe("function");
+    expect(flashList.onEndReachedThreshold).toBe(1.5);
   });
 
   it("places the newest assistant message at index 0 with quick replies rendered on it", () => {
@@ -436,5 +562,160 @@ describe("MessageList FlashList wiring", () => {
     expect(stoppedWithQueue.html).toContain("Not read yet");
     expect(stoppedWithQueue.html).not.toContain('data-testid="thread-status-stopped"');
     expect(stoppedWithQueue.html).not.toContain("Stopped by you");
+  });
+
+  it("auto-paginates via onEndReached with an in-flight guard and compact ActivityIndicator, without a manual Show earlier button", async () => {
+    captured.useCustomHooks = true;
+    const renderStateful = (overrides: Partial<Parameters<typeof MessageList>[0]>) => {
+      let result!: ReturnType<typeof renderList>;
+      for (let i = 0; i < 5; i += 1) {
+        captured.hookCursor = 0;
+        captured.effectCursor = 0;
+        captured.dirty = false;
+        result = renderList(overrides);
+        if (!captured.dirty) break;
+      }
+      flushEffects();
+      return result;
+    };
+
+    let resolveLoad!: () => void;
+    const onLoadEarlier = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    const idle = renderStateful({ hasEarlier: true, onLoadEarlier });
+    expect(idle.flashList.ListFooterComponent).toBeUndefined();
+
+    // First onEndReached starts loading; second immediate trigger is ignored by in-flight guard.
+    (idle.flashList.onEndReached as () => void)();
+    (idle.flashList.onEndReached as () => void)();
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    const loadingView = renderStateful({ hasEarlier: true, onLoadEarlier });
+    const footerHtml = renderToStaticMarkup(loadingView.flashList.ListFooterComponent as ReactElement);
+    expect(footerHtml).toContain('data-testid="earlier-loading"');
+    expect(footerHtml).toContain('data-testid="activity-indicator"');
+    expect(footerHtml).not.toContain("Show earlier messages");
+    expect(footerHtml).not.toContain("Retry earlier messages");
+
+    // Guard still blocks duplicate triggers across re-renders while promise is pending.
+    (loadingView.flashList.onEndReached as () => void)();
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    resolveLoad();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const settled = renderStateful({ hasEarlier: true, onLoadEarlier });
+    expect(settled.flashList.ListFooterComponent).toBeUndefined();
+
+    // No-op when hasEarlier is false, opening (chat undefined), or empty chat.
+    const noMore = renderStateful({ hasEarlier: false, onLoadEarlier });
+    (noMore.flashList.onEndReached as () => void)();
+    const openingView = renderStateful({ hasEarlier: true, chat: undefined, onLoadEarlier });
+    (openingView.flashList.onEndReached as () => void)();
+    const emptyView = renderStateful({ hasEarlier: true, chat: [], onLoadEarlier });
+    (emptyView.flashList.onEndReached as () => void)();
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it("backs off on loadEarlier failure, shows Retry earlier messages, and resets on retry, room change, or prepend", async () => {
+    captured.useCustomHooks = true;
+    const renderStateful = (overrides: Partial<Parameters<typeof MessageList>[0]>) => {
+      let result!: ReturnType<typeof renderList>;
+      for (let i = 0; i < 5; i += 1) {
+        captured.hookCursor = 0;
+        captured.effectCursor = 0;
+        captured.dirty = false;
+        result = renderList(overrides);
+        if (!captured.dirty) break;
+      }
+      flushEffects();
+      return result;
+    };
+
+    let shouldFail = true;
+    const onLoadEarlier = vi.fn(async () => {
+      if (shouldFail) throw new Error("network down");
+    });
+
+    const baseChat = [msg(10, true, "Older"), msg(11, false, "Newer")];
+    const initial = renderStateful({ room: 1, chat: baseChat, hasEarlier: true, onLoadEarlier });
+    (initial.flashList.onEndReached as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const failed = renderStateful({ room: 1, chat: baseChat, hasEarlier: true, onLoadEarlier });
+    const retryHtml = renderToStaticMarkup(failed.flashList.ListFooterComponent as ReactElement);
+    expect(retryHtml).toContain('data-testid="earlier-retry"');
+    expect(retryHtml).toContain("Retry earlier messages");
+
+    // Scroll events do not spin while earlierFailed is true.
+    (failed.flashList.onEndReached as () => void)();
+    (failed.flashList.onEndReached as () => void)();
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    // Prepending older messages resets earlierFailed so auto-pagination resumes.
+    const prepended = renderStateful({
+      room: 1,
+      chat: [msg(9, false, "Even older"), ...baseChat],
+      hasEarlier: true,
+      onLoadEarlier,
+    });
+    expect(prepended.flashList.ListFooterComponent).toBeUndefined();
+    (prepended.flashList.onEndReached as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+
+    // Switching rooms also resets earlierFailed.
+    const switched = renderStateful({ room: 2, chat: baseChat, hasEarlier: true, onLoadEarlier });
+    expect(switched.flashList.ListFooterComponent).toBeUndefined();
+    (switched.flashList.onEndReached as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onLoadEarlier).toHaveBeenCalledTimes(3);
+
+    // Manual retry recovers cleanly and hides the retry button once resolved.
+    const failedAgain = renderStateful({ room: 2, chat: baseChat, hasEarlier: true, onLoadEarlier });
+    renderToStaticMarkup(failedAgain.flashList.ListFooterComponent as ReactElement);
+    shouldFail = false;
+    captured.buttonPresses.get("Retry earlier messages")?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onLoadEarlier).toHaveBeenCalledTimes(4);
+
+    const recovered = renderStateful({ room: 2, chat: baseChat, hasEarlier: true, onLoadEarlier });
+    expect(recovered.flashList.ListFooterComponent).toBeUndefined();
+  });
+
+  it("renders a calm zero-spinner ColdOpenPreview when opening with cached roomRow metadata", () => {
+    const view = renderList({
+      chat: undefined,
+      waiting: undefined,
+      roomRow: {
+        id: 7,
+        kind: "ongoing",
+        name: "Design",
+        last: "Updated the spacing tokens",
+        lastAt: "2026-12-22T01:00:00.000Z",
+        lastMine: false,
+      },
+    });
+    const emptyHtml = renderToStaticMarkup(view.flashList.ListEmptyComponent as ReactElement);
+    expect(emptyHtml).toContain('data-testid="chat-cold-open-preview"');
+    expect(emptyHtml).toContain('data-testid="chat-cold-open-skeleton"');
+    expect(emptyHtml).toContain('data-testid="chat-cold-open-last-preview"');
+    expect(emptyHtml).toContain("Updated the spacing tokens");
+    expect(emptyHtml).not.toContain("Opening the chat");
+    expect(emptyHtml).not.toContain('data-testid="activity-indicator"');
   });
 });

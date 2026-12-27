@@ -138,6 +138,7 @@ import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
 import { chatFace, chatHeaderLeftState, chatMenuItems, countUnreadOtherRooms, type ChatMenuItem } from "./chatHeader";
 import { ChatTitle } from "./ChatTitle";
 import { ChatTopBar } from "./ChatTopBar";
+import { ColdOpenPreview } from "./ColdOpenPreview";
 import { Composer } from "./Composer";
 import { ContextDetailSheet } from "./ContextDetailSheet";
 import { clampContextPercent, hasDisplayableContext } from "./contextFormat";
@@ -266,7 +267,12 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const pending = outboxPending ?? talkPending;
   const sent = outboxPending !== undefined ? false : talkPending !== undefined && chat !== undefined && delivered(talkPending, chat);
   const latest = useMemo(() => chat?.findLast((m) => m.id > 0 && !m.mine && !m.event)?.id, [chat]);
-  const current = data?.rooms?.find((r) => r.id === room);
+  const mirrorRoom = useMirror((s) => s.rooms?.find((r) => r.id === room)?.data);
+  const cachedRoomRow = useMemo(
+    () => mirrorRoom ?? (mirrorRevision >= 0 ? syncEngine?.getMirrorRoomRow?.(room) : undefined),
+    [mirrorRoom, mirrorRevision, room],
+  );
+  const current = data?.rooms?.find((r) => r.id === room) ?? cachedRoomRow;
   const roomUnread = (here && data?.unread === true) || (current?.unread ?? 0) > 0;
   useSeen(room, roomUnread, latest, chat !== undefined);
   const spaces = useSpaces(!emberLiteActive);
@@ -1218,8 +1224,10 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   // Before anything of the room is here, the list shows why (its own empty state), so the list is mounted from the first
   // frame (MessageList). The message box is mounted too, hidden, so its height is known before the first message: the
   // newest one then lands above it instead of moving up once the box is measured.
+  const hasHardWaitingError = noInternet || (state.isError && Boolean(offline));
+  const coldOpenRoom = !emberLiteActive && chat === undefined && !hasHardWaitingError ? current : undefined;
   const waiting =
-    !emberLiteActive && data === undefined && chat === undefined ? (
+    !emberLiteActive && chat === undefined ? (
       noInternet ? (
         <ErrorState
           message="No internet connection"
@@ -1228,14 +1236,25 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             inBackground(state.refetch(), "ChatScreen: refetch");
           }}
         />
-      ) : slowConnecting ? (
-        <Loading label="Slow connection · Reconnecting…" />
       ) : state.isError && offline ? (
         <ErrorState message={offline} onRetry={() => inBackground(state.refetch(), "ChatScreen: refetch")} />
-      ) : (
-        <Loading label="Reaching OpenSecond" />
-      )
+      ) : coldOpenRoom ? (
+        <ColdOpenPreview
+          roomName={coldOpenRoom.name}
+          last={coldOpenRoom.last}
+          lastAt={coldOpenRoom.lastAt}
+          lastMine={coldOpenRoom.lastMine}
+          authorName={noticer}
+        />
+      ) : data === undefined ? (
+        slowConnecting ? (
+          <Loading label="Slow connection · Reconnecting…" />
+        ) : (
+          <Loading label="Reaching OpenSecond" />
+        )
+      ) : undefined
     ) : undefined;
+  const hideComposer = waiting !== undefined && coldOpenRoom === undefined;
 
   const listInsets = useMemo(() => ({ top: topInset, bottom: bottomInset }), [topInset, bottomInset]);
   const handleLoadEarlier = useCallback(() => chatStore.getState().loadEarlier(room), [room]);
@@ -1658,11 +1677,11 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             styles.dock,
             { bottom: bars.bottom + footGap },
             !seeThrough && { backgroundColor: colors.background },
-            waiting !== undefined && styles.hidden,
+            hideComposer && styles.hidden,
           ]}
-          pointerEvents={waiting === undefined ? "auto" : "none"}
-          accessibilityElementsHidden={waiting !== undefined}
-          importantForAccessibility={waiting === undefined ? "auto" : "no-hide-descendants"}
+          pointerEvents={hideComposer ? "none" : "auto"}
+          accessibilityElementsHidden={hideComposer}
+          importantForAccessibility={hideComposer ? "no-hide-descendants" : "auto"}
           onLayout={onDockLayout}
         >
           <View style={styles.accessory}>
@@ -1742,8 +1761,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             busySendMode={busySendMode}
             onStop={stop}
             onSend={send}
-            disabled={waiting !== undefined || (emberLiteActive && liteSending)}
-            hidden={waiting !== undefined}
+            disabled={hideComposer || (emberLiteActive && liteSending)}
+            hidden={hideComposer}
             onQuickNote={() => navigation.navigate("QuickNote")}
             mentionables={emberLiteActive ? undefined : mentionables}
             onMentionQueryChange={emberLiteActive || isDirectDm ? undefined : setMentionQuery}

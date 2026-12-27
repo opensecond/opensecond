@@ -20,9 +20,12 @@ import type { SqliteAdapter } from "@opensecond/client-sync/sqlite";
 import { createNodeSqliteAdapter } from "@opensecond/client-sync-node";
 import {
   IPC_CHANNELS,
+  type HydratedTopRoomsState,
   type MirrorApplySyncEnvelopeRequest,
   type MirrorGetRoomRequest,
   type MirrorHydrateColdStateRequest,
+  type MirrorHydrateTopRoomsOptions,
+  type MirrorHydrateTopRoomsRequest,
   type MirrorIngestLegacyStateRequest,
   type MirrorListRoomMessagesRequest,
   type MirrorSearchMessagesRequest,
@@ -35,6 +38,8 @@ import { folderForServer } from "./snapshotCache.ts";
 const ALLOWED_MIRROR_PROTOCOLS = new Set(["http:", "https:", SEALED_HOME_PROTOCOL]);
 const DEFAULT_MESSAGE_LIMIT = 50;
 const MAX_MESSAGE_LIMIT = 1000;
+const DEFAULT_TOP_ROOMS = 35;
+const MAX_TOP_ROOMS = 100;
 
 interface OpenMirrorEntry {
   serverId: string;
@@ -79,6 +84,7 @@ export function isValidMirrorServerUrl(serverUrl: unknown): serverUrl is string 
 
 export type MirrorIpcChannel =
   | typeof IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE
+  | typeof IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS
   | typeof IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES
   | typeof IPC_CHANNELS.MIRROR_GET_ROOM
   | typeof IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE
@@ -105,6 +111,19 @@ export function handleMirrorIpc(host: DesktopMirrorHost, channel: MirrorIpcChann
       if (!isValidMirrorServerUrl(candidate.serverUrl) || !isPositiveInteger(candidate.activeRoomId)) return null;
       if (candidate.messageLimit !== undefined && !isPositiveFiniteNumber(candidate.messageLimit)) return null;
       return host.hydrateColdState(candidate.serverUrl, candidate.activeRoomId, candidate.messageLimit);
+    }
+    case IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return null;
+      const candidate = rawReq as Partial<MirrorHydrateTopRoomsRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl) || !isPositiveInteger(candidate.activeRoomId)) return null;
+      if (candidate.maxRooms !== undefined && !isPositiveFiniteNumber(candidate.maxRooms)) return null;
+      if (candidate.messagesPerRoom !== undefined && !isPositiveFiniteNumber(candidate.messagesPerRoom)) return null;
+      if (candidate.activeMessageLimit !== undefined && !isPositiveFiniteNumber(candidate.activeMessageLimit)) return null;
+      return host.hydrateTopRooms(candidate.serverUrl, candidate.activeRoomId, {
+        maxRooms: candidate.maxRooms,
+        messagesPerRoom: candidate.messagesPerRoom,
+        activeMessageLimit: candidate.activeMessageLimit,
+      });
     }
     case IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES: {
       if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return [];
@@ -228,6 +247,14 @@ function normalizeMessageLimit(limit?: number): number {
     throw new Error("messageLimit must be a positive finite number");
   }
   return Math.min(MAX_MESSAGE_LIMIT, Math.max(1, Math.floor(limit)));
+}
+
+function normalizeMaxRooms(maxRooms?: number): number {
+  if (maxRooms === undefined) return DEFAULT_TOP_ROOMS;
+  if (typeof maxRooms !== "number" || !Number.isFinite(maxRooms) || maxRooms <= 0) {
+    throw new Error("maxRooms must be a positive finite number");
+  }
+  return Math.min(MAX_TOP_ROOMS, Math.max(1, Math.floor(maxRooms)));
 }
 
 function hardenDbFilePermissions(dbPath: string): void {
@@ -374,6 +401,68 @@ export class DesktopMirrorHost {
     const entry = this.openServerDb(serverId, serverFolder, false);
     if (!entry) return null;
     return entry.db.hydrateColdState(serverId, safeRoomId, safeLimit);
+  }
+
+  hydrateTopRooms(serverUrl: string, activeRoomId: number, opts?: MirrorHydrateTopRoomsOptions): HydratedTopRoomsState | null {
+    const { serverId, serverFolder } = this.resolveServer(serverUrl);
+    const safeRoomId = assertValidRoomId(activeRoomId);
+    const safeMaxRooms = normalizeMaxRooms(opts?.maxRooms);
+    const safeMessagesPerRoom = normalizeMessageLimit(opts?.messagesPerRoom);
+    const safeActiveLimit = normalizeMessageLimit(opts?.activeMessageLimit);
+    const entry = this.openServerDb(serverId, serverFolder, false);
+    if (!entry) return null;
+
+    const cold = entry.db.hydrateColdState(serverId, safeRoomId, safeActiveLimit);
+    const topRooms = cold.rooms
+      .filter((room) => !room.archived)
+      .sort((a, b) => {
+        const aAt = a.lastMessageAt ?? "";
+        const bAt = b.lastMessageAt ?? "";
+        if (bAt !== aAt) return bAt > aAt ? 1 : -1;
+        const aLast = a.lastMessageId ?? 0;
+        const bLast = b.lastMessageId ?? 0;
+        if (bLast !== aLast) return bLast - aLast;
+        if (b.updatedAt !== a.updatedAt) return b.updatedAt > a.updatedAt ? 1 : -1;
+        return a.id - b.id;
+      })
+      .slice(0, safeMaxRooms);
+
+    const roomMessagesByRoom: Record<number, MirrorChatMsg[]> = {};
+    const roomHasEarlierByRoom: Record<number, boolean> = {};
+
+    for (const room of topRooms) {
+      if (room.id === safeRoomId) {
+        if (cold.activeMessages.length > 0) {
+          roomMessagesByRoom[room.id] = cold.activeMessages;
+          let hasEarlier = room.hasEarlier;
+          if (!hasEarlier && cold.activeMessages.length >= safeActiveLimit) {
+            const oldest = cold.activeMessages[0]?.id;
+            if (oldest && oldest > 0 && entry.db.listMessages(serverId, safeRoomId, 1, oldest).length > 0) {
+              hasEarlier = true;
+            }
+          }
+          roomHasEarlierByRoom[room.id] = hasEarlier;
+        } else if (!room.hasEarlier) {
+          roomHasEarlierByRoom[room.id] = false;
+        }
+      } else {
+        const fetched = entry.db.listMessages(serverId, room.id, safeMessagesPerRoom + 1);
+        const hasMoreInDb = fetched.length > safeMessagesPerRoom;
+        const msgs = hasMoreInDb ? fetched.slice(-safeMessagesPerRoom) : fetched;
+        if (msgs.length > 0) {
+          roomMessagesByRoom[room.id] = msgs;
+          roomHasEarlierByRoom[room.id] = hasMoreInDb || room.hasEarlier;
+        } else if (!room.hasEarlier) {
+          roomHasEarlierByRoom[room.id] = false;
+        }
+      }
+    }
+
+    return {
+      ...cold,
+      roomMessagesByRoom,
+      roomHasEarlierByRoom,
+    };
   }
 
   listRoomMessages(serverUrl: string, roomId: number, limit?: number): MirrorChatMsg[] {

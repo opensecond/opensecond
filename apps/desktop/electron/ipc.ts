@@ -194,6 +194,7 @@ export interface IpcDependencies {
 
 /** Registers validated IPC handlers for the single BrowserWindow renderer. */
 export function registerIpcHandlers(deps: IpcDependencies): void {
+  const handle = ipcMain.handle.bind(ipcMain);
   const pickedRegistry = new PickedFileRegistry();
   const updaterState: UpdaterStatus = {
     channel: "alpha",
@@ -213,7 +214,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     error: null,
   };
 
-  ipcMain.handle(IPC_CHANNELS.PLATFORM_INFO, () => {
+  handle(IPC_CHANNELS.PLATFORM_INFO, () => {
     const win = deps.getWindow();
     return {
       platform: process.platform,
@@ -226,26 +227,26 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     };
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_MINIMIZE, () => {
+  handle(IPC_CHANNELS.WINDOW_MINIMIZE, () => {
     deps.getWindow()?.minimize();
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE, () => {
+  handle(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE, () => {
     const win = deps.getWindow();
     if (!win) return;
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_CLOSE, () => {
+  handle(IPC_CHANNELS.WINDOW_CLOSE, () => {
     deps.getWindow()?.close();
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_SET_CLOSE_TO_TRAY, (_event, enabled: unknown) => {
+  handle(IPC_CHANNELS.WINDOW_SET_CLOSE_TO_TRAY, (_event, enabled: unknown) => {
     deps.onSetCloseToTray?.(Boolean(enabled));
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_SET_TITLE_BAR_HEIGHT, (_event, height: unknown) => {
+  handle(IPC_CHANNELS.WINDOW_SET_TITLE_BAR_HEIGHT, (_event, height: unknown) => {
     const win = deps.getWindow();
     if (process.platform !== "darwin" || !win || typeof height !== "number" || !Number.isFinite(height)) return;
     // The 36px strip keeps its 13px offset (level with its tabs); a taller bar centres the 16px buttons.
@@ -253,7 +254,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     win.setWindowButtonPosition({ x: 14, y: bar > 36 ? Math.round(bar / 2 - 8) : 13 });
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_SYNC_THEME, (_event, scheme: unknown, backgroundHex: unknown) => {
+  handle(IPC_CHANNELS.WINDOW_SYNC_THEME, (_event, scheme: unknown, backgroundHex: unknown) => {
     if ((scheme !== "light" && scheme !== "dark") || typeof backgroundHex !== "string") {
       throw new Error("Invalid theme synchronization arguments");
     }
@@ -263,14 +264,14 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.onSyncWindowTheme(scheme, backgroundHex);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CREDENTIALS_GET, (_event, serverUrl: unknown) => {
+  handle(IPC_CHANNELS.CREDENTIALS_GET, (_event, serverUrl: unknown) => {
     if (typeof serverUrl !== "string" || !serverUrl.trim()) {
       throw new Error("serverUrl must be a non-empty string");
     }
     return deps.credentials.getSession(serverUrl);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CREDENTIALS_SET, (_event, session: unknown) => {
+  handle(IPC_CHANNELS.CREDENTIALS_SET, (_event, session: unknown) => {
     const candidate = session as Partial<SessionTokens> | null;
     if (!candidate || typeof candidate.serverUrl !== "string" || typeof candidate.accessToken !== "string") {
       throw new Error("Invalid session payload");
@@ -278,7 +279,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.credentials.setSession(candidate as SessionTokens);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CREDENTIALS_CLEAR, (_event, serverUrl: unknown) => {
+  handle(IPC_CHANNELS.CREDENTIALS_CLEAR, (_event, serverUrl: unknown) => {
     if (typeof serverUrl !== "string" || !serverUrl.trim()) {
       throw new Error("serverUrl must be a non-empty string");
     }
@@ -287,20 +288,20 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.mirrorIpc?.(IPC_CHANNELS.MIRROR_CLEAR_SERVER, serverUrl);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CREDENTIALS_LIST_SERVERS, () => {
+  handle(IPC_CHANNELS.CREDENTIALS_LIST_SERVERS, () => {
     return deps.credentials.listServers();
   });
 
-  ipcMain.handle(IPC_CHANNELS.CREDENTIALS_GET_LAST_SERVER, () => deps.credentials.getLastServer());
+  handle(IPC_CHANNELS.CREDENTIALS_GET_LAST_SERVER, () => deps.credentials.getLastServer());
 
-  ipcMain.handle(IPC_CHANNELS.CREDENTIALS_SET_LAST_SERVER, (_event, serverUrl: unknown) => {
+  handle(IPC_CHANNELS.CREDENTIALS_SET_LAST_SERVER, (_event, serverUrl: unknown) => {
     if (serverUrl !== null && (typeof serverUrl !== "string" || !serverUrl.trim())) {
       throw new Error("serverUrl must be a non-empty string or null");
     }
     deps.credentials.setLastServer(serverUrl);
   });
 
-  ipcMain.handle(IPC_CHANNELS.HOMES_PAIR, async (_event, request: unknown) => {
+  handle(IPC_CHANNELS.HOMES_PAIR, async (_event, request: unknown) => {
     const candidate = request as Partial<HomePairRequest> | null;
     if (!deps.sealedHomes || typeof candidate?.relayUrl !== "string" || typeof candidate.code !== "string") {
       throw new Error("Invalid Home pairing request");
@@ -310,7 +311,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return session;
   });
 
-  ipcMain.handle(IPC_CHANNELS.HOMES_PAIR_ACCOUNT, async (_event, homeMachineId: unknown): Promise<HomeAccountPairResult> => {
+  handle(IPC_CHANNELS.HOMES_PAIR_ACCOUNT, async (_event, homeMachineId: unknown): Promise<HomeAccountPairResult> => {
     if (!deps.sealedHomes || !deps.accountAuth) throw new Error("Cloud account support is unavailable.");
     if (typeof homeMachineId !== "string" || !homeMachineId.trim()) throw new Error("homeMachineId must be non-empty");
     const machines = await deps.accountAuth.listMachines();
@@ -328,15 +329,15 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     }
   });
 
-  ipcMain.handle(IPC_CHANNELS.HUT_STATUS, () => deps.hut.status());
-  ipcMain.handle(IPC_CHANNELS.HUT_START, () => deps.hut.start());
-  ipcMain.handle(IPC_CHANNELS.HUT_PAIR_CODE, () => deps.hut.pairCode());
-  ipcMain.handle(IPC_CHANNELS.HUT_STOP, () => deps.hut.stop());
-  ipcMain.handle(IPC_CHANNELS.HUT_READ_LOGS, (_event, maxLines?: unknown) => {
+  handle(IPC_CHANNELS.HUT_STATUS, () => deps.hut.status());
+  handle(IPC_CHANNELS.HUT_START, () => deps.hut.start());
+  handle(IPC_CHANNELS.HUT_PAIR_CODE, () => deps.hut.pairCode());
+  handle(IPC_CHANNELS.HUT_STOP, () => deps.hut.stop());
+  handle(IPC_CHANNELS.HUT_READ_LOGS, (_event, maxLines?: unknown) => {
     const count = typeof maxLines === "number" && Number.isFinite(maxLines) ? Math.max(10, Math.min(2000, Math.floor(maxLines))) : 200;
     return deps.hut.readLogs(count);
   });
-  ipcMain.handle(IPC_CHANNELS.HUT_SET_KEEP_LIT, (_event, payload: unknown) => {
+  handle(IPC_CHANNELS.HUT_SET_KEEP_LIT, (_event, payload: unknown) => {
     const candidate = payload as Partial<HutKeepLit> | null;
     if (!candidate || typeof candidate.whenClosed !== "boolean" || typeof candidate.atLogin !== "boolean") {
       throw new Error("Invalid keep-lit payload");
@@ -382,7 +383,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return Buffer.from(req.text ?? "", "utf8");
   }
 
-  ipcMain.handle(IPC_CHANNELS.FILES_PICK, async (_event, options?: unknown): Promise<PickedFile[]> => {
+  handle(IPC_CHANNELS.FILES_PICK, async (_event, options?: unknown): Promise<PickedFile[]> => {
     const win = deps.getWindow();
     const multi = Boolean((options as { multiple?: boolean } | undefined)?.multiple);
     const props: Array<"openFile" | "multiSelections"> = multi ? ["openFile", "multiSelections"] : ["openFile"];
@@ -400,14 +401,14 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     });
   });
 
-  ipcMain.handle(IPC_CHANNELS.FILES_READ_PICKED, (_event, rawPath: unknown): PickedFileContent | null => {
+  handle(IPC_CHANNELS.FILES_READ_PICKED, (_event, rawPath: unknown): PickedFileContent | null => {
     if (typeof rawPath !== "string" || !rawPath.trim()) {
       throw new Error("filePath must be a non-empty string");
     }
     return pickedRegistry.readGranted(rawPath);
   });
 
-  ipcMain.handle(IPC_CHANNELS.FILES_SAVE, async (_event, rawReq: unknown): Promise<SaveFileResult> => {
+  handle(IPC_CHANNELS.FILES_SAVE, async (_event, rawReq: unknown): Promise<SaveFileResult> => {
     const req = rawReq as Partial<SaveFileRequest> | null;
     if (!req || typeof req.name !== "string") {
       throw new Error("Invalid file save payload");
@@ -448,7 +449,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return { saved: true, path: targetPath };
   });
 
-  ipcMain.handle(IPC_CHANNELS.FILES_EXPORT_HTML_TO_PDF, async (_event, rawReq: unknown): Promise<ExportHtmlToPdfResult> => {
+  handle(IPC_CHANNELS.FILES_EXPORT_HTML_TO_PDF, async (_event, rawReq: unknown): Promise<ExportHtmlToPdfResult> => {
     const candidate = rawReq as Partial<ExportHtmlToPdfRequest> | null;
     if (!candidate || typeof candidate.html !== "string" || typeof candidate.defaultName !== "string") {
       throw new Error("Invalid HTML PDF export payload");
@@ -460,7 +461,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return result;
   });
 
-  ipcMain.handle(IPC_CHANNELS.FILES_REGISTER_HTML_PREVIEW, (_event, rawHtml: unknown): HtmlPreviewRegistration | null => {
+  handle(IPC_CHANNELS.FILES_REGISTER_HTML_PREVIEW, (_event, rawHtml: unknown): HtmlPreviewRegistration | null => {
     if (!deps.htmlPreview) return null;
     if (typeof rawHtml !== "string") {
       throw new Error("HTML preview content must be a string");
@@ -468,12 +469,12 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return deps.htmlPreview.register(rawHtml);
   });
 
-  ipcMain.handle(IPC_CHANNELS.FILES_RELEASE_HTML_PREVIEW, (_event, rawToken: unknown): void => {
+  handle(IPC_CHANNELS.FILES_RELEASE_HTML_PREVIEW, (_event, rawToken: unknown): void => {
     if (!deps.htmlPreview || typeof rawToken !== "string" || !rawToken.trim()) return;
     deps.htmlPreview.release(rawToken);
   });
 
-  ipcMain.handle(IPC_CHANNELS.FILES_REVEAL, (_event, rawPath: unknown): boolean => {
+  handle(IPC_CHANNELS.FILES_REVEAL, (_event, rawPath: unknown): boolean => {
     if (typeof rawPath !== "string" || !rawPath.trim()) return false;
     const resolved = path.resolve(rawPath);
     const downloadsDir = path.resolve(app.getPath("downloads"));
@@ -483,7 +484,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return true;
   });
 
-  ipcMain.handle(IPC_CHANNELS.FILES_DECODE_HEIC, async (_event, rawBytes: unknown) => {
+  handle(IPC_CHANNELS.FILES_DECODE_HEIC, async (_event, rawBytes: unknown) => {
     if (rawBytes instanceof Uint8Array) {
       return decodeHeicToPng(rawBytes);
     }
@@ -493,7 +494,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return { ok: false, reason: "Invalid HEIC payload." };
   });
 
-  ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_EXTERNAL, async (_event, rawUrl: unknown) => {
+  handle(IPC_CHANNELS.SHELL_OPEN_EXTERNAL, async (_event, rawUrl: unknown) => {
     if (typeof rawUrl !== "string") return false;
     const safe = normalizeExternalUrl(rawUrl);
     if (!safe) return false;
@@ -501,7 +502,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return true;
   });
 
-  ipcMain.handle(IPC_CHANNELS.SHELL_NOTIFY, (_event, payload: unknown) => {
+  handle(IPC_CHANNELS.SHELL_NOTIFY, (_event, payload: unknown) => {
     const candidate = payload as Partial<NotificationPayload> | null;
     if (!candidate || typeof candidate.title !== "string" || !candidate.title.trim()) return;
     if (!Notification.isSupported()) return;
@@ -516,12 +517,12 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     notification.show();
   });
 
-  ipcMain.handle(IPC_CHANNELS.SHELL_SET_BADGE, (_event, rawCount: unknown) => {
+  handle(IPC_CHANNELS.SHELL_SET_BADGE, (_event, rawCount: unknown) => {
     const count = typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
     deps.onSetBadge?.(count);
   });
 
-  ipcMain.handle(IPC_CHANNELS.SHELL_REQUEST_MICROPHONE, async () => {
+  handle(IPC_CHANNELS.SHELL_REQUEST_MICROPHONE, async () => {
     if (process.platform === "darwin" && typeof systemPreferences.askForMediaAccess === "function") {
       const granted = await systemPreferences.askForMediaAccess("microphone");
       return granted ? "granted" : "denied";
@@ -533,13 +534,13 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return "granted";
   });
 
-  ipcMain.handle(IPC_CHANNELS.UPDATER_STATUS, () => deps.updater?.getStatus() ?? { ...updaterState });
+  handle(IPC_CHANNELS.UPDATER_STATUS, () => deps.updater?.getStatus() ?? { ...updaterState });
 
-  ipcMain.handle(IPC_CHANNELS.UPDATER_CHECK, () =>
+  handle(IPC_CHANNELS.UPDATER_CHECK, () =>
     deps.updater ? deps.updater.checkNow() : Promise.resolve({ ...updaterState, checking: false }),
   );
 
-  ipcMain.handle(IPC_CHANNELS.UPDATER_SET_CHANNEL, (_event, channel: unknown) => {
+  handle(IPC_CHANNELS.UPDATER_SET_CHANNEL, (_event, channel: unknown) => {
     if (channel !== "alpha" && channel !== "beta" && channel !== "stable") {
       throw new Error("Invalid release channel");
     }
@@ -550,13 +551,13 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return { ...updaterState };
   });
 
-  ipcMain.handle(IPC_CHANNELS.UPDATER_DOWNLOAD, () => (deps.updater ? deps.updater.download() : Promise.resolve({ ...updaterState })));
+  handle(IPC_CHANNELS.UPDATER_DOWNLOAD, () => (deps.updater ? deps.updater.download() : Promise.resolve({ ...updaterState })));
 
-  ipcMain.handle(IPC_CHANNELS.UPDATER_INSTALL, () => (deps.updater ? deps.updater.install() : Promise.resolve({ ...updaterState })));
+  handle(IPC_CHANNELS.UPDATER_INSTALL, () => (deps.updater ? deps.updater.install() : Promise.resolve({ ...updaterState })));
 
-  ipcMain.handle(IPC_CHANNELS.DEEPLINK_GET_PENDING, () => deps.consumePendingDeepLink?.() ?? null);
+  handle(IPC_CHANNELS.DEEPLINK_GET_PENDING, () => deps.consumePendingDeepLink?.() ?? null);
 
-  ipcMain.handle(IPC_CHANNELS.MENU_SYNC_STATE, (_event, rawState: unknown) => {
+  handle(IPC_CHANNELS.MENU_SYNC_STATE, (_event, rawState: unknown) => {
     const candidate = rawState as Partial<MenuSyncState> | null;
     if (!candidate || typeof candidate.sidebarOpen !== "boolean") return;
     deps.onSyncMenuState?.({
@@ -565,7 +566,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     });
   });
 
-  ipcMain.handle(IPC_CHANNELS.LOCK_STATUS, () => {
+  handle(IPC_CHANNELS.LOCK_STATUS, () => {
     return deps.lock
       ? deps.lock.getSnapshot()
       : {
@@ -582,7 +583,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
         };
   });
 
-  ipcMain.handle(IPC_CHANNELS.LOCK_UPDATE_PREFS, (_event, rawPatch: unknown) => {
+  handle(IPC_CHANNELS.LOCK_UPDATE_PREFS, (_event, rawPatch: unknown) => {
     if (!deps.lock || !rawPatch || typeof rawPatch !== "object") {
       return deps.lock?.getSnapshot() ?? null;
     }
@@ -594,11 +595,11 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     });
   });
 
-  ipcMain.handle(IPC_CHANNELS.LOCK_NOW, () => {
+  handle(IPC_CHANNELS.LOCK_NOW, () => {
     return deps.lock ? deps.lock.lockNow() : null;
   });
 
-  ipcMain.handle(IPC_CHANNELS.LOCK_UNLOCK, () => {
+  handle(IPC_CHANNELS.LOCK_UNLOCK, () => {
     return deps.lock ? deps.lock.unlock() : Promise.resolve(null);
   });
 
@@ -614,51 +615,51 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     error: null,
   };
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_STATUS, () => {
+  handle(IPC_CHANNELS.ACCOUNT_STATUS, () => {
     return deps.accountAuth ? deps.accountAuth.getState() : emptyAccountState;
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_START_DEVICE, (_event, rawCfg?: unknown) => {
+  handle(IPC_CHANNELS.ACCOUNT_START_DEVICE, (_event, rawCfg?: unknown) => {
     if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
     const cfg = rawCfg && typeof rawCfg === "object" ? (rawCfg as AccountProviderConfig) : undefined;
     return deps.accountAuth.startDeviceGrant(cfg);
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_START_PKCE, (_event, rawCfg?: unknown, rawProvider?: unknown) => {
+  handle(IPC_CHANNELS.ACCOUNT_START_PKCE, (_event, rawCfg?: unknown, rawProvider?: unknown) => {
     if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
     const cfg = rawCfg && typeof rawCfg === "object" ? (rawCfg as AccountProviderConfig) : undefined;
     const provider = isAccountSignInProvider(rawProvider) ? rawProvider : undefined;
     return deps.accountAuth.startPkceSignIn(cfg, provider);
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_CANCEL_SIGNIN, () => {
+  handle(IPC_CHANNELS.ACCOUNT_CANCEL_SIGNIN, () => {
     return deps.accountAuth ? deps.accountAuth.cancelSignIn() : emptyAccountState;
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_SWITCH, (_event, key: unknown) => {
+  handle(IPC_CHANNELS.ACCOUNT_SWITCH, (_event, key: unknown) => {
     if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
     if (typeof key !== "string" || !key.trim()) throw new Error("Account key must be non-empty");
     return deps.accountAuth.switchAccount(key);
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_SIGN_OUT, (_event, key?: unknown) => {
+  handle(IPC_CHANNELS.ACCOUNT_SIGN_OUT, (_event, key?: unknown) => {
     if (!deps.accountAuth) return emptyAccountState;
     return deps.accountAuth.signOut(typeof key === "string" && key.trim() ? key : undefined);
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_DELETE, (_event, key?: unknown): Promise<AccountDeleteResult> => {
+  handle(IPC_CHANNELS.ACCOUNT_DELETE, (_event, key?: unknown): Promise<AccountDeleteResult> => {
     if (!deps.accountAuth) {
       return Promise.resolve({ state: emptyAccountState, deletedRemotely: false, openedManagementUrl: null });
     }
     return deps.accountAuth.deleteAccount(typeof key === "string" && key.trim() ? key : undefined);
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_LIST_MACHINES, () => {
+  handle(IPC_CHANNELS.ACCOUNT_LIST_MACHINES, () => {
     if (!deps.accountAuth) return [];
     return deps.accountAuth.listMachines();
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_LINK_MACHINE, (_event, rawLink: unknown) => {
+  handle(IPC_CHANNELS.ACCOUNT_LINK_MACHINE, (_event, rawLink: unknown) => {
     if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
     const link = rawLink as Partial<AccountSignedLink> | null;
     if (!link || typeof link.publicKey !== "string" || typeof link.signature !== "string" || typeof link.account !== "string") {
@@ -667,13 +668,13 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return deps.accountAuth.linkMachine(link as AccountSignedLink);
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_UNLINK_MACHINE, (_event, machineId: unknown) => {
+  handle(IPC_CHANNELS.ACCOUNT_UNLINK_MACHINE, (_event, machineId: unknown) => {
     if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
     if (typeof machineId !== "string" || !machineId.trim()) throw new Error("machineId must be non-empty");
     return deps.accountAuth.unlinkMachine(machineId);
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_JOIN_HOME, async (_event, homeMachineId: unknown) => {
+  handle(IPC_CHANNELS.ACCOUNT_JOIN_HOME, async (_event, homeMachineId: unknown) => {
     if (!deps.accountAuth || !deps.joinHome) throw new Error("Cloud account support is unavailable.");
     if (typeof homeMachineId !== "string" || !homeMachineId.trim()) throw new Error("homeMachineId must be non-empty");
     const machines = await deps.accountAuth.listMachines();
@@ -684,17 +685,17 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return deps.joinHome(home, token);
   });
 
-  ipcMain.handle(IPC_CHANNELS.ACCOUNT_ACCESS_TOKEN, () => {
+  handle(IPC_CHANNELS.ACCOUNT_ACCESS_TOKEN, () => {
     if (!deps.accountAuth) return null;
     return deps.accountAuth.getActiveAccessToken();
   });
 
-  ipcMain.handle(IPC_CHANNELS.CACHE_READ_WORKSPACE, (_event, serverUrl: unknown) => {
+  handle(IPC_CHANNELS.CACHE_READ_WORKSPACE, (_event, serverUrl: unknown) => {
     if (!deps.snapshotCache || typeof serverUrl !== "string" || !serverUrl.trim()) return null;
     return deps.snapshotCache.readWorkspace(serverUrl);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CACHE_WRITE_WORKSPACE, (_event, rawSnapshot: unknown) => {
+  handle(IPC_CHANNELS.CACHE_WRITE_WORKSPACE, (_event, rawSnapshot: unknown) => {
     if (!deps.snapshotCache || !rawSnapshot || typeof rawSnapshot !== "object") return;
     const candidate = rawSnapshot as Partial<SnapshotWorkspaceData>;
     if (
@@ -708,13 +709,13 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.snapshotCache.writeWorkspace(candidate as SnapshotWorkspaceData);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CACHE_READ_ROOM, (_event, serverUrl: unknown, roomId: unknown) => {
+  handle(IPC_CHANNELS.CACHE_READ_ROOM, (_event, serverUrl: unknown, roomId: unknown) => {
     if (!deps.snapshotCache || typeof serverUrl !== "string" || !serverUrl.trim()) return null;
     if (typeof roomId !== "number" || !Number.isFinite(roomId) || roomId <= 0) return null;
     return deps.snapshotCache.readRoom(serverUrl, roomId);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CACHE_WRITE_ROOM, (_event, rawSnapshot: unknown) => {
+  handle(IPC_CHANNELS.CACHE_WRITE_ROOM, (_event, rawSnapshot: unknown) => {
     if (!deps.snapshotCache || !rawSnapshot || typeof rawSnapshot !== "object") return;
     const candidate = rawSnapshot as Partial<SnapshotRoomData>;
     if (
@@ -728,17 +729,18 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.snapshotCache.writeRoom(candidate as SnapshotRoomData);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CACHE_CLEAR_SERVER, (_event, serverUrl: unknown) => {
+  handle(IPC_CHANNELS.CACHE_CLEAR_SERVER, (_event, serverUrl: unknown) => {
     if (!deps.snapshotCache || typeof serverUrl !== "string" || !serverUrl.trim()) return;
     deps.snapshotCache.clearServer(serverUrl);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CACHE_CLEAR_ALL, () => {
+  handle(IPC_CHANNELS.CACHE_CLEAR_ALL, () => {
     deps.snapshotCache?.clearAll();
   });
 
   const mirrorChannels: ReadonlyArray<[MirrorIpcChannel, unknown]> = [
     [IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE, null],
+    [IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS, null],
     [IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES, []],
     [IPC_CHANNELS.MIRROR_GET_ROOM, null],
     [IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE, null],
@@ -749,24 +751,24 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     [IPC_CHANNELS.MIRROR_CLEAR_ALL, undefined],
   ];
   for (const [channel, fallback] of mirrorChannels) {
-    ipcMain.handle(channel, (event, rawReq: unknown) => {
+    handle(channel, (event, rawReq: unknown) => {
       assertMainRendererSender(event, deps.getWindow);
       if (!deps.mirrorIpc) return Array.isArray(fallback) ? [] : fallback;
       return deps.mirrorIpc(channel, rawReq);
     });
   }
 
-  ipcMain.handle(IPC_CHANNELS.CLAUDE_STATUS, async (_event, rawOptions: unknown) => {
+  handle(IPC_CHANNELS.CLAUDE_STATUS, async (_event, rawOptions: unknown) => {
     const parsed = parseClaudeProbeOptions(rawOptions);
     return parsed.ok ? probeLocalClaudeStatus(parsed.value) : { state: "error" as const, loggedIn: false, detail: parsed.error };
   });
 
-  ipcMain.handle(IPC_CHANNELS.CLAUDE_SIGN_IN, async (_event, rawOptions: unknown) => {
+  handle(IPC_CHANNELS.CLAUDE_SIGN_IN, async (_event, rawOptions: unknown) => {
     const parsed = parseClaudeProbeOptions(rawOptions);
     return parsed.ok ? launchClaudeSignIn(parsed.value) : { launched: false, command: "claude auth login", detail: parsed.error };
   });
 
-  ipcMain.handle(IPC_CHANNELS.CLAUDE_INSTALL, async () => launchClaudeInstall());
+  handle(IPC_CHANNELS.CLAUDE_INSTALL, async () => launchClaudeInstall());
 }
 
 function parseClaudeProbeOptions(raw: unknown): { ok: true; value: ClaudeProbeOptions } | { ok: false; error: string } {

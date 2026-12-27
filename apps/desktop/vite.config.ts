@@ -242,10 +242,13 @@ export default defineConfig({
             return "thread-updates-lazy";
           }
           if (
-            /[\\/]src[\\/]state[\\/]workspaceStore[\\/]mirrorPreload\.ts$/.test(id) ||
+            /[\\/]src[\\/]state[\\/](?:mirrorHydration\.ts|workspaceStore[\\/]mirrorPreload\.ts)$/.test(id) ||
             /[\\/]packages[\\/]client-sync[\\/]src[\\/](?:prefetchPolicy|mappers)\.ts$/.test(id)
           ) {
             return "mirror-sync-lazy";
+          }
+          if (/[\\/]packages[\\/]content-core[\\/]src[\\/]thumbHash\.ts$/.test(id)) {
+            return "thumbhash-lazy";
           }
           return undefined;
         },

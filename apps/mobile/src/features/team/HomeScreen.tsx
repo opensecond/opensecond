@@ -1,3 +1,4 @@
+import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Alert, Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
@@ -18,6 +19,7 @@ import { teammateImportSlug } from "@/navigation/teammateLink";
 import type { TabScreenProps } from "@/navigation/types";
 import { api, prefsStore, probeInternetConnectivity, roomSyncStore, syncEngine } from "@/services";
 import { selectActionGone } from "@/state/actions";
+import { mobilePerf } from "@/state/clientPerf";
 import { connectionDiagnosis } from "@/state/connection";
 import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
 import {
@@ -48,6 +50,25 @@ import { openGroupStory, openTeammateStory, stepStory, storyConfirmationText, ty
 /** Splits Home chat rows by row kind and whether a search snippet is shown. */
 export function getHomeListItemType(entry: { row: { kind: string }; matchedSnippet?: string | null }): string {
   return `${entry.row.kind}:${entry.matchedSnippet ? "match" : "plain"}`;
+}
+
+/** Runs cached SQLite FTS message search while recording a passive `fts_search` perf span. */
+export function searchHomeCachedMessages<T extends ReadonlyMap<number, unknown>>(
+  search: ((query: string, roomIds?: readonly number[]) => T) | undefined,
+  query: string,
+  roomIds?: readonly number[],
+  perf: ClientPerfBuffer = mobilePerf,
+): T | undefined {
+  if (!search || query === "") return undefined;
+  const endSpan = perf.startSpan("fts_search", { queryLength: query.length });
+  try {
+    const hits = search(query, roomIds);
+    endSpan({ hitCount: hits.size });
+    return hits;
+  } catch (err) {
+    endSpan({ error: true });
+    throw err;
+  }
 }
 
 /**
@@ -135,7 +156,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
 
   const mirrorHits = useMemo(() => {
     if (trimmedQuery === "" || mirrorRevision < 0) return undefined;
-    return syncEngine?.searchCachedMessages?.(trimmedQuery, candidateRoomIds);
+    return searchHomeCachedMessages(syncEngine?.searchCachedMessages, trimmedQuery, candidateRoomIds);
   }, [trimmedQuery, mirrorRevision, candidateRoomIds]);
 
   const listResult = useMemo(

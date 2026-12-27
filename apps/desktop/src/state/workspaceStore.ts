@@ -61,6 +61,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
     liveStateArrived: false,
     roomRefreshSeq: new Map<number, number>(),
     reconciledRoomWatermarks: new Map<number, string>(),
+    roomLruOrder: [],
     lastThemeSyncCallback: options.onThemeSync ?? null,
     lastSeenThemeAt: null,
     initialThemeFetchInFlight: false,

@@ -656,4 +656,140 @@ describe("workspaceStore room switching and stale-response guards", () => {
     expect(readRoom).toHaveBeenCalledWith(HUT, 3);
     store.getState().dispose();
   });
+
+  it("bulk-hydrates top-N rooms via hydrateTopRooms in 1 IPC call for instant room switching", async () => {
+    const readWorkspace = vi.fn(() => Promise.resolve(null));
+    const readRoom = vi.fn(() => Promise.resolve(null));
+    const listRoomMessages = vi.fn(() => Promise.resolve([]));
+    const hydrateColdState = vi.fn(() => Promise.resolve(null));
+    const hydrateTopRooms = vi.fn(() =>
+      Promise.resolve({
+        ...makeHydratedMirror(1, "Top room 1 message", 101),
+        roomMessagesByRoom: {
+          1: [{ id: 101, mine: false, time: "09:00", at: "2026-12-22T09:00:00.000Z", text: "Top room 1 message" }],
+          2: [{ id: 201, mine: true, time: "09:05", at: "2026-12-22T09:05:00.000Z", text: "Top room 2 message" }],
+          3: [{ id: 301, mine: false, time: "09:06", at: "2026-12-22T09:06:00.000Z", text: "Top room 3 message" }],
+        },
+        roomHasEarlierByRoom: { 1: true, 2: false, 3: true },
+      }),
+    );
+    window.opensecond = makeBridgeMock({
+      cache: { readWorkspace, readRoom },
+      mirror: { hydrateTopRooms, hydrateColdState, listRoomMessages },
+    });
+
+    const fetchImpl = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/health") return Promise.resolve(json(200, { ok: true }));
+      if (url.pathname === "/api/state") return new Promise<Response>(() => undefined);
+      if (url.pathname === "/api/live") return new Promise<Response>(() => undefined);
+      return Promise.resolve(json(200, { ok: true }));
+    }) as unknown as typeof fetch;
+
+    const store = createWorkspaceStore({ fetchImpl, demoMode: null });
+    store
+      .getState()
+      .connect({ primaryUrl: HUT, accessToken: "tok" })
+      .catch(() => undefined);
+
+    await vi.waitFor(() => {
+      expect(store.getState().roomMessages[1]?.[0]?.text).toBe("Top room 1 message");
+      expect(store.getState().roomMessages[2]?.[0]?.text).toBe("Top room 2 message");
+      expect(store.getState().roomMessages[3]?.[0]?.text).toBe("Top room 3 message");
+    });
+    expect(hydrateTopRooms).toHaveBeenCalledTimes(1);
+    expect(hydrateColdState).not.toHaveBeenCalled();
+    expect(readWorkspace).not.toHaveBeenCalled();
+    expect(readRoom).not.toHaveBeenCalled();
+    expect(store.getState().roomHasEarlier[2]).toBe(false);
+    expect(store.getState().roomHasEarlier[3]).toBe(true);
+
+    // Switching to room 2 is instant in memory with zero extra mirror reads.
+    store.getState().selectRoom(2);
+    expect(store.getState().roomMessages[2]?.[0]?.text).toBe("Top room 2 message");
+    expect(listRoomMessages).not.toHaveBeenCalled();
+    store.getState().dispose();
+  });
+
+  it("skips legacy JSON dual-writes on applyServerState when SQLite mirror is active", async () => {
+    vi.useFakeTimers();
+    const writeWorkspace = vi.fn(() => Promise.resolve());
+    const writeRoom = vi.fn(() => Promise.resolve());
+    const ingestLegacyState = vi.fn(() => Promise.resolve(true));
+    const upsertRoomMessages = vi.fn(() => Promise.resolve(true));
+    window.opensecond = makeBridgeMock({
+      cache: { writeWorkspace, writeRoom },
+      mirror: { ingestLegacyState, upsertRoomMessages },
+    });
+
+    const fetchImpl = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/health") return Promise.resolve(json(200, { ok: true }));
+      if (url.pathname === "/api/state") return Promise.resolve(json(200, makeRoomState(1, "mirror-only", 10)));
+      if (url.pathname === "/api/live") return new Promise<Response>(() => undefined);
+      return Promise.resolve(json(200, { ok: true }));
+    }) as unknown as typeof fetch;
+
+    const store = createWorkspaceStore({ fetchImpl, demoMode: null });
+    await store.getState().connect({ primaryUrl: HUT, accessToken: "tok" });
+    await vi.advanceTimersByTimeAsync(400);
+
+    expect(ingestLegacyState).toHaveBeenCalledWith(HUT, 1, expect.objectContaining({ room: 1 }));
+    expect(writeWorkspace).not.toHaveBeenCalled();
+    expect(writeRoom).not.toHaveBeenCalled();
+    store.getState().dispose();
+  });
+
+  it("enforces bounded RAM LRU across room switches while protecting drafts and live turns", async () => {
+    const fetchImpl = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/health") return Promise.resolve(json(200, { ok: true }));
+      if (url.pathname === "/api/state") {
+        const room = Number(url.searchParams.get("room") ?? 1);
+        return Promise.resolve(json(200, makeRoomState(room, `r${room}-msg`, room)));
+      }
+      if (url.pathname === "/api/live") return new Promise<Response>(() => undefined);
+      return Promise.resolve(json(200, { ok: true }));
+    }) as unknown as typeof fetch;
+
+    const store = createWorkspaceStore({ fetchImpl, demoMode: null });
+    await store.getState().connect({ primaryUrl: HUT, accessToken: "tok" });
+
+    // Protect room 2 with a draft and room 3 with a live turn.
+    store.getState().setDraft(2, "keep me");
+    store.getState().liveState.set(3, { turn: 7, startedAt: "2026-12-27T10:00:00.000Z", text: "working" });
+
+    // Seed room 1 with > 200 messages; switching away trims it to newest 200 with hasEarlier = true.
+    store.setState((s) => ({
+      roomMessages: {
+        ...s.roomMessages,
+        1: Array.from({ length: 240 }, (_, i) => ({
+          id: i + 1,
+          mine: false,
+          time: "10:00",
+          at: "2026-12-27T10:00:00.000Z",
+          text: `m${i + 1}`,
+        })),
+      },
+      roomHasEarlier: { ...s.roomHasEarlier, 1: false },
+    }));
+
+    for (let roomId = 2; roomId <= 45; roomId += 1) {
+      store.getState().selectRoom(roomId);
+      store.setState((s) => ({
+        roomMessages: {
+          ...s.roomMessages,
+          [roomId]: [{ id: roomId * 10, mine: false, time: "10:00", at: "2026-12-27T10:00:00.000Z", text: `r${roomId}` }],
+        },
+      }));
+    }
+    store.getState().selectRoom(46);
+
+    const state = store.getState();
+    expect(Object.keys(state.roomMessages).length).toBeLessThanOrEqual(40);
+    expect(state.roomMessages[2]).toBeDefined();
+    expect(state.roomMessages[3]).toBeDefined();
+    expect(state.roomMessages[1]).toBeUndefined();
+    store.getState().dispose();
+  });
 });

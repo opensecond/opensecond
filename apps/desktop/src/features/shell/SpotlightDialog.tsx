@@ -1,8 +1,11 @@
+import type { MirrorMessageSearchHit } from "@opensecond/client-sync/mirrorDb";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PHASE_ROUTE_META, type DesktopRoute, type RouteKind, type SettingsPane } from "@/app/routes.ts";
 import { CastTile, Dialog, Icon, InitialsTile, cn, useTheme, type IconName } from "@/design-system/index.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge.tsx";
+import { getDesktopBridge } from "@/platform/bridge.ts";
+import { desktopPerf } from "@/state/clientPerf.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
@@ -12,7 +15,7 @@ import "./spotlight.css";
 
 interface SpotlightEntry {
   id: string;
-  section: "Channels" | "Commands" | "Tasks" | "Projects & Goals" | "Views";
+  section: "Channels" | "Messages" | "Commands" | "Tasks" | "Projects & Goals" | "Views";
   label: string;
   subtitle?: string;
   badge?: string;
@@ -20,16 +23,20 @@ interface SpotlightEntry {
   run: () => void;
 }
 
-const SECTION_ORDER: SpotlightEntry["section"][] = ["Channels", "Commands", "Tasks", "Projects & Goals", "Views"];
+const SECTION_ORDER: SpotlightEntry["section"][] = ["Channels", "Messages", "Commands", "Tasks", "Projects & Goals", "Views"];
 
 /** How each group reads in Search & Recall (W4.4). */
 const SECTION_LABEL: Record<SpotlightEntry["section"], string> = {
   Channels: "Chats",
+  Messages: "Messages",
   Commands: "Commands",
   Tasks: "Tasks",
   "Projects & Goals": "Projects & goals",
   Views: "Pages",
 };
+
+const MAX_MESSAGE_HITS = 8;
+const MESSAGE_SEARCH_DEBOUNCE_MS = 80;
 
 /** The filter pills. Notes, People and Files need Recall's own search, which only the preview draws for now. */
 type RecallFilter = "all" | "chats" | "notes" | "tasks" | "people" | "files";
@@ -46,9 +53,27 @@ const FILTER_LABEL: Record<RecallFilter, string> = {
 
 function inFilter(section: SpotlightEntry["section"], filter: RecallFilter): boolean {
   if (filter === "all") return true;
-  if (filter === "chats") return section === "Channels";
+  if (filter === "chats") return section === "Channels" || section === "Messages";
   if (filter === "tasks") return section === "Tasks" || section === "Projects & Goals";
   return false;
+}
+
+function buildMessageSnippet(text: string, query: string, maxLen = 140): string {
+  const s = text.replace(/\s+/g, " ").trim();
+  if (s.length <= maxLen) return s;
+  const lower = s.toLowerCase();
+  let at = -1;
+  for (const t of query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 2)) {
+    const i = lower.indexOf(t);
+    if (i !== -1 && (at === -1 || i < at)) at = i;
+  }
+  if (at === -1) return `${s.slice(0, maxLen - 1).trimEnd()}…`;
+  const start = Math.max(0, at - 46);
+  const end = Math.min(s.length, start + maxLen);
+  return `${start > 0 ? "…" : ""}${s.slice(start, end).trim()}${end < s.length ? "…" : ""}`;
 }
 
 function demoRowInFilter(row: RecallDemoRow, filter: RecallFilter): boolean {
@@ -62,7 +87,7 @@ function Marked({ text, phrase, query }: { text: string; phrase?: string; query:
     : query
         .toLowerCase()
         .split(/\s+/)
-        .filter((w) => w.length >= 3);
+        .filter((w) => w.length >= 2);
   if (needles.length === 0) return <>{text}</>;
   const escaped = needles.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const parts = text.split(new RegExp(`(${escaped.join("|")})`, "gi"));
@@ -95,6 +120,7 @@ export interface SpotlightDialogProps {
 export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDialogProps) {
   const store = useWorkspaceStoreApi();
   const open = useWorkspace((s) => s.spotlightOpen);
+  const primaryUrl = useWorkspace((s) => s.primaryUrl);
   const state = useWorkspace((s) => s.state);
   const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
   const busySendMode = useWorkspace((s) => s.busySendMode);
@@ -109,6 +135,8 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
   const [filter, setFilter] = useState<RecallFilter>("all");
   const demo = useWarmDemo();
   const [recallDemo, setRecallDemo] = useState<RecallDemo | null>(null);
+  const [messageHits, setMessageHits] = useState<Array<MirrorMessageSearchHit & { snippet: string }>>([]);
+  const searchSeqRef = useRef(0);
   const spaces = useWorkspace((s) => s.spaces);
   const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
 
@@ -136,6 +164,27 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
   }, [open]);
 
   const close = useCallback(() => store.getState().setSpotlightOpen(false), [store]);
+  const go = useCallback(
+    (route: DesktopRoute) => {
+      store.getState().navigate(route);
+      close();
+    },
+    [close, store],
+  );
+  const openRoom = useCallback(
+    (roomId: number) => {
+      store.getState().selectRoom(roomId);
+      close();
+    },
+    [close, store],
+  );
+  const roomBadge = useCallback(
+    (id: number, name: string, notif?: { icon?: Parameters<typeof RoomIconBadge>[0]["icon"] } | null) => (
+      <RoomIconBadge icon={(roomNotificationsByRoom[id] ?? notif ?? null)?.icon} roomName={name} roomKey={String(id)} size="xs" />
+    ),
+    [roomNotificationsByRoom],
+  );
+  const mutedIcon = (name: IconName) => <Icon name={name} className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />;
 
   const allItems = useMemo<SpotlightEntry[]>(() => {
     const items: SpotlightEntry[] = [];
@@ -146,18 +195,8 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         label: room.name,
         subtitle: room.doing ?? (room.unread > 0 ? `${room.unread} unread` : "Channel"),
         badge: room.busy ? "Active" : undefined,
-        icon: (
-          <RoomIconBadge
-            icon={(roomNotificationsByRoom[room.id] ?? room.notifications ?? null)?.icon}
-            roomName={room.name}
-            roomKey={String(room.id)}
-            size="xs"
-          />
-        ),
-        run: () => {
-          store.getState().selectRoom(room.id);
-          close();
-        },
+        icon: roomBadge(room.id, room.name, room.notifications),
+        run: () => openRoom(room.id),
       });
     }
 
@@ -190,7 +229,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         label: "Toggle sidebar",
         subtitle: "Collapse or reveal the navigation sidebar",
         badge: isMac ? "⌘\\" : "Ctrl+\\",
-        icon: <Icon name="panel-left" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
+        icon: mutedIcon("panel-left"),
         run: () => {
           store.getState().toggleSidebar();
           close();
@@ -201,12 +240,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Commands",
         label: scheme === "dark" ? "Switch to Morning" : "Switch to Evening",
         subtitle: "Morning is light, Evening is dark",
-        icon:
-          scheme === "dark" ? (
-            <Icon name="sun" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />
-          ) : (
-            <Icon name="moon" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />
-          ),
+        icon: mutedIcon(scheme === "dark" ? "sun" : "moon"),
         run: () => {
           const next = scheme === "dark" ? "light" : "dark";
           setAppearance(next);
@@ -222,7 +256,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Commands",
         label: `Message queue mode: ${busySendMode === "interrupt" ? "Switch to Queue" : "Switch to Interrupt & send"}`,
         subtitle: "Control what Enter does while an answer is streaming",
-        icon: <Icon name="command" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
+        icon: mutedIcon("command"),
         run: () => {
           store
             .getState()
@@ -236,7 +270,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Commands",
         label: `Context indicator: ${showContextIndicator ? "Hide" : "Show"}`,
         subtitle: "Toggle the compact context window ring in the composer",
-        icon: <Icon name="command" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
+        icon: mutedIcon("command"),
         run: () => {
           store
             .getState()
@@ -250,11 +284,8 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Commands",
         label: "Connect or switch device…",
         subtitle: "Open device pairing and local service settings",
-        icon: <Icon name="plug-zap" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
-        run: () => {
-          store.getState().navigate({ kind: "connect" });
-          close();
-        },
+        icon: mutedIcon("plug-zap"),
+        run: () => go({ kind: "connect" }),
       },
       ...(devToolsEnabled
         ? [
@@ -264,10 +295,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
               label: "Open Design System Gallery",
               subtitle: "Inspect semantic tokens and interactive components",
               icon: <Icon name="palette" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
-              run: () => {
-                store.getState().navigate({ kind: "gallery" });
-                close();
-              },
+              run: () => go({ kind: "gallery" }),
             },
           ]
         : []),
@@ -280,7 +308,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         label: `${issue.key} · ${issue.title}`,
         subtitle: issue.project ?? issue.status,
         badge: issue.status,
-        icon: <Icon name="check-square" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
+        icon: mutedIcon("check-square"),
         run: () => {
           openThreadInPane(store, { kind: "task", taskId: issue.id });
           close();
@@ -294,11 +322,8 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Projects & Goals",
         label: project.name,
         subtitle: `${project.open} open tasks · ${project.status}`,
-        icon: <Icon name="folder-kanban" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
-        run: () => {
-          store.getState().navigate({ kind: "project", projectId: project.id });
-          close();
-        },
+        icon: mutedIcon("folder-kanban"),
+        run: () => go({ kind: "project", projectId: project.id }),
       });
     }
 
@@ -308,11 +333,8 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Projects & Goals",
         label: goal.title,
         subtitle: goal.why,
-        icon: <Icon name="target" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
-        run: () => {
-          store.getState().navigate({ kind: "goal", goalId: goal.id });
-          close();
-        },
+        icon: mutedIcon("target"),
+        run: () => go({ kind: "goal", goalId: goal.id }),
       });
     }
 
@@ -323,108 +345,72 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         section: "Views",
         label: `What ${emberName} is doing`,
         subtitle: "Running and scheduled agent work, across channels",
-        icon: <Icon name="activity" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
-        run: () => {
-          store.getState().navigate({ kind: "settings", pane: "activity" });
-          close();
-        },
+        icon: mutedIcon("activity"),
+        run: () => go({ kind: "settings", pane: "activity" }),
       },
       {
         id: "view-my-tasks",
         section: "Views",
         label: "Today",
         subtitle: "Your tasks pinned, due today or late",
-        icon: <Icon name="sun" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
-        run: () => {
-          store.getState().navigate({ kind: "tasks", viewId: "today" });
-          close();
-        },
+        icon: mutedIcon("sun"),
+        run: () => go({ kind: "tasks", viewId: "today" }),
       },
     );
 
     // Settings panes that used to sit in the sidebar: each opens straight to its pane.
-    const settingsPanes: Array<{ pane: SettingsPane; label: string; subtitle: string; icon: IconName }> = [
-      {
-        pane: "connections",
-        label: "Connections",
-        subtitle: "Connected apps, model accounts, plugins, and integrations.",
-        icon: "plug-zap",
-      },
-      { pane: "devices", label: "Devices & servers", subtitle: "Your home device, paired computers, and pairing codes.", icon: "laptop" },
-      {
-        pane: "agents",
-        label: "Teammates & approvals",
-        subtitle: "Teammates and agents, approval policies, trusted approvers.",
-        icon: "bot",
-      },
-      {
-        pane: "aboutYou",
-        label: "Memory",
-        subtitle: "What OpenSecond remembers about you, lessons, and exports.",
-        icon: "heart-handshake",
-      },
-      {
-        pane: "activity",
-        label: "Activity & scheduled",
-        subtitle: "Background jobs, workers, services, watches, and scheduled runs.",
-        icon: "activity",
-      },
+    const settingsPanes: Array<[SettingsPane, string, string, IconName]> = [
+      ["connections", "Connections", "Connected apps, model accounts, plugins, and integrations.", "plug-zap"],
+      ["devices", "Devices & servers", "Your home device, paired computers, and pairing codes.", "laptop"],
+      ["agents", "Teammates & approvals", "Teammates and agents, approval policies, trusted approvers.", "bot"],
+      ["aboutYou", "Memory", "What OpenSecond remembers about you, lessons, and exports.", "heart-handshake"],
+      ["activity", "Activity & scheduled", "Background jobs, workers, services, watches, and scheduled runs.", "activity"],
     ];
-    for (const entry of settingsPanes) {
+    for (const [pane, label, subtitle, icon] of settingsPanes) {
       items.push({
-        id: entry.pane === "connections" ? "view-connections" : `settings-${entry.pane}`,
+        id: pane === "connections" ? "view-connections" : `settings-${pane}`,
         section: "Views",
-        label: entry.label,
-        subtitle: entry.subtitle,
-        icon: <Icon name={entry.icon} className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />,
-        run: () => {
-          store.getState().navigate({ kind: "settings", pane: entry.pane });
-          close();
-        },
+        label,
+        subtitle,
+        icon: mutedIcon(icon),
+        run: () => go({ kind: "settings", pane }),
       });
     }
 
-    const simpleViews: Array<{ kind: RouteKind; route: DesktopRoute }> = [
-      { kind: "needs", route: { kind: "needs" } },
-      { kind: "tasks", route: { kind: "tasks" } },
-      { kind: "approvals", route: { kind: "approvals" } },
-      { kind: "projects", route: { kind: "projects" } },
-      { kind: "goals", route: { kind: "goals" } },
-      { kind: "people", route: { kind: "people" } },
-      { kind: "environment", route: { kind: "environment" } },
-      { kind: "report", route: { kind: "report" } },
-      { kind: "calendar", route: { kind: "calendar" } },
-      { kind: "diary", route: { kind: "diary" } },
-      { kind: "note", route: { kind: "note" } },
-      { kind: "browser", route: { kind: "browser" } },
-      { kind: "onboarding", route: { kind: "onboarding" } },
-      { kind: "settings", route: { kind: "settings" } },
-      ...(developerMode ? [{ kind: "lab" as const, route: { kind: "lab" as const } }] : []),
+    const simpleViews: RouteKind[] = [
+      "needs",
+      "tasks",
+      "approvals",
+      "projects",
+      "goals",
+      "people",
+      "environment",
+      "report",
+      "calendar",
+      "diary",
+      "note",
+      "browser",
+      "onboarding",
+      "settings",
+      ...(developerMode ? (["lab"] as const) : []),
     ];
-    for (const view of simpleViews) {
-      const meta = PHASE_ROUTE_META[view.kind];
+    for (const kind of simpleViews) {
+      const meta = PHASE_ROUTE_META[kind];
       items.push({
-        id: `view-${view.kind}`,
+        id: `view-${kind}`,
         section: "Views",
         label: meta.label,
         subtitle: meta.summary,
-        icon:
-          view.kind === "settings" ? (
-            <Icon name="settings" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />
-          ) : (
-            <Icon name="arrow-right" className="h-3.5 w-3.5 text-[var(--eh-text-muted)]" />
-          ),
-        run: () => {
-          store.getState().navigate(view.route);
-          close();
-        },
+        icon: mutedIcon(kind === "settings" ? "settings" : "arrow-right"),
+        run: () => go({ kind } as DesktopRoute),
       });
     }
 
     return items;
   }, [
     state,
-    roomNotificationsByRoom,
+    roomBadge,
+    openRoom,
     isMac,
     scheme,
     busySendMode,
@@ -432,39 +418,88 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     setAppearance,
     store,
     close,
+    go,
     devToolsEnabled,
     developerMode,
   ]);
 
   const trimmedQuery = query.trim();
+  const canSearchMessages = open && !demo && Boolean(primaryUrl) && trimmedQuery.length >= 2 && (filter === "all" || filter === "chats");
   const showRecall = Boolean(
     demo && recallDemo && trimmedQuery.length >= 3 && recallDemo.triggers.some((t) => trimmedQuery.toLowerCase().includes(t)),
   );
 
+  useEffect(() => {
+    searchSeqRef.current += 1;
+    const reqId = searchSeqRef.current;
+    if (!canSearchMessages || !primaryUrl) {
+      setMessageHits([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const searchFn = getDesktopBridge().mirror?.searchMessages;
+      if (!searchFn) {
+        if (!cancelled && reqId === searchSeqRef.current) setMessageHits([]);
+        return;
+      }
+      const endSearch = desktopPerf.startSpan("fts_search", { queryLen: trimmedQuery.length });
+      searchFn(primaryUrl, trimmedQuery)
+        .then((hits) => {
+          endSearch({
+            hitCount: Array.isArray(hits) ? hits.length : 0,
+            stale: cancelled || reqId !== searchSeqRef.current,
+          });
+          if (cancelled || reqId !== searchSeqRef.current) return;
+          setMessageHits(
+            Array.isArray(hits)
+              ? hits.slice(0, MAX_MESSAGE_HITS).map((hit) => ({
+                  ...hit,
+                  snippet: buildMessageSnippet(hit.text, trimmedQuery),
+                }))
+              : [],
+          );
+        })
+        .catch(() => {
+          endSearch({ hitCount: 0, error: true });
+          if (!cancelled && reqId === searchSeqRef.current) setMessageHits([]);
+        });
+    }, MESSAGE_SEARCH_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [canSearchMessages, primaryUrl, trimmedQuery]);
+
+  const messageEntries = useMemo<SpotlightEntry[]>(() => {
+    if (!canSearchMessages || messageHits.length === 0) return [];
+    const roomsById = new Map((state?.rooms ?? []).map((room) => [room.id, room]));
+    return messageHits.map((hit) => {
+      const room = roomsById.get(hit.roomId);
+      const roomName = room?.name ?? (hit.roomId === 1 ? "OpenSecond" : `Room #${hit.roomId}`);
+      return {
+        id: `msg-${hit.roomId}-${hit.messageId}`,
+        section: "Messages",
+        label: roomName,
+        subtitle: hit.snippet,
+        icon: roomBadge(hit.roomId, roomName, room?.notifications),
+        run: () => openRoom(hit.roomId),
+      };
+    });
+  }, [canSearchMessages, messageHits, openRoom, roomBadge, state?.rooms]);
+
   const filtered = useMemo(() => {
     const trimmed = query.trim();
     if (!trimmed) {
-      const preferredIds = devToolsEnabled
-        ? [
-            "room-1",
-            "cmd-new-task",
-            "cmd-run-task-on-device",
-            "view-needs",
-            "view-tasks",
-            "settings-devices",
-            "view-settings",
-            "cmd-gallery",
-          ]
-        : [
-            "room-1",
-            "cmd-new-task",
-            "cmd-run-task-on-device",
-            "view-needs",
-            "view-tasks",
-            "settings-devices",
-            "view-note",
-            "view-settings",
-          ];
+      const preferredIds = [
+        "room-1",
+        "cmd-new-task",
+        "cmd-run-task-on-device",
+        "view-needs",
+        "view-tasks",
+        "settings-devices",
+        ...(devToolsEnabled ? ["view-settings", "cmd-gallery"] : ["view-note", "view-settings"]),
+      ];
       const byId = new Map(allItems.map((item) => [item.id, item]));
       const curated: SpotlightEntry[] = [];
       for (const id of preferredIds) {
@@ -487,6 +522,11 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     return matched.slice(0, 24);
   }, [allItems, devToolsEnabled, filter, query]);
 
+  const displayedEntries = useMemo(() => {
+    const combined = messageEntries.length > 0 ? [...filtered, ...messageEntries] : filtered;
+    return SECTION_ORDER.flatMap((section) => combined.filter((item) => item.section === section));
+  }, [filtered, messageEntries]);
+
   // In the preview, Recall's answer and what it found come first; the usual results follow.
   const demoRows = useMemo<{ label: string; rows: RecallDemoRow[] }[]>(
     () =>
@@ -498,7 +538,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     [filter, recallDemo, showRecall],
   );
   const demoFlat = useMemo(() => demoRows.flatMap((g) => g.rows), [demoRows]);
-  const shownCount = demoFlat.length + (showRecall ? 0 : filtered.length);
+  const shownCount = demoFlat.length + (showRecall ? 0 : displayedEntries.length);
   const safeIdx = shownCount === 0 ? -1 : Math.min(selectedIdx, shownCount - 1);
 
   useEffect(() => {
@@ -528,7 +568,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
   const runAt = (idx: number) => {
     if (idx < 0) return;
     if (idx < demoFlat.length) openDemoRow(demoFlat[idx]!);
-    else filtered[idx - demoFlat.length]?.run();
+    else displayedEntries[idx - demoFlat.length]?.run();
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -666,13 +706,13 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
           ))}
 
           {!showRecall &&
-            (filtered.length === 0 ? (
+            (displayedEntries.length === 0 ? (
               <div className="px-4 py-8 text-center text-list text-[var(--eh-text-faint)]">
                 {trimmedQuery ? `No matches for “${trimmedQuery}”.` : "Nothing here yet."}
               </div>
             ) : (
               SECTION_ORDER.map((section) => {
-                const entries = filtered.filter((item) => item.section === section);
+                const entries = displayedEntries.filter((item) => item.section === section);
                 if (entries.length === 0) return null;
                 return (
                   <div key={section}>
@@ -688,6 +728,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
                           role="option"
                           aria-selected={active}
                           data-spotlight-idx={idx}
+                          data-testid={item.section === "Messages" ? `spotlight-${item.id}` : undefined}
                           onMouseEnter={() => setSelectedIdx(idx)}
                           onClick={item.run}
                           className="sp-row"

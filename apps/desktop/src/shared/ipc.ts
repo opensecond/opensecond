@@ -294,6 +294,22 @@ export interface MirrorHydrateColdStateRequest {
   messageLimit?: number;
 }
 
+export interface MirrorHydrateTopRoomsOptions {
+  maxRooms?: number;
+  messagesPerRoom?: number;
+  activeMessageLimit?: number;
+}
+
+export interface MirrorHydrateTopRoomsRequest extends MirrorHydrateTopRoomsOptions {
+  serverUrl: string;
+  activeRoomId: number;
+}
+
+export interface HydratedTopRoomsState extends HydratedMirrorState {
+  roomMessagesByRoom: Record<number, MirrorChatMsg[]>;
+  roomHasEarlierByRoom: Record<number, boolean>;
+}
+
 export interface MirrorListRoomMessagesRequest {
   serverUrl: string;
   roomId: number;
@@ -335,6 +351,11 @@ export interface MirrorSearchMessagesRequest {
 
 export interface DesktopMirrorBridge {
   hydrateColdState: (serverUrl: string, activeRoomId: number, messageLimit?: number) => Promise<HydratedMirrorState | null>;
+  hydrateTopRooms: (
+    serverUrl: string,
+    activeRoomId: number,
+    options?: MirrorHydrateTopRoomsOptions,
+  ) => Promise<HydratedTopRoomsState | null>;
   listRoomMessages: (serverUrl: string, roomId: number, limit?: number) => Promise<MirrorChatMsg[]>;
   getRoom: (serverUrl: string, roomId: number) => Promise<MirrorRoomRecord | null>;
   applySyncEnvelope: (
@@ -452,6 +473,7 @@ export const IPC_CHANNELS = {
   CACHE_CLEAR_SERVER: "opensecond:cache:clearServer",
   CACHE_CLEAR_ALL: "opensecond:cache:clearAll",
   MIRROR_HYDRATE_COLD_STATE: "opensecond:mirror:hydrateColdState",
+  MIRROR_HYDRATE_TOP_ROOMS: "opensecond:mirror:hydrateTopRooms",
   MIRROR_LIST_ROOM_MESSAGES: "opensecond:mirror:listRoomMessages",
   MIRROR_GET_ROOM: "opensecond:mirror:getRoom",
   MIRROR_APPLY_SYNC_ENVELOPE: "opensecond:mirror:applySyncEnvelope",

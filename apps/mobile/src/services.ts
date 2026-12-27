@@ -52,6 +52,7 @@ import { createRelayStore } from "@/connect/relayStore";
 import { createServerImageLoader } from "@/features/files/serverImageLoader";
 import { createActionsStore } from "@/state/actions";
 import { createChatStore } from "@/state/chat";
+import { mobilePerf } from "@/state/clientPerf";
 import { connectionDiagnosis, createConnectionStore, isNoInternet, isSlowConnecting } from "@/state/connection";
 import { createSqliteDraftStore } from "@/state/drafts";
 import { createFallbackStore } from "@/state/fallback";
@@ -73,6 +74,7 @@ import { createSyncEngine } from "@/sync";
 import { createExpoPushPreHydrationStorage } from "@/sync/expoPushPreHydrationStorage";
 
 // The app's one set of services, built from the native pieces. Tests build their own from the same factories.
+const endColdBootSpan = mobilePerf.startSpan("cold_boot");
 
 const storage: SecureStorage = {
   getItem: (key) => SecureStore.getItemAsync(key),
@@ -216,7 +218,27 @@ export const sessionStore = createSessionStore({
 export const prefsStore = createPrefsStore(AsyncStorage);
 export const draftStore = createSqliteDraftStore({ mirror: mirrorDb, legacyStorage: AsyncStorage });
 export const themeStore = createThemeStore(api, prefsStore);
-export const chatStore = createChatStore(api);
+export const chatStore = createChatStore(api, {
+  readLocalEarlier: (room, beforeId, limit) => {
+    const sid = syncEngine.getActiveServerId() ?? activeServerId();
+    if (!sid) return [];
+    try {
+      return mirrorDb.listMessages(sid, room, limit, beforeId);
+    } catch (cause) {
+      logError("services: readLocalEarlier", cause);
+      return [];
+    }
+  },
+  onFetchedEarlier: (room, messages, hasEarlier) => {
+    const sid = syncEngine.getActiveServerId() ?? activeServerId();
+    if (!sid) return;
+    try {
+      mirrorDb.upsertMessages(sid, room, messages, { hasEarlier });
+    } catch (cause) {
+      logError("services: onFetchedEarlier", cause);
+    }
+  },
+});
 export const liveStore = createLiveStore();
 export const roomNotificationsStore = createRoomNotificationsStore();
 export const roomSyncStore = createRoomSyncStore();
@@ -423,6 +445,7 @@ async function restoreState(): Promise<void> {
     await syncEngine.drainPushPreHydration(sid, room).catch(() => undefined);
   }
   stateSnapshot.ready.setState({ ready: true });
+  endColdBootSpan({ signedIn: sid !== null, hydrated: sid !== null && syncEngine.mirrorStore.getState().hydrated });
 
   if (sid !== null) {
     inBackground(

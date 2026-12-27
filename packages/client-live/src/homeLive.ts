@@ -26,11 +26,20 @@ import {
   type ThreadSummary,
 } from "@opensecond/api-types";
 import {
+  AGENT_UPDATED_EVENT,
+  APPROVAL_UPDATED_EVENT,
   ApiError,
+  GROUP_INFO_UPDATED_EVENT,
+  HOME_ENTITY_SSE_EVENTS,
   LIVE_DELIVERY_STREAMING,
+  ROOM_UPDATED_EVENT,
+  SPACE_UPDATED_EVENT,
   SSE_EVENTS,
+  THREAD_UPDATED_EVENT,
+  extractRoomId,
   markTimeoutAbort,
   parseSse,
+  parseSseSeq,
   unwrapCompressedSseFrame,
   type OpenSecondHttp,
   type SseMessage,
@@ -40,23 +49,15 @@ import {
 /** HTTP route for the multiplexed Global Home SSE stream. */
 export const HOME_LIVE_PATH = "/api/live";
 
-/** Typed SSE `v=5` entity event names shared across room streams and the Global Home stream. */
-export const AGENT_UPDATED_EVENT = "agent_updated";
-export const ROOM_UPDATED_EVENT = "room_updated";
-export const GROUP_INFO_UPDATED_EVENT = "group_info_updated";
-export const THREAD_UPDATED_EVENT = "thread_updated";
-export const APPROVAL_UPDATED_EVENT = "approval_updated";
-export const SPACE_UPDATED_EVENT = "space_updated";
-
-export const HOME_ENTITY_SSE_EVENTS = {
-  CHAT_MESSAGE: SSE_EVENTS.CHAT_MESSAGE,
-  AGENT_UPDATED: AGENT_UPDATED_EVENT,
-  ROOM_UPDATED: ROOM_UPDATED_EVENT,
-  GROUP_INFO_UPDATED: GROUP_INFO_UPDATED_EVENT,
-  THREAD_UPDATED: THREAD_UPDATED_EVENT,
-  APPROVAL_UPDATED: APPROVAL_UPDATED_EVENT,
-  SPACE_UPDATED: SPACE_UPDATED_EVENT,
-} as const;
+export {
+  AGENT_UPDATED_EVENT,
+  APPROVAL_UPDATED_EVENT,
+  GROUP_INFO_UPDATED_EVENT,
+  HOME_ENTITY_SSE_EVENTS,
+  ROOM_UPDATED_EVENT,
+  SPACE_UPDATED_EVENT,
+  THREAD_UPDATED_EVENT,
+};
 
 export type HomeLiveHttp = Pick<OpenSecondHttp, "send">;
 
@@ -134,26 +135,10 @@ export type HomeLiveEvent =
     };
 
 /** Parses a strictly positive integer monotonic `seq` from SSE `id:` or JSON payload `seq`. */
-export function parseHomeLiveSeq(idHeader?: string | null, bodySeq?: unknown): number | null {
-  if (typeof bodySeq === "number" && Number.isInteger(bodySeq) && bodySeq > 0) {
-    return bodySeq;
-  }
-  if (typeof idHeader === "string" && idHeader.trim() !== "") {
-    const parsed = Number(idHeader.trim());
-    if (Number.isInteger(parsed) && parsed > 0) {
-      return parsed;
-    }
-  }
-  return null;
-}
+export const parseHomeLiveSeq = parseSseSeq;
 
 /** Extracts a finite room ID from wire payloads using `roomId`, `room`, or `fallback`. */
-export function extractHomeLiveRoomId(value: Record<string, unknown>, fallback?: number): number | null {
-  if (typeof value.roomId === "number" && Number.isFinite(value.roomId)) return value.roomId;
-  if (typeof value.room === "number" && Number.isFinite(value.room)) return value.room;
-  if (fallback !== undefined && Number.isFinite(fallback)) return fallback;
-  return null;
-}
+export const extractHomeLiveRoomId = extractRoomId;
 
 /**
  * Generates an RFC 9562 UUIDv7 stream identifier without native or Node crypto imports.
