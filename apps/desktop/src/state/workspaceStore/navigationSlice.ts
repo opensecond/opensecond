@@ -1,7 +1,7 @@
 import { parseDeepLink, routeKey, sameRoute, teammateImportCode } from "@/app/routes.ts";
 import type { ChatMsg, PinnedMessage } from "@/api/types.ts";
 import { initRoomSidebarForDemo, isRightSidebarDemo } from "@/features/chat/sidebar/roomSidebarStore.ts";
-import { getDesktopBridge } from "@/platform/bridge.ts";
+import { readRoomFromMirrorOrCache } from "../offlineCache.ts";
 import {
   PREVIEW_LIVE_TURN,
   PREVIEW_MESSAGES_BY_ROOM,
@@ -181,22 +181,24 @@ export function createNavigationSlice(
       if (rt.client && switching) {
         const primaryForCache = get().primaryUrl;
         if (primaryForCache && !get().roomMessages[roomId]?.length) {
-          getDesktopBridge()
-            .cache.readRoom(primaryForCache, roomId)
+          const myConnectGen = rt.connectGeneration;
+          readRoomFromMirrorOrCache(primaryForCache, roomId)
             .then((cachedRoom) => {
-              if (!cachedRoom || !Array.isArray(cachedRoom.messages)) return;
+              if (myConnectGen !== rt.connectGeneration || cachedRoom.messages.length === 0) return;
               const cur = get();
               if (cur.primaryUrl !== primaryForCache || (cur.roomMessages[roomId]?.length ?? 0) > 0) return;
-              const msgs = cachedRoom.messages as ChatMsg[];
-              if (msgs.length === 0) return;
               set((s) => ({
-                roomMessages: { ...s.roomMessages, [roomId]: msgs },
-                ...(Array.isArray(cachedRoom.pinned)
-                  ? { pinnedByRoom: { ...s.pinnedByRoom, [roomId]: cachedRoom.pinned as PinnedMessage[] } }
+                roomMessages: { ...s.roomMessages, [roomId]: cachedRoom.messages },
+                ...(cachedRoom.hasEarlier !== undefined
+                  ? { roomHasEarlier: { ...s.roomHasEarlier, [roomId]: cachedRoom.hasEarlier } }
                   : {}),
+                ...(cachedRoom.pinned ? { pinnedByRoom: { ...s.pinnedByRoom, [roomId]: cachedRoom.pinned } } : {}),
               }));
             })
             .catch(() => undefined);
+        }
+        if (syncSpace !== undefined && syncSpace !== prev.activeSpaceId) {
+          sync.preloadTopRooms({ spaceId: syncSpace }).catch(() => undefined);
         }
         rt.client.markSeen(roomId).catch(() => undefined);
         get()

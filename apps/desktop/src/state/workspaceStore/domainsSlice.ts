@@ -3,7 +3,7 @@ import type { SpaceView } from "@/api/types.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
 import { persistWorkspaceSnapshot } from "../offlineCache.ts";
 import { MAX_PLUGIN_EVENTS } from "./helpers.ts";
-import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState } from "./types.ts";
+import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
 
 type DomainsSlice = Pick<
   WorkspaceState,
@@ -22,7 +22,12 @@ type DomainsSlice = Pick<
   | "applyOnboardingChanged"
 >;
 
-export function createDomainsSlice(rt: WorkspaceRuntime, set: WorkspaceSet, get: WorkspaceGet): DomainsSlice {
+export function createDomainsSlice(
+  rt: WorkspaceRuntime,
+  set: WorkspaceSet,
+  get: WorkspaceGet,
+  sync: WorkspaceSyncController,
+): DomainsSlice {
   return {
     applyTaskLiveEvent: (event) => {
       set((s) => {
@@ -73,7 +78,13 @@ export function createDomainsSlice(rt: WorkspaceRuntime, set: WorkspaceSet, get:
         activeSpaceId: s.activeSpaceId === 1 || spaces.some((sp) => sp.id === s.activeSpaceId) ? s.activeSpaceId : 1,
       })),
 
-    setActiveSpaceId: (activeSpaceId) => set({ activeSpaceId }),
+    setActiveSpaceId: (activeSpaceId) => {
+      const prevSpaceId = get().activeSpaceId;
+      set({ activeSpaceId });
+      if (prevSpaceId !== activeSpaceId && rt.client && get().connectionMode !== "preview") {
+        sync.preloadTopRooms({ spaceId: activeSpaceId }).catch(() => undefined);
+      }
+    },
 
     refreshSpaces: async () => {
       if (!rt.client || get().connectionMode === "preview") return get().spaces;

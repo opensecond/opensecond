@@ -1,4 +1,3 @@
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import type { OpenSecondState } from "@opensecond/api-types";
@@ -17,7 +16,18 @@ import {
   type MirrorMessageSearchHit,
   type SyncEnvelopeInput,
 } from "@opensecond/client-sync/mirrorDb";
-import type { RunResult, SqliteAdapter, SqliteAsyncTransaction, SqlParam, SqlRow } from "@opensecond/client-sync/sqlite";
+import type { SqliteAdapter } from "@opensecond/client-sync/sqlite";
+import { createNodeSqliteAdapter } from "@opensecond/client-sync-node";
+import {
+  IPC_CHANNELS,
+  type MirrorApplySyncEnvelopeRequest,
+  type MirrorGetRoomRequest,
+  type MirrorHydrateColdStateRequest,
+  type MirrorIngestLegacyStateRequest,
+  type MirrorListRoomMessagesRequest,
+  type MirrorSearchMessagesRequest,
+  type MirrorUpsertRoomMessagesRequest,
+} from "../src/shared/ipc.ts";
 import { SEALED_HOME_PROTOCOL } from "../src/shared/sealedHome.ts";
 import { normalizeServerKey } from "./credentials.ts";
 import { folderForServer } from "./snapshotCache.ts";
@@ -33,129 +43,6 @@ interface OpenMirrorEntry {
   adapter: SqliteAdapter;
   db: MirrorDb;
   clearGen: number;
-}
-
-function toNodeParams(params: readonly SqlParam[] | undefined): SQLInputValue[] {
-  if (!params || params.length === 0) return [];
-  return params.map((value) => value);
-}
-
-function normalizeRow<T extends SqlRow>(row: unknown): T {
-  return { ...(row as SqlRow) } as T;
-}
-
-/** Minimal synchronous (+ queued async tx) `SqliteAdapter` backed by Node 22 / Electron 45 `node:sqlite`. */
-function createNodeSqliteAdapter(filename: string): SqliteAdapter {
-  const db = new DatabaseSync(filename);
-  let txDepth = 0;
-  let closed = false;
-  let asyncTxQueue: Promise<void> = Promise.resolve();
-
-  function runSync(sql: string, params?: readonly SqlParam[]): RunResult {
-    const stmt = db.prepare(sql);
-    const result = stmt.run(...toNodeParams(params));
-    return {
-      changes: Number(result.changes),
-      lastInsertRowid: Number(result.lastInsertRowid),
-    };
-  }
-
-  function getFirstSync<T extends SqlRow = SqlRow>(sql: string, params?: readonly SqlParam[]): T | null {
-    const stmt = db.prepare(sql);
-    const row = stmt.get(...toNodeParams(params));
-    return row === undefined ? null : normalizeRow<T>(row);
-  }
-
-  function getAllSync<T extends SqlRow = SqlRow>(sql: string, params?: readonly SqlParam[]): T[] {
-    const stmt = db.prepare(sql);
-    return stmt.all(...toNodeParams(params)).map((row) => normalizeRow<T>(row));
-  }
-
-  const txHandle: SqliteAsyncTransaction = {
-    execAsync: (sql) => {
-      db.exec(sql);
-      return Promise.resolve();
-    },
-    runAsync: (sql, params) => Promise.resolve(runSync(sql, params)),
-    getFirstAsync: <T extends SqlRow = SqlRow>(sql: string, params?: readonly SqlParam[]) => Promise.resolve(getFirstSync<T>(sql, params)),
-    getAllAsync: <T extends SqlRow = SqlRow>(sql: string, params?: readonly SqlParam[]) => Promise.resolve(getAllSync<T>(sql, params)),
-  };
-
-  return {
-    execSync(sql: string): void {
-      db.exec(sql);
-    },
-    runSync,
-    getFirstSync,
-    getAllSync,
-    withTransactionSync<T>(fn: () => T): T {
-      if (txDepth > 0) {
-        const savepoint = `mirror_sp_${txDepth}`;
-        txDepth += 1;
-        db.exec(`SAVEPOINT ${savepoint}`);
-        try {
-          const result = fn();
-          db.exec(`RELEASE SAVEPOINT ${savepoint}`);
-          return result;
-        } catch (error) {
-          try {
-            db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-            db.exec(`RELEASE SAVEPOINT ${savepoint}`);
-          } catch {
-            // Preserve the original failure from fn().
-          }
-          throw error;
-        } finally {
-          txDepth -= 1;
-        }
-      }
-
-      txDepth = 1;
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const result = fn();
-        db.exec("COMMIT");
-        return result;
-      } catch (error) {
-        try {
-          db.exec("ROLLBACK");
-        } catch {
-          // Preserve the original failure from fn().
-        }
-        throw error;
-      } finally {
-        txDepth = 0;
-      }
-    },
-    withTransactionAsync<T>(fn: (tx: SqliteAsyncTransaction) => Promise<T>): Promise<T> {
-      const run = async (): Promise<T> => {
-        db.exec("BEGIN IMMEDIATE");
-        try {
-          const result = await fn(txHandle);
-          db.exec("COMMIT");
-          return result;
-        } catch (error) {
-          try {
-            db.exec("ROLLBACK");
-          } catch {
-            // Preserve the original failure from fn().
-          }
-          throw error;
-        }
-      };
-      const next = asyncTxQueue.then(run, run);
-      asyncTxQueue = next.then(
-        () => undefined,
-        () => undefined,
-      );
-      return next;
-    },
-    closeSync(): void {
-      if (closed) return;
-      closed = true;
-      db.close();
-    },
-  };
 }
 
 /** Validates and normalizes a server URL allowed to own a local desktop SQLite mirror database. */
@@ -187,6 +74,144 @@ export function isValidMirrorServerUrl(serverUrl: unknown): serverUrl is string 
     return true;
   } catch {
     return false;
+  }
+}
+
+export type MirrorIpcChannel =
+  | typeof IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE
+  | typeof IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES
+  | typeof IPC_CHANNELS.MIRROR_GET_ROOM
+  | typeof IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE
+  | typeof IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE
+  | typeof IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES
+  | typeof IPC_CHANNELS.MIRROR_SEARCH_MESSAGES
+  | typeof IPC_CHANNELS.MIRROR_CLEAR_SERVER
+  | typeof IPC_CHANNELS.MIRROR_CLEAR_ALL;
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+function isPositiveFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/** Validates and dispatches `mirror:*` IPC calls inside the lazy-loaded SQLite mirror chunk. */
+export function handleMirrorIpc(host: DesktopMirrorHost, channel: MirrorIpcChannel, rawReq: unknown): unknown {
+  switch (channel) {
+    case IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return null;
+      const candidate = rawReq as Partial<MirrorHydrateColdStateRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl) || !isPositiveInteger(candidate.activeRoomId)) return null;
+      if (candidate.messageLimit !== undefined && !isPositiveFiniteNumber(candidate.messageLimit)) return null;
+      return host.hydrateColdState(candidate.serverUrl, candidate.activeRoomId, candidate.messageLimit);
+    }
+    case IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return [];
+      const candidate = rawReq as Partial<MirrorListRoomMessagesRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl) || !isPositiveInteger(candidate.roomId)) return [];
+      if (candidate.limit !== undefined && !isPositiveFiniteNumber(candidate.limit)) return [];
+      return host.listRoomMessages(candidate.serverUrl, candidate.roomId, candidate.limit);
+    }
+    case IPC_CHANNELS.MIRROR_GET_ROOM: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return null;
+      const candidate = rawReq as Partial<MirrorGetRoomRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl) || !isPositiveInteger(candidate.roomId)) return null;
+      return host.getRoom(candidate.serverUrl, candidate.roomId);
+    }
+    case IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
+        throw new Error("Invalid mirror sync envelope payload");
+      }
+      const candidate = rawReq as Partial<MirrorApplySyncEnvelopeRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl)) {
+        throw new Error("Invalid mirror serverUrl");
+      }
+      if (
+        !candidate.envelope ||
+        typeof candidate.envelope !== "object" ||
+        Array.isArray(candidate.envelope) ||
+        typeof candidate.envelope.seq !== "number" ||
+        !Number.isFinite(candidate.envelope.seq)
+      ) {
+        throw new Error("Invalid mirror sync envelope payload");
+      }
+      if (candidate.etag !== undefined && candidate.etag !== null && typeof candidate.etag !== "string") {
+        throw new Error("Invalid mirror sync etag");
+      }
+      if (
+        candidate.options !== undefined &&
+        (typeof candidate.options !== "object" || candidate.options === null || Array.isArray(candidate.options))
+      ) {
+        throw new Error("Invalid mirror sync options");
+      }
+      return host.applySyncEnvelope(candidate.serverUrl, candidate.envelope, candidate.etag, candidate.options);
+    }
+    case IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
+        throw new Error("Invalid mirror legacy state payload");
+      }
+      const candidate = rawReq as Partial<MirrorIngestLegacyStateRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl)) {
+        throw new Error("Invalid mirror serverUrl");
+      }
+      if (!isPositiveInteger(candidate.roomId)) {
+        throw new Error("Invalid mirror roomId");
+      }
+      if (!candidate.state || typeof candidate.state !== "object" || Array.isArray(candidate.state)) {
+        throw new Error("Invalid mirror legacy state payload");
+      }
+      if (candidate.etag !== undefined && candidate.etag !== null && typeof candidate.etag !== "string") {
+        throw new Error("Invalid mirror legacy state etag");
+      }
+      return host.ingestLegacyState(candidate.serverUrl, candidate.roomId, candidate.state, candidate.etag);
+    }
+    case IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
+        throw new Error("Invalid mirror messages payload");
+      }
+      const candidate = rawReq as Partial<MirrorUpsertRoomMessagesRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl)) {
+        throw new Error("Invalid mirror serverUrl");
+      }
+      if (!isPositiveInteger(candidate.roomId)) {
+        throw new Error("Invalid mirror roomId");
+      }
+      if (
+        !Array.isArray(candidate.messages) ||
+        !candidate.messages.every(
+          (item) =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof (item as { id?: unknown }).id === "number" &&
+            Number.isFinite((item as { id: number }).id),
+        )
+      ) {
+        throw new Error("Invalid mirror messages payload");
+      }
+      const opts: { hasEarlier?: boolean; replaceAllForRoom?: boolean } = {};
+      if (typeof candidate.hasEarlier === "boolean") opts.hasEarlier = candidate.hasEarlier;
+      if (typeof candidate.replaceAllForRoom === "boolean") opts.replaceAllForRoom = candidate.replaceAllForRoom;
+      return host.upsertRoomMessages(candidate.serverUrl, candidate.roomId, candidate.messages as readonly MirrorChatMsg[], opts);
+    }
+    case IPC_CHANNELS.MIRROR_SEARCH_MESSAGES: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return [];
+      const candidate = rawReq as Partial<MirrorSearchMessagesRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl) || typeof candidate.query !== "string" || !candidate.query.trim()) return [];
+      if (candidate.roomIds !== undefined && (!Array.isArray(candidate.roomIds) || !candidate.roomIds.every(isPositiveInteger))) {
+        return [];
+      }
+      return host.searchMessages(candidate.serverUrl, candidate.query, candidate.roomIds);
+    }
+    case IPC_CHANNELS.MIRROR_CLEAR_SERVER: {
+      if (!isValidMirrorServerUrl(rawReq)) return undefined;
+      host.clearServer(rawReq);
+      return undefined;
+    }
+    case IPC_CHANNELS.MIRROR_CLEAR_ALL: {
+      host.clearAll();
+      return undefined;
+    }
   }
 }
 

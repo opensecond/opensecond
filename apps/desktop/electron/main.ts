@@ -38,7 +38,6 @@ import {
 } from "./runnerSidecar.ts";
 import { normalizeExternalUrl, registerIpcHandlers } from "./ipc.ts";
 import { AppLockController, createElectronLockBackend } from "./lock.ts";
-import { DesktopMirrorHost } from "./mirrorCache.ts";
 import { SnapshotCacheStore } from "./snapshotCache.ts";
 import { parseReleaseTag, UpdaterManager } from "./updater.ts";
 import { safeStorageNameAfter } from "./safeStorageName.ts";
@@ -54,7 +53,6 @@ let closeToTray = false;
 let menuState: MenuSyncState = { sidebarOpen: true, emberName: null };
 let appLock: AppLockController | null = null;
 let accountAuth: AccountAuthManager | null = null;
-let mirrorHost: DesktopMirrorHost | null = null;
 const htmlPreviewStore = new HtmlPreviewStore();
 
 protocol.registerSchemesAsPrivileged([
@@ -184,6 +182,14 @@ function loadSealedHomes(): { module: typeof import("./sealedHomes.ts"); homes: 
     },
   });
   return { module: sealedHomesModule, homes: sealedHomes };
+}
+/** The local SQLite mirror lives in its own chunk (scripts/build-electron.ts), loaded on first mirror IPC call. */
+let mirrorHostModule: typeof import("./mirrorCache.ts") | null = null;
+let mirrorHost: import("./mirrorCache.ts").DesktopMirrorHost | null = null;
+function loadMirrorHost(): { module: typeof import("./mirrorCache.ts"); host: import("./mirrorCache.ts").DesktopMirrorHost } {
+  mirrorHostModule ??= createRequire(__filename)(path.join(__dirname, "mirror-cache.cjs")) as typeof import("./mirrorCache.ts");
+  mirrorHost ??= new mirrorHostModule.DesktopMirrorHost(path.join(app.getPath("userData"), "mirror"));
+  return { module: mirrorHostModule, host: mirrorHost };
 }
 const serverBinary = findServerBinary({
   platform: process.platform,
@@ -849,8 +855,6 @@ if (!gotSingleInstance) {
       accountAuth = accountManager;
 
       const snapshotCache = new SnapshotCacheStore(path.join(app.getPath("userData"), "offline-cache"));
-      const desktopMirrorHost = new DesktopMirrorHost(path.join(app.getPath("userData"), "mirror"));
-      mirrorHost = desktopMirrorHost;
 
       registerIpcHandlers({
         getWindow: () => mainWindow,
@@ -873,7 +877,10 @@ if (!gotSingleInstance) {
             isExecutableFile: nodeSidecarFs.isExecutableFile,
           }),
         snapshotCache,
-        mirrorHost: desktopMirrorHost,
+        mirrorIpc: (channel, rawReq) => {
+          const { module, host } = loadMirrorHost();
+          return module.handleMirrorIpc(host, channel, rawReq);
+        },
         htmlPreview: htmlPreviewStore,
         sealedHomes: () => loadSealedHomes().homes,
         consumePendingDeepLink: () => {

@@ -11,7 +11,6 @@ import {
 } from "electron";
 import fs from "node:fs";
 import path from "node:path";
-import type { MirrorChatMsg } from "@opensecond/client-sync/mappers";
 import {
   IPC_CHANNELS,
   type AccountAuthState,
@@ -28,13 +27,6 @@ import {
   type HtmlPreviewRegistration,
   type HutKeepLit,
   type MenuSyncState,
-  type MirrorApplySyncEnvelopeRequest,
-  type MirrorGetRoomRequest,
-  type MirrorHydrateColdStateRequest,
-  type MirrorIngestLegacyStateRequest,
-  type MirrorListRoomMessagesRequest,
-  type MirrorSearchMessagesRequest,
-  type MirrorUpsertRoomMessagesRequest,
   type NotificationPayload,
   type PickedFile,
   type PickedFileContent,
@@ -55,7 +47,7 @@ import type { RunnerSidecar } from "./runnerSidecar.ts";
 import type { AppLockController } from "./lock.ts";
 import { buildElectronNotificationOptions } from "./notificationIcon.ts";
 import { exportHtmlToPdf } from "./pdfExport.ts";
-import { isValidMirrorServerUrl, type DesktopMirrorHost } from "./mirrorCache.ts";
+import type { MirrorIpcChannel } from "./mirrorCache.ts";
 import type { SnapshotCacheStore } from "./snapshotCache.ts";
 import type { UpdaterManager } from "./updater.ts";
 
@@ -187,7 +179,8 @@ export interface IpcDependencies {
   /** Runs this computer's worker `join` for a Home it was linked to as a Device. */
   joinHome?: (home: AccountLinkedMachine, token: string) => Promise<AccountJoinHomeResult>;
   snapshotCache?: SnapshotCacheStore;
-  mirrorHost?: DesktopMirrorHost;
+  /** Dispatches `mirror:*` IPC calls through the lazy-loaded SQLite mirror chunk. */
+  mirrorIpc?: (channel: MirrorIpcChannel, rawReq: unknown) => unknown;
   htmlPreview?: HtmlPreviewStore;
   /** The sealed Homes, loaded on first use. */
   sealedHomes?: () => SealedHomesApi;
@@ -291,9 +284,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     }
     deps.credentials.clearSession(serverUrl);
     deps.snapshotCache?.clearServer(serverUrl);
-    if (deps.mirrorHost && isValidMirrorServerUrl(serverUrl)) {
-      deps.mirrorHost.clearServer(serverUrl);
-    }
+    deps.mirrorIpc?.(IPC_CHANNELS.MIRROR_CLEAR_SERVER, serverUrl);
   });
 
   ipcMain.handle(IPC_CHANNELS.CREDENTIALS_LIST_SERVERS, () => {
@@ -746,137 +737,24 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.snapshotCache?.clearAll();
   });
 
-  ipcMain.handle(IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE, (event, rawReq: unknown) => {
-    assertMainRendererSender(event, deps.getWindow);
-    if (!deps.mirrorHost || !rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return null;
-    const candidate = rawReq as Partial<MirrorHydrateColdStateRequest>;
-    if (!isValidMirrorServerUrl(candidate.serverUrl) || !isPositiveInteger(candidate.activeRoomId)) return null;
-    if (candidate.messageLimit !== undefined && !isPositiveFiniteNumber(candidate.messageLimit)) return null;
-    return deps.mirrorHost.hydrateColdState(candidate.serverUrl, candidate.activeRoomId, candidate.messageLimit);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES, (event, rawReq: unknown) => {
-    assertMainRendererSender(event, deps.getWindow);
-    if (!deps.mirrorHost || !rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return [];
-    const candidate = rawReq as Partial<MirrorListRoomMessagesRequest>;
-    if (!isValidMirrorServerUrl(candidate.serverUrl) || !isPositiveInteger(candidate.roomId)) return [];
-    if (candidate.limit !== undefined && !isPositiveFiniteNumber(candidate.limit)) return [];
-    return deps.mirrorHost.listRoomMessages(candidate.serverUrl, candidate.roomId, candidate.limit);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MIRROR_GET_ROOM, (event, rawReq: unknown) => {
-    assertMainRendererSender(event, deps.getWindow);
-    if (!deps.mirrorHost || !rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return null;
-    const candidate = rawReq as Partial<MirrorGetRoomRequest>;
-    if (!isValidMirrorServerUrl(candidate.serverUrl) || !isPositiveInteger(candidate.roomId)) return null;
-    return deps.mirrorHost.getRoom(candidate.serverUrl, candidate.roomId);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE, (event, rawReq: unknown) => {
-    assertMainRendererSender(event, deps.getWindow);
-    if (!deps.mirrorHost) return null;
-    if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
-      throw new Error("Invalid mirror sync envelope payload");
-    }
-    const candidate = rawReq as Partial<MirrorApplySyncEnvelopeRequest>;
-    if (!isValidMirrorServerUrl(candidate.serverUrl)) {
-      throw new Error("Invalid mirror serverUrl");
-    }
-    if (
-      !candidate.envelope ||
-      typeof candidate.envelope !== "object" ||
-      Array.isArray(candidate.envelope) ||
-      typeof candidate.envelope.seq !== "number" ||
-      !Number.isFinite(candidate.envelope.seq)
-    ) {
-      throw new Error("Invalid mirror sync envelope payload");
-    }
-    if (candidate.etag !== undefined && candidate.etag !== null && typeof candidate.etag !== "string") {
-      throw new Error("Invalid mirror sync etag");
-    }
-    if (
-      candidate.options !== undefined &&
-      (typeof candidate.options !== "object" || candidate.options === null || Array.isArray(candidate.options))
-    ) {
-      throw new Error("Invalid mirror sync options");
-    }
-    return deps.mirrorHost.applySyncEnvelope(candidate.serverUrl, candidate.envelope, candidate.etag, candidate.options);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE, (event, rawReq: unknown) => {
-    assertMainRendererSender(event, deps.getWindow);
-    if (!deps.mirrorHost) return false;
-    if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
-      throw new Error("Invalid mirror legacy state payload");
-    }
-    const candidate = rawReq as Partial<MirrorIngestLegacyStateRequest>;
-    if (!isValidMirrorServerUrl(candidate.serverUrl)) {
-      throw new Error("Invalid mirror serverUrl");
-    }
-    if (!isPositiveInteger(candidate.roomId)) {
-      throw new Error("Invalid mirror roomId");
-    }
-    if (!candidate.state || typeof candidate.state !== "object" || Array.isArray(candidate.state)) {
-      throw new Error("Invalid mirror legacy state payload");
-    }
-    if (candidate.etag !== undefined && candidate.etag !== null && typeof candidate.etag !== "string") {
-      throw new Error("Invalid mirror legacy state etag");
-    }
-    return deps.mirrorHost.ingestLegacyState(candidate.serverUrl, candidate.roomId, candidate.state, candidate.etag);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES, (event, rawReq: unknown) => {
-    assertMainRendererSender(event, deps.getWindow);
-    if (!deps.mirrorHost) return false;
-    if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
-      throw new Error("Invalid mirror messages payload");
-    }
-    const candidate = rawReq as Partial<MirrorUpsertRoomMessagesRequest>;
-    if (!isValidMirrorServerUrl(candidate.serverUrl)) {
-      throw new Error("Invalid mirror serverUrl");
-    }
-    if (!isPositiveInteger(candidate.roomId)) {
-      throw new Error("Invalid mirror roomId");
-    }
-    if (
-      !Array.isArray(candidate.messages) ||
-      !candidate.messages.every(
-        (item) =>
-          Boolean(item) &&
-          typeof item === "object" &&
-          typeof (item as { id?: unknown }).id === "number" &&
-          Number.isFinite((item as { id: number }).id),
-      )
-    ) {
-      throw new Error("Invalid mirror messages payload");
-    }
-    const opts: { hasEarlier?: boolean; replaceAllForRoom?: boolean } = {};
-    if (typeof candidate.hasEarlier === "boolean") opts.hasEarlier = candidate.hasEarlier;
-    if (typeof candidate.replaceAllForRoom === "boolean") opts.replaceAllForRoom = candidate.replaceAllForRoom;
-    return deps.mirrorHost.upsertRoomMessages(candidate.serverUrl, candidate.roomId, candidate.messages as readonly MirrorChatMsg[], opts);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MIRROR_SEARCH_MESSAGES, (event, rawReq: unknown) => {
-    assertMainRendererSender(event, deps.getWindow);
-    if (!deps.mirrorHost || !rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return [];
-    const candidate = rawReq as Partial<MirrorSearchMessagesRequest>;
-    if (!isValidMirrorServerUrl(candidate.serverUrl) || typeof candidate.query !== "string" || !candidate.query.trim()) return [];
-    if (candidate.roomIds !== undefined && (!Array.isArray(candidate.roomIds) || !candidate.roomIds.every(isPositiveInteger))) {
-      return [];
-    }
-    return deps.mirrorHost.searchMessages(candidate.serverUrl, candidate.query, candidate.roomIds);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MIRROR_CLEAR_SERVER, (event, serverUrl: unknown) => {
-    assertMainRendererSender(event, deps.getWindow);
-    if (!deps.mirrorHost || !isValidMirrorServerUrl(serverUrl)) return;
-    deps.mirrorHost.clearServer(serverUrl);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.MIRROR_CLEAR_ALL, (event) => {
-    assertMainRendererSender(event, deps.getWindow);
-    deps.mirrorHost?.clearAll();
-  });
+  const mirrorChannels: ReadonlyArray<[MirrorIpcChannel, unknown]> = [
+    [IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE, null],
+    [IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES, []],
+    [IPC_CHANNELS.MIRROR_GET_ROOM, null],
+    [IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE, null],
+    [IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE, false],
+    [IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES, false],
+    [IPC_CHANNELS.MIRROR_SEARCH_MESSAGES, []],
+    [IPC_CHANNELS.MIRROR_CLEAR_SERVER, undefined],
+    [IPC_CHANNELS.MIRROR_CLEAR_ALL, undefined],
+  ];
+  for (const [channel, fallback] of mirrorChannels) {
+    ipcMain.handle(channel, (event, rawReq: unknown) => {
+      assertMainRendererSender(event, deps.getWindow);
+      if (!deps.mirrorIpc) return Array.isArray(fallback) ? [] : fallback;
+      return deps.mirrorIpc(channel, rawReq);
+    });
+  }
 
   ipcMain.handle(IPC_CHANNELS.CLAUDE_STATUS, async (_event, rawOptions: unknown) => {
     const parsed = parseClaudeProbeOptions(rawOptions);
@@ -917,12 +795,4 @@ function assertMainRendererSender(event: IpcMainInvokeEvent, getWindow: () => Br
   if (event.senderFrame && event.senderFrame !== win.webContents.mainFrame) {
     throw new Error("IPC calls are only allowed from the main frame");
   }
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0;
-}
-
-function isPositiveFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }

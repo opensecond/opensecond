@@ -50,6 +50,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
     sseAbort: null,
     connSseAbort: null,
     reportAbort: null,
+    prefetchAbort: null,
     pollTimer: null,
     previewHistoryPage: 0,
     notifiedMsgIds: new Set<number>(),
@@ -167,7 +168,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
       ...createComposerSlice(rt, set, get),
       ...createChatActionsSlice(rt, set, get, sync),
       ...createInspectorsSlice(rt, set, get),
-      ...createDomainsSlice(rt, set, get),
+      ...createDomainsSlice(rt, set, get, sync),
     };
   });
 

@@ -77,6 +77,25 @@ await build({
   logLevel: "warning",
 });
 
+// The local SQLite mirror cache (node:sqlite + @opensecond/client-sync-node): loaded by the main process only on the
+// first mirror IPC call, so it stays out of the main bundle.
+await build({
+  absWorkingDir: root,
+  entryPoints: { "mirror-cache": "electron/mirrorCache.ts" },
+  outdir: "dist/main",
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "cjs",
+  outExtension: { ".js": ".cjs" },
+  external: ["electron"],
+  charset: "utf8",
+  legalComments: "none",
+  minify: true,
+  keepNames: true,
+  logLevel: "warning",
+});
+
 await build({
   absWorkingDir: root,
   entryPoints: { index: "electron/preload.ts" },
@@ -94,7 +113,13 @@ await build({
   logLevel: "warning",
 });
 
-const expected = [`${outMain}/index.cjs`, `${outMain}/worker-join.cjs`, `${outMain}/sealed-homes.cjs`, `${outPreload}/index.cjs`];
+const expected = [
+  `${outMain}/index.cjs`,
+  `${outMain}/worker-join.cjs`,
+  `${outMain}/sealed-homes.cjs`,
+  `${outMain}/mirror-cache.cjs`,
+  `${outPreload}/index.cjs`,
+];
 for (const file of expected) {
   if (!existsSync(file)) {
     throw new Error(`Expected Electron bundle missing: ${file}`);
