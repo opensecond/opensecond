@@ -1,56 +1,28 @@
+import { createSettingsClient } from "@opensecond/client-api/endpoints/settings";
 import type { OpenSecondHttp } from "../http";
-import type {
-  BuiltinAiTestResult,
-  BuiltinAiUpdate,
-  BuiltinAiView,
-  EnvironmentsPage,
-  FactsPage,
-  OpenSecondState,
-  Reply,
-  SettingsChange,
-  SwitchAction,
-  SwitchPage,
-} from "../types";
-
-/** A test reads a sample message with the model: give it longer than the usual 15 s. */
-const builtinAiTestMs = 30_000;
+import type { EnvironmentsPage, FactsPage } from "../types";
 
 export function settingsEndpoints(http: OpenSecondHttp) {
+  const client = createSettingsClient(http);
   return {
     /** GET /api/settings/builtin-ai: how the built-in services (Focus, Memory, Guided Setup) run, and what runs now. */
-    builtinAi(signal?: AbortSignal): Promise<BuiltinAiView> {
-      return http.get<BuiltinAiView>("/api/settings/builtin-ai", undefined, { signal });
-    },
+    builtinAi: client.getBuiltinAi,
     /** PUT /api/settings/builtin-ai: a new choice; a key sent is saved, never sent back. */
-    setBuiltinAi(update: BuiltinAiUpdate): Promise<BuiltinAiView> {
-      return http.put<BuiltinAiView>("/api/settings/builtin-ai", update);
-    },
+    setBuiltinAi: client.setBuiltinAi,
     /** POST /api/settings/builtin-ai/test: reads a sample message with `update` unsaved, or with what is saved. */
-    testBuiltinAi(update?: BuiltinAiUpdate): Promise<BuiltinAiTestResult> {
-      return http.post<BuiltinAiTestResult>("/api/settings/builtin-ai/test", update ?? {}, { timeoutMs: builtinAiTestMs });
-    },
+    testBuiltinAi: client.testBuiltinAi,
     /** POST /api/settings: answers the whole state of `change.room` (or Main). */
-    apply(change: SettingsChange): Promise<Reply & OpenSecondState> {
-      return http.post<Reply & OpenSecondState>("/api/settings", change, { timeoutMs: 30_000 });
-    },
+    apply: client.apply,
     facts(): Promise<FactsPage> {
-      return http.get<FactsPage>("/api/facts");
+      return client.getFacts();
     },
-    switches(): Promise<SwitchPage> {
-      return http.get<SwitchPage>("/api/switches");
-    },
-    setSwitch(action: SwitchAction): Promise<SwitchPage> {
-      return http.post<SwitchPage>("/api/switches", action, { timeoutMs: 30_000 });
-    },
-    environments(): Promise<EnvironmentsPage> {
-      return http.get<EnvironmentsPage>("/api/environments", undefined, { timeoutMs: 30_000 });
-    },
+    switches: client.getSwitches,
+    setSwitch: client.setSwitch,
+    environments: client.getEnvironments,
     checkEnvironment(id: string, kind: string): Promise<EnvironmentsPage> {
-      return http.post<EnvironmentsPage>("/api/environments/check", { id, kind }, { timeoutMs: 60_000 });
+      return client.checkEnvironment({ id, kind });
     },
     /** Every account's use checked now (at most once in 2 minutes on the server); the state brings the numbers. */
-    checkUsage(): Promise<Reply> {
-      return http.post<Reply>("/api/usage/check");
-    },
+    checkUsage: client.checkUsage,
   };
 }

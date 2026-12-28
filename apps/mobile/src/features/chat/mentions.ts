@@ -1,4 +1,20 @@
+import {
+  FSI,
+  NBSP,
+  PDI,
+  RTL_RE,
+  extractActiveMentionQuery,
+  filterMentionCandidates,
+  findMentionSpans as coreFindMentionSpans,
+  formatMentionToken,
+  handleOf,
+  maskCodeSpans,
+  stripMentionMarks,
+  wireMentionToken,
+} from "@opensecond/content-core/mentions";
 import type { AgentAvailabilityStatus, AgentMode, AgentRow, ChatMsg, ExternalConnection, ScopeAgent } from "@/api";
+
+export { FSI, NBSP, PDI, RTL_RE, formatMentionToken, handleOf, stripMentionMarks, wireMentionToken };
 
 /** One name the `@` typeahead offers: an Agent or a person, in the Scope already or elsewhere in the Space. */
 export interface MentionCandidate {
@@ -21,17 +37,7 @@ export interface MentionCandidate {
   fromServer?: boolean;
 }
 
-export const NBSP = "\u00A0";
-export const FSI = "\u2068";
-export const PDI = "\u2069";
-export const RTL_RE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
 const STRONG_LETTER_RE = /[A-Za-z\u00C0-\u024F\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
-const SIMPLE_HANDLE_NAME_RE = /^[\p{L}\p{N}_\- ]+$/u;
-
-/** Removes bidi isolate marks and normalizes non-breaking spaces back to plain spaces. */
-export function stripMentionMarks(text: string): string {
-  return text.replace(/[\u2068\u2069]/g, "").replace(/\u00A0/g, " ");
-}
 
 type MentionEntry = Pick<MentionCandidate, "id" | "name" | "kind" | "handle">;
 
@@ -40,14 +46,6 @@ export interface MentionSpan<T extends MentionEntry = MentionCandidate> {
   end: number;
   raw: string;
   candidate: T;
-}
-
-function normalizeNameKey(raw: string): string {
-  return stripMentionMarks(raw)
-    .trim()
-    .replace(/^@/, "")
-    .replace(/[ \u00A0-]+/g, " ")
-    .toLowerCase();
 }
 
 function wordPattern(name: string): string {
@@ -59,99 +57,23 @@ function wordPattern(name: string): string {
     .join("[ \\u00A0-]+");
 }
 
-function maskCodeSpans(text: string): string {
-  if (!text.includes("`")) return text;
-  let out = "";
-  let i = 0;
-  while (i < text.length) {
-    if (text[i] === "`") {
-      let ticks = 1;
-      while (i + ticks < text.length && text[i + ticks] === "`") ticks += 1;
-      const fence = "`".repeat(ticks);
-      let close = -1;
-      let search = i + ticks;
-      while (search < text.length) {
-        const idx = text.indexOf(fence, search);
-        if (idx === -1) break;
-        const beforeOk = idx === 0 || text[idx - 1] !== "`";
-        const afterOk = idx + ticks >= text.length || text[idx + ticks] !== "`";
-        if (beforeOk && afterOk) {
-          close = idx + ticks;
-          break;
-        }
-        search = idx + 1;
-      }
-      const end = close === -1 ? text.length : close;
-      out += "`".repeat(end - i);
-      i = end;
-    } else {
-      out += text[i]!;
-      i += 1;
-    }
-  }
-  return out;
-}
-
 /** Finds all known `@name` / `@handle` spans in `text`, longest name first. */
 export function findMentionSpans<T extends MentionEntry>(text: string, candidates: readonly T[]): MentionSpan<T>[] {
   if (!text || candidates.length === 0) return [];
   const unique: T[] = [];
   const seen = new Set<string>();
-  const byKey = new Map<string, T>();
   for (const c of candidates) {
     const idKey = `${c.kind}:${c.id}`;
     if (seen.has(idKey)) continue;
     seen.add(idKey);
     unique.push(c);
-    const nameKey = normalizeNameKey(c.name);
-    const handleKey = normalizeNameKey(c.handle);
-    if (nameKey && !byKey.has(nameKey)) byKey.set(nameKey, c);
-    if (handleKey && !byKey.has(handleKey)) byKey.set(handleKey, c);
   }
-  const patternEntries: { raw: string; pattern: string }[] = [];
-  const added = new Set<string>();
-  const addPattern = (rawValue: string) => {
-    const clean = rawValue.trim().replace(/^@/, "");
-    const pattern = wordPattern(clean);
-    if (pattern && !added.has(pattern.toLowerCase())) {
-      added.add(pattern.toLowerCase());
-      patternEntries.push({ raw: clean, pattern });
-    }
-  };
-  for (const c of unique) {
-    addPattern(c.name);
-    addPattern(c.handle);
-    if (c.kind === "agent" && c.id && !c.id.includes("@")) {
-      const idKey = normalizeNameKey(c.id);
-      if (idKey && !byKey.has(idKey)) byKey.set(idKey, c);
-      addPattern(c.id);
-    }
-  }
-  patternEntries.sort((a, b) => b.raw.length - a.raw.length);
-  const patterns = patternEntries.map((entry) => entry.pattern);
-  if (patterns.length === 0) return [];
-  const masked = maskCodeSpans(text);
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}_.])(\\u2068?@(${patterns.join("|")})\\u2069?)(?![\\p{L}\\p{N}_-])`, "giu");
-  const out: MentionSpan<T>[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(masked)) !== null) {
-    const start = match.index + match[1]!.length;
-    const raw = text.slice(start, start + match[2]!.length);
-    const key = normalizeNameKey(match[3]!);
-    const candidate = byKey.get(key);
-    if (candidate) {
-      out.push({ start, end: start + raw.length, raw, candidate });
-    }
-    re.lastIndex = start + raw.length;
-  }
-  return out;
-}
-
-/** Exact characters stored in the draft for a tag (NBSP when kept together, FSI/PDI inside RTL text). */
-export function formatMentionToken(name: string, options: { keepTogether: boolean; rtl: boolean }): string {
-  const clean = name.trim().replace(/^@/, "");
-  const body = `@${options.keepTogether ? clean.replace(/\s+/g, NBSP) : clean}`;
-  return options.rtl ? `${FSI}${body}${PDI}` : body;
+  return coreFindMentionSpans(text, unique).map((span) => ({
+    start: span.start,
+    end: span.end,
+    raw: span.raw,
+    candidate: span.entry,
+  }));
 }
 
 /** Rewrites every known tag in `text` to its canonical NBSP / FSI-PDI form, strips orphaned marks, and shifts `caret`. */
@@ -212,24 +134,8 @@ export function mentionAt(
   caret = text.length,
   candidates?: readonly Pick<MentionCandidate, "name" | "id">[],
 ): { start: number; query: string } | null {
-  const head = text.slice(0, caret);
-  const at = head.lastIndexOf("@");
-  if (at < 0) return null;
-  if (at > 0 && /[\p{L}\p{N}_.]/u.test(head[at - 1]!)) return null;
-  const query = stripMentionMarks(head.slice(at + 1));
-  if (query.length > 40 || /[\n@]|^\s|\s\s/.test(query)) return null;
-  if (/\s/.test(query)) {
-    if (!candidates || candidates.length === 0) return null;
-    const lower = query.toLowerCase();
-    const stillMatches = candidates.some((c) => c.name.toLowerCase().startsWith(lower));
-    return stillMatches ? { start: at, query } : null;
-  }
-  return { start: at, query };
-}
-
-/** A name as a mention's handle: the words joined with dashes (`@Client-Desk`). */
-export function handleOf(name: string): string {
-  return name.trim().replace(/\s+/g, "-");
+  const active = extractActiveMentionQuery(text, caret, candidates);
+  return active ? { start: active.start, query: active.query } : null;
 }
 
 /**
@@ -266,12 +172,7 @@ export function mentionCandidates(
     const name = nameOf(a.id, a.name);
     add({ id: a.id, name, kind: "agent", here: false, handle: agentHandle(a.id, name) });
   }
-  const q = query.trim().toLowerCase();
-  if (q === "") return out;
-  if (/\s/.test(q)) {
-    return out.filter((c) => c.name.toLowerCase().startsWith(q));
-  }
-  return out.filter((c) => [c.name, c.handle, c.id].some((w) => w.toLowerCase().includes(q)));
+  return filterMentionCandidates(out, query);
 }
 
 /** `text` with the `@` typed at `start` (and what follows it, up to `caret`) as the chosen mention and a space after it. */
@@ -376,13 +277,6 @@ export function snapSelectionOutsideMentions(
   const lo = Math.min(a, b);
   const hi = Math.max(a, b);
   return { start: lo, end: hi, snapped: lo !== start || hi !== end };
-}
-
-/** Wire token sent to the server: `@Product-Designer` for simple names, spaced `@Dr. Ada` otherwise, `@main` for default assistant. */
-export function wireMentionToken(candidate: Pick<MentionCandidate, "id" | "name">): string {
-  if (candidate.id === "main" && candidate.name === "Your assistant") return "@main";
-  const clean = candidate.name.trim().replace(/^@/, "");
-  return SIMPLE_HANDLE_NAME_RE.test(clean) ? `@${handleOf(clean)}` : `@${clean}`;
 }
 
 /** Clean text sent to the server: dashed handles for safe names, strips NBSP/FSI/PDI, maps unnamed default assistant to `@main`. */
