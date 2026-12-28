@@ -19,6 +19,16 @@ use serde::Deserialize;
 const PLUGIN_PREFIX: &str = "opensecond-plugin-";
 const SDK_PACKAGE: &str = "opensecond-plugin-sdk";
 const FORBIDDEN_CORE_CRATES: &[&str] = &["opensecond-server", "opensecond-db"];
+const EXTENSIONS_GIT_PREFIX: &str = "git+https://github.com/opensecond/extensions";
+const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
+    "opensecond-plugin-connectors",
+    "opensecond-plugin-dark",
+    "opensecond-plugin-focus",
+    "opensecond-plugin-health",
+    "opensecond-plugin-ops",
+    "opensecond-plugin-perceive",
+    "opensecond-plugin-wake",
+];
 
 #[derive(Debug, Deserialize)]
 struct Metadata {
@@ -33,6 +43,8 @@ struct Package {
     id: String,
     name: String,
     manifest_path: String,
+    #[serde(default)]
+    source: Option<String>,
     #[serde(default)]
     dependencies: Vec<DeclaredDep>,
 }
@@ -276,6 +288,82 @@ fn check_source_crate_dependencies(
     }
 }
 
+fn parse_git_commit_rev(source: &str) -> Option<&str> {
+    let (_, rev) = source.rsplit_once('#')?;
+    let is_hex_sha = rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
+    is_hex_sha.then_some(rev)
+}
+
+fn check_external_extension_plugins(
+    metadata: &Metadata,
+    in_tree_plugin_names: &BTreeSet<&str>,
+    packages_by_id: &BTreeMap<&str, &Package>,
+    adjacency: &BTreeMap<&str, BTreeSet<&str>>,
+    violations: &mut Vec<String>,
+) -> usize {
+    let member_ids: BTreeSet<&str> = metadata
+        .workspace_members
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut external_plugins: Vec<&Package> = metadata
+        .packages
+        .iter()
+        .filter(|pkg| {
+            !member_ids.contains(pkg.id.as_str())
+                && is_plugin_impl_name(&pkg.name)
+                && pkg
+                    .source
+                    .as_deref()
+                    .is_some_and(|src| src.starts_with(EXTENSIONS_GIT_PREFIX))
+        })
+        .collect();
+    external_plugins.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let found_names: BTreeSet<&str> = external_plugins
+        .iter()
+        .map(|pkg| pkg.name.as_str())
+        .collect();
+    for &expected in EXTRACTED_SERVER_PLUGINS {
+        if !found_names.contains(expected) {
+            violations.push(format!(
+                "expected extracted plugin `{expected}` from `{EXTENSIONS_GIT_PREFIX}`"
+            ));
+        }
+        if in_tree_plugin_names.contains(expected) {
+            violations.push(format!(
+                "extracted plugin `{expected}` must not remain in-tree under `plugins/`"
+            ));
+        }
+    }
+
+    let mut seen_revs = BTreeSet::new();
+    for pkg in &external_plugins {
+        let source = pkg.source.as_deref().unwrap_or("");
+        match parse_git_commit_rev(source) {
+            Some(rev) => {
+                seen_revs.insert(rev);
+            }
+            None => {
+                violations.push(format!(
+                    "external plugin `{}` must pin an immutable 40-hex commit SHA (got `{source}`)",
+                    pkg.name
+                ));
+            }
+        }
+        check_source_crate_dependencies(pkg, packages_by_id, adjacency, violations);
+    }
+
+    if seen_revs.len() > 1 {
+        let revs = seen_revs.into_iter().collect::<Vec<_>>().join(", ");
+        violations.push(format!(
+            "external plugins from `{EXTENSIONS_GIT_PREFIX}` must share one commit SHA, found: {revs}"
+        ));
+    }
+
+    external_plugins.len()
+}
+
 fn check_workspace_boundaries(metadata: &Metadata) -> Vec<String> {
     let mut violations = Vec::new();
     let workspace_root = Path::new(&metadata.workspace_root);
@@ -293,6 +381,12 @@ fn check_workspace_boundaries(metadata: &Metadata) -> Vec<String> {
         .collect();
     let adjacency = build_adjacency(resolve);
 
+    let in_tree_plugin_names: BTreeSet<&str> = layout
+        .plugin_crates
+        .iter()
+        .map(|pkg| pkg.name.as_str())
+        .collect();
+
     let mut guarded_crates = layout.plugin_crates;
     if let Some(sdk) = layout.sdk_crate {
         guarded_crates.push(sdk);
@@ -302,6 +396,14 @@ fn check_workspace_boundaries(metadata: &Metadata) -> Vec<String> {
     for pkg in guarded_crates {
         check_source_crate_dependencies(pkg, &packages_by_id, &adjacency, &mut violations);
     }
+
+    check_external_extension_plugins(
+        metadata,
+        &in_tree_plugin_names,
+        &packages_by_id,
+        &adjacency,
+        &mut violations,
+    );
 
     violations
 }
@@ -456,68 +558,87 @@ mod synthetic_checks {
     }
 
     fn base_metadata() -> serde_json::Value {
+        const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+        let ext_src = format!("git+https://github.com/opensecond/extensions?rev={SHA}#{SHA}");
+        let workspace_members = vec![
+            json!("sdk"),
+            json!("alpha"),
+            json!("beta"),
+            json!("helper"),
+            json!("server"),
+            json!("db"),
+        ];
+        let mut packages = vec![
+            json!({
+                "id": "sdk",
+                "name": "opensecond-plugin-sdk",
+                "manifest_path": "/ws/crates/opensecond-plugin-sdk/Cargo.toml",
+                "dependencies": []
+            }),
+            json!({
+                "id": "alpha",
+                "name": "opensecond-plugin-alpha",
+                "manifest_path": "/ws/plugins/alpha/Cargo.toml",
+                "dependencies": [
+                    { "name": "opensecond-plugin-sdk", "kind": null }
+                ]
+            }),
+            json!({
+                "id": "beta",
+                "name": "opensecond-plugin-beta",
+                "manifest_path": "/ws/plugins/beta/Cargo.toml",
+                "dependencies": [
+                    { "name": "opensecond-plugin-sdk", "kind": null }
+                ]
+            }),
+            json!({
+                "id": "helper",
+                "name": "opensecond-helper",
+                "manifest_path": "/ws/crates/opensecond-helper/Cargo.toml",
+                "dependencies": []
+            }),
+            json!({
+                "id": "server",
+                "name": "opensecond-server",
+                "manifest_path": "/ws/crates/opensecond-server/Cargo.toml",
+                "dependencies": []
+            }),
+            json!({
+                "id": "db",
+                "name": "opensecond-db",
+                "manifest_path": "/ws/crates/opensecond-db/Cargo.toml",
+                "dependencies": []
+            }),
+        ];
+        let mut nodes = vec![
+            json!({ "id": "sdk", "dependencies": [], "deps": [] }),
+            json!({ "id": "alpha", "dependencies": ["sdk"], "deps": [{ "pkg": "sdk" }] }),
+            json!({ "id": "beta", "dependencies": ["sdk"], "deps": [{ "pkg": "sdk" }] }),
+            json!({ "id": "helper", "dependencies": [], "deps": [] }),
+            json!({ "id": "server", "dependencies": [], "deps": [] }),
+            json!({ "id": "db", "dependencies": [], "deps": [] }),
+        ];
+        for name in super::EXTRACTED_SERVER_PLUGINS {
+            packages.push(json!({
+                "id": name,
+                "name": name,
+                "manifest_path": format!("/cargo/git/checkouts/extensions/{name}/Cargo.toml"),
+                "source": ext_src,
+                "dependencies": [
+                    { "name": "opensecond-plugin-sdk", "kind": null }
+                ]
+            }));
+            nodes.push(json!({
+                "id": name,
+                "dependencies": ["sdk"],
+                "deps": [{ "pkg": "sdk" }]
+            }));
+        }
         json!({
             "workspace_root": "/ws",
-            "workspace_members": [
-                "sdk",
-                "alpha",
-                "beta",
-                "helper",
-                "server",
-                "db"
-            ],
-            "packages": [
-                {
-                    "id": "sdk",
-                    "name": "opensecond-plugin-sdk",
-                    "manifest_path": "/ws/crates/opensecond-plugin-sdk/Cargo.toml",
-                    "dependencies": []
-                },
-                {
-                    "id": "alpha",
-                    "name": "opensecond-plugin-alpha",
-                    "manifest_path": "/ws/plugins/alpha/Cargo.toml",
-                    "dependencies": [
-                        { "name": "opensecond-plugin-sdk", "kind": null }
-                    ]
-                },
-                {
-                    "id": "beta",
-                    "name": "opensecond-plugin-beta",
-                    "manifest_path": "/ws/plugins/beta/Cargo.toml",
-                    "dependencies": [
-                        { "name": "opensecond-plugin-sdk", "kind": null }
-                    ]
-                },
-                {
-                    "id": "helper",
-                    "name": "opensecond-helper",
-                    "manifest_path": "/ws/crates/opensecond-helper/Cargo.toml",
-                    "dependencies": []
-                },
-                {
-                    "id": "server",
-                    "name": "opensecond-server",
-                    "manifest_path": "/ws/crates/opensecond-server/Cargo.toml",
-                    "dependencies": []
-                },
-                {
-                    "id": "db",
-                    "name": "opensecond-db",
-                    "manifest_path": "/ws/crates/opensecond-db/Cargo.toml",
-                    "dependencies": []
-                }
-            ],
-            "resolve": {
-                "nodes": [
-                    { "id": "sdk", "dependencies": [], "deps": [] },
-                    { "id": "alpha", "dependencies": ["sdk"], "deps": [{ "pkg": "sdk" }] },
-                    { "id": "beta", "dependencies": ["sdk"], "deps": [{ "pkg": "sdk" }] },
-                    { "id": "helper", "dependencies": [], "deps": [] },
-                    { "id": "server", "dependencies": [], "deps": [] },
-                    { "id": "db", "dependencies": [], "deps": [] }
-                ]
-            }
+            "workspace_members": workspace_members,
+            "packages": packages,
+            "resolve": { "nodes": nodes }
         })
     }
 
@@ -713,6 +834,62 @@ mod synthetic_checks {
                 .iter()
                 .any(|msg| msg.contains("declares forbidden build dependency `opensecond-db`")),
             "expected declared build dependency violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_external_plugin_depending_on_server() {
+        let mut value = base_metadata();
+        let idx = value["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|p| p["id"] == "opensecond-plugin-wake")
+            .unwrap();
+        value["packages"][idx]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-server", "kind": null }));
+        let node_idx = value["resolve"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|n| n["id"] == "opensecond-plugin-wake")
+            .unwrap();
+        value["resolve"]["nodes"][node_idx]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("server"));
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("opensecond-plugin-wake -> opensecond-server")),
+            "expected external plugin server violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_external_plugins_with_mismatched_shas() {
+        let mut value = base_metadata();
+        let other = "fedcba9876543210fedcba9876543210fedcba98";
+        let idx = value["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|p| p["id"] == "opensecond-plugin-ops")
+            .unwrap();
+        value["packages"][idx]["source"] = json!(format!(
+            "git+https://github.com/opensecond/extensions?rev={other}#{other}"
+        ));
+
+        let violations = check_workspace_boundaries(&parse_metadata(&value));
+        assert!(
+            violations
+                .iter()
+                .any(|msg| msg.contains("must share one commit SHA")),
+            "expected mismatched SHA violation, got: {violations:?}"
         );
     }
 }
