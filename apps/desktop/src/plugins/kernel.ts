@@ -3,6 +3,7 @@ import {
   HOST_HTTP_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
+  HOST_UI_TOKEN,
   createClientKernel,
   createServiceToken,
   type ClientActivationEvent,
@@ -18,6 +19,7 @@ import {
   type HostNavigation,
   type HostSettingsTarget,
   type HostStorage,
+  type HostUiBridge,
   type LifecycleDispatchResult,
 } from "@opensecond/client-kernel";
 import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
@@ -55,6 +57,7 @@ import { desktopDarkSummaryStore } from "./dark/darkSummaryCache.ts";
 import { bindDesktopFocusRoomStore, desktopFocusRoomStore } from "./focus/roomFocusState.ts";
 import { desktopHealthSummaryStore } from "./health/healthSummaryCache.ts";
 import { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource } from "./hostHttp.ts";
+import { createDesktopHostUi } from "./hostUi.ts";
 import { desktopJisrStatusStore } from "./jisr/jisrSummaryCache.ts";
 import { markDesktopKernelBoundStore, setDesktopKernel } from "./kernelRef.ts";
 import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
@@ -78,6 +81,7 @@ export interface DesktopServices {
   readonly http?: HostHttpClient;
   readonly storage?: HostStorage;
   readonly navigation?: HostNavigation;
+  readonly ui?: HostUiBridge;
 }
 
 export interface CreateDesktopKernelOptions {
@@ -376,6 +380,9 @@ function ensureDesktopServices(kernel: ClientKernel, services?: Partial<DesktopS
       HOST_NAVIGATION_TOKEN,
       services?.navigation ?? createDesktopHostNavigation(() => kernel.getService(DESKTOP_STORE_TOKEN)),
     );
+  }
+  if (services?.ui !== undefined || !kernel.hasService(HOST_UI_TOKEN)) {
+    kernel.registerService(HOST_UI_TOKEN, services?.ui ?? createDesktopHostUi());
   }
 }
 

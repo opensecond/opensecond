@@ -2,6 +2,7 @@ import {
   HOST_HTTP_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
+  HOST_UI_TOKEN,
   createClientKernel,
   type ClientKernel,
   type ClientLifecycleEvent,
@@ -25,6 +26,7 @@ import { cloudVmPlugin } from "./cloud-vm";
 import { diaryPlugin } from "./diary";
 import { focusPlugin } from "./focus";
 import { healthPlugin } from "./health";
+import { createMobileHostUi } from "./hostUi";
 import { needsYouPlugin } from "./needs-you";
 import { opsPlugin } from "./ops";
 import { roomsPlugin } from "./rooms";
@@ -125,6 +127,12 @@ export function bindMobileServices(kernel: ClientKernel, services: Partial<Mobil
     kernel.registerService(HOST_STORAGE_TOKEN, createMemoryHostStorage());
   }
 
+  if (services.hostUi !== undefined) {
+    kernel.registerService(HOST_UI_TOKEN, services.hostUi);
+  } else if (!kernel.hasService(HOST_UI_TOKEN)) {
+    kernel.registerService(HOST_UI_TOKEN, createMobileHostUi());
+  }
+
   if (services.hostNavigation !== undefined) {
     kernel.registerService(HOST_NAVIGATION_TOKEN, services.hostNavigation);
   }
@@ -138,6 +146,7 @@ export function createMobileKernel(options: CreateMobileKernelOptions = {}): Cli
     onEventError: options.onEventError ?? ((pluginId, event, error) => logError(`plugin:${pluginId}:event:${event.topic}`, error)),
   });
   kernel.registerService(HOST_STORAGE_TOKEN, options.services?.hostStorage ?? createMemoryHostStorage());
+  kernel.registerService(HOST_UI_TOKEN, options.services?.hostUi ?? createMobileHostUi());
   if (options.services) {
     bindMobileServices(kernel, options.services);
   }

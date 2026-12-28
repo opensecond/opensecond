@@ -4,6 +4,8 @@ import {
   HOST_HTTP_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
+  HOST_UI_TOKEN,
+  createNoopHostUi,
   type ClientLifecycleEvent,
   type ClientPlugin,
   type ClientSlotKind,
@@ -13,10 +15,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ApiTransport } from "@/api/client/transport.ts";
 import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
+import { ToastProvider } from "@/design-system/primitives/Toast.tsx";
 import { useKernelRoomFocusState, useWorkStripItems } from "@/features/workStrip/workStripItems.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
+import { createDesktopHostUi, registerDesktopToastSink, type DesktopToastInput } from "./hostUi.ts";
 import {
   DESKTOP_PERF_TOKEN,
   DESKTOP_STORE_TOKEN,
@@ -286,6 +290,7 @@ describe("desktop client kernel lifecycle", () => {
     expect(kernel.hasService(HOST_HTTP_TOKEN)).toBe(true);
     expect(kernel.hasService(HOST_STORAGE_TOKEN)).toBe(true);
     expect(kernel.hasService(HOST_NAVIGATION_TOKEN)).toBe(true);
+    expect(kernel.hasService(HOST_UI_TOKEN)).toBe(true);
 
     expect(kernel.listPlugins().map((entry) => entry.manifest.id)).toEqual([
       "focus",
@@ -737,5 +742,132 @@ describe("desktop client kernel lifecycle", () => {
     });
 
     store.getState().dispose();
+  });
+
+  it("binds HOST_UI_TOKEN by default, routes notify through desktopToastSink with tone mapping, and supports overrides", () => {
+    const kernel = createDesktopKernel();
+    const ui = kernel.getService(HOST_UI_TOKEN);
+    expect(ui).toBeDefined();
+
+    // No sink registered yet: notify is a safe no-op.
+    expect(() => ui?.notify({ title: "Ignored" })).not.toThrow();
+
+    const firstReceived: DesktopToastInput[] = [];
+    const secondReceived: DesktopToastInput[] = [];
+    const unregisterFirst = registerDesktopToastSink((input) => firstReceived.push(input));
+
+    ui?.notify({ title: "Neutral note", body: "Details", tone: "neutral", durationMs: 2500 });
+    ui?.notify({ title: "Default tone" });
+    ui?.notify({ title: "Saved", tone: "success" });
+    ui?.notify({ title: "Heads up", tone: "warn" });
+    ui?.notify({ title: "Failed", tone: "danger" });
+
+    expect(firstReceived).toEqual([
+      { title: "Neutral note", description: "Details", tone: "info", durationMs: 2500 },
+      { title: "Default tone", tone: "info" },
+      { title: "Saved", tone: "success" },
+      { title: "Heads up", tone: "warn" },
+      { title: "Failed", tone: "danger" },
+    ]);
+
+    // Stale unregister must not clear a newer active sink.
+    const unregisterSecond = registerDesktopToastSink((input) => secondReceived.push(input));
+    unregisterFirst();
+    ui?.notify({ title: "Still routed", tone: "success" });
+    expect(firstReceived).toHaveLength(5);
+    expect(secondReceived).toEqual([{ title: "Still routed", tone: "success" }]);
+
+    unregisterSecond();
+    ui?.notify({ title: "After unregister" });
+    expect(secondReceived).toHaveLength(1);
+
+    // Custom services.ui override replaces the default binding.
+    const customUi = createNoopHostUi();
+    const customKernel = createDesktopKernel({ services: { ui: customUi } });
+    expect(customKernel.getService(HOST_UI_TOKEN)).toBe(customUi);
+  });
+
+  it("handles HOST_UI_TOKEN confirm, copyText, openExternal fallbacks, errors, and ToastProvider integration", async () => {
+    const confirmSpy = vi
+      .spyOn(window, "confirm")
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(false)
+      .mockImplementationOnce(() => {
+        throw new Error("blocked");
+      });
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    const originalBridge = window.opensecond;
+    const bridgeOpenExternal = vi
+      .fn<(url: string) => Promise<boolean>>()
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error("ipc"));
+    window.opensecond = {
+      shell: { openExternal: bridgeOpenExternal },
+    } as unknown as typeof window.opensecond;
+    const windowOpenSpy = vi.spyOn(window, "open").mockReturnValue(null);
+
+    try {
+      const ui = createDesktopHostUi();
+
+      await expect(ui.confirm({ title: "Delete?", message: "Cannot undo." })).resolves.toBe(true);
+      expect(confirmSpy).toHaveBeenCalledWith("Delete?\n\nCannot undo.");
+      await expect(ui.confirm({ title: "Proceed?" })).resolves.toBe(false);
+      expect(confirmSpy).toHaveBeenCalledWith("Proceed?");
+      await expect(ui.confirm({ title: "Throws" })).resolves.toBe(false);
+
+      await expect(ui.copyText("hello")).resolves.toBe(true);
+      expect(writeText).toHaveBeenCalledWith("hello");
+      await expect(ui.copyText("nope")).resolves.toBe(false);
+
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      await expect(ui.copyText("missing")).resolves.toBe(false);
+
+      await expect(ui.openExternal("https://opensecond.ai")).resolves.toBe(true);
+      expect(bridgeOpenExternal).toHaveBeenCalledWith("https://opensecond.ai");
+      await expect(ui.openExternal("https://opensecond.ai/fail")).resolves.toBe(false);
+
+      // Browser fallback bridge when Electron bridge is absent.
+      window.opensecond = undefined;
+      await expect(ui.openExternal("https://example.com/docs")).resolves.toBe(true);
+      expect(windowOpenSpy).toHaveBeenCalledWith("https://example.com/docs", "_blank", "noopener,noreferrer");
+      await expect(ui.openExternal("javascript:alert(1)")).resolves.toBe(false);
+
+      // Explicit per-method options override defaults.
+      const notified: DesktopToastInput[] = [];
+      const overridden = createDesktopHostUi({
+        confirm: () => true,
+        notify: (input) => notified.push(input),
+        copyText: () => true,
+        openExternal: () => true,
+      });
+      await expect(overridden.confirm({ title: "Override" })).resolves.toBe(true);
+      overridden.notify({ title: "Notice", body: "Body", tone: "neutral" });
+      expect(notified).toEqual([{ title: "Notice", description: "Body", tone: "info" }]);
+      await expect(overridden.copyText("x")).resolves.toBe(true);
+      await expect(overridden.openExternal("https://example.com")).resolves.toBe(true);
+
+      // ToastProvider mounts and unmounts the active sink cleanly.
+      const kernel = createDesktopKernel();
+      const { unmount } = render(createElement(ToastProvider, null, createElement("div", null, "body")));
+      act(() => {
+        kernel.getService(HOST_UI_TOKEN)?.notify({ title: "Mounted toast", body: "Via HOST_UI_TOKEN", tone: "warn" });
+      });
+      expect(screen.getByText("Mounted toast")).toBeInTheDocument();
+      expect(screen.getByText("Via HOST_UI_TOKEN")).toBeInTheDocument();
+      unmount();
+      expect(() => kernel.getService(HOST_UI_TOKEN)?.notify({ title: "After unmount" })).not.toThrow();
+    } finally {
+      window.opensecond = originalBridge;
+      confirmSpy.mockRestore();
+      windowOpenSpy.mockRestore();
+      if (originalClipboard) {
+        Object.defineProperty(navigator, "clipboard", originalClipboard);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+    }
   });
 });

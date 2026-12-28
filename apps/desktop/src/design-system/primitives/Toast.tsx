@@ -1,3 +1,4 @@
+import { registerDesktopToastSink } from "@/plugins/desktopToastSink.ts";
 import { Icon } from "./Icon.tsx";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "../utils/cn.ts";
@@ -78,6 +79,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     },
     [scheduleDismiss],
   );
+
+  useEffect(() => registerDesktopToastSink(pushToast), [pushToast]);
 
   const value = useMemo(() => ({ pushToast, dismissToast }), [pushToast, dismissToast]);
 
