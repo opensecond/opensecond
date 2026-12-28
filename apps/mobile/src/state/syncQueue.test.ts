@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { StateStorage } from "zustand/middleware";
 import { ApiError, OWNER } from "@/api";
-import { emptyBook, type Book } from "@/features/diary/book";
+import { emptyDiaryBook as emptyBook, type DiaryBook as Book } from "@opensecond/ext-diary/model";
 import { createSyncQueueStore, pendingSyncCount } from "./syncQueue";
 
 function memoryStorage(): StateStorage & { snapshot: () => Record<string, string> } {

@@ -13,7 +13,7 @@ import {
   type NoteSave,
   type OpenSecondState,
 } from "@/api";
-import { emptyBook, noteOf, refusal, type Book } from "@/features/diary/book";
+import { emptyDiaryBook as emptyBook, noteOf, refusal, type DiaryBook as Book } from "@opensecond/ext-diary/model";
 import { createDiaryStore } from "@/features/diary/store";
 import { createMirrorDb } from "@/mirror";
 import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";

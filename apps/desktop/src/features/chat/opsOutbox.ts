@@ -19,8 +19,8 @@ export interface DesktopOpsReportPayload {
   previousReportId?: number;
   reporterName?: string;
   telemetry?: OpsClientTelemetry;
-  reviewReason?: DesktopOpsReviewReason | null;
-  reviewMessage?: string | null;
+  reviewReason?: DesktopOpsReviewReason;
+  reviewMessage?: string;
   reviewPayload?: unknown;
 }
 
@@ -53,6 +53,11 @@ export function loadDesktopOpsOutbox(serverUrl: string | null | undefined): Reco
       out[msgId] = {
         ...entry,
         status: entry.status === "sending" ? "pending" : entry.status,
+        payload: {
+          ...entry.payload,
+          ...(entry.payload.reviewReason == null ? { reviewReason: undefined } : {}),
+          ...(entry.payload.reviewMessage == null ? { reviewMessage: undefined } : {}),
+        },
       };
     }
     return out;

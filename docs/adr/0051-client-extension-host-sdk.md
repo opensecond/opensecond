@@ -67,15 +67,40 @@ future server plugins). Each package commits prebuilt ESM (`dist/*.js`) and Type
 All 12 built-in optional client features are extracted and consumed via a single 40-hex commit SHA
 pin (`github:opensecond/extensions#<sha>&path:extensions/<name>/client`):
 
-- **Shared / Desktop + Mobile:** `@opensecond/ext-focus` (Focus API client, shared helpers,
+- **Desktop built-ins (all 12 in `devDependencies`, Vite-bundled into lazy chunks):**
+  `@opensecond/ext-briefings`, `@opensecond/ext-browser`, `@opensecond/ext-cloud-vm`,
+  `@opensecond/ext-dark`, `@opensecond/ext-diary`, `@opensecond/ext-focus`,
+  `@opensecond/ext-health`, `@opensecond/ext-jisr`, `@opensecond/ext-memory`,
+  `@opensecond/ext-ops`, `@opensecond/ext-perceive`, and `@opensecond/ext-wake`.
+- **Mobile built-ins (6 in `dependencies`):**
+  `@opensecond/ext-browser`, `@opensecond/ext-cloud-vm`, `@opensecond/ext-diary`,
+  `@opensecond/ext-focus`, `@opensecond/ext-health`, and `@opensecond/ext-ops`.
+- **Shared core logic:** `@opensecond/ext-focus` (Focus API client, shared helpers,
   generation-guarded room store, live-event refresh, `"work_strip.room_focus"` contribution
   point) and `@opensecond/ext-health` (Health API client, formatting helpers, summary store,
-  live-event refresh, optional Apple Health lifecycle callbacks).
-- **Desktop built-ins (`devDependencies`, Vite-bundled into `desktop-kernel-lazy`):**
-  `@opensecond/ext-briefings`, `@opensecond/ext-memory`, `@opensecond/ext-perceive`,
-  `@opensecond/ext-wake`, `@opensecond/ext-jisr`, and `@opensecond/ext-dark`.
-- **Mobile optional features (`dependencies`):** `@opensecond/ext-diary`, `@opensecond/ext-ops`,
-  `@opensecond/ext-cloud-vm`, and `@opensecond/ext-browser`.
+  live-event refresh, optional Apple Health lifecycle callbacks), alongside the rich extensions
+  (`browser`, `cloud-vm`, `diary`, `ops`, `memory`).
+
+#### Tier 2 Colocated Rich Custom Views (`./desktop` and `./mobile`)
+
+Beyond Tier 1 pure `./view` documents for the 6 simple extensions, the 6 rich extensions ship
+colocated platform UI subpaths directly inside `opensecond/extensions`, built against
+`@opensecond/design-tokens` and `HOST_UI_TOKEN` (`HostUiBridge`):
+
+- **`./desktop` (all 6 rich extensions):** `focus`, `memory`, `cloud-vm`, `ops`, `diary`, and
+  `browser` export `./desktop` (`dist/desktop/index.{d.ts,js}`).
+- **`./mobile` (5 rich extensions):** `focus`, `cloud-vm`, `ops`, `diary`, and `browser` export
+  `./mobile` (`dist/mobile/index.{d.ts,js}`); `memory` remains Desktop-only for rich UI.
+- **Zero-platform-coupling contract:** Both `dist/desktop/**/*.js` and `dist/mobile/**/*.js`
+  import only `react`, `react/jsx-runtime`, `@opensecond/api-types`, `@opensecond/client-kernel`,
+  `@opensecond/design-tokens`, and non-escaping local relative modules—with zero CSS imports and
+  zero `react-native`, `expo-*`, `electron`, `react-dom`, or `node:*` imports (`dist/mobile/**/*.js`
+  also forbids DOM globals).
+- **Host UI & Mobile kit injection:** Interactive views accept `HostUiBridge` (`ui`) for
+  confirmations, notifications, clipboard copies, and external links, while `./mobile` views use
+  injected per-extension `*MobileUiKit` / theme contracts (e.g. `FocusMobileUiKit`,
+  `DiaryMobileUiKit`, `CloudVmMobileUiKit`, `BrowserMobileUiKit`, `OpsMobileUiKit`) so host shells
+  supply native primitives without leaking React Native or Expo imports into `opensecond/extensions`.
 
 ### 3. Platform Host Adapters and Zero-Entry-JS-Bloat Integration
 
@@ -85,21 +110,29 @@ pin (`github:opensecond/extensions#<sha>&path:extensions/<name>/client`):
     pulling `@opensecond/client-kernel`, `@opensecond/ext-focus`, or `@opensecond/ext-health`
     into the Entry JS bundle.
   - `src/plugins/kernel.ts` binds `HOST_HTTP_TOKEN` (`src/plugins/hostHttp.ts`),
-    `HOST_STORAGE_TOKEN`, `HOST_NAVIGATION_TOKEN`, and `HOST_UI_TOKEN` (`HostUiBridge`), registers
-    all 8 built-in Desktop extensions (`focus`, `health`, `briefings`, `memory`, `perceive`, `wake`,
-    `jisr`, `dark`) with lazy slot loaders, syncs `state.plugins`, and forwards new `pluginEvents`
-    across ring-buffer slices.
+    `HOST_STORAGE_TOKEN`, `HOST_NAVIGATION_TOKEN`, and `HOST_UI_TOKEN` (`src/plugins/hostUi.ts`
+    implementing `HostUiBridge` inside `desktop-kernel-lazy`, forwarding toast notifications
+    through the Entry-safe `src/plugins/desktopToastSink.ts` sink outside Entry JS), registers
+    all built-in Desktop extensions with lazy slot loaders, syncs `state.plugins`, and forwards new
+    `pluginEvents` across ring-buffer slices.
   - `src/plugins/registry.ts` retires all static built-in slot registrations
     (`registerBuiltInPluginSlots()` is a no-op with zero imports of built-in plugin folders),
     keeping `registerPluginSlotComponent` strictly for dynamic external plugins and tests.
   - `src/features/workStrip/workStripItems.ts` reads room Focus state purely through the
     `"work_strip.room_focus"` contribution point and returns `null` when absent.
-  - `vite.config.ts` keeps `host.ts`, all `packages/ext-*/src/` modules, and extension summary
-    caches inside `desktop-kernel-lazy` and keeps all extension packages in `devDependencies`
-    (matching Electron bundling policy).
+  - `vite.config.ts` keeps `host.ts`, `hostUi.ts`, extension core modules, and extension summary
+    caches inside `desktop-kernel-lazy`, isolates colocated rich Desktop UI into per-extension
+    lazy chunks (`ext-*-desktop`) and ops reporting into `ops-report-dialog`, keeps
+    `desktopToastSink.ts` free of kernel imports outside Entry JS bloat, and keeps all 12
+    extension packages in `devDependencies` (matching Electron bundling policy).
+  - Duplicate in-tree feature directories `apps/desktop/src/features/cloudVm`,
+    `apps/desktop/src/features/diary`, and `apps/desktop/src/features/browser` are deleted after
+    colocating their views inside `opensecond/extensions`.
 - **Mobile (`apps/mobile`):**
   - `src/plugins/kernel.ts` binds `HOST_HTTP_TOKEN` (over `OpenSecondHttp`), `HOST_STORAGE_TOKEN`,
-    and `HOST_NAVIGATION_TOKEN`, and wires `onEventError`.
+    `HOST_NAVIGATION_TOKEN`, and `HOST_UI_TOKEN` (`src/plugins/hostUi.ts` wrapping lazy
+    `react-native` `Alert`/`Linking` imports plus lazy `expo-clipboard` so Node tests and non-UI
+    shells load without React Native globals), and wires `onEventError`.
   - `src/plugins/PluginSlot.tsx` supports `bare` rendering for inline `<Section>` rows, paired
     with `SectionDynamic` and `SectionDivider` (`src/ui/Section.tsx`) so absent extensions leave
     no trailing hairline dividers.
@@ -109,6 +142,9 @@ pin (`github:opensecond/extensions#<sha>&path:extensions/<name>/client`):
     zero static imports of those optional feature screens.
   - `SettingsGroupScreen.tsx` mounts `connections` and `devices` rows through `PluginSlot`
     without importing Focus or Health code.
+  - Duplicate in-tree feature directories `apps/mobile/src/features/focus` and
+    `apps/mobile/src/features/cloudVm` are deleted after colocating their views inside
+    `opensecond/extensions`.
 
 ### 4. Declarative Extension UI Schema and Lazy `activationEvents`
 
@@ -165,19 +201,33 @@ activation:
    `"check:build"` scripts (invoked by `"check"`), a `.gitignore` ignoring `dist/`, and
    extensionless relative imports in `src/` (zero `from "./...js"`) for React Native Metro
    compatibility.
-5. Zero in-tree `packages/ext-*` directories remain; all 12 extensions in Desktop (`devDependencies`,
-   never `dependencies`) and Mobile (`dependencies`) are pinned to the same 40-hex commit SHA of
+5. Zero in-tree `packages/ext-*` directories remain; all 12 extensions are pinned in Desktop
+   `devDependencies` (zero `@opensecond/ext-*` in Desktop `dependencies`) and the 6 Mobile
+   extensions (`browser`, `cloud-vm`, `diary`, `focus`, `health`, `ops`) are pinned in Mobile
+   `dependencies` to the same 40-hex commit SHA of
    `github:opensecond/extensions#<sha>&path:extensions/<name>/client`. Every installed package under
    `node_modules/@opensecond/ext-*` resolves `.`, `./manifest`, `./api`, `./model`, `./store`, and
    `./plugin` (plus `./view` for the 6 declarative extensions) to existing `dist/*.js` and
    `dist/*.d.ts` files, importing only local `dist/` modules, `@opensecond/client-kernel`, or
    `@opensecond/api-types` (zero `apps/*`, sibling `ext-*`, `client-sync*`, `client-live*`,
    `client-api*`, platform packages, Node built-ins, or DOM globals).
-6. Core-to-extension inversion guards: Desktop `src/features/**` never imports
+6. Tier 2 colocated UI subpath purity: for the 6 rich extensions (`browser`, `cloud-vm`, `diary`,
+   `focus`, `memory`, `ops`) installed in Desktop, `"./desktop"` resolves to
+   `./dist/desktop/index.{d.ts,js}` and `dist/desktop/**/*.js` imports only `react`,
+   `react/jsx-runtime`, `@opensecond/{api-types,client-kernel,design-tokens}`, and non-escaping
+   local relative modules (zero `.css`, `react-native`, `expo*`, `electron`, `react-dom`, or
+   `node:*`). For the 5 Mobile UI extensions (`browser`, `cloud-vm`, `diary`, `focus`, `ops`)
+   installed in Mobile, `"./mobile"` resolves to `./dist/mobile/index.{d.ts,js}` and
+   `dist/mobile/**/*.js` obeys the same allowlist while also banning DOM globals.
+7. Core-to-extension inversion and deletion guards: Desktop `src/features/**` never imports
    `@/plugins/focus` or `@/plugins/health`; Desktop `src/plugins/registry.ts` never imports any
    built-in plugin directory; Mobile `SettingsGroupScreen.tsx` never imports `@/features/focus`
    or `./HealthRow`; Mobile `RootStack.tsx` never imports `@/features/focus`, `@/features/diary`,
-   `@/features/cloudVm`, or `@/features/browser`.
+   `@/features/cloudVm`, or `@/features/browser`; both `apps/desktop/src/plugins/kernel.ts` and
+   `apps/mobile/src/plugins/kernel.ts` import `HOST_UI_TOKEN` and call
+   `registerService(HOST_UI_TOKEN, ...)`; and the migrated directories
+   `apps/desktop/src/features/{cloudVm,diary,browser}` and
+   `apps/mobile/src/features/{focus,cloudVm}` do not exist.
 
 ### 6. Extraction Status (`opensecond/extensions`)
 
@@ -199,11 +249,14 @@ server plugins):
    declarations (`dist/*.d.ts`) from `opensecond/extensions` with hermetic CI checks (`build`,
    `typecheck`, `lint`, `format:check`, `test`, `check:dist`), consumed in `opensecond/opensecond`
    via a single 40-hex commit SHA pin with zero install scripts.
-4. **Next:** With `HOST_UI_TOKEN` (`HostUiBridge` + `createNoopHostUi()`) and the SDK
-   `publishConfig`/`check:build` pipelines in place across `@opensecond/api-types`,
-   `@opensecond/design-tokens`, and `@opensecond/client-kernel`, colocate rich custom UI (`focus`,
-   `diary`, `cloud-vm`, `browser`, `ops`, `memory` cognition) inside `opensecond/extensions` so
-   removing one extension folder removes 100% of its logic and UI.
+4. **[Completed in `opensecond/extensions`, wiring into host apps]** Tier 2 colocated rich custom
+   views ship inside `opensecond/extensions` under `./desktop` (`focus`, `memory`, `cloud-vm`,
+   `ops`, `diary`, `browser`) and `./mobile` (`focus`, `cloud-vm`, `ops`, `diary`, `browser`)
+   against `@opensecond/design-tokens` + `HOST_UI_TOKEN` + injected `*MobileUiKit` contracts, with
+   `HOST_UI_TOKEN` bound on both Desktop (`desktopToastSink.ts` + `hostUi.ts`) and Mobile
+   (`hostUi.ts`), Desktop lazy chunking (`ext-*-desktop`, `ops-report-dialog`), deletion of
+   `apps/desktop/src/features/{cloudVm,diary,browser}` and `apps/mobile/src/features/{focus,cloudVm}`,
+   and expanded CI boundary checks in `packages/client-kernel/src/boundaries.test.ts`.
 
 ## Consequences
 

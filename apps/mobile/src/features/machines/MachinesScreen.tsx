@@ -5,8 +5,9 @@ import { useAccountAuth } from "@/account/accountStatus";
 import { OPENSECOND_DOWNLOAD_URL } from "@/config";
 import { accountConfig } from "@/config/account";
 import { checkMobileEnvironmentSetup, ENVIRONMENT_SETUP_SIGN_IN_MESSAGE } from "@/features/account/onboardingGate";
-import { CloudVmCard } from "@/features/cloudVm/CloudVmCard";
+import { CloudVmCard } from "@opensecond/ext-cloud-vm/mobile";
 import { inBackground } from "@/log";
+import { useCloudVmMobileUiKit } from "@/plugins/mobileHostUiKit";
 import { prefsStore } from "@/services";
 import { useSession } from "@/state/hooks";
 import { useCloudVms, useOpenSecondState, useMachines, useSleepCloudVm, useWakeCloudVm } from "@/state/queries";
@@ -32,6 +33,7 @@ export function MachinesScreen() {
   const state = useOpenSecondState();
   const navigation = useNavigation();
   const accountAuth = useAccountAuth();
+  const cloudVmUi = useCloudVmMobileUiKit();
   const { colors, radius, spacing } = useTheme();
   const pull = usePullRefresh(page.refetch);
   const addDevice = () =>
@@ -153,6 +155,7 @@ export function MachinesScreen() {
             <CloudVmCard
               key={vm.id}
               vm={vm}
+              ui={cloudVmUi}
               busy={wakeVm.isPending || sleepVm.isPending}
               onWake={(id) => wakeVm.mutate({ id, request: { reason: "knock_to_wake", completeImmediately: true } })}
               onSleep={(id) => sleepVm.mutate({ id, request: { mode: "hibernate", completeImmediately: true } })}

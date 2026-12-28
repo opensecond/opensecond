@@ -295,7 +295,7 @@ describe("Desktop Report to Ops", () => {
     expect(screen.getByTestId("ops-note-input")).toHaveValue("keep this note");
     expect(screen.getByTestId("ops-report-submit")).toHaveTextContent("Try again");
     expect(screen.getByTestId("ops-discard-report")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Close" }).some((btn) => btn.textContent === "Close")).toBe(true);
 
     // Retrying our own failed send with Cmd+Enter succeeds without false "Already reported".
     fireEvent.keyDown(screen.getByTestId("report-to-ops-dialog"), { key: "Enter", metaKey: true });

@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { MAX_NOTE_LEN } from "./book";
-import { canSave, editorTitle, saveLabel } from "./editor";
-import { count, dayOf, dayTitle, emptyText, noteTime, notSaved, refusedMark, roomLeft, spokenNote, tooLong } from "./words";
+import {
+  canSave,
+  dayOf,
+  dayTitle,
+  editorTitle,
+  emptyText,
+  formatCount as count,
+  MAX_NOTE_LEN,
+  noteTime,
+  notSaved,
+  refusedMark,
+  roomLeft,
+  saveLabel,
+  spokenNote,
+  tooLong,
+} from "@opensecond/ext-diary/model";
 
 // Local times, so the checks hold in any time zone. Tuesday 24 November 2026.
 const now = new Date(2026, 10, 24, 9, 0);

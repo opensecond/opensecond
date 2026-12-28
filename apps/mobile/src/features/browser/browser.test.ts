@@ -16,7 +16,7 @@ import {
   streamStalled,
   waitsOnYou,
   watchStream,
-} from "./browser";
+} from "@opensecond/ext-browser/model";
 
 // Private addresses are put together from their numbers: the repository's personal-data scan flags any written out.
 const ip = (...parts: number[]) => parts.join(".");

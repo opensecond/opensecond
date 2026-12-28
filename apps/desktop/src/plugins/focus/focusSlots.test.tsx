@@ -682,9 +682,9 @@ describe("Focus Desktop plugin UI slots", () => {
 
     const rail = await screen.findByTestId("focus-right-rail");
     expect(rail).toHaveAttribute("data-collapsed", "false");
-    expect(rail.className).toContain("h-full");
-    expect(rail.className).toContain("min-h-0");
-    expect(rail.className).toContain("overflow-y-auto");
+    expect(rail.style.height).toBe("100%");
+    expect(rail.style.minHeight).toBe("0");
+    expect(rail.style.overflowY).toBe("auto");
     expect(rail.parentElement?.className).toContain("h-full");
     expect(rail.parentElement?.className).toContain("min-h-0");
     expect(rail.parentElement?.className).toContain("overflow-hidden");

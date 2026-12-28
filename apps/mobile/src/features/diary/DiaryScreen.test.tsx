@@ -1,8 +1,15 @@
+import type { DiaryBook as Book } from "@opensecond/ext-diary/model";
+import {
+  DiaryScreen,
+  diaryListItemKey,
+  flattenDiaryGroups,
+  getDiaryListItemType,
+  type DiaryMobileUiKit,
+} from "@opensecond/ext-diary/mobile";
 import { createRequire } from "node:module";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ASSISTANT, OWNER, type Note } from "@/api";
-import type { Book } from "./book";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
@@ -15,59 +22,8 @@ const mockState = vi.hoisted(() => ({
   book: { notes: [], outbox: {}, draft: "", refused: {} } as Book,
 }));
 
-vi.mock("@shopify/flash-list", () => ({
-  FlashList: <T,>(
-    props: Props & {
-      data: readonly T[];
-      renderItem: (info: { item: T; index: number }) => ReactNode;
-      keyExtractor?: (item: T, index: number) => string;
-      getItemType?: (item: T, index: number) => string;
-      ListHeaderComponent?: ReactNode;
-      ListEmptyComponent?: ReactNode;
-    },
-  ) => {
-    mockState.flashProps = props as Record<string, unknown>;
-    return (
-      <div data-testid="diary-flash-list">
-        {props.ListHeaderComponent}
-        {props.data.length === 0 ? props.ListEmptyComponent : null}
-        {props.data.map((item, index) => (
-          <div
-            key={props.keyExtractor ? props.keyExtractor(item, index) : index}
-            data-item-type={props.getItemType ? props.getItemType(item, index) : undefined}
-          >
-            {props.renderItem({ item, index })}
-          </div>
-        ))}
-      </div>
-    );
-  },
-}));
-
-vi.mock("react-native", () => ({
-  Alert: { alert: vi.fn() },
-  Platform: { OS: "ios", Version: "26.0" },
-  Pressable: ({ children }: Props) => <button type="button">{children}</button>,
-  RefreshControl: () => null,
-  StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 1 },
-  View: ({ children }: Props) => <div>{children}</div>,
-}));
-vi.mock("@/features/connection/ConnectionPill", () => ({ ConnectionPill: () => null }));
-vi.mock("@/features/ember/name", () => ({ emberName: () => "Nova" }));
-vi.mock("@/features/ember/useEmberTint", () => ({ useEmberTint: () => "#FFB84D" }));
-vi.mock("@/log", () => ({ inBackground: vi.fn() }));
-vi.mock("@/navigation/headerButtons", () => ({ headerItems: () => [] }));
-vi.mock("@/services", () => ({ diaryStore: { getState: () => ({ remove: vi.fn(), dismissProblem: vi.fn() }) } }));
-vi.mock("@/state/hooks", () => ({
-  useDiary: (pick: (s: { book: typeof mockState.book; problem: null; older: boolean }) => unknown) =>
-    pick({ book: mockState.book, problem: null, older: false }),
-}));
-vi.mock("@/state/queries", () => ({
-  useOpenSecondState: () => ({ data: undefined }),
-  useNotes: () => ({ isLoading: false, error: null, refetch: vi.fn(async () => undefined) }),
-}));
-vi.mock("@/theme", () => ({
-  useTheme: () => ({
+const testUiKit: DiaryMobileUiKit = {
+  theme: {
     colors: {
       accent: "#FFB84D",
       accentSoft: "#FFF4E0",
@@ -81,10 +37,17 @@ vi.mock("@/theme", () => ({
     },
     radius: { md: 10, lg: 14 },
     spacing: { xs: 4, sm: 8, md: 12, lg: 16, xxl: 32 },
-  }),
-}));
-vi.mock("@/ui", () => ({
-  ActionSheet: () => null,
+  },
+  hairlineWidth: 1,
+  isNativeBarItems: true,
+  emberTint: "#FFB84D",
+  View: ({ children }: Props) => <div>{children}</div>,
+  Pressable: ({ children }: Props) => <button type="button">{children}</button>,
+  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  TextInput: () => <input />,
+  ScrollView: ({ children }: Props) => <div>{children}</div>,
+  KeyboardAvoider: ({ children }: Props) => <div>{children}</div>,
+  RefreshControl: () => null,
   Button: ({ label }: { label: string }) => <button type="button">{label}</button>,
   EmptyState: ({ title, message }: { title: string; message: string }) => (
     <section>
@@ -95,12 +58,49 @@ vi.mock("@/ui", () => ({
   Face: () => <span data-face="true" />,
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   Loading: ({ label }: { label: string }) => <div>{label}</div>,
-  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  usePullRefresh: () => ({ refreshing: false, onRefresh: vi.fn() }),
-}));
-vi.mock("@/ui/markdownParse", () => ({ isRightToLeft: () => false }));
+  SectionHeading: ({ children }: Props) => <h3>{children}</h3>,
+  ActionSheet: () => null,
+  FlashList: (props) => {
+    mockState.flashProps = props as unknown as Record<string, unknown>;
+    return (
+      <div data-testid="diary-flash-list">
+        {props.ListHeaderComponent}
+        {props.data.length === 0 ? props.ListEmptyComponent : null}
+        {props.data.map((item, index) => (
+          <div key={props.keyExtractor(item, index)} data-item-type={props.getItemType ? props.getItemType(item, index) : undefined}>
+            {props.renderItem({ item, index })}
+          </div>
+        ))}
+      </div>
+    );
+  },
+};
 
-const { DiaryScreen, diaryListItemKey, flattenDiaryGroups, getDiaryListItemType } = await import("./DiaryScreen");
+const testHostNavigation = { openRoute: vi.fn(), openSettings: vi.fn(), goBack: vi.fn() };
+const testHostUi = {
+  confirm: vi.fn(async () => false),
+  notify: vi.fn(),
+  copyText: vi.fn(async () => true),
+  openExternal: vi.fn(async () => true),
+};
+
+function renderDiary(): string {
+  return renderToStaticMarkup(
+    <DiaryScreen
+      uiKit={testUiKit}
+      book={mockState.book}
+      problem={null}
+      older={false}
+      loading={false}
+      emberName="Nova"
+      navigation={testHostNavigation}
+      ui={testHostUi}
+      onRefresh={vi.fn()}
+      onRemoveNote={vi.fn()}
+      onDismissProblem={vi.fn()}
+    />,
+  );
+}
 
 function note(uid: string, text: string, extra: Partial<Note> = {}): Note {
   return {
@@ -137,7 +137,7 @@ describe("DiaryScreen FlashList migration", () => {
   });
 
   it("renders empty state when there are no diary notes", () => {
-    const html = renderToStaticMarkup(<DiaryScreen navigation={{ navigate: vi.fn(), setOptions: vi.fn() } as never} route={{} as never} />);
+    const html = renderDiary();
     expect(html).toContain('data-testid="diary-flash-list"');
     expect(html).toContain("No notes yet");
     expect(mockState.flashProps?.contentContainerStyle).toMatchObject({ flexGrow: 1 });
@@ -151,7 +151,7 @@ describe("DiaryScreen FlashList migration", () => {
       draft: "",
       refused: {},
     };
-    const html = renderToStaticMarkup(<DiaryScreen navigation={{ navigate: vi.fn(), setOptions: vi.fn() } as never} route={{} as never} />);
+    const html = renderDiary();
     expect(html).toContain('data-item-type="header"');
     expect(html).toContain('data-item-type="note"');
     expect(html).toContain('data-item-type="entry"');

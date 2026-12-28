@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAccountAuth } from "@/account/accountStatus";
 import { accountConfig } from "@/config/account";
-import { handoffLine } from "@/features/browser/browser";
+import { handoffLine } from "@opensecond/ext-browser/model";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
 import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPage";
 import { todayLists } from "@/features/tasks/model";

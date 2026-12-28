@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { Note } from "@/api/types.ts";
 import { Badge, CastTile, EmptyState, cn, Icon, TEAMMATE_CAST } from "@/design-system/index.ts";
 import { WarmButton, WarmCheck, WarmLabel, WarmPage, WarmProgress, WarmSeg, WarmTag } from "@/design-system/warm/Warm.tsx";
-import { loadDiaryBook, localIsoDayNow, mergeBookNotes } from "@/features/diary/diaryStore.ts";
+import { localIsoDayNow, mergeBookNotes } from "@opensecond/ext-diary/model";
+import { createDiaryBookStorage } from "@opensecond/ext-diary/store";
+import { desktopRawHostStorage } from "@/plugins/rawHostStorage.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { ProgressRing } from "@/features/goals/ProgressRing.tsx";
 import { W3_DEMO_REVIEW } from "@/features/goals/w3Demo.ts";
@@ -13,6 +15,9 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { WeeklyTrendChart } from "./WeeklyTrendChart.tsx";
 
 type ReviewTab = "today" | "week";
+
+const REVIEW_STORAGE = createDiaryBookStorage(desktopRawHostStorage);
+const loadDiaryBook = (isPreview: boolean) => REVIEW_STORAGE.load(isPreview);
 
 const GOAL_ROLES = ["coder", "everyday", "guard", "scout", "lead"] as const;
 

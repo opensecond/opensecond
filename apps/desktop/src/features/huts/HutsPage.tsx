@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react
 import type { CloudVmSnapshot, MacStatus, MachinesPage, ProvisionRunSnapshot, RunnerRow } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, EmptyState, Icon, cn } from "@/design-system/index.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
-import { CloudVmCard } from "@/features/cloudVm/CloudVmCard.tsx";
+import { CloudVmCard } from "@opensecond/ext-cloud-vm/desktop";
 import { PREVIEW_MACHINES, PREVIEW_RUNNERS } from "@/features/phase4PreviewData.ts";
 import { isSingleLocalDevice, resolveHomeDeviceId, resolveMachineRole } from "@/features/settings/hutRole.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -11,7 +11,7 @@ import { HutCard } from "./HutCard.tsx";
 
 const LazyMoveServerDialog = lazy(() => import("./MoveServerDialog.tsx").then((m) => ({ default: m.MoveServerDialog })));
 const LazyCloudProvisionerDialog = lazy(() => import("./CloudProvisionerDialog.tsx").then((m) => ({ default: m.CloudProvisionerDialog })));
-const LazyLiveScreenModal = lazy(() => import("@/features/cloudVm/LiveScreenModal.tsx").then((m) => ({ default: m.LiveScreenModal })));
+const LazyLiveScreenModal = lazy(() => import("@opensecond/ext-cloud-vm/desktop").then((m) => ({ default: m.LiveScreenModal })));
 
 /** Compute plane (Machines): this computer's role, paired hosts, hardware telemetry, and runner pairing. */
 /** `embedded`: inside Settings › Devices & servers, which draws its own page and title. */
@@ -467,16 +467,26 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
       )}
       {liveScreenVm && (
         <Suspense fallback={null}>
-          <LazyLiveScreenModal
-            open={liveScreenVm !== null}
-            vm={liveScreenVm}
-            onOpenChange={(next) => {
-              if (!next) {
-                setLiveScreenVm(null);
-                loadMachines().catch(() => undefined);
-              }
-            }}
-          />
+          {(() => {
+            const client = store.getState().getClient();
+            return (
+              <LazyLiveScreenModal
+                open={liveScreenVm !== null}
+                vm={liveScreenVm}
+                createScreenSession={client ? (req) => client.createScreenSession(req) : undefined}
+                sendScreenSignal={client ? (id, req) => client.sendScreenSignal(id, req) : undefined}
+                takeoverScreenSession={client ? (id, req) => client.takeoverScreenSession(id, req) : undefined}
+                handbackScreenSession={client ? (id, req) => client.handbackScreenSession(id, req) : undefined}
+                closeScreenSession={client ? (id) => client.closeScreenSession(id) : undefined}
+                onOpenChange={(next) => {
+                  if (!next) {
+                    setLiveScreenVm(null);
+                    loadMachines().catch(() => undefined);
+                  }
+                }}
+              />
+            );
+          })()}
         </Suspense>
       )}
     </div>

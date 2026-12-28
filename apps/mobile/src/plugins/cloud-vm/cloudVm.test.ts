@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { SignedViewerTokenDto } from "@/api";
-import { buildSelkiesOfferSignal, canSleepCloudVm, canWakeCloudVm, controlStateBadge, vmStatusDisplay } from "./cloudVmModel";
+import {
+  buildSelkiesOfferSignal,
+  canSleepCloudVm,
+  canWakeCloudVm,
+  formatCloudVmStatus,
+  formatScreenControlBadge,
+} from "@opensecond/ext-cloud-vm";
 
-describe("cloudVmModel", () => {
+describe("cloudVm model", () => {
   it("maps VM lifecycle states to calm badges and wake/sleep eligibility", () => {
-    expect(vmStatusDisplay("running")).toEqual({ label: "Running", tone: "done" });
-    expect(vmStatusDisplay("display_asleep")).toEqual({ label: "Idle", tone: "warning" });
-    expect(vmStatusDisplay("hibernated")).toEqual({ label: "Sleeping", tone: "muted" });
-    expect(vmStatusDisplay("waking")).toEqual({ label: "Waking", tone: "warning" });
-    expect(vmStatusDisplay("destroyed")).toEqual({ label: "Stopped", tone: "danger" });
+    expect(formatCloudVmStatus("running")).toEqual({ label: "Running", tone: "done" });
+    expect(formatCloudVmStatus("display_asleep")).toEqual({ label: "Idle", tone: "warning" });
+    expect(formatCloudVmStatus("hibernated")).toEqual({ label: "Sleeping", tone: "muted" });
+    expect(formatCloudVmStatus("waking")).toEqual({ label: "Waking", tone: "warning" });
+    expect(formatCloudVmStatus("destroyed")).toEqual({ label: "Stopped", tone: "danger" });
 
     expect(canWakeCloudVm("hibernated")).toBe(true);
     expect(canWakeCloudVm("display_asleep")).toBe(true);
@@ -19,9 +25,9 @@ describe("cloudVmModel", () => {
   });
 
   it("maps control states and constructs a Selkies SDP offer envelope", () => {
-    expect(controlStateBadge("observing").label).toBe("Observing");
-    expect(controlStateBadge("agent_in_control").tone).toBe("warning");
-    expect(controlStateBadge("owner_in_control")).toEqual({ label: "Owner in control", tone: "done" });
+    expect(formatScreenControlBadge("observing").label).toBe("Observing");
+    expect(formatScreenControlBadge("agent_in_control").tone).toBe("warning");
+    expect(formatScreenControlBadge("owner_in_control")).toEqual({ label: "Owner in control", tone: "done" });
 
     const token: SignedViewerTokenDto = {
       claims: {

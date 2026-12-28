@@ -1,12 +1,40 @@
 import type { ClientPlugin, ClientPluginManifest } from "@opensecond/client-kernel";
 import { LIVE_SCREEN_ROUTE_ID, createCloudVmExtension } from "@opensecond/ext-cloud-vm";
-import { createElement, lazy } from "react";
+import { createElement, lazy, useMemo } from "react";
 import type { RootScreenProps } from "@/navigation/types";
 import { MOBILE_API_TOKEN, MOBILE_SESSION_TOKEN, type MobilePluginRouteComponent, type MobilePluginSlotComponent } from "../tokens";
 
 const LazyLiveScreenScreen = lazy(async () => {
-  const { LiveScreenScreen } = await import("@/features/cloudVm/LiveScreenScreen");
-  return { default: LiveScreenScreen };
+  const [{ LiveScreenScreen }, { logError }, { api }, { useCloudVmMobileUiKit }] = await Promise.all([
+    import("@opensecond/ext-cloud-vm/mobile"),
+    import("@/log"),
+    import("@/services"),
+    import("../mobileHostUiKit"),
+  ]);
+  function LiveScreenRouteAdapter({
+    navigation,
+    route,
+  }: {
+    readonly navigation: RootScreenProps<"LiveScreen">["navigation"];
+    readonly route: RootScreenProps<"LiveScreen">["route"];
+  }) {
+    const ui = useCloudVmMobileUiKit();
+    const { vmId, hostname } = route.params;
+    const hostNavigation = useMemo(() => ({ goBack: () => navigation.goBack() }), [navigation]);
+    return createElement(LiveScreenScreen, {
+      vmId,
+      hostname,
+      ui,
+      navigation: hostNavigation,
+      createScreenSession: (request) => api.liveScreen.create(request),
+      sendScreenSignal: (sessionId, request) => api.liveScreen.signal(sessionId, request),
+      takeoverScreenSession: (sessionId, request) => api.liveScreen.takeover(sessionId, request),
+      handbackScreenSession: (sessionId, request) => api.liveScreen.handback(sessionId, request),
+      closeScreenSession: (sessionId) => api.liveScreen.close(sessionId),
+      onError: (context, error) => logError(context, error),
+    });
+  }
+  return { default: LiveScreenRouteAdapter };
 });
 
 function hasVmIdParams(value: unknown): value is RootScreenProps<"LiveScreen">["route"]["params"] {

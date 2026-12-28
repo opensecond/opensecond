@@ -11,8 +11,18 @@
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
 import { ApiError, type Note, type NoteSave, type NoteSaved, type NotesPage } from "@/api";
-import * as diary from "./book";
-import { notSaved } from "./words";
+import {
+  emptyDiaryBook,
+  hasUnsent,
+  markDiaryNoteRefused,
+  markDiaryNoteSent,
+  notSaved,
+  saveDiaryNote,
+  setDraft,
+  takeDiaryNotes,
+  toSend,
+  type DiaryBook,
+} from "@opensecond/ext-diary/model";
 
 /** How long to wait before sending again what the server couldn't take. */
 export const RETRY_MS = 30_000;
@@ -58,7 +68,7 @@ export interface DiaryDeps {
 }
 
 export interface DiaryState {
-  book: diary.Book;
+  book: DiaryBook;
   /** Why the server refused the last note it refused, until that note is saved again or the problem is put away. */
   problem: string | null;
   /** The server answered 404: it is on older code, without the diary. */
@@ -109,7 +119,7 @@ export function createDiaryStore(deps: DiaryDeps) {
           }
         };
 
-        const change = (next: diary.Book | null): boolean => {
+        const change = (next: DiaryBook | null): boolean => {
           if (next === null) return false;
           const prevOutbox = get().book.outbox;
           set({ book: next });
@@ -119,7 +129,7 @@ export function createDiaryStore(deps: DiaryDeps) {
 
         /** One pass: the changes one by one (the rest wait once the server is out of reach), then the diary read. */
         const pass = async (): Promise<NotesPage> => {
-          for (const send of diary.toSend(get().book)) {
+          for (const send of toSend(get().book)) {
             let outcome: Outcome;
             let failure: unknown = null;
             try {
@@ -135,12 +145,12 @@ export function createDiaryStore(deps: DiaryDeps) {
               if (outcome.older || (failure instanceof ApiError && failure.unreachable)) throw failure;
               break;
             }
-            if (outcome.kind === "taken") change(diary.sent(get().book, send, outcome.note));
-            else if (change(diary.refused(get().book, send, outcome.why))) set({ problem: notSaved(outcome.why) });
+            if (outcome.kind === "taken") change(markDiaryNoteSent(get().book, send, outcome.note));
+            else if (change(markDiaryNoteRefused(get().book, send, outcome.why))) set({ problem: notSaved(outcome.why) });
           }
           try {
             const page = await deps.notes.list();
-            change(diary.takeNotes(get().book, page.notes));
+            change(takeDiaryNotes(get().book, page.notes));
             set({ older: false });
             return page;
           } catch (cause) {
@@ -151,21 +161,21 @@ export function createDiaryStore(deps: DiaryDeps) {
 
         const schedule = () => {
           if (timer !== null) clearTimer(timer);
-          timer = diary.hasUnsent(get().book) ? setTimer(() => ((timer = null), get().kick()), retryMs) : null;
+          timer = hasUnsent(get().book) ? setTimer(() => ((timer = null), get().kick()), retryMs) : null;
         };
 
         return {
-          book: diary.emptyBook,
+          book: emptyDiaryBook,
           problem: null,
           older: false,
           save: (text, editing = null) => {
-            if (!change(diary.save(get().book, text, editing, { uid: deps.newId(), now: now() }))) return false;
+            if (!change(saveDiaryNote(get().book, text, editing, { uid: deps.newId(), now: now() }))) return false;
             set({ problem: null });
             get().kick();
             return true;
           },
           remove: (uid) => void get().save("", uid),
-          keepDraft: (draft) => void change(diary.setDraft(get().book, draft)),
+          keepDraft: (draft) => void change(setDraft(get().book, draft)),
           dismissProblem: () => set({ problem: null }),
           sync: () => {
             if (running) {
@@ -207,7 +217,7 @@ export function createDiaryStore(deps: DiaryDeps) {
         // A save from before a field was kept fills it with its default.
         merge: (kept, current) => ({
           ...current,
-          book: { ...diary.emptyBook, ...(kept as { book?: Partial<diary.Book> } | undefined)?.book },
+          book: { ...emptyDiaryBook, ...(kept as { book?: Partial<DiaryBook> } | undefined)?.book },
         }),
         onRehydrateStorage: () => (state, error) => {
           if (error || !state || !deps.onOutboxUpsert) return;

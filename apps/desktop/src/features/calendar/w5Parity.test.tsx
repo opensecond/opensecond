@@ -2,10 +2,15 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
-import { BrowserPage } from "@/features/browser/BrowserPage.tsx";
-import { DiaryPage } from "@/features/diary/DiaryPage.tsx";
-import { loadDiaryBook, saveDiaryBook } from "@/features/diary/diaryStore.ts";
-import { readNote, setTodo } from "@/features/diary/notesModel.ts";
+import { readNote, setTodo } from "@opensecond/ext-diary/model";
+import { createDiaryBookStorage } from "@opensecond/ext-diary/store";
+import { DesktopBrowserPage as BrowserPage } from "@/plugins/browser/DesktopBrowserPage.tsx";
+import { DesktopDiaryPage as DiaryPage } from "@/plugins/diary/DesktopDiaryPage.tsx";
+import { desktopRawHostStorage } from "@/plugins/rawHostStorage.ts";
+
+const diaryBookStorage = createDiaryBookStorage(desktopRawHostStorage);
+const loadDiaryBook = (isPreview: boolean) => diaryBookStorage.load(isPreview);
+const saveDiaryBook = (book: Parameters<typeof diaryBookStorage.save>[0], isPreview = false) => diaryBookStorage.save(book, isPreview);
 import { CollapsedSidebarRail } from "@/features/shell/CollapsedSidebarRail.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
