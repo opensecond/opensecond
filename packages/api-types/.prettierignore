@@ -1,2 +1,3 @@
+dist/
 src/generated.ts
 src/schemas.ts

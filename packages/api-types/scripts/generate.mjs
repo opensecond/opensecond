@@ -20,7 +20,7 @@ function buildSchemasFile(doc) {
   const lines = [
     BANNER.trimEnd(),
     "",
-    'import type { components } from "./generated";',
+    'import type { components } from "./generated.js";',
     "",
     ...names.map((name) => `export type ${name} = components["schemas"]["${name}"];`),
     "",

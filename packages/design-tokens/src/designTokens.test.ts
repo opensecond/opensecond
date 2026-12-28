@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DARK_COLORS, LIGHT_COLORS, getSemanticColors, type SemanticColors } from "./colors";
-import * as barrel from "./index";
-import { MOTION_DURATION_MS, MOTION_EASING } from "./motion";
-import { RADII, SPACING } from "./spacing";
-import { TYPOGRAPHY, type TypographyRole } from "./typography";
+import { DARK_COLORS, LIGHT_COLORS, getSemanticColors, type SemanticColors } from "./colors.js";
+import * as barrel from "./index.js";
+import { MOTION_DURATION_MS, MOTION_EASING } from "./motion.js";
+import { RADII, SPACING } from "./spacing.js";
+import { TYPOGRAPHY, type TypographyRole } from "./typography.js";
 
 const COLOR_VALUE_RE = /^(?:#[0-9A-Fa-f]{6}|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:0|1|0?\.\d+)\s*\))$/;
 const CUBIC_BEZIER_RE = /^cubic-bezier\(\s*-?\d*\.?\d+\s*,\s*-?\d*\.?\d+\s*,\s*-?\d*\.?\d+\s*,\s*-?\d*\.?\d+\s*\)$/;

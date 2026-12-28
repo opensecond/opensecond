@@ -1,5 +1,5 @@
-export type { components, operations, paths, webhooks } from "./generated";
-export type * from "./schemas";
+export type { components, operations, paths, webhooks } from "./generated.js";
+export type * from "./schemas.js";
 export type {
   AreaFinding,
   AreaNode,
@@ -76,8 +76,8 @@ export type {
   TrialRule,
   WaitlistEntry,
   WorkRow,
-} from "./aliases";
-export type * from "./sse";
-export { LIVE_STREAM_V5 } from "./sse";
-export type * from "./runner";
-export * from "./queries";
+} from "./aliases.js";
+export type * from "./sse.js";
+export { LIVE_STREAM_V5 } from "./sse.js";
+export type * from "./runner.js";
+export * from "./queries.js";
