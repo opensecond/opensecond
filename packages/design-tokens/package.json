@@ -16,7 +16,8 @@
     "./motion": "./src/motion.ts"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "publishConfig": {
     "main": "./dist/index.js",

@@ -914,8 +914,8 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       const pkgDir = path.join(REPO_ROOT, "packages", pkg);
       const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as SdkPackageJson;
 
-      if (!Array.isArray(pkgJson.files) || pkgJson.files.length !== 1 || pkgJson.files[0] !== "dist") {
-        violations.push(`packages/${pkg}/package.json: files must equal ["dist"]`);
+      if (!Array.isArray(pkgJson.files) || !pkgJson.files.includes("dist") || !pkgJson.files.includes("src")) {
+        violations.push(`packages/${pkg}/package.json: files must include both "dist" and "src"`);
       }
 
       const pc = pkgJson.publishConfig;

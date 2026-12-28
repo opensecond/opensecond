@@ -14,7 +14,8 @@
     "./schemas": "./src/schemas.ts"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "publishConfig": {
     "main": "./dist/index.js",
