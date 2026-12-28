@@ -57,6 +57,7 @@ const WAVE_SHARED_SUBPATHS = [
   { pkg: "connect", subpath: "./failover", expectedTarget: "./src/failoverMachine.ts", layer: 1 },
   { pkg: "client-kernel", subpath: "./perf", expectedTarget: "./src/perf.ts", layer: 1 },
   { pkg: "client-kernel", subpath: "./host", expectedTarget: "./src/host.ts", layer: 1 },
+  { pkg: "client-kernel", subpath: "./ui", expectedTarget: "./src/ui.ts", layer: 1 },
 ] as const;
 
 const REQUIRED_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./store", "./plugin"] as const;

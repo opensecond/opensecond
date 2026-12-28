@@ -6,17 +6,26 @@ export type ClientPlatform = "mobile" | "desktop" | "web";
 /** Explicit capability declarations checked by the client microkernel before invoking privileged hooks. */
 export type ClientCapability = "ui_slots" | "lifecycle" | "services" | "sync" | "storage" | "commands" | "events" | "routes";
 
+const CLIENT_SLOT_KINDS = [
+  "tab_bar",
+  "sidebar_section",
+  "right_rail",
+  "settings_panel",
+  "task_badge",
+  "command_palette",
+  "chat_message_action",
+  "chat_header_action",
+  "composer_action",
+] as const;
+
+const VALID_SLOT_KINDS = new Set<string>(CLIENT_SLOT_KINDS);
+
 /** Well-known UI mount slots exposed by client shells. */
-export type ClientSlotKind =
-  | "tab_bar"
-  | "sidebar_section"
-  | "right_rail"
-  | "settings_panel"
-  | "task_badge"
-  | "command_palette"
-  | "chat_message_action"
-  | "chat_header_action"
-  | "composer_action";
+export type ClientSlotKind = (typeof CLIENT_SLOT_KINDS)[number];
+
+/** VS Code-style lazy activation trigger declared by a client plugin manifest. */
+export type ClientActivationEvent =
+  "*" | "onBoot" | `onSlot:${ClientSlotKind}` | `onRoute:${string}` | `onCommand:${string}` | `onEvent:${string}`;
 
 /** Static declaration for one UI slot contributed by a client plugin. */
 export interface ClientUiSlotDecl {
@@ -42,9 +51,24 @@ export interface ClientPluginManifest {
   readonly commands?: readonly ClientCommandDecl[];
   readonly serverManaged?: boolean;
   readonly defaultEnabled?: boolean;
+  readonly activationEvents?: readonly ClientActivationEvent[];
 }
 
 const KEBAB_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+function isValidActivationEvent(event: string): event is ClientActivationEvent {
+  if (event === "*" || event === "onBoot") return true;
+  if (event.startsWith("onSlot:")) {
+    return VALID_SLOT_KINDS.has(event.slice("onSlot:".length));
+  }
+  for (const prefix of ["onRoute:", "onCommand:", "onEvent:"] as const) {
+    if (event.startsWith(prefix)) {
+      const target = event.slice(prefix.length);
+      return target.length > 0 && target === target.trim();
+    }
+  }
+  return false;
+}
 
 /** Raised when a plugin manifest violates the client microkernel contract. */
 export class ManifestValidationError extends Error {
@@ -145,5 +169,21 @@ export function validateClientManifest(manifest: ClientPluginManifest): void {
       throw new ManifestValidationError(id, `duplicate dependency "${dep}".`);
     }
     seenDeps.add(dep);
+  }
+
+  const seenActivationEvents = new Set<string>();
+  for (const ev of manifest.activationEvents ?? []) {
+    const rawEvent: string = ev;
+    const trimmed = rawEvent.trim();
+    if (trimmed === "" || trimmed !== rawEvent) {
+      throw new ManifestValidationError(id, `activationEvents entry "${rawEvent}" must be non-empty and trimmed.`);
+    }
+    if (!isValidActivationEvent(rawEvent)) {
+      throw new ManifestValidationError(id, `activationEvents entry "${rawEvent}" does not match an allowed activation event pattern.`);
+    }
+    if (seenActivationEvents.has(rawEvent)) {
+      throw new ManifestValidationError(id, `duplicate activationEvent "${rawEvent}".`);
+    }
+    seenActivationEvents.add(rawEvent);
   }
 }

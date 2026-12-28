@@ -11,7 +11,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./host": "./src/host.ts",
-    "./perf": "./src/perf.ts"
+    "./perf": "./src/perf.ts",
+    "./ui": "./src/ui.ts"
   },
   "engines": {
     "node": "^22.18.0"
