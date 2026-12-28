@@ -3,6 +3,7 @@
 import type {
   AcpRegistryPage,
   AcpRegistryQuery,
+  AgentProvider,
   ComputePoliciesPage,
   ComputePolicyView,
   ComputePolicyWrite,
@@ -17,6 +18,8 @@ import type {
   ProviderInstance,
   ProviderPatch,
   ProviderPreferences,
+  ProviderRequest,
+  ProviderTest,
   ProviderWrite,
   ProvidersPage,
   RegistryInstallReply,
@@ -31,6 +34,15 @@ export type ProvidersHttp = Pick<OpenSecondHttp, "get" | "post" | "put" | "patch
 
 /** Route for listing or creating provider instances (`GET` / `POST /api/providers`). */
 export const PROVIDERS_PATH = "/api/providers";
+
+/** Route for reading, saving, or forgetting the saved agent provider (`GET` / `PUT` / `DELETE /api/agent/provider`). */
+export const AGENT_PROVIDER_PATH = "/api/agent/provider";
+
+/** Route for testing an agent provider configuration without saving (`POST /api/agent/provider/test`). */
+export const AGENT_PROVIDER_TEST_PATH = "/api/agent/provider/test";
+
+/** Timeout used for agent provider save and test checks (twice the server's 15 s check window). */
+export const AGENT_PROVIDER_CHECK_TIMEOUT_MS = 30_000;
 
 /** Route for searching host-compatible ACP Registry agents (`GET /api/acp-registry`). */
 export const ACP_REGISTRY_PATH = "/api/acp-registry";
@@ -175,6 +187,17 @@ export function createProvidersClient(http: ProvidersHttp) {
     /** POST /api/compute/preview: dry-runs compute target routing and swarm gating. */
     previewCompute: (request: ComputePreviewRequest, signal?: AbortSignal): Promise<ComputePreviewResponse> =>
       http.post<ComputePreviewResponse>(COMPUTE_PREVIEW_PATH, request, signal ? { signal } : undefined),
+    /** GET /api/agent/provider: reads the saved agent provider configuration without the API key. */
+    getAgentProvider: (signal?: AbortSignal): Promise<AgentProvider> =>
+      http.get<AgentProvider>(AGENT_PROVIDER_PATH, undefined, signal ? { signal } : undefined),
+    /** PUT /api/agent/provider: verifies and saves the agent provider configuration. */
+    saveAgentProvider: (request: ProviderRequest): Promise<AgentProvider> =>
+      http.put<AgentProvider>(AGENT_PROVIDER_PATH, request, { timeoutMs: AGENT_PROVIDER_CHECK_TIMEOUT_MS }),
+    /** DELETE /api/agent/provider: forgets the saved agent provider and keys. */
+    forgetAgentProvider: (): Promise<AgentProvider> => http.delete<AgentProvider>(AGENT_PROVIDER_PATH),
+    /** POST /api/agent/provider/test: checks an agent provider configuration without saving it. */
+    testAgentProvider: (request: ProviderRequest, timeoutMs = AGENT_PROVIDER_CHECK_TIMEOUT_MS): Promise<ProviderTest> =>
+      http.post<ProviderTest>(AGENT_PROVIDER_TEST_PATH, request, { timeoutMs }),
   };
 }
 

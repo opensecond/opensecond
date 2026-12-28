@@ -18,6 +18,8 @@
     "./bootstrap": "./src/bootstrap.ts",
     "./prefetchPolicy": "./src/prefetchPolicy.ts",
     "./sseGapTracker": "./src/sseGapTracker.ts",
+    "./deltaCoordinator": "./src/deltaCoordinator.ts",
+    "./draftsStore": "./src/draftsStore.ts",
     "./syncTypes": "./src/syncTypes.ts",
     "./syncEndpoint": "./src/syncEndpoint.ts",
     "./outbox": "./src/outbox.ts",
