@@ -5,3 +5,5 @@ export * from "./mathLayout";
 export * from "./mathDelimiters";
 export * from "./storyText";
 export * from "./thumbHash";
+export * from "./mentions";
+export * from "./composer";
