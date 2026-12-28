@@ -21,12 +21,22 @@ const SDK_PACKAGE: &str = "opensecond-plugin-sdk";
 const FORBIDDEN_CORE_CRATES: &[&str] = &["opensecond-server", "opensecond-db"];
 const EXTENSIONS_GIT_PREFIX: &str = "git+https://github.com/opensecond/extensions";
 const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
+    "opensecond-plugin-beliefs",
+    "opensecond-plugin-briefings",
+    "opensecond-plugin-calendar",
+    "opensecond-plugin-calls",
     "opensecond-plugin-connectors",
     "opensecond-plugin-dark",
+    "opensecond-plugin-family",
     "opensecond-plugin-focus",
+    "opensecond-plugin-hands",
     "opensecond-plugin-health",
+    "opensecond-plugin-notes",
     "opensecond-plugin-ops",
     "opensecond-plugin-perceive",
+    "opensecond-plugin-provisioning",
+    "opensecond-plugin-screen",
+    "opensecond-plugin-voice",
     "opensecond-plugin-wake",
 ];
 
@@ -517,24 +527,16 @@ fn workspace_plugin_boundaries_hold() {
         "unexpected layout violations: {layout_violations:?}"
     );
 
-    assert!(
-        layout.plugin_dirs.contains("calendar"),
-        "expected `plugins/calendar` to be discovered as a workspace plugin"
-    );
-    assert!(
-        layout.plugin_dirs.contains("voice"),
-        "expected `plugins/voice` to be discovered as a workspace plugin"
-    );
     for plugin in [
-        "routines",
-        "notes",
-        "family",
-        "theme",
-        "calls",
-        "hands",
-        "messaging",
-        "lab",
+        "compact",
         "connections",
+        "lab",
+        "memory",
+        "messaging",
+        "onboarding",
+        "routines",
+        "theme",
+        "workspace-transfer",
     ] {
         assert!(
             layout.plugin_dirs.contains(plugin),
