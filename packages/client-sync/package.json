@@ -24,7 +24,9 @@
     "./idlePrefetch": "./src/idlePrefetch.ts",
     "./syncEngine": "./src/syncEngine.ts",
     "./workItemSelectors": "./src/workItemSelectors.ts",
-    "./workItemPresentation": "./src/workItemPresentation.ts"
+    "./workItemPresentation": "./src/workItemPresentation.ts",
+    "./needsViewModel": "./src/needsViewModel.ts",
+    "./threadViewModel": "./src/threadViewModel.ts"
   },
   "engines": {
     "node": "^22.18.0"

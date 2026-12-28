@@ -1,16 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
+import { HOST_UI_TOKEN as HOST_UI_TOKEN_DIRECT, createNoopHostUi as createNoopHostUiDirect } from "./host";
 import {
   CompositeDisposable,
   HOST_STORAGE_TOKEN,
+  HOST_UI_TOKEN,
   ManifestValidationError,
   createClientKernel,
   createMemoryHostStorage,
   createNamespacedStorage,
+  createNoopHostUi,
   matchesClientEventFilter,
   toDisposable,
   validateClientManifest,
   type ClientLiveEvent,
   type ClientPluginManifest,
+  type HostUiBridge,
+  type HostUiConfirmOptions,
+  type HostUiNotifyOptions,
+  type HostUiTone,
 } from "./index";
 
 function extManifest(overrides: Partial<ClientPluginManifest> = {}): ClientPluginManifest {
@@ -309,5 +316,84 @@ describe("event filtering and Host SDK lifecycle", () => {
       { id: "health", enabled: false },
     ]);
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("HOST_UI_TOKEN and createNoopHostUi", () => {
+  it("exports a frozen host.ui service token re-exported identically from index", () => {
+    expect(HOST_UI_TOKEN.id).toBe("host.ui");
+    expect(Object.isFrozen(HOST_UI_TOKEN)).toBe(true);
+    expect(HOST_UI_TOKEN).toBe(HOST_UI_TOKEN_DIRECT);
+    expect(createNoopHostUi).toBe(createNoopHostUiDirect);
+  });
+
+  it("provides safe no-op defaults across confirm, notify, copyText, and openExternal", async () => {
+    const ui: HostUiBridge = createNoopHostUi();
+    const confirmOptions: HostUiConfirmOptions = {
+      title: "Delete item?",
+      message: "Cannot undo",
+      confirmLabel: "Delete",
+      cancelLabel: "Keep",
+      destructive: true,
+    };
+    await expect(ui.confirm(confirmOptions)).resolves.toBe(false);
+
+    const tones: readonly HostUiTone[] = ["neutral", "success", "warn", "danger"];
+    for (const tone of tones) {
+      const notifyOptions: HostUiNotifyOptions = {
+        title: "Saved",
+        body: "Done",
+        tone,
+        durationMs: 2500,
+      };
+      expect(ui.notify(notifyOptions)).toBeUndefined();
+    }
+
+    await expect(ui.copyText("sample text")).resolves.toBe(false);
+    await expect(ui.openExternal("https://example.com")).resolves.toBe(false);
+  });
+
+  it("registers and resolves HOST_UI_TOKEN through the kernel service container", async () => {
+    const kernel = createClientKernel({ platform: "desktop" });
+
+    expect(kernel.hasService(HOST_UI_TOKEN)).toBe(false);
+    expect(kernel.getService(HOST_UI_TOKEN)).toBeUndefined();
+    expect(() => kernel.requireService(HOST_UI_TOKEN)).toThrow(/host\.ui/);
+
+    const confirm = vi.fn<HostUiBridge["confirm"]>(() => Promise.resolve(true));
+    const notify = vi.fn<HostUiBridge["notify"]>();
+    const copyText = vi.fn<HostUiBridge["copyText"]>(() => Promise.resolve(true));
+    const openExternal = vi.fn<HostUiBridge["openExternal"]>(() => Promise.resolve(true));
+    const customUi: HostUiBridge = { confirm, notify, copyText, openExternal };
+
+    kernel.registerService(HOST_UI_TOKEN, customUi);
+    expect(kernel.hasService(HOST_UI_TOKEN)).toBe(true);
+    expect(kernel.getService(HOST_UI_TOKEN)).toBe(customUi);
+
+    let resolvedUi: HostUiBridge | undefined;
+    kernel.registerPlugin({
+      manifest: extManifest({ id: "ui-consumer", uiSlots: undefined, routes: undefined, commands: undefined }),
+      setup(ctx) {
+        resolvedUi = ctx.requireService(HOST_UI_TOKEN);
+      },
+    });
+
+    const confirmOptions: HostUiConfirmOptions = { title: "Proceed?", destructive: false };
+    const notifyOptions: HostUiNotifyOptions = { title: "Updated", tone: "success" };
+
+    expect(resolvedUi).toBe(customUi);
+    await expect(resolvedUi?.confirm(confirmOptions)).resolves.toBe(true);
+    resolvedUi?.notify(notifyOptions);
+    await expect(resolvedUi?.copyText("copied")).resolves.toBe(true);
+    await expect(resolvedUi?.openExternal("https://example.com/docs")).resolves.toBe(true);
+
+    expect(confirm).toHaveBeenCalledWith(confirmOptions);
+    expect(notify).toHaveBeenCalledWith(notifyOptions);
+    expect(copyText).toHaveBeenCalledWith("copied");
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/docs");
+
+    const noopUi = createNoopHostUi();
+    kernel.registerService(HOST_UI_TOKEN, noopUi);
+    expect(kernel.requireService(HOST_UI_TOKEN)).toBe(noopUi);
   });
 });

@@ -22,8 +22,10 @@ export {
 } from "./lifecycle";
 export {
   CompositeDisposable,
+  HOST_UI_TOKEN,
   createMemoryHostStorage,
   createNamespacedStorage,
+  createNoopHostUi,
   matchesClientEventFilter,
   toDisposable,
   type ClientCommandDecl,
@@ -41,6 +43,10 @@ export {
   type HostQueryValue,
   type HostSettingsTarget,
   type HostStorage,
+  type HostUiBridge,
+  type HostUiConfirmOptions,
+  type HostUiNotifyOptions,
+  type HostUiTone,
   type ServerPluginDescriptor,
 } from "./host";
 export {

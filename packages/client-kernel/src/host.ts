@@ -1,3 +1,4 @@
+import { createServiceToken, type ServiceToken } from "./lifecycle";
 import type { ClientPluginManifest } from "./manifest";
 
 /** Minimal disposal contract matching VS Code/editor extension hosts. */
@@ -221,4 +222,53 @@ export interface ClientContributionEntry<T = unknown> {
 export interface ServerPluginDescriptor {
   readonly id: string;
   readonly enabled: boolean;
+}
+
+/** Semantic tone for host UI notifications. */
+export type HostUiTone = "neutral" | "success" | "warn" | "danger";
+
+/** Options passed to [`HostUiBridge.confirm`]. */
+export interface HostUiConfirmOptions {
+  readonly title: string;
+  readonly message?: string;
+  readonly confirmLabel?: string;
+  readonly cancelLabel?: string;
+  readonly destructive?: boolean;
+}
+
+/** Options passed to [`HostUiBridge.notify`]. */
+export interface HostUiNotifyOptions {
+  readonly title: string;
+  readonly body?: string;
+  readonly tone?: HostUiTone;
+  readonly durationMs?: number;
+}
+
+/** Platform-neutral UI interaction port injected into extensions by the host shell. */
+export interface HostUiBridge {
+  confirm(options: HostUiConfirmOptions): Promise<boolean>;
+  notify(options: HostUiNotifyOptions): void;
+  copyText(text: string): Promise<boolean>;
+  openExternal(url: string): Promise<boolean>;
+}
+
+/** Well-known host service token providing shell-agnostic confirmations, notifications, clipboard copy, and external links. */
+export const HOST_UI_TOKEN: ServiceToken<HostUiBridge> = createServiceToken<HostUiBridge>("host.ui");
+
+/** Creates a safe no-op [`HostUiBridge`] instance (suitable for tests and headless shells). */
+export function createNoopHostUi(): HostUiBridge {
+  return {
+    confirm(): Promise<boolean> {
+      return Promise.resolve(false);
+    },
+    notify(): void {
+      // Intentional no-op for headless and test shells.
+    },
+    copyText(): Promise<boolean> {
+      return Promise.resolve(false);
+    },
+    openExternal(): Promise<boolean> {
+      return Promise.resolve(false);
+    },
+  };
 }

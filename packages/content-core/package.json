@@ -16,7 +16,9 @@
     "./mathLayout": "./src/mathLayout.ts",
     "./mathDelimiters": "./src/mathDelimiters.ts",
     "./storyText": "./src/storyText.ts",
-    "./thumbHash": "./src/thumbHash.ts"
+    "./thumbHash": "./src/thumbHash.ts",
+    "./mentions": "./src/mentions.ts",
+    "./composer": "./src/composer.ts"
   },
   "engines": {
     "node": "^22.18.0"

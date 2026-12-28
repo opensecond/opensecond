@@ -153,9 +153,14 @@ function resolveLocalModule(fromFile: string, spec: string): string | null {
   const base = path.resolve(path.dirname(fromFile), spec);
   const candidates: string[] = [base, `${base}.ts`, `${base}.tsx`, `${base}.mts`, path.join(base, "index.ts")];
   if (base.endsWith(".js")) {
-    candidates.push(`${base.slice(0, -3)}.ts`);
+    const stem = base.slice(0, -3);
+    candidates.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.mts`);
   } else if (base.endsWith(".mjs")) {
-    candidates.push(`${base.slice(0, -4)}.mts`);
+    const stem = base.slice(0, -4);
+    candidates.push(`${stem}.mts`, `${stem}.ts`);
+  } else if (base.endsWith(".jsx")) {
+    const stem = base.slice(0, -4);
+    candidates.push(`${stem}.tsx`, `${stem}.ts`);
   }
   for (const candidate of candidates) {
     try {
