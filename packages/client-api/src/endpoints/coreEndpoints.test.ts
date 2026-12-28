@@ -672,7 +672,7 @@ describe("core providers endpoint client", () => {
     expect(providerPath("Home (PC)", "team/1")).toBe("/api/providers/Home%20(PC)/team%2F1");
     expect(providerRegistryInstallPath("Home (PC)")).toBe("/api/providers/Home%20(PC)/registry");
     expect(providerRegistryUpdatePath("Home (PC)", "amp-acp")).toBe("/api/providers/Home%20(PC)/amp-acp/update");
-    expect(poolPath("home/claude")).toBe("/api/pools/home%2Fclaude");
+    expect(poolPath("primary/claude")).toBe("/api/pools/primary%2Fclaude");
     expect(computePolicyPath("policy/default")).toBe("/api/compute/policies/policy%2Fdefault");
   });
 
@@ -697,11 +697,11 @@ describe("core providers endpoint client", () => {
     await providers.savePreferences(samplePrefs);
     await providers.listPools();
     await providers.listPools(controller.signal);
-    await providers.getPool("home/claude");
-    await providers.getPool("home/claude", controller.signal);
+    await providers.getPool("primary/claude");
+    await providers.getPool("primary/claude", controller.signal);
     await providers.createPool(samplePoolWrite);
-    await providers.updatePool("home/claude", samplePoolWrite);
-    expect(await providers.deletePool("home/claude")).toBeUndefined();
+    await providers.updatePool("primary/claude", samplePoolWrite);
+    expect(await providers.deletePool("primary/claude")).toBeUndefined();
     await providers.getFailoverHistory();
     await providers.getFailoverHistory({ pool: "  ", instance: "", device: " " });
     await providers.getFailoverHistory(
@@ -753,11 +753,11 @@ describe("core providers endpoint client", () => {
       { method: "PUT", path: PROVIDER_PREFERENCES_PATH, body: samplePrefs, options: undefined },
       { method: "GET", path: POOLS_PATH, query: undefined, options: undefined },
       { method: "GET", path: POOLS_PATH, query: undefined, options: { signal: controller.signal } },
-      { method: "GET", path: "/api/pools/home%2Fclaude", query: undefined, options: undefined },
-      { method: "GET", path: "/api/pools/home%2Fclaude", query: undefined, options: { signal: controller.signal } },
+      { method: "GET", path: "/api/pools/primary%2Fclaude", query: undefined, options: undefined },
+      { method: "GET", path: "/api/pools/primary%2Fclaude", query: undefined, options: { signal: controller.signal } },
       { method: "POST", path: POOLS_PATH, body: samplePoolWrite, options: undefined },
-      { method: "PUT", path: "/api/pools/home%2Fclaude", body: samplePoolWrite, options: undefined },
-      { method: "DELETE", path: "/api/pools/home%2Fclaude", options: undefined },
+      { method: "PUT", path: "/api/pools/primary%2Fclaude", body: samplePoolWrite, options: undefined },
+      { method: "DELETE", path: "/api/pools/primary%2Fclaude", options: undefined },
       { method: "GET", path: POOL_FAILOVER_HISTORY_PATH, query: undefined, options: undefined },
       { method: "GET", path: POOL_FAILOVER_HISTORY_PATH, query: undefined, options: undefined },
       {
