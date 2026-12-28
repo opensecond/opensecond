@@ -139,6 +139,11 @@ export {
 export {
   createOutboxProcessor,
   generateClientId,
+  type CreateNoteMutationPayload,
+  type CreateTaskMutationPayload,
+  type DecideApprovalMutationPayload,
+  type DiarySaveMutationPayload,
+  type DurableMutationEntry,
   type LocalOpsReportEntry,
   type OpsReportOutboxPayload,
   type OpsReviewReason,
@@ -147,6 +152,7 @@ export {
   type OutboxProcessor,
   type OutboxProcessorOptions,
   type PatchRoomOutboxPayload,
+  type PinMessageMutationPayload,
   type SeenOutboxPayload,
   type SendMessageOutboxPayload,
 } from "./outbox";
