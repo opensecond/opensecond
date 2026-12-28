@@ -1,3 +1,5 @@
+import { DARK_COLORS, LIGHT_COLORS, type SemanticColors } from "@opensecond/design-tokens/colors";
+
 /**
  * Morning and Evening: the one palette, light and dark, shared with the website. Warm paper and a warm charcoal, ink
  * on top; cheer stays at the edges. Selection, focus, progress and the primary action use the ink itself. The one hue
@@ -65,24 +67,64 @@ export interface Palette {
   ringNeeds: string;
 }
 
-const light: Palette = {
-  bgPrimary: "#FFFFFF",
-  bgSecondary: "#FBF8F2",
-  bgTertiary: "#F7F3EA",
-  bgScrim: "rgba(28, 25, 23, 0.32)",
-  surfaceL1: "#FFFFFF",
-  surfaceL2: "#FFFFFF",
-  surfaceL3: "#F7F3EA",
-  surfaceL4: "#F1EBDF",
-  borderLight: "rgba(40, 28, 12, 0.11)",
-  borderDefault: "rgba(40, 28, 12, 0.18)",
-  borderHeavy: "rgba(40, 28, 12, 0.34)",
-  textPrimary: "#1B1712",
-  textSecondary: "#5F564B",
-  textTertiary: "#756B5F",
-  cta: "#1B1712",
-  ctaHover: "#36302A",
-  ctaFg: "#FFFFFF",
+type DesktopOnlyPalette = Pick<
+  Palette,
+  | "controlRest"
+  | "controlFill"
+  | "controlFillHover"
+  | "controlActive"
+  | "controlEdge"
+  | "controlOff"
+  | "navHover"
+  | "popoverBg"
+  | "inputBg"
+  | "statusWarning"
+  | "statusError"
+  | "statusSuccessBg"
+  | "statusWarningBg"
+  | "statusErrorBg"
+  | "statusWarningText"
+  | "statusErrorText"
+  | "ringNeeds"
+>;
+
+function createPalette(colors: SemanticColors, desktop: DesktopOnlyPalette): Palette {
+  return {
+    bgPrimary: colors.bgPrimary,
+    bgSecondary: colors.bgSecondary,
+    bgTertiary: colors.bgTertiary,
+    bgScrim: colors.bgScrim,
+    surfaceL1: colors.surfaceL1,
+    surfaceL2: colors.surfaceL2,
+    surfaceL3: colors.surfaceL3,
+    surfaceL4: colors.surfaceL4,
+    borderLight: colors.borderLight,
+    borderDefault: colors.borderDefault,
+    borderHeavy: colors.borderHeavy,
+    textPrimary: colors.textPrimary,
+    textSecondary: colors.textSecondary,
+    textTertiary: colors.textTertiary,
+    cta: colors.cta,
+    ctaHover: colors.ctaHover,
+    ctaFg: colors.ctaFg,
+    statusSuccess: colors.statusSuccess,
+    statusSuccessText: colors.statusSuccess,
+    selectedBg: colors.selectedBg,
+    insetBg: colors.insetBg,
+    desktopSidebar: colors.bgSecondary,
+    desktopContent: colors.bgPrimary,
+    desktopRaised: colors.surfaceL1,
+    desktopRaisedHigh: colors.surfaceL2,
+    sun: colors.sun,
+    sunHover: colors.sunHover,
+    sunInk: colors.sunInk,
+    sunSoft: colors.sunSoft,
+    sunText: colors.sunText,
+    ...desktop,
+  };
+}
+
+const light: Palette = createPalette(LIGHT_COLORS, {
   controlRest: "#FFFFFF",
   controlFill: "rgba(40, 28, 12, 0.045)",
   controlFillHover: "rgba(40, 28, 12, 0.07)",
@@ -92,47 +134,17 @@ const light: Palette = {
   navHover: "rgba(40, 28, 12, 0.045)",
   popoverBg: "#FFFFFF",
   inputBg: "#FFFFFF",
-  statusSuccess: "#1F7A4D",
   statusWarning: "hsl(36 90% 40%)",
   statusError: "hsl(0 70% 48%)",
   statusSuccessBg: "rgba(40, 28, 12, 0.045)",
   statusWarningBg: "rgba(40, 28, 12, 0.045)",
   statusErrorBg: "hsl(0 70% 48% / 0.08)",
-  statusSuccessText: "#1F7A4D",
   statusWarningText: "hsl(30 90% 30%)",
   statusErrorText: "hsl(0 70% 40%)",
-  selectedBg: "#F1EBDF",
-  insetBg: "#F7F3EA",
-  desktopSidebar: "#FBF8F2",
-  desktopContent: "#FFFFFF",
-  desktopRaised: "#FFFFFF",
-  desktopRaisedHigh: "#FFFFFF",
-  sun: "#FFB84D",
-  sunHover: "#FFA92B",
-  sunInk: "#1B1712",
-  sunSoft: "#FFF3DE",
-  sunText: "#9A5B00",
   ringNeeds: "#D97706",
-};
+});
 
-const dark: Palette = {
-  bgPrimary: "#121110",
-  bgSecondary: "#181715",
-  bgTertiary: "#22201D",
-  bgScrim: "rgba(0, 0, 0, 0.6)",
-  surfaceL1: "#1A1917",
-  surfaceL2: "#22201D",
-  surfaceL3: "#22201D",
-  surfaceL4: "#2A2724",
-  borderLight: "rgba(255, 248, 238, 0.1)",
-  borderDefault: "rgba(255, 248, 238, 0.16)",
-  borderHeavy: "rgba(255, 248, 238, 0.32)",
-  textPrimary: "#F5F2EC",
-  textSecondary: "#B2ABA1",
-  textTertiary: "#989186",
-  cta: "#F5F2EC",
-  ctaHover: "#E2DDD5",
-  ctaFg: "#121110",
+const dark: Palette = createPalette(DARK_COLORS, {
   controlRest: "#22201D",
   controlFill: "rgba(255, 248, 238, 0.05)",
   controlFillHover: "rgba(255, 248, 238, 0.08)",
@@ -142,27 +154,14 @@ const dark: Palette = {
   navHover: "rgba(255, 248, 238, 0.05)",
   popoverBg: "#22201D",
   inputBg: "#1A1917",
-  statusSuccess: "#7FD3A3",
   statusWarning: "hsl(40 70% 62%)",
   statusError: "hsl(0 80% 68%)",
   statusSuccessBg: "rgba(255, 248, 238, 0.06)",
   statusWarningBg: "rgba(255, 248, 238, 0.06)",
   statusErrorBg: "hsl(0 80% 68% / 0.12)",
-  statusSuccessText: "#7FD3A3",
   statusWarningText: "hsl(40 70% 70%)",
   statusErrorText: "hsl(0 80% 76%)",
-  selectedBg: "#22201D",
-  insetBg: "#22201D",
-  desktopSidebar: "#181715",
-  desktopContent: "#121110",
-  desktopRaised: "#1A1917",
-  desktopRaisedHigh: "#22201D",
-  sun: "#FFB84D",
-  sunHover: "#FFC56B",
-  sunInk: "#161412",
-  sunSoft: "rgba(255, 184, 77, 0.1)",
-  sunText: "#FFC56B",
   ringNeeds: "#FFB84D",
-};
+});
 
 export const PALETTES: Readonly<Record<"light" | "dark", Palette>> = { light, dark };

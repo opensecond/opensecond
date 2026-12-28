@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { DARK_COLORS, LIGHT_COLORS } from "@opensecond/design-tokens/colors";
 import { describe, expect, it } from "vitest";
 import { APPEARANCE_LABELS, APPEARANCE_STORAGE_KEY, builtInTheme, readSavedAppearance, saveAppearance } from "./builtIn.ts";
 import { contrastRatio } from "./colorMath.ts";
@@ -93,6 +94,47 @@ describe("Theme tokens", () => {
       expect(contrastRatio(p.ctaFg, p.cta)).toBeGreaterThanOrEqual(4.5);
     });
   }
+
+  it("aligns shared semantic palette tokens with @opensecond/design-tokens/colors", () => {
+    const sharedCases = [
+      ["light", LIGHT_COLORS],
+      ["dark", DARK_COLORS],
+    ] as const;
+    for (const [scheme, tokens] of sharedCases) {
+      expect(PALETTES[scheme]).toMatchObject({
+        bgPrimary: tokens.bgPrimary,
+        bgSecondary: tokens.bgSecondary,
+        bgTertiary: tokens.bgTertiary,
+        bgScrim: tokens.bgScrim,
+        surfaceL1: tokens.surfaceL1,
+        surfaceL2: tokens.surfaceL2,
+        surfaceL3: tokens.surfaceL3,
+        surfaceL4: tokens.surfaceL4,
+        borderLight: tokens.borderLight,
+        borderDefault: tokens.borderDefault,
+        borderHeavy: tokens.borderHeavy,
+        textPrimary: tokens.textPrimary,
+        textSecondary: tokens.textSecondary,
+        textTertiary: tokens.textTertiary,
+        cta: tokens.cta,
+        ctaHover: tokens.ctaHover,
+        ctaFg: tokens.ctaFg,
+        selectedBg: tokens.selectedBg,
+        insetBg: tokens.insetBg,
+        desktopSidebar: tokens.bgSecondary,
+        desktopContent: tokens.bgPrimary,
+        desktopRaised: tokens.surfaceL1,
+        desktopRaisedHigh: tokens.surfaceL2,
+        sun: tokens.sun,
+        sunHover: tokens.sunHover,
+        sunInk: tokens.sunInk,
+        sunSoft: tokens.sunSoft,
+        sunText: tokens.sunText,
+        statusSuccess: tokens.statusSuccess,
+        statusSuccessText: tokens.statusSuccess,
+      });
+    }
+  });
 
   it("keeps the appearance someone picks on this device and ignores anything else stored there", () => {
     localStorage.removeItem(APPEARANCE_STORAGE_KEY);

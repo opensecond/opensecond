@@ -25,6 +25,7 @@ import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { PREVIEW_FACTS } from "@/features/phase4PreviewData.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { LockSnapshot, UpdaterStatus } from "@/shared/ipc.ts";
+import { desktopPerf, getDesktopPerfSnapshot } from "@/state/clientPerf.ts";
 import { loadQuietHours, saveQuietHours, type QuietHoursConfig } from "@/state/quietHours.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -1019,6 +1020,11 @@ interface ShortcutItem {
   category: string;
 }
 
+function formatPerfMs(ms: number): string {
+  if (!Number.isFinite(ms)) return "0 ms";
+  return `${Math.round(ms * 10) / 10} ms`;
+}
+
 /** Settings pane: Searchable OS-aware Keyboard Shortcuts reference, Diagnostics loop report, and Connect switcher. */
 export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
   const store = useWorkspaceStoreApi();
@@ -1028,6 +1034,22 @@ export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
   const [filter, setFilter] = useState("");
   const [loop, setLoop] = useState<LoopReport | null>(null);
   const [loadingLoop, setLoadingLoop] = useState(false);
+  const [perfSnap, setPerfSnap] = useState(() => getDesktopPerfSnapshot());
+
+  const perfSummaryEntries = useMemo(
+    () => Object.entries(perfSnap.summaryByKind).sort(([a], [b]) => a.localeCompare(b)),
+    [perfSnap.summaryByKind],
+  );
+  const perfCounterEntries = useMemo(() => Object.entries(perfSnap.counters).sort(([a], [b]) => a.localeCompare(b)), [perfSnap.counters]);
+
+  const refreshPerf = () => {
+    setPerfSnap(getDesktopPerfSnapshot());
+  };
+
+  const clearPerf = () => {
+    desktopPerf.clear();
+    setPerfSnap(getDesktopPerfSnapshot());
+  };
 
   const mod = isMac ? "⌘" : "Ctrl";
   const shortcuts: readonly ShortcutItem[] = useMemo(
@@ -1171,6 +1193,77 @@ export function SettingsAdvancedPane({ isMac }: { isMac: boolean }) {
                   Slow ticks: {loop.slow.map((s) => `${s.what} (${s.ms} ms)`).join(", ")}
                 </div>
               )}
+            </div>
+          )}
+        </CardBody>
+      </Card>
+
+      {/* Client Performance */}
+      <Card data-testid="settings-client-perf-card">
+        <CardBody className="flex flex-col gap-3 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
+              <Icon name="activity" className="h-4 w-4 text-[var(--eh-text-muted)]" />
+              <span>Client Performance</span>
+              <Badge tone="neutral" data-testid="client-perf-capacity">
+                {perfSnap.spans.length} / {perfSnap.capacity} spans
+              </Badge>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="client-perf-refresh"
+                iconLeft={<Icon name="refresh" className="h-3.5 w-3.5" />}
+                onClick={refreshPerf}
+              >
+                Refresh
+              </Button>
+              <Button size="sm" variant="ghost" data-testid="client-perf-clear" onClick={clearPerf}>
+                Clear
+              </Button>
+            </div>
+          </div>
+
+          {perfSummaryEntries.length === 0 ? (
+            <div className="text-caption text-[var(--eh-text-muted)]" data-testid="client-perf-empty">
+              No client spans recorded yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)]">
+              <table className="w-full border-collapse text-left text-caption tabular-nums" data-testid="client-perf-summary-table">
+                <thead>
+                  <tr className="border-b border-[var(--eh-border-subtle)] text-micro text-[var(--eh-text-faint)]">
+                    <th className="px-3 py-1.5 font-medium">Span</th>
+                    <th className="px-3 py-1.5 text-right font-medium">Count</th>
+                    <th className="px-3 py-1.5 text-right font-medium">p50</th>
+                    <th className="px-3 py-1.5 text-right font-medium">p95</th>
+                    <th className="px-3 py-1.5 text-right font-medium">Max</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--eh-border-subtle)]">
+                  {perfSummaryEntries.map(([name, metric]) => (
+                    <tr key={name} data-testid={`client-perf-row-${name}`}>
+                      <td className="px-3 py-1.5 font-mono text-[var(--eh-text)]">{name}</td>
+                      <td className="px-3 py-1.5 text-right text-[var(--eh-text-muted)]">{metric.count}</td>
+                      <td className="px-3 py-1.5 text-right text-[var(--eh-text-muted)]">{formatPerfMs(metric.p50Ms)}</td>
+                      <td className="px-3 py-1.5 text-right text-[var(--eh-text-muted)]">{formatPerfMs(metric.p95Ms)}</td>
+                      <td className="px-3 py-1.5 text-right text-[var(--eh-text-muted)]">{formatPerfMs(metric.maxMs)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {perfCounterEntries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="client-perf-counters">
+              <span className="text-micro font-medium text-[var(--eh-text-faint)]">Counters:</span>
+              {perfCounterEntries.map(([name, value]) => (
+                <Badge key={name} tone="neutral" data-testid={`client-perf-counter-${name}`}>
+                  <span className="font-mono">{name}</span>: {value}
+                </Badge>
+              ))}
             </div>
           )}
         </CardBody>
