@@ -7,7 +7,7 @@ export {
   type ClientPluginManifest,
   type ClientSlotKind,
   type ClientUiSlotDecl,
-} from "./manifest";
+} from "./manifest.js";
 export {
   HOST_HTTP_TOKEN,
   HOST_NAVIGATION_TOKEN,
@@ -19,11 +19,13 @@ export {
   type ClientPluginContext,
   type ClientPluginHooks,
   type ServiceToken,
-} from "./lifecycle";
+} from "./lifecycle.js";
 export {
   CompositeDisposable,
+  HOST_UI_TOKEN,
   createMemoryHostStorage,
   createNamespacedStorage,
+  createNoopHostUi,
   matchesClientEventFilter,
   toDisposable,
   type ClientCommandDecl,
@@ -41,8 +43,12 @@ export {
   type HostQueryValue,
   type HostSettingsTarget,
   type HostStorage,
+  type HostUiBridge,
+  type HostUiConfirmOptions,
+  type HostUiNotifyOptions,
+  type HostUiTone,
   type ServerPluginDescriptor,
-} from "./host";
+} from "./host.js";
 export {
   createClientKernel,
   type ClientKernel,
@@ -52,7 +58,7 @@ export {
   type ClientSlotEntry,
   type ClientSlotLoader,
   type LifecycleDispatchResult,
-} from "./registry";
+} from "./registry.js";
 export {
   DEFAULT_PERF_BUFFER_CAPACITY,
   createClientPerfBuffer,
@@ -65,7 +71,7 @@ export {
   type ClientPerfSpanEnd,
   type ClientPerfSpanKind,
   type ClientPerfSummary,
-} from "./perf";
+} from "./perf.js";
 export {
   MAX_EXTENSION_VIEW_DEPTH,
   validateExtensionViewDocument,
@@ -85,4 +91,4 @@ export {
   type ExtensionViewSectionNode,
   type ExtensionViewToggleRowNode,
   type ExtensionViewTone,
-} from "./ui";
+} from "./ui.js";

@@ -11,8 +11,14 @@ import {
   type Disposable,
   type HostStorage,
   type ServerPluginDescriptor,
-} from "./host";
-import { HOST_STORAGE_TOKEN, type ClientLifecycleEvent, type ClientPlugin, type ClientPluginContext, type ServiceToken } from "./lifecycle";
+} from "./host.js";
+import {
+  HOST_STORAGE_TOKEN,
+  type ClientLifecycleEvent,
+  type ClientPlugin,
+  type ClientPluginContext,
+  type ServiceToken,
+} from "./lifecycle.js";
 import {
   validateClientManifest,
   type ClientActivationEvent,
@@ -20,7 +26,7 @@ import {
   type ClientPluginManifest,
   type ClientSlotKind,
   type ClientUiSlotDecl,
-} from "./manifest";
+} from "./manifest.js";
 
 /** Dynamic loader returning a lazily loaded UI slot component. */
 export type ClientSlotLoader<TComponent = unknown> = () => Promise<{ default: TComponent }>;

@@ -1,5 +1,5 @@
-import type { ClientEventFilter, ClientLiveEvent, Disposable, HostHttpClient, HostNavigation, HostStorage } from "./host";
-import type { ClientPlatform, ClientPluginManifest } from "./manifest";
+import type { ClientEventFilter, ClientLiveEvent, Disposable, HostHttpClient, HostNavigation, HostStorage } from "./host.js";
+import type { ClientPlatform, ClientPluginManifest } from "./manifest.js";
 
 /** Coarse link classification shared across mobile and desktop lifecycle events. */
 export type ClientNetworkLinkKind = "wifi" | "cellular" | "ethernet" | "offline" | "unknown";

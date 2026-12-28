@@ -14,16 +14,43 @@
     "./perf": "./src/perf.ts",
     "./ui": "./src/ui.ts"
   },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./host": {
+        "types": "./dist/host.d.ts",
+        "import": "./dist/host.js"
+      },
+      "./perf": {
+        "types": "./dist/perf.d.ts",
+        "import": "./dist/perf.js"
+      },
+      "./ui": {
+        "types": "./dist/ui.d.ts",
+        "import": "./dist/ui.js"
+      }
+    }
+  },
   "engines": {
     "node": "^22.18.0"
   },
   "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check:build": "pnpm run build && node --input-type=module -e \"import { existsSync, readFileSync, statSync } from 'node:fs'; import { resolve } from 'node:path'; import { pathToFileURL } from 'node:url'; const pkg = JSON.parse(readFileSync('package.json', 'utf8')); const pc = pkg.publishConfig ?? {}; const required = [pc.main, pc.types]; const imports = []; for (const [subpath, entry] of Object.entries(pc.exports ?? {})) { if (!entry || typeof entry.import !== 'string' || typeof entry.types !== 'string') throw new Error('Invalid publishConfig.exports entry for ' + subpath); required.push(entry.import, entry.types); imports.push(entry.import); } if (imports.length === 0) throw new Error('publishConfig.exports is empty'); for (const rel of required) { if (typeof rel !== 'string' || !rel.startsWith('./dist/') || !existsSync(rel) || !statSync(rel).isFile()) throw new Error('Missing build artifact: ' + String(rel)); } for (const rel of imports) { await import(pathToFileURL(resolve(rel)).href); }\"",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test"
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test && pnpm run check:build"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",

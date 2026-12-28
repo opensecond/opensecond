@@ -7,7 +7,7 @@ import {
   type ClientLifecycleEvent,
   type ClientPlugin,
   type ClientPluginManifest,
-} from "./index";
+} from "./index.js";
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
   let resolve!: (value: T) => void;

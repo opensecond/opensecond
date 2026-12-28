@@ -6,7 +6,7 @@ import {
   type ExtensionViewActionEvent,
   type ExtensionViewDocument,
   type ExtensionViewNode,
-} from "./ui";
+} from "./ui.js";
 
 function buildNestedSections(depth: number): ExtensionViewNode {
   let node: ExtensionViewNode = {

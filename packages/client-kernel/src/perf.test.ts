@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PERF_BUFFER_CAPACITY, createClientPerfBuffer } from "./index";
+import { DEFAULT_PERF_BUFFER_CAPACITY, createClientPerfBuffer } from "./index.js";
 
 describe("createClientPerfBuffer", () => {
   it("uses default capacity 256 and normalizes invalid custom capacities", () => {
