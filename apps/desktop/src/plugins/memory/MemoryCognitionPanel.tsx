@@ -31,6 +31,16 @@ const REVIEW_OUTCOMES: { value: MemoryRetentionOutcome; label: string }[] = [
   { value: "ignore", label: "Ignore" },
 ];
 
+const ROW_CARD = "rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)]";
+const INITIAL_LINK_FORM = { fromConcept: "", fromTitle: "", toConcept: "", toTitle: "", weight: "1.0", rationale: "" };
+const toFilterOptions = (allLabel: string, values: readonly string[]) => [
+  { value: "", label: allLabel },
+  ...values.map((value) => ({ value, label: value })),
+];
+const GROUNDING_OPTIONS = toFilterOptions("All statuses", ["grounded", "low_trust", "ungrounded", "held", "superseded", "contested"]);
+const REVISION_OPTIONS = toFilterOptions("All outcomes", ["superseded", "conflict_resolved", "rejected_by_entrenchment", "contested"]);
+const HEALTH_OPTIONS = toFilterOptions("All", ["due", "fading", "solid", "new"]);
+
 const statusTone = getMemoryStatusTone;
 const pct = formatMemoryPercent;
 
@@ -46,68 +56,64 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
   const client = useWorkspace((s) => s.getClient());
   const { pushToast } = useToast();
 
-  // Grounding & Revisions
   const [groundingFilter, setGroundingFilter] = useState("");
   const [revisionFilter, setRevisionFilter] = useState("");
   const [grounding, setGrounding] = useState<MemoryGroundingResponse | null>(null);
   const [revisions, setRevisions] = useState<MemoryRevisionsResponse | null>(null);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
-  // Concept Graph
   const [focusConcept, setFocusConcept] = useState("");
   const [maxHops, setMaxHops] = useState("1");
   const [graph, setGraph] = useState<MemoryGraphResponse | null>(null);
-  const [fromConcept, setFromConcept] = useState("");
-  const [fromTitle, setFromTitle] = useState("");
-  const [toConcept, setToConcept] = useState("");
-  const [toTitle, setToTitle] = useState("");
+  const [linkForm, setLinkForm] = useState(INITIAL_LINK_FORM);
   const [linkKind, setLinkKind] = useState<MemoryConceptLinkKind>("requires");
-  const [linkWeight, setLinkWeight] = useState("1.0");
-  const [linkRationale, setLinkRationale] = useState("");
   const [linkShared, setLinkShared] = useState(false);
 
-  // FSRS-5 Retention
   const [healthFilter, setHealthFilter] = useState("");
   const [belowOnly, setBelowOnly] = useState(false);
   const [retention, setRetention] = useState<MemoryRetentionResponse | null>(null);
   const [lastInterval, setLastInterval] = useState<Record<string, string>>({});
-
   const [error, setError] = useState<string | null>(null);
+
+  const patchLinkForm = (patch: Partial<typeof INITIAL_LINK_FORM>) => setLinkForm((cur) => ({ ...cur, ...patch }));
+  const toastError = (title: string, err: unknown) =>
+    pushToast({ title, description: err instanceof Error ? err.message : "", tone: "danger" });
+  const runLoad = useCallback(async (fallback: string, load: () => Promise<void>) => {
+    setError(null);
+    try {
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : fallback);
+    }
+  }, []);
 
   const loadGrounding = useCallback(async () => {
     if (!client || typeof client.getMemoryGrounding !== "function" || typeof client.getMemoryRevisions !== "function") return;
-    setError(null);
-    try {
+    await runLoad("Could not load grounding and revisions", async () => {
       const [g, r] = await Promise.all([
         client.getMemoryGrounding({ ...(groundingFilter ? { status: groundingFilter } : {}), limit: 30 }),
         client.getMemoryRevisions({ ...(revisionFilter ? { outcome: revisionFilter } : {}), limit: 30 }),
       ]);
       setGrounding(g);
       setRevisions(r);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load grounding and revisions");
-    }
-  }, [client, groundingFilter, revisionFilter]);
+    });
+  }, [client, groundingFilter, revisionFilter, runLoad]);
 
   const loadGraph = useCallback(async () => {
     if (!client || typeof client.getMemoryGraph !== "function") return;
-    setError(null);
-    try {
+    await runLoad("Could not load concept graph", async () => {
       setGraph(
         await client.getMemoryGraph({
           ...(spaceId ? { spaceId } : {}),
           ...(focusConcept ? { conceptId: focusConcept, maxHops: Number(maxHops) || 1 } : {}),
         }),
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load concept graph");
-    }
-  }, [client, focusConcept, maxHops, spaceId]);
+    });
+  }, [client, focusConcept, maxHops, runLoad, spaceId]);
 
   const loadRetention = useCallback(async () => {
     if (!client || typeof client.getMemoryRetention !== "function") return;
-    setError(null);
-    try {
+    await runLoad("Could not load retention items", async () => {
       setRetention(
         await client.getMemoryRetention({
           ...(spaceId ? { spaceId } : {}),
@@ -116,10 +122,8 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
           limit: 50,
         }),
       );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load retention items");
-    }
-  }, [belowOnly, client, healthFilter, spaceId]);
+    });
+  }, [belowOnly, client, healthFilter, runLoad, spaceId]);
 
   useEffect(() => {
     if (tab === "grounding") loadGrounding().catch(() => undefined);
@@ -136,35 +140,33 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
       await loadGrounding();
       onMutated();
     } catch (err) {
-      pushToast({ title: "Could not resolve conflict", description: err instanceof Error ? err.message : "", tone: "danger" });
+      toastError("Could not resolve conflict", err);
     } finally {
       setResolvingId(null);
     }
   };
 
   const handleAddLink = async () => {
-    if (!client || !fromConcept.trim() || !toConcept.trim()) return;
+    const fromConceptId = linkForm.fromConcept.trim();
+    const toConceptId = linkForm.toConcept.trim();
+    if (!client || !fromConceptId || !toConceptId) return;
     try {
       await client.upsertMemoryGraphLink({
-        fromConceptId: fromConcept.trim(),
-        toConceptId: toConcept.trim(),
+        fromConceptId,
+        toConceptId,
         kind: linkKind,
-        weight: Math.min(2, Math.max(0.1, Number(linkWeight) || 1)),
-        ...(linkRationale.trim() ? { rationale: linkRationale.trim() } : {}),
+        weight: Math.min(2, Math.max(0.1, Number(linkForm.weight) || 1)),
+        ...(linkForm.rationale.trim() ? { rationale: linkForm.rationale.trim() } : {}),
         ...(linkShared ? { shared: true } : spaceId ? { spaceId } : {}),
-        ...(fromTitle.trim() ? { fromTitle: fromTitle.trim() } : {}),
-        ...(toTitle.trim() ? { toTitle: toTitle.trim() } : {}),
+        ...(linkForm.fromTitle.trim() ? { fromTitle: linkForm.fromTitle.trim() } : {}),
+        ...(linkForm.toTitle.trim() ? { toTitle: linkForm.toTitle.trim() } : {}),
       });
-      setFromConcept("");
-      setFromTitle("");
-      setToConcept("");
-      setToTitle("");
-      setLinkRationale("");
+      setLinkForm(INITIAL_LINK_FORM);
       pushToast({ title: "Linked concepts", tone: "success" });
       await loadGraph();
       onMutated();
     } catch (err) {
-      pushToast({ title: "Could not link concepts", description: err instanceof Error ? err.message : "", tone: "danger" });
+      toastError("Could not link concepts", err);
     }
   };
 
@@ -172,18 +174,11 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
     if (!client) return;
     try {
       const res = await client.reviewMemoryRetention(itemId, { outcome, ...(spaceId ? { spaceId } : {}) });
-      setRetention((cur) =>
-        cur
-          ? {
-              ...cur,
-              items: cur.items.map((it) => (it.itemId === itemId ? res.item : it)),
-            }
-          : cur,
-      );
+      setRetention((cur) => (cur ? { ...cur, items: cur.items.map((it) => (it.itemId === itemId ? res.item : it)) } : cur));
       setLastInterval((cur) => ({ ...cur, [itemId]: `Next ${res.nextIntervalDays.toFixed(1)}d (${res.rating})` }));
       onMutated();
     } catch (err) {
-      pushToast({ title: "Review failed", description: err instanceof Error ? err.message : "", tone: "danger" });
+      toastError("Review failed", err);
     }
   };
 
@@ -197,34 +192,10 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
         <div data-testid="memory-tab-grounding" className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="w-44">
-              <Select
-                label="Grounding status"
-                value={groundingFilter}
-                onChange={setGroundingFilter}
-                options={[
-                  { value: "", label: "All statuses" },
-                  { value: "grounded", label: "grounded" },
-                  { value: "low_trust", label: "low_trust" },
-                  { value: "ungrounded", label: "ungrounded" },
-                  { value: "held", label: "held" },
-                  { value: "superseded", label: "superseded" },
-                  { value: "contested", label: "contested" },
-                ]}
-              />
+              <Select label="Grounding status" value={groundingFilter} onChange={setGroundingFilter} options={GROUNDING_OPTIONS} />
             </div>
             <div className="w-52">
-              <Select
-                label="Revision outcome"
-                value={revisionFilter}
-                onChange={setRevisionFilter}
-                options={[
-                  { value: "", label: "All outcomes" },
-                  { value: "superseded", label: "superseded" },
-                  { value: "conflict_resolved", label: "conflict_resolved" },
-                  { value: "rejected_by_entrenchment", label: "rejected_by_entrenchment" },
-                  { value: "contested", label: "contested" },
-                ]}
-              />
+              <Select label="Revision outcome" value={revisionFilter} onChange={setRevisionFilter} options={REVISION_OPTIONS} />
             </div>
           </div>
 
@@ -277,10 +248,7 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
               <p className="text-caption text-[var(--eh-text-faint)]">No grounding receipts match.</p>
             ) : (
               (grounding?.receipts ?? []).map((r) => (
-                <div
-                  key={r.receiptId}
-                  className="flex flex-col gap-1 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2.5 py-2 text-caption"
-                >
+                <div key={r.receiptId} className={`flex flex-col gap-1 ${ROW_CARD} px-2.5 py-2 text-caption`}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono font-medium text-[var(--eh-text)]">{r.factId ?? r.claimId}</span>
                     <Badge tone={statusTone(r.groundingStatus)}>{r.groundingStatus}</Badge>
@@ -305,10 +273,7 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
               <p className="text-caption text-[var(--eh-text-faint)]">No revision receipts match.</p>
             ) : (
               (revisions?.receipts ?? []).map((rev) => (
-                <div
-                  key={rev.receiptId}
-                  className="flex flex-col gap-1 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2.5 py-2 text-caption"
-                >
+                <div key={rev.receiptId} className={`flex flex-col gap-1 ${ROW_CARD} px-2.5 py-2 text-caption`}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone={statusTone(rev.outcome)}>{rev.outcome}</Badge>
                     <span className="font-mono font-medium text-[var(--eh-text)]">{rev.factId ?? rev.claimId}</span>
@@ -358,7 +323,7 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
                 type="button"
                 data-testid={`memory-graph-node-${n.conceptId}`}
                 onClick={() => setFocusConcept(n.conceptId)}
-                className="flex flex-col gap-1 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-2.5 py-2 text-left text-caption hover:border-[var(--eh-border)]"
+                className={`flex flex-col gap-1 ${ROW_CARD} px-2.5 py-2 text-left text-caption hover:border-[var(--eh-border)]`}
               >
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-[var(--eh-text)]">{n.title}</span>
@@ -400,40 +365,57 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
             ))}
           </div>
 
-          <div
-            data-testid="memory-graph-link-form"
-            className="flex flex-col gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-2.5"
-          >
+          <div data-testid="memory-graph-link-form" className={`flex flex-col gap-2 ${ROW_CARD} p-2.5`}>
             <div className="text-caption font-semibold text-[var(--eh-text)]">Link concepts</div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Input
                 label="From concept ID"
                 inputSize="sm"
                 monospace
-                value={fromConcept}
-                onChange={(e) => setFromConcept(e.target.value)}
+                value={linkForm.fromConcept}
+                onChange={(e) => patchLinkForm({ fromConcept: e.target.value })}
                 placeholder="e.g. systems/raft"
               />
-              <Input label="From title (optional)" inputSize="sm" value={fromTitle} onChange={(e) => setFromTitle(e.target.value)} />
+              <Input
+                label="From title (optional)"
+                inputSize="sm"
+                value={linkForm.fromTitle}
+                onChange={(e) => patchLinkForm({ fromTitle: e.target.value })}
+              />
               <Input
                 label="To concept ID"
                 inputSize="sm"
                 monospace
-                value={toConcept}
-                onChange={(e) => setToConcept(e.target.value)}
+                value={linkForm.toConcept}
+                onChange={(e) => patchLinkForm({ toConcept: e.target.value })}
                 placeholder="e.g. systems/quorums"
               />
-              <Input label="To title (optional)" inputSize="sm" value={toTitle} onChange={(e) => setToTitle(e.target.value)} />
-              <Select label="Kind" value={linkKind} onChange={(v) => setLinkKind(v)} options={LINK_KINDS} />
-              <Input label="Weight (0.1–2.0)" inputSize="sm" value={linkWeight} onChange={(e) => setLinkWeight(e.target.value)} />
+              <Input
+                label="To title (optional)"
+                inputSize="sm"
+                value={linkForm.toTitle}
+                onChange={(e) => patchLinkForm({ toTitle: e.target.value })}
+              />
+              <Select label="Kind" value={linkKind} onChange={setLinkKind} options={LINK_KINDS} />
+              <Input
+                label="Weight (0.1–2.0)"
+                inputSize="sm"
+                value={linkForm.weight}
+                onChange={(e) => patchLinkForm({ weight: e.target.value })}
+              />
             </div>
-            <Input label="Rationale (optional)" inputSize="sm" value={linkRationale} onChange={(e) => setLinkRationale(e.target.value)} />
+            <Input
+              label="Rationale (optional)"
+              inputSize="sm"
+              value={linkForm.rationale}
+              onChange={(e) => patchLinkForm({ rationale: e.target.value })}
+            />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Checkbox label="Shared across Spaces" checked={linkShared} onCheckedChange={setLinkShared} />
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={!fromConcept.trim() || !toConcept.trim()}
+                disabled={!linkForm.fromConcept.trim() || !linkForm.toConcept.trim()}
                 onClick={() => {
                   handleAddLink().catch(() => undefined);
                 }}
@@ -450,18 +432,7 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-3">
               <div className="w-36">
-                <Select
-                  label="Health"
-                  value={healthFilter}
-                  onChange={setHealthFilter}
-                  options={[
-                    { value: "", label: "All" },
-                    { value: "due", label: "due" },
-                    { value: "fading", label: "fading" },
-                    { value: "solid", label: "solid" },
-                    { value: "new", label: "new" },
-                  ]}
-                />
+                <Select label="Health" value={healthFilter} onChange={setHealthFilter} options={HEALTH_OPTIONS} />
               </div>
               <div className="pt-4">
                 <Checkbox label="Below priority floor only" checked={belowOnly} onCheckedChange={setBelowOnly} />
@@ -483,7 +454,7 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
               <div
                 key={item.itemId}
                 data-testid={`memory-retention-item-${item.itemId}`}
-                className="flex flex-col gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] p-2.5 text-caption"
+                className={`flex flex-col gap-2 ${ROW_CARD} p-2.5 text-caption`}
               >
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-[var(--eh-text)]">{item.title}</span>

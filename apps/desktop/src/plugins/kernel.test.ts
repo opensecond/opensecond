@@ -279,7 +279,7 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("registers host SDK tokens, all 8 default built-in extensions, work_strip contribution, and event error accounting", () => {
+  it("registers host SDK tokens, all 8 default built-in extensions, work_strip contribution, and event error accounting", async () => {
     const perf = createClientPerfBuffer({ capacity: 16 });
     const kernel = createDesktopKernel({ services: { perf } });
 
@@ -307,6 +307,17 @@ describe("desktop client kernel lifecycle", () => {
     expect(kernel.resolveSlots("command_palette").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "focus:focus-commands:80",
     ]);
+    // Before lazy slot activation, only eager extensions (focus, memory) expose slots.
+    expect(kernel.resolveSlots("settings_panel").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "focus:focus-settings:60",
+      "memory:memory-settings:60",
+    ]);
+    expect(kernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "memory:memory-sidebar:45",
+    ]);
+
+    await kernel.activateForEvent("onSlot:settings_panel");
+
     expect(kernel.resolveSlots("settings_panel").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "focus:focus-settings:60",
       "memory:memory-settings:60",
@@ -529,9 +540,78 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
+  it("lazily activates simple built-in extensions by slot event, syncs server enablement, and preserves slot overrides", async () => {
+    const kernel = createDesktopKernel();
+
+    // Eager core extensions activate immediately; the 5 simple extensions remain pending.
+    for (const eagerId of ["focus", "memory", "dark"] as const) {
+      expect(kernel.isPluginActivated(eagerId)).toBe(true);
+    }
+    for (const lazyId of ["health", "briefings", "perceive", "wake", "jisr"] as const) {
+      expect(kernel.isPluginActivated(lazyId)).toBe(false);
+    }
+
+    // Server plugin disablement prevents lazy activation until re-enabled.
+    const makeDesc = (id: string, enabled: boolean): PluginDescriptor => ({
+      id,
+      name: id,
+      version: "0.1.0",
+      description: id,
+      enabled,
+      defaultEnabled: true,
+      capabilities: [],
+      hooks: [],
+      migrations: [],
+      uiSlots: [],
+      health: { status: enabled ? "healthy" : "disabled", consecutiveFailures: 0, totalFailures: 0 },
+    });
+    kernel.syncServerPlugins([
+      makeDesc("focus", true),
+      makeDesc("memory", true),
+      makeDesc("dark", true),
+      makeDesc("health", true),
+      makeDesc("briefings", true),
+      makeDesc("perceive", false),
+      makeDesc("wake", true),
+      makeDesc("jisr", true),
+    ]);
+    expect(kernel.isPluginEnabled("perceive")).toBe(false);
+
+    // Explicit test slot override before lazy activation must activate cleanly without clobbering.
+    const overrideLoader = () => Promise.resolve({ default: () => null });
+    kernel.registerSlot("briefings", "briefings-settings", overrideLoader);
+    await waitFor(() => {
+      expect(kernel.isPluginActivated("briefings")).toBe(true);
+      expect(
+        kernel
+          .resolveSlots("settings_panel")
+          .find((slot) => slot.pluginId === "briefings" && slot.declaration.slotId === "briefings-settings")?.loader,
+      ).toBe(overrideLoader);
+    });
+
+    // Activating sidebar_section activates health (briefings already active) without activating wake/jisr/perceive.
+    expect(await kernel.activateForEvent("onSlot:sidebar_section")).toEqual(["health"]);
+    expect(kernel.isPluginActivated("health")).toBe(true);
+    expect(kernel.isPluginActivated("wake")).toBe(false);
+    expect(kernel.isPluginActivated("jisr")).toBe(false);
+    expect(kernel.isPluginActivated("perceive")).toBe(false);
+
+    // Activating settings_panel activates enabled lazy extensions and skips disabled perceive.
+    expect(await kernel.activateForEvent("onSlot:settings_panel")).toEqual(["wake", "jisr"]);
+    expect(kernel.isPluginActivated("wake")).toBe(true);
+    expect(kernel.isPluginActivated("jisr")).toBe(true);
+    expect(kernel.isPluginActivated("perceive")).toBe(false);
+
+    // Re-enabling perceive allows subsequent activation.
+    kernel.syncServerPlugins([makeDesc("perceive", true)]);
+    expect(kernel.isPluginEnabled("perceive")).toBe(true);
+    expect(await kernel.activateForEvent("onSlot:settings_panel")).toEqual(["perceive"]);
+    expect(kernel.isPluginActivated("perceive")).toBe(true);
+  });
+
   it.each(["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const)(
     "satisfies the delete-one-extension invariant when %s is unregistered individually",
-    (extensionId) => {
+    async (extensionId) => {
       const kernel = createDesktopKernel();
       const allIds = ["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const;
       const allSlotKinds: readonly ClientSlotKind[] = [
@@ -546,6 +626,9 @@ describe("desktop client kernel lifecycle", () => {
         "composer_action",
       ];
 
+      if (!kernel.isPluginActivated(extensionId)) {
+        expect(await kernel.activatePlugin(extensionId)).toBe(true);
+      }
       expect(kernel.emitEvent({ topic: "probe", pluginId: extensionId })).toBe(1);
       expect(kernel.unregisterPlugin(extensionId)).toBe(true);
       expect(kernel.unregisterPlugin(extensionId)).toBe(false);

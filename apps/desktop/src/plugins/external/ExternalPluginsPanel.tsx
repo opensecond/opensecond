@@ -5,6 +5,9 @@ import { PluginSettingsCard } from "@/plugins/PluginSettingsKit.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 const EMPTY_EVENTS: readonly PluginLiveEvent[] = [];
+const BANNER = "rounded-[var(--eh-radius-md)] border px-3 py-2 text-caption";
+const WARN_BANNER = `${BANNER} border-[var(--eh-warn)]/40 bg-[var(--eh-warn-soft)] text-[var(--eh-warn-text)]`;
+const errMsg = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
 const toDescriptor = (r: ExternalPluginRecord): PluginDescriptor => ({
   id: r.id,
@@ -52,7 +55,7 @@ export default function ExternalPluginsPanel() {
       const page = await client.getExternalPlugins();
       setRecords(Array.isArray(page.plugins) ? page.plugins : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load external plugins.");
+      setError(errMsg(err, "Failed to load external plugins."));
     } finally {
       setLoadingList(false);
     }
@@ -91,7 +94,7 @@ export default function ExternalPluginsPanel() {
         }
       } catch (err) {
         if (probeOnly) setPreview(null);
-        setError(err instanceof Error ? err.message : probeOnly ? "Probe preview failed." : "Installation failed.");
+        setError(errMsg(err, probeOnly ? "Probe preview failed." : "Installation failed."));
       } finally {
         setFormAction(null);
       }
@@ -109,7 +112,7 @@ export default function ExternalPluginsPanel() {
         await fn();
         await store.getState().refreshPlugins();
       } catch (err) {
-        setError(err instanceof Error ? err.message : fallbackErr);
+        setError(errMsg(err, fallbackErr));
       } finally {
         setBusyId(null);
       }
@@ -194,7 +197,7 @@ export default function ExternalPluginsPanel() {
           {error && (
             <div
               data-testid="external-plugin-error"
-              className="rounded-[var(--eh-radius-md)] border border-[var(--eh-danger)]/35 bg-[var(--eh-danger-soft)] px-3 py-2 text-caption text-[var(--eh-danger-text)]"
+              className={`${BANNER} border-[var(--eh-danger)]/35 bg-[var(--eh-danger-soft)] text-[var(--eh-danger-text)]`}
             >
               {error}
             </div>
@@ -203,7 +206,7 @@ export default function ExternalPluginsPanel() {
           {notice && (
             <div
               data-testid="external-plugin-notice"
-              className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] px-3 py-2 text-caption text-[var(--eh-text-muted)]"
+              className={`${BANNER} border-[var(--eh-border-subtle)] bg-[var(--eh-inset-bg)] text-[var(--eh-text-muted)]`}
             >
               {notice}
             </div>
@@ -255,9 +258,7 @@ export default function ExternalPluginsPanel() {
                   size="sm"
                   variant="secondary"
                   onClick={() => {
-                    if (!endpointUrl.trim()) {
-                      setEndpointUrl("http://127.0.0.1:43120");
-                    }
+                    if (!endpointUrl.trim()) setEndpointUrl("http://127.0.0.1:43120");
                     loadList().catch(() => undefined);
                   }}
                 >
@@ -269,128 +270,129 @@ export default function ExternalPluginsPanel() {
         </Card>
       )}
 
-      {records.map((r) => (
-        <PluginSettingsCard
-          key={r.id}
-          testId={`external-plugin-card-${r.id}`}
-          icon="plug"
-          plugin={toDescriptor(r)}
-          loading={busyId === r.id}
-          togglesDisabled={!client || !r.capabilitiesApproved || busyId === r.id}
-          refreshLabel="Check now"
-          onRefresh={() => {
-            runPluginAction(r.id, "Health probe failed.", async () => {
-              const res = await client!.probeExternalPlugin(r.id);
-              upsert(res.plugin);
-              setNotice(
-                res.capabilitiesChanged
-                  ? `Manifest changed for '${res.plugin.name}': new capabilities require re-approval.`
-                  : `${res.reachable ? "Probe succeeded" : "Endpoint unreachable"} for '${res.plugin.name}' (${res.latencyMs} ms).`,
-              );
-            }).catch(() => undefined);
-          }}
-          kpis={[
-            { label: "Approval", value: r.capabilitiesApproved ? "Approved" : "Pending" },
-            { label: "Capabilities", value: `${(r.approvedCapabilities ?? []).length}/${(r.declaredCapabilities ?? []).length}` },
-            { label: "Hooks", value: (r.hooks ?? []).length },
-            { label: "MCP Tools", value: (r.tools ?? []).length },
-          ]}
-          toggles={[
-            {
-              key: "enabled",
-              label: "Enable external plugin",
-              description: r.capabilitiesApproved
-                ? "Allow loopback hooks, MCP tools, and declarative UI slots."
-                : "Approve declared capabilities before enabling this plugin.",
-              checked: r.enabled,
-              onToggle: async (enabled) => {
-                if (!client) return;
-                setError(null);
-                upsert(await client.updateExternalPlugin(r.id, { enabled }));
-                await store.getState().refreshPlugins();
+      {records.map((r) => {
+        const approved = r.approvedCapabilities ?? [];
+        const declared = r.declaredCapabilities ?? [];
+        return (
+          <PluginSettingsCard
+            key={r.id}
+            testId={`external-plugin-card-${r.id}`}
+            icon="plug"
+            plugin={toDescriptor(r)}
+            loading={busyId === r.id}
+            togglesDisabled={!client || !r.capabilitiesApproved || busyId === r.id}
+            refreshLabel="Check now"
+            onRefresh={() => {
+              runPluginAction(r.id, "Health probe failed.", async () => {
+                const res = await client!.probeExternalPlugin(r.id);
+                upsert(res.plugin);
+                setNotice(
+                  res.capabilitiesChanged
+                    ? `Manifest changed for '${res.plugin.name}': new capabilities require re-approval.`
+                    : `${res.reachable ? "Probe succeeded" : "Endpoint unreachable"} for '${res.plugin.name}' (${res.latencyMs} ms).`,
+                );
+              }).catch(() => undefined);
+            }}
+            kpis={[
+              { label: "Approval", value: r.capabilitiesApproved ? "Approved" : "Pending" },
+              { label: "Capabilities", value: `${approved.length}/${declared.length}` },
+              { label: "Hooks", value: (r.hooks ?? []).length },
+              { label: "MCP Tools", value: (r.tools ?? []).length },
+            ]}
+            toggles={[
+              {
+                key: "enabled",
+                label: "Enable external plugin",
+                description: r.capabilitiesApproved
+                  ? "Allow loopback hooks, MCP tools, and declarative UI slots."
+                  : "Approve declared capabilities before enabling this plugin.",
+                checked: r.enabled,
+                onToggle: async (enabled) => {
+                  if (!client) return;
+                  setError(null);
+                  upsert(await client.updateExternalPlugin(r.id, { enabled }));
+                  await store.getState().refreshPlugins();
+                },
               },
-            },
-          ]}
-          badges={[
-            { key: "source", label: "External", tone: "info" },
-            r.capabilitiesApproved
-              ? { key: "approved", label: "Capabilities Approved", tone: "success" }
-              : { key: "pending", label: "Approval Required", tone: "warn" },
-          ]}
-          headerActions={
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid={`external-plugin-uninstall-${r.id}`}
-              disabled={busyId === r.id}
-              iconLeft={<Icon name="trash" className="h-3.5 w-3.5" />}
-              onClick={() => {
-                runPluginAction(r.id, "Failed to uninstall external plugin.", async () => {
-                  await client!.deleteExternalPlugin(r.id);
-                  setRecords((prev) => prev.filter((item) => item.id !== r.id));
-                  setNotice(`Uninstalled external plugin '${r.name}'.`);
-                }).catch(() => undefined);
-              }}
-            >
-              Uninstall
-            </Button>
-          }
-        >
-          <div className="flex flex-wrap items-center gap-2 text-caption text-[var(--eh-text-muted)]">
-            <span className="font-mono">{r.endpointUrl}</span>
-            {r.mcpEndpointUrl && <span className="font-mono">MCP: {r.mcpEndpointUrl}</span>}
-          </div>
-
-          {(r.health.status === "circuit_open" || r.health.lastError) && (
-            <div
-              data-testid={`external-plugin-circuit-${r.id}`}
-              className="rounded-[var(--eh-radius-md)] border border-[var(--eh-warn)]/40 bg-[var(--eh-warn-soft)] px-3 py-2 text-caption text-[var(--eh-warn-text)]"
-            >
-              {r.health.status === "circuit_open"
-                ? "Circuit breaker open after repeated hook failures or 150 ms turn-hook timeouts. Use Check now after the loopback endpoint recovers."
-                : r.health.lastError}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(r.declaredCapabilities ?? []).map((cap) => {
-              const ok = (r.approvedCapabilities ?? []).includes(cap);
-              return (
-                <Badge key={cap} tone={ok ? "success" : "warn"} variant={ok ? "soft" : "outline"}>
-                  {cap}
-                </Badge>
-              );
-            })}
-          </div>
-
-          {!r.capabilitiesApproved && (
-            <div
-              data-testid={`external-plugin-approval-${r.id}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--eh-radius-md)] border border-[var(--eh-warn)]/40 bg-[var(--eh-warn-soft)] px-3 py-2"
-            >
-              <span className="text-caption text-[var(--eh-warn-text)]">Fail-closed: review requested capabilities before enabling.</span>
+            ]}
+            badges={[
+              { key: "source", label: "External", tone: "info" },
+              r.capabilitiesApproved
+                ? { key: "approved", label: "Capabilities Approved", tone: "success" }
+                : { key: "pending", label: "Approval Required", tone: "warn" },
+            ]}
+            headerActions={
               <Button
                 size="sm"
-                variant="primary"
-                data-testid={`external-plugin-approve-${r.id}`}
-                loading={busyId === r.id}
-                iconLeft={<Icon name="check" className="h-3.5 w-3.5" />}
+                variant="ghost"
+                data-testid={`external-plugin-uninstall-${r.id}`}
+                disabled={busyId === r.id}
+                iconLeft={<Icon name="trash" className="h-3.5 w-3.5" />}
                 onClick={() => {
-                  runPluginAction(r.id, "Failed to approve capabilities.", async () => {
-                    const updated = await client!.approveExternalPlugin(r.id, { capabilities: r.declaredCapabilities, enable: false });
-                    upsert(updated);
-                    setNotice(
-                      `Approved ${(updated.approvedCapabilities ?? []).length} capability(ies) for '${updated.name}'. You can now enable it.`,
-                    );
+                  runPluginAction(r.id, "Failed to uninstall external plugin.", async () => {
+                    await client!.deleteExternalPlugin(r.id);
+                    setRecords((prev) => prev.filter((item) => item.id !== r.id));
+                    setNotice(`Uninstalled external plugin '${r.name}'.`);
                   }).catch(() => undefined);
                 }}
               >
-                Approve Capabilities
+                Uninstall
               </Button>
+            }
+          >
+            <div className="flex flex-wrap items-center gap-2 text-caption text-[var(--eh-text-muted)]">
+              <span className="font-mono">{r.endpointUrl}</span>
+              {r.mcpEndpointUrl && <span className="font-mono">MCP: {r.mcpEndpointUrl}</span>}
             </div>
-          )}
-        </PluginSettingsCard>
-      ))}
+
+            {(r.health.status === "circuit_open" || r.health.lastError) && (
+              <div data-testid={`external-plugin-circuit-${r.id}`} className={WARN_BANNER}>
+                {r.health.status === "circuit_open"
+                  ? "Circuit breaker open after repeated hook failures or 150 ms turn-hook timeouts. Use Check now after the loopback endpoint recovers."
+                  : r.health.lastError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {declared.map((cap) => {
+                const ok = approved.includes(cap);
+                return (
+                  <Badge key={cap} tone={ok ? "success" : "warn"} variant={ok ? "soft" : "outline"}>
+                    {cap}
+                  </Badge>
+                );
+              })}
+            </div>
+
+            {!r.capabilitiesApproved && (
+              <div
+                data-testid={`external-plugin-approval-${r.id}`}
+                className={`flex flex-wrap items-center justify-between gap-2 ${WARN_BANNER}`}
+              >
+                <span>Fail-closed: review requested capabilities before enabling.</span>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  data-testid={`external-plugin-approve-${r.id}`}
+                  loading={busyId === r.id}
+                  iconLeft={<Icon name="check" className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    runPluginAction(r.id, "Failed to approve capabilities.", async () => {
+                      const updated = await client!.approveExternalPlugin(r.id, { capabilities: declared, enable: false });
+                      upsert(updated);
+                      setNotice(
+                        `Approved ${(updated.approvedCapabilities ?? []).length} capability(ies) for '${updated.name}'. You can now enable it.`,
+                      );
+                    }).catch(() => undefined);
+                  }}
+                >
+                  Approve Capabilities
+                </Button>
+              </div>
+            )}
+          </PluginSettingsCard>
+        );
+      })}
     </div>
   );
 }

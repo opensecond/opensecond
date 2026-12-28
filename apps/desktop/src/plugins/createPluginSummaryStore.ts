@@ -26,103 +26,66 @@ export function createPluginSummaryStore<TSummary, TConfig>(options: {
   fetchSummary: (client: OpenSecondApiClient) => Promise<TSummary>;
   applyConfig: (summary: TSummary, config: TConfig) => TSummary;
 }): PluginSummaryStore<TSummary, TConfig> {
-  let snapshot: PluginSummarySnapshot<TSummary> = {
-    summary: null,
-    loading: false,
-    error: null,
-  };
+  let snapshot: PluginSummarySnapshot<TSummary> = { summary: null, loading: false, error: null };
   let lastClient: OpenSecondApiClient | null = null;
   let inFlight: Promise<void> | null = null;
   const listeners = new Set<() => void>();
-
   const emit = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-
-  const subscribe = (listener: () => void): (() => void) => {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  };
-
-  const getSnapshot = (): PluginSummarySnapshot<TSummary> => snapshot;
-
-  const reset = (): void => {
-    snapshot = { summary: null, loading: false, error: null };
-    lastClient = null;
-    inFlight = null;
-    emit();
-  };
-
-  const setConfig = (config: TConfig): void => {
-    if (!snapshot.summary) return;
-    snapshot = {
-      ...snapshot,
-      summary: options.applyConfig(snapshot.summary, config),
-    };
-    emit();
-  };
-
-  const shouldFetch = (client: OpenSecondApiClient): boolean =>
-    lastClient !== client || (!snapshot.summary && !snapshot.loading && !snapshot.error);
-
-  const refresh = async (client: OpenSecondApiClient): Promise<void> => {
-    if (lastClient !== client) {
-      lastClient = client;
-      inFlight = null;
-    }
-    if (inFlight) {
-      return inFlight;
-    }
-
-    snapshot = { ...snapshot, loading: true, error: null };
-    emit();
-
-    inFlight = options
-      .fetchSummary(client)
-      .then((data) => {
-        if (lastClient === client) {
-          snapshot = { summary: data, loading: false, error: null };
-        }
-      })
-      .catch((err: unknown) => {
-        if (lastClient === client) {
-          snapshot = {
-            ...snapshot,
-            loading: false,
-            error: err instanceof Error ? err.message : options.fallbackError,
-          };
-        }
-      })
-      .finally(() => {
-        inFlight = null;
-        emit();
-      });
-
-    return inFlight;
+    for (const listener of listeners) listener();
   };
 
   return {
     pluginId: options.pluginId,
-    subscribe,
-    getSnapshot,
-    reset,
-    setConfig,
-    shouldFetch,
-    refresh,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => snapshot,
+    reset: () => {
+      snapshot = { summary: null, loading: false, error: null };
+      lastClient = null;
+      inFlight = null;
+      emit();
+    },
+    setConfig: (config) => {
+      if (!snapshot.summary) return;
+      snapshot = { ...snapshot, summary: options.applyConfig(snapshot.summary, config) };
+      emit();
+    },
+    shouldFetch: (client) => lastClient !== client || (!snapshot.summary && !snapshot.loading && !snapshot.error),
+    refresh: (client) => {
+      if (lastClient !== client) {
+        lastClient = client;
+        inFlight = null;
+      }
+      if (inFlight) return inFlight;
+      snapshot = { ...snapshot, loading: true, error: null };
+      emit();
+      inFlight = options
+        .fetchSummary(client)
+        .then((data) => {
+          if (lastClient === client) snapshot = { summary: data, loading: false, error: null };
+        })
+        .catch((err: unknown) => {
+          if (lastClient === client) {
+            snapshot = { ...snapshot, loading: false, error: err instanceof Error ? err.message : options.fallbackError };
+          }
+        })
+        .finally(() => {
+          inFlight = null;
+          emit();
+        });
+      return inFlight;
+    },
   };
 }
 
 function latestPluginEventKey(pluginId: string, events: readonly PluginLiveEvent[]): string {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const evt = events[i];
-    if (!evt) continue;
-    if (evt.pluginId === pluginId) {
-      return `${evt.emittedAt}:${evt.topic}:${i}`;
-    }
+    if (evt?.pluginId === pluginId) return `${evt.emittedAt}:${evt.topic}:${i}`;
   }
   return "";
 }
@@ -138,19 +101,10 @@ export function usePluginSummary<TSummary, TConfig>(
   const eventKey = latestPluginEventKey(store.pluginId, events);
 
   useEffect(() => {
-    if (!client || connectionMode === "preview") {
-      return;
-    }
-    if (store.shouldFetch(client)) {
+    if (!client || connectionMode === "preview") return;
+    if (store.shouldFetch(client) || eventKey) {
       store.refresh(client).catch(() => undefined);
     }
-  }, [store, client, connectionMode]);
-
-  useEffect(() => {
-    if (!client || connectionMode === "preview" || !eventKey) {
-      return;
-    }
-    store.refresh(client).catch(() => undefined);
   }, [store, client, connectionMode, eventKey]);
 
   return current;
@@ -158,8 +112,11 @@ export function usePluginSummary<TSummary, TConfig>(
 
 /** Maps plugin health status strings to design-system badge tones. */
 export function pluginHealthTone(status: string): "success" | "warn" | "danger" | "neutral" {
-  if (status === "healthy") return "success";
-  if (status === "degraded") return "warn";
-  if (status === "failed" || status === "circuit_open") return "danger";
-  return "neutral";
+  return status === "healthy"
+    ? "success"
+    : status === "degraded"
+      ? "warn"
+      : status === "failed" || status === "circuit_open"
+        ? "danger"
+        : "neutral";
 }

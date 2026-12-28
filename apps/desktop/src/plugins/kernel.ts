@@ -5,12 +5,14 @@ import {
   HOST_STORAGE_TOKEN,
   createClientKernel,
   createServiceToken,
+  type ClientActivationEvent,
   type ClientKernel,
   type ClientLifecycleEvent,
   type ClientLiveEvent,
   type ClientNetworkLinkKind,
   type ClientPlugin,
-  type ClientPluginContext,
+  type ClientPluginManifest,
+  type ClientSlotLoader,
   type ClientUiSlotDecl,
   type HostHttpClient,
   type HostNavigation,
@@ -19,14 +21,30 @@ import {
   type LifecycleDispatchResult,
 } from "@opensecond/client-kernel";
 import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
-import { BRIEFINGS_PLUGIN_ID, createBriefingsExtension, type BriefingsExtensionSlotRegistration } from "@opensecond/ext-briefings";
+import {
+  BRIEFINGS_PLUGIN_ID,
+  createBriefingsExtension,
+  createBriefingsManifest,
+  type BriefingsExtensionSlotRegistration,
+} from "@opensecond/ext-briefings";
 import { DARK_PLUGIN_ID, createDarkExtension } from "@opensecond/ext-dark";
 import { FOCUS_PLUGIN_ID, createFocusExtension, type FocusExtensionSlotRegistration } from "@opensecond/ext-focus";
-import { HEALTH_PLUGIN_ID, createHealthExtension, type HealthExtensionSlotRegistration } from "@opensecond/ext-health";
-import { JISR_PLUGIN_ID, createJisrExtension, type JisrExtensionSlotRegistration } from "@opensecond/ext-jisr";
+import {
+  HEALTH_PLUGIN_ID,
+  createHealthExtension,
+  createHealthManifest,
+  type HealthExtensionSlotRegistration,
+} from "@opensecond/ext-health";
+import { JISR_PLUGIN_ID, createJisrExtension, createJisrManifest, type JisrExtensionSlotRegistration } from "@opensecond/ext-jisr";
 import { MEMORY_PLUGIN_ID, createMemoryExtension, type MemoryExtensionSlotRegistration } from "@opensecond/ext-memory";
-import { PERCEIVE_PLUGIN_ID, createPerceiveExtension, type PerceiveExtensionSlotRegistration } from "@opensecond/ext-perceive";
-import { WAKE_PLUGIN_ID, createWakeExtension, type WakeExtensionSlotRegistration } from "@opensecond/ext-wake";
+import {
+  PERCEIVE_PLUGIN_ID,
+  createPerceiveExtension,
+  createPerceiveManifest,
+  type PerceiveExtensionSlotRegistration,
+} from "@opensecond/ext-perceive";
+import { WAKE_PLUGIN_ID, createWakeExtension, createWakeManifest, type WakeExtensionSlotRegistration } from "@opensecond/ext-wake";
+import { createWakeSummaryStore, type WakeSummaryStore } from "@opensecond/ext-wake/store";
 import type { StoreApi } from "zustand/vanilla";
 import type { PluginLiveEvent } from "@/api/types.ts";
 import type { DesktopRoute, SettingsPane } from "@/app/routes.ts";
@@ -42,6 +60,9 @@ import { markDesktopKernelBoundStore, setDesktopKernel } from "./kernelRef.ts";
 import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
 import { desktopPerceiveSummaryStore } from "./perceive/perceiveSummaryCache.ts";
 import type { PluginSlotComponentProps } from "./registry.ts";
+
+/** Shared singleton backing Wake settings and `@opensecond/ext-wake` live refreshes. */
+export const desktopWakeSummaryStore: WakeSummaryStore = createWakeSummaryStore();
 
 export { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource };
 
@@ -71,49 +92,23 @@ type DesktopSlotComponent = ComponentType<PluginSlotComponentProps>;
 const DEFAULT_STORAGE_PREFIX = "opensecond:host:";
 const FOCUS_RAIL_OPEN_EVENT = "opensecond:focus-rail-open";
 
-const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set<SettingsPane>([
-  "ember",
-  "appearance",
-  "devices",
-  "connections",
-  "sharing",
-  "privacy",
-  "advanced",
-  "account",
-  "chrome",
-  "aboutYou",
-  "credentials",
-  "agents",
-  "activity",
-  "updates",
-  "where",
-]);
+const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
+  "ember appearance devices connections sharing privacy advanced account chrome aboutYou credentials agents activity updates where".split(
+    " ",
+  ) as SettingsPane[],
+);
 
-const SIMPLE_ROUTE_KINDS: ReadonlySet<DesktopRoute["kind"]> = new Set<DesktopRoute["kind"]>([
-  "needs",
-  "tasks",
-  "approvals",
-  "projects",
-  "goals",
-  "people",
-  "report",
-  "memory",
-  "teammates",
-  "appAccounts",
-  "machines",
-  "environment",
-  "jobs",
-  "scheduled",
-  "connections",
-  "calendar",
-  "diary",
-  "note",
-  "browser",
-  "onboarding",
-  "connect",
-  "gallery",
-  "lab",
-]);
+const SIMPLE_ROUTE_KINDS: ReadonlySet<DesktopRoute["kind"]> = new Set(
+  "needs tasks approvals projects goals people report memory teammates appAccounts machines environment jobs scheduled connections calendar diary note browser onboarding connect gallery lab".split(
+    " ",
+  ) as DesktopRoute["kind"][],
+);
+
+const DESKTOP_MANIFEST_BASE = {
+  platforms: ["desktop"] as const,
+  serverManaged: true,
+  defaultEnabled: true,
+};
 
 const FOCUS_UI_SLOTS: readonly ClientUiSlotDecl[] = [
   { slot: "right_rail", slotId: "focus-stack-rail", title: "Focus Stack & Plan DAG", priority: 80 },
@@ -122,11 +117,13 @@ const FOCUS_UI_SLOTS: readonly ClientUiSlotDecl[] = [
   { slot: "settings_panel", slotId: "focus-settings", title: "Focus Engine", priority: 60 },
 ];
 
+const loadBuiltInSlots = () => import("./builtInSlotsLazy.ts");
+
 const FOCUS_SLOT_LOADERS: readonly FocusExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "focus-stack-rail", loader: () => import("./focus/FocusRightRail.tsx") },
-  { slotId: "focus-task-badge", loader: () => import("./focus/FocusTaskBadge.tsx") },
-  { slotId: "focus-commands", loader: () => import("./focus/FocusCommandPalette.tsx") },
-  { slotId: "focus-settings", loader: () => import("./focus/FocusSettingsPanel.tsx") },
+  { slotId: "focus-stack-rail", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusRightRail })) },
+  { slotId: "focus-task-badge", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusTaskBadge })) },
+  { slotId: "focus-commands", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusCommandPalette })) },
+  { slotId: "focus-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusSettingsPanel })) },
 ];
 
 const HEALTH_UI_SLOTS: readonly ClientUiSlotDecl[] = [
@@ -135,8 +132,8 @@ const HEALTH_UI_SLOTS: readonly ClientUiSlotDecl[] = [
 ];
 
 const HEALTH_SLOT_LOADERS: readonly HealthExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "health-settings", loader: () => import("./health/HealthSettingsPanel.tsx") },
-  { slotId: "health-sidebar", loader: () => import("./health/HealthSidebarSection.tsx") },
+  { slotId: "health-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.HealthSettingsPanel })) },
+  { slotId: "health-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.HealthSidebarSection })) },
 ];
 
 const BRIEFINGS_UI_SLOTS: readonly ClientUiSlotDecl[] = [
@@ -145,8 +142,8 @@ const BRIEFINGS_UI_SLOTS: readonly ClientUiSlotDecl[] = [
 ];
 
 const BRIEFINGS_SLOT_LOADERS: readonly BriefingsExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "briefings-settings", loader: () => import("./briefings/BriefingsSettingsPanel.tsx") },
-  { slotId: "briefings-sidebar", loader: () => import("./briefings/BriefingsSidebarSection.tsx") },
+  { slotId: "briefings-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.BriefingsSettingsPanel })) },
+  { slotId: "briefings-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.BriefingsSidebarSection })) },
 ];
 
 const MEMORY_UI_SLOTS: readonly ClientUiSlotDecl[] = [
@@ -155,8 +152,8 @@ const MEMORY_UI_SLOTS: readonly ClientUiSlotDecl[] = [
 ];
 
 const MEMORY_SLOT_LOADERS: readonly MemoryExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "memory-settings", loader: () => import("./memory/MemorySettingsPanel.tsx") },
-  { slotId: "memory-sidebar", loader: () => import("./memory/MemorySidebarSection.tsx") },
+  { slotId: "memory-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.MemorySettingsPanel })) },
+  { slotId: "memory-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.MemorySidebarSection })) },
 ];
 
 const PERCEIVE_UI_SLOTS: readonly ClientUiSlotDecl[] = [
@@ -164,13 +161,13 @@ const PERCEIVE_UI_SLOTS: readonly ClientUiSlotDecl[] = [
 ];
 
 const PERCEIVE_SLOT_LOADERS: readonly PerceiveExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "perceive-settings", loader: () => import("./perceive/PerceiveSettingsPanel.tsx") },
+  { slotId: "perceive-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.PerceiveSettingsPanel })) },
 ];
 
 const WAKE_UI_SLOTS: readonly ClientUiSlotDecl[] = [{ slot: "settings_panel", slotId: "wake-settings", title: "Wake", priority: 45 }];
 
 const WAKE_SLOT_LOADERS: readonly WakeExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "wake-settings", loader: () => import("./wake/WakeSettingsPanel.tsx") },
+  { slotId: "wake-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.WakeSettingsPanel })) },
 ];
 
 const JISR_UI_SLOTS: readonly ClientUiSlotDecl[] = [
@@ -178,18 +175,45 @@ const JISR_UI_SLOTS: readonly ClientUiSlotDecl[] = [
 ];
 
 const JISR_SLOT_LOADERS: readonly JisrExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "jisr-settings", loader: () => import("./jisr/JisrSettingsPanel.tsx") },
+  { slotId: "jisr-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.JisrSettingsPanel })) },
 ];
 
+const HEALTH_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel", "onSlot:sidebar_section", "onEvent:health.*"];
+
+const BRIEFINGS_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = [
+  "onSlot:settings_panel",
+  "onSlot:sidebar_section",
+  "onEvent:briefings.*",
+];
+
+const PERCEIVE_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
+
+const WAKE_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
+
+const JISR_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
+
 const defaultHostHttpByKernel = new WeakMap<ClientKernel, HostHttpClient>();
+const slotOverridesByKernel = new WeakMap<ClientKernel, Map<string, ClientSlotLoader<DesktopSlotComponent>>>();
+
+function resolveLazySlotLoaders<T extends { readonly slotId: string; readonly loader: ClientSlotLoader<DesktopSlotComponent> }>(
+  kernel: ClientKernel,
+  pluginId: string,
+  defaults: readonly T[],
+): readonly T[] {
+  const overrides = slotOverridesByKernel.get(kernel);
+  if (!overrides || overrides.size === 0) return defaults;
+  return defaults.map((entry) => {
+    const override = overrides.get(`${pluginId}:${entry.slotId}`);
+    return override ? { ...entry, loader: override } : entry;
+  });
+}
 
 /** Creates a safe `HostStorage` wrapping `localStorage` with try/catch and an in-memory fallback. */
 export function createDesktopHostStorage(prefix = DEFAULT_STORAGE_PREFIX): HostStorage {
   const memory = new Map<string, unknown>();
-
-  const readLocalStorage = (): Storage | undefined => {
+  const withStorage = <T>(fn: (storage: Storage) => T): T | undefined => {
     try {
-      return typeof localStorage === "undefined" ? undefined : localStorage;
+      return typeof localStorage === "undefined" ? undefined : fn(localStorage);
     } catch {
       return undefined;
     }
@@ -197,57 +221,35 @@ export function createDesktopHostStorage(prefix = DEFAULT_STORAGE_PREFIX): HostS
 
   return {
     get<T = unknown>(key: string): T | undefined {
-      const storage = readLocalStorage();
-      if (storage) {
-        try {
-          const raw = storage.getItem(`${prefix}${key}`);
-          if (raw !== null) {
-            return JSON.parse(raw) as T;
-          }
-        } catch {
-          // Fall back to in-memory map if storage is unavailable or corrupted.
-        }
-      }
-      if (!memory.has(key)) return undefined;
-      return memory.get(key) as T;
+      const stored = withStorage((storage) => {
+        const raw = storage.getItem(`${prefix}${key}`);
+        return raw !== null ? (JSON.parse(raw) as T) : undefined;
+      });
+      if (stored !== undefined) return stored;
+      return memory.has(key) ? (memory.get(key) as T) : undefined;
     },
     set<T = unknown>(key: string, value: T): void {
       memory.set(key, value);
-      const storage = readLocalStorage();
-      if (storage) {
-        try {
-          storage.setItem(`${prefix}${key}`, JSON.stringify(value));
-        } catch {
-          // Keep value in memory when localStorage quota or security fails.
-        }
-      }
+      withStorage((storage) => {
+        storage.setItem(`${prefix}${key}`, JSON.stringify(value));
+      });
     },
     remove(key: string): void {
       memory.delete(key);
-      const storage = readLocalStorage();
-      if (storage) {
-        try {
-          storage.removeItem(`${prefix}${key}`);
-        } catch {
-          // Ignore storage removal errors.
-        }
-      }
+      withStorage((storage) => {
+        storage.removeItem(`${prefix}${key}`);
+      });
     },
     keys(): readonly string[] {
       const out = new Set<string>(memory.keys());
-      const storage = readLocalStorage();
-      if (storage) {
-        try {
-          for (let i = 0; i < storage.length; i += 1) {
-            const fullKey = storage.key(i);
-            if (fullKey && fullKey.startsWith(prefix)) {
-              out.add(fullKey.slice(prefix.length));
-            }
+      withStorage((storage) => {
+        for (let i = 0; i < storage.length; i += 1) {
+          const fullKey = storage.key(i);
+          if (fullKey && fullKey.startsWith(prefix)) {
+            out.add(fullKey.slice(prefix.length));
           }
-        } catch {
-          // Ignore storage enumeration errors.
         }
-      }
+      });
       return [...out];
     },
   };
@@ -332,19 +334,6 @@ export function createDesktopHostNavigation(getStore: () => StoreApi<WorkspaceSt
   };
 }
 
-function resolveExtensionHttp(kernel: ClientKernel, ctx: ClientPluginContext): HostHttpClient | undefined {
-  const registered = ctx.getService(HOST_HTTP_TOKEN);
-  if (registered !== undefined && registered !== defaultHostHttpByKernel.get(kernel)) {
-    return registered;
-  }
-  const store = ctx.getService(DESKTOP_STORE_TOKEN);
-  if (!store) return undefined;
-  const state = store.getState();
-  if (state.connectionMode === "preview") return undefined;
-  const client = state.getClient();
-  return client ? getDesktopHostHttpForClient(client) : undefined;
-}
-
 function resolveKernelPreview(kernel: ClientKernel): boolean {
   const store = kernel.getService(DESKTOP_STORE_TOKEN);
   return store ? store.getState().connectionMode === "preview" : false;
@@ -363,6 +352,33 @@ function resolveKernelHttp(kernel: ClientKernel): HostHttpClient | undefined {
   return client ? getDesktopHostHttpForClient(client) : undefined;
 }
 
+function ensureDesktopServices(kernel: ClientKernel, services?: Partial<DesktopServices>): void {
+  if (services?.perf !== undefined) {
+    kernel.registerService(DESKTOP_PERF_TOKEN, services.perf);
+  } else if (!kernel.hasService(DESKTOP_PERF_TOKEN)) {
+    kernel.registerService(DESKTOP_PERF_TOKEN, desktopPerf);
+  }
+  if (services?.store !== undefined) {
+    kernel.registerService(DESKTOP_STORE_TOKEN, services.store);
+  }
+  if (services?.http !== undefined) {
+    kernel.registerService(HOST_HTTP_TOKEN, services.http);
+  } else if (!kernel.hasService(HOST_HTTP_TOKEN)) {
+    const defaultHttp = createDesktopHostHttp(() => kernel.getService(DESKTOP_STORE_TOKEN)?.getState().getClient());
+    defaultHostHttpByKernel.set(kernel, defaultHttp);
+    kernel.registerService(HOST_HTTP_TOKEN, defaultHttp);
+  }
+  if (services?.storage !== undefined || !kernel.hasService(HOST_STORAGE_TOKEN)) {
+    kernel.registerService(HOST_STORAGE_TOKEN, services?.storage ?? createDesktopHostStorage());
+  }
+  if (services?.navigation !== undefined || !kernel.hasService(HOST_NAVIGATION_TOKEN)) {
+    kernel.registerService(
+      HOST_NAVIGATION_TOKEN,
+      services?.navigation ?? createDesktopHostNavigation(() => kernel.getService(DESKTOP_STORE_TOKEN)),
+    );
+  }
+}
+
 function bindDesktopFocusRoomStoreToKernel(kernel: ClientKernel): void {
   bindDesktopFocusRoomStore({
     getHttp: () => resolveKernelHttp(kernel),
@@ -370,133 +386,125 @@ function bindDesktopFocusRoomStoreToKernel(kernel: ClientKernel): void {
   });
 }
 
+function registerLazyDesktopPlugin(
+  kernel: ClientKernel,
+  hasPlugin: (id: string) => boolean,
+  pluginId: string,
+  manifest: ClientPluginManifest,
+  createExtension: (manifest: ClientPluginManifest) => ClientPlugin,
+): void {
+  if (hasPlugin(pluginId)) return;
+  kernel.registerLazyPlugin(manifest, () => Promise.resolve(createExtension(manifest)));
+}
+
 /** Registers all 8 built-in Desktop extensions onto `kernel` using shared live state stores. */
 export function registerDesktopExtensions(kernel: ClientKernel): void {
   const hasPlugin = (id: string): boolean => kernel.listPlugins().some((entry) => entry.manifest.id === id);
+  const lazyManifest = (
+    createManifest: (overrides: Partial<ClientPluginManifest>) => ClientPluginManifest,
+    uiSlots: readonly ClientUiSlotDecl[],
+    activationEvents: readonly ClientActivationEvent[],
+  ): ClientPluginManifest => createManifest({ ...DESKTOP_MANIFEST_BASE, uiSlots, activationEvents });
 
   if (!hasPlugin(FOCUS_PLUGIN_ID)) {
     kernel.registerPlugin(
       createFocusExtension<DesktopSlotComponent>({
-        manifest: {
-          platforms: ["desktop"],
-          serverManaged: true,
-          defaultEnabled: true,
-          uiSlots: FOCUS_UI_SLOTS,
-        },
+        manifest: { ...DESKTOP_MANIFEST_BASE, uiSlots: FOCUS_UI_SLOTS },
         store: desktopFocusRoomStore,
-        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
+        getHttp: () => resolveKernelHttp(kernel),
         preview: () => resolveKernelPreview(kernel),
         slots: FOCUS_SLOT_LOADERS,
       }),
     );
   }
 
-  if (!hasPlugin(HEALTH_PLUGIN_ID)) {
-    kernel.registerPlugin(
+  registerLazyDesktopPlugin(
+    kernel,
+    hasPlugin,
+    HEALTH_PLUGIN_ID,
+    lazyManifest(createHealthManifest, HEALTH_UI_SLOTS, HEALTH_ACTIVATION_EVENTS),
+    (manifest) =>
       createHealthExtension<DesktopSlotComponent>({
-        manifest: {
-          platforms: ["desktop"],
-          serverManaged: true,
-          defaultEnabled: true,
-          uiSlots: HEALTH_UI_SLOTS,
-        },
+        manifest,
         store: desktopHealthSummaryStore,
-        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
-        slots: HEALTH_SLOT_LOADERS,
+        getHttp: () => resolveKernelHttp(kernel),
+        slots: resolveLazySlotLoaders(kernel, HEALTH_PLUGIN_ID, HEALTH_SLOT_LOADERS),
       }),
-    );
-  }
+  );
 
-  if (!hasPlugin(BRIEFINGS_PLUGIN_ID)) {
-    kernel.registerPlugin(
+  registerLazyDesktopPlugin(
+    kernel,
+    hasPlugin,
+    BRIEFINGS_PLUGIN_ID,
+    lazyManifest(createBriefingsManifest, BRIEFINGS_UI_SLOTS, BRIEFINGS_ACTIVATION_EVENTS),
+    (manifest) =>
       createBriefingsExtension<DesktopSlotComponent>({
-        manifest: {
-          platforms: ["desktop"],
-          serverManaged: true,
-          defaultEnabled: true,
-          uiSlots: BRIEFINGS_UI_SLOTS,
-        },
+        manifest,
         store: desktopBriefingsSummaryStore,
-        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
-        slots: BRIEFINGS_SLOT_LOADERS,
+        getHttp: () => resolveKernelHttp(kernel),
+        slots: resolveLazySlotLoaders(kernel, BRIEFINGS_PLUGIN_ID, BRIEFINGS_SLOT_LOADERS),
       }),
-    );
-  }
+  );
 
   if (!hasPlugin(MEMORY_PLUGIN_ID)) {
     kernel.registerPlugin(
       createMemoryExtension<DesktopSlotComponent>({
-        manifest: {
-          platforms: ["desktop"],
-          serverManaged: true,
-          defaultEnabled: true,
-          uiSlots: MEMORY_UI_SLOTS,
-        },
+        manifest: { ...DESKTOP_MANIFEST_BASE, uiSlots: MEMORY_UI_SLOTS },
         store: desktopMemorySummaryStore,
-        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
+        getHttp: () => resolveKernelHttp(kernel),
         slots: MEMORY_SLOT_LOADERS,
       }),
     );
   }
 
-  if (!hasPlugin(PERCEIVE_PLUGIN_ID)) {
-    kernel.registerPlugin(
+  registerLazyDesktopPlugin(
+    kernel,
+    hasPlugin,
+    PERCEIVE_PLUGIN_ID,
+    lazyManifest(createPerceiveManifest, PERCEIVE_UI_SLOTS, PERCEIVE_ACTIVATION_EVENTS),
+    (manifest) =>
       createPerceiveExtension<DesktopSlotComponent>({
-        manifest: {
-          platforms: ["desktop"],
-          serverManaged: true,
-          defaultEnabled: true,
-          uiSlots: PERCEIVE_UI_SLOTS,
-        },
+        manifest,
         store: desktopPerceiveSummaryStore,
-        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
-        slots: PERCEIVE_SLOT_LOADERS,
+        getHttp: () => resolveKernelHttp(kernel),
+        slots: resolveLazySlotLoaders(kernel, PERCEIVE_PLUGIN_ID, PERCEIVE_SLOT_LOADERS),
       }),
-    );
-  }
+  );
 
-  if (!hasPlugin(WAKE_PLUGIN_ID)) {
-    kernel.registerPlugin(
+  registerLazyDesktopPlugin(
+    kernel,
+    hasPlugin,
+    WAKE_PLUGIN_ID,
+    lazyManifest(createWakeManifest, WAKE_UI_SLOTS, WAKE_ACTIVATION_EVENTS),
+    (manifest) =>
       createWakeExtension<DesktopSlotComponent>({
-        manifest: {
-          platforms: ["desktop"],
-          serverManaged: true,
-          defaultEnabled: true,
-          uiSlots: WAKE_UI_SLOTS,
-        },
-        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
-        slots: WAKE_SLOT_LOADERS,
+        manifest,
+        store: desktopWakeSummaryStore,
+        getHttp: () => resolveKernelHttp(kernel),
+        slots: resolveLazySlotLoaders(kernel, WAKE_PLUGIN_ID, WAKE_SLOT_LOADERS),
       }),
-    );
-  }
+  );
 
-  if (!hasPlugin(JISR_PLUGIN_ID)) {
-    kernel.registerPlugin(
+  registerLazyDesktopPlugin(
+    kernel,
+    hasPlugin,
+    JISR_PLUGIN_ID,
+    lazyManifest(createJisrManifest, JISR_UI_SLOTS, JISR_ACTIVATION_EVENTS),
+    (manifest) =>
       createJisrExtension<DesktopSlotComponent>({
-        manifest: {
-          platforms: ["desktop"],
-          serverManaged: true,
-          defaultEnabled: true,
-          uiSlots: JISR_UI_SLOTS,
-        },
+        manifest,
         store: desktopJisrStatusStore,
-        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
-        slots: JISR_SLOT_LOADERS,
+        getHttp: () => resolveKernelHttp(kernel),
+        slots: resolveLazySlotLoaders(kernel, JISR_PLUGIN_ID, JISR_SLOT_LOADERS),
       }),
-    );
-  }
+  );
 
   if (!hasPlugin(DARK_PLUGIN_ID)) {
     kernel.registerPlugin(
       createDarkExtension<DesktopSlotComponent>({
-        manifest: {
-          platforms: ["desktop"],
-          serverManaged: true,
-          defaultEnabled: true,
-          capabilities: ["lifecycle", "services", "events"],
-        },
+        manifest: { ...DESKTOP_MANIFEST_BASE, capabilities: ["lifecycle", "services", "events"] },
         store: desktopDarkSummaryStore,
-        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
+        getHttp: () => resolveKernelHttp(kernel),
       }),
     );
   }
@@ -505,7 +513,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
 /** Creates a Desktop `ClientKernel` instance with host SDK services, fault-isolated error accounting, and default extensions. */
 export function createDesktopKernel(options: CreateDesktopKernelOptions = {}): ClientKernel {
   const perf = options.services?.perf ?? desktopPerf;
-  const kernel = createClientKernel({
+  const rawKernel = createClientKernel({
     platform: "desktop",
     onPluginError:
       options.onPluginError ??
@@ -518,24 +526,47 @@ export function createDesktopKernel(options: CreateDesktopKernelOptions = {}): C
         perf.incrementCounter("plugin_error");
       }),
   });
-  kernel.registerService(DESKTOP_PERF_TOKEN, perf);
-  if (options.services?.store !== undefined) {
-    kernel.registerService(DESKTOP_STORE_TOKEN, options.services.store);
-  }
-
-  if (options.services?.http !== undefined) {
-    kernel.registerService(HOST_HTTP_TOKEN, options.services.http);
-  } else {
-    const defaultHttp = createDesktopHostHttp(() => kernel.getService(DESKTOP_STORE_TOKEN)?.getState().getClient());
-    defaultHostHttpByKernel.set(kernel, defaultHttp);
-    kernel.registerService(HOST_HTTP_TOKEN, defaultHttp);
-  }
-
-  kernel.registerService(HOST_STORAGE_TOKEN, options.services?.storage ?? createDesktopHostStorage());
-  kernel.registerService(
-    HOST_NAVIGATION_TOKEN,
-    options.services?.navigation ?? createDesktopHostNavigation(() => kernel.getService(DESKTOP_STORE_TOKEN)),
-  );
+  const slotOverrides = new Map<string, ClientSlotLoader<DesktopSlotComponent>>();
+  const kernel: ClientKernel = {
+    ...rawKernel,
+    registerSlot<TComponent = unknown>(pluginId: string, slotId: string, loader: ClientSlotLoader<TComponent>): void {
+      const key = `${pluginId}:${slotId}`;
+      if (rawKernel.isPluginActivated(pluginId)) {
+        slotOverrides.set(key, loader as ClientSlotLoader<DesktopSlotComponent>);
+        rawKernel.registerSlot(pluginId, slotId, loader);
+        return;
+      }
+      const pending = rawKernel.listPlugins().find((entry) => entry.manifest.id === pluginId && entry.activated === false);
+      const declaresSlot = pending?.manifest.uiSlots?.some((decl) => decl.slotId === slotId) ?? false;
+      if (!pending || !declaresSlot) {
+        rawKernel.registerSlot(pluginId, slotId, loader);
+        return;
+      }
+      slotOverrides.set(key, loader as ClientSlotLoader<DesktopSlotComponent>);
+      rawKernel
+        .activatePlugin(pluginId)
+        .then((activated) => {
+          if (activated && slotOverrides.get(key) === loader) {
+            rawKernel.registerSlot(pluginId, slotId, loader);
+          }
+        })
+        .catch(() => undefined);
+    },
+    unregisterSlot(pluginId: string, slotId: string): boolean {
+      slotOverrides.delete(`${pluginId}:${slotId}`);
+      return rawKernel.unregisterSlot(pluginId, slotId);
+    },
+    unregisterPlugin(pluginId: string): boolean {
+      for (const key of [...slotOverrides.keys()]) {
+        if (key.startsWith(`${pluginId}:`)) {
+          slotOverrides.delete(key);
+        }
+      }
+      return rawKernel.unregisterPlugin(pluginId);
+    },
+  };
+  slotOverridesByKernel.set(kernel, slotOverrides);
+  ensureDesktopServices(kernel, { ...options.services, perf });
 
   if (options.plugins !== undefined) {
     for (const plugin of options.plugins) {
@@ -564,6 +595,7 @@ export function resetDesktopKernelForTests(options: CreateDesktopKernelOptions =
   desktopBriefingsSummaryStore.reset();
   desktopMemorySummaryStore.reset();
   desktopPerceiveSummaryStore.reset();
+  desktopWakeSummaryStore.reset();
   desktopJisrStatusStore.reset();
   desktopDarkSummaryStore.reset();
   desktopKernel = createDesktopKernel(options);
@@ -634,24 +666,7 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
   const win = options.win ?? (typeof window !== "undefined" ? window : undefined);
   const doc = options.doc ?? (typeof document !== "undefined" ? document : undefined);
 
-  kernel.registerService(DESKTOP_STORE_TOKEN, store);
-  if (!kernel.hasService(DESKTOP_PERF_TOKEN)) {
-    kernel.registerService(DESKTOP_PERF_TOKEN, desktopPerf);
-  }
-  if (!kernel.hasService(HOST_HTTP_TOKEN)) {
-    const defaultHttp = createDesktopHostHttp(() => kernel.getService(DESKTOP_STORE_TOKEN)?.getState().getClient());
-    defaultHostHttpByKernel.set(kernel, defaultHttp);
-    kernel.registerService(HOST_HTTP_TOKEN, defaultHttp);
-  }
-  if (!kernel.hasService(HOST_STORAGE_TOKEN)) {
-    kernel.registerService(HOST_STORAGE_TOKEN, createDesktopHostStorage());
-  }
-  if (!kernel.hasService(HOST_NAVIGATION_TOKEN)) {
-    kernel.registerService(
-      HOST_NAVIGATION_TOKEN,
-      createDesktopHostNavigation(() => kernel.getService(DESKTOP_STORE_TOKEN)),
-    );
-  }
+  ensureDesktopServices(kernel, { store });
 
   if (kernel === desktopKernel) {
     bindDesktopFocusRoomStoreToKernel(kernel);
@@ -712,12 +727,27 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
       const added = findNewPluginEvents(lastPluginEvents, now.pluginEvents);
       lastPluginEvents = now.pluginEvents;
       for (const evt of added) {
-        kernel.emitEvent({
+        const liveEvent = {
           topic: evt.topic,
           pluginId: evt.pluginId,
           payload: evt.payload,
           emittedAt: evt.emittedAt,
-        });
+        };
+        if (
+          !kernel.isPluginActivated(evt.pluginId) &&
+          kernel.listPlugins().some((entry) => entry.manifest.id === evt.pluginId && entry.enabled && entry.activated === false)
+        ) {
+          kernel
+            .activateForEvent(`onEvent:${evt.pluginId}.*`)
+            .then((activated) => {
+              if (activated.length > 0) {
+                kernel.emitEvent(liveEvent);
+              }
+            })
+            .catch(() => undefined);
+          continue;
+        }
+        kernel.emitEvent(liveEvent);
       }
     }
 

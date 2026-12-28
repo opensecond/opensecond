@@ -13,6 +13,11 @@ function notify(): void {
   }
 }
 
+/** Forces a reactive kernel version bump so mounted slots re-read state after async activation. */
+export function notifyDesktopKernelChange(): void {
+  notify();
+}
+
 /** Returns the active Desktop `ClientKernel` once `desktop-kernel-lazy` has booted, or `null` before boot. */
 export function getDesktopKernel(): ClientKernel | null {
   return activeKernel;

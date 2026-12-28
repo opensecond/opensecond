@@ -180,7 +180,7 @@ describe("Briefings Desktop plugin UI slots", () => {
     await waitFor(() => {
       expect(screen.getByText("1 / 2")).toBeInTheDocument();
     });
-    expect(screen.getByText("Last nightly: 2026-12-06")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Last nightly: 2026-12-06");
 
     const prepSwitch = screen.getByRole("switch", { name: "Automatic meeting prep" });
     expect(prepSwitch).toHaveAttribute("aria-checked", "true");
