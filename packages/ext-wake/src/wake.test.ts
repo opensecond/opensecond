@@ -1,4 +1,5 @@
 import type {
+  WakeConfigUpdate,
   WakeConfigView,
   WakeFitApplyResponse,
   WakeFitResponse,
@@ -12,11 +13,15 @@ import {
   type HostHttpClient,
   type HostHttpOptions,
 } from "@opensecond/client-kernel";
+import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_WAKE_SUMMARY_QUERY,
   WAKE_PLUGIN_ID,
+  WAKE_VIEW_ACTIONS,
+  buildWakeSettingsView,
   createWakeClient,
+  createWakeDeclarativeViewProvider,
   createWakeExtension,
   createWakeManifest,
   createWakeSummaryStore,
@@ -150,6 +155,7 @@ describe("manifest", () => {
       capabilities: ["ui_slots", "lifecycle", "services", "events"],
       serverManaged: false,
       defaultEnabled: true,
+      activationEvents: ["onSlot:settings_panel"],
     });
     expect(() => validateClientManifest(manifest)).not.toThrow();
 
@@ -159,11 +165,19 @@ describe("manifest", () => {
       defaultEnabled: false,
       serverManaged: true,
       uiSlots: [{ slot: "settings_panel", slotId: "wake-settings", title: "Wake", priority: 50 }],
+      activationEvents: ["onEvent:wake.updated"],
     });
     expect(() => validateClientManifest(customized)).not.toThrow();
     expect(customized.capabilities).toEqual(["ui_slots", "lifecycle", "services"]);
+    expect(customized.activationEvents).toEqual(["onEvent:wake.updated"]);
+
+    const clearedEvents = createWakeManifest({ activationEvents: [] });
+    expect(() => validateClientManifest(clearedEvents)).not.toThrow();
+    expect(clearedEvents.activationEvents).toEqual([]);
+
     expect(createWakeManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createWakeManifest().defaultEnabled).toBe(true);
+    expect(createWakeManifest().activationEvents).toEqual(["onSlot:settings_panel"]);
   });
 });
 
@@ -533,5 +547,201 @@ describe("createWakeExtension kernel integration", () => {
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().summary).toEqual(summary);
+  });
+});
+
+function expectValidRoundTrip(viewDoc: ExtensionViewDocument): ExtensionViewDocument {
+  expect(() => validateExtensionViewDocument(viewDoc)).not.toThrow();
+  const roundTripped = JSON.parse(JSON.stringify(viewDoc)) as ExtensionViewDocument;
+  expect(roundTripped).toStrictEqual(viewDoc);
+  expect(() => validateExtensionViewDocument(roundTripped)).not.toThrow();
+  return roundTripped;
+}
+
+describe("view", () => {
+  it("builds valid JSON-serializable settings views across idle, loading, error, fit, and receipts states", () => {
+    expectValidRoundTrip(buildWakeSettingsView({ summary: null, loading: false, error: null }));
+    expectValidRoundTrip(buildWakeSettingsView({ summary: null, loading: true, error: null }));
+    expectValidRoundTrip(buildWakeSettingsView({ summary: null, loading: false, error: "Offline", fitError: "Insufficient samples" }));
+
+    const fit = makeFit({ quietHoursPenalty: 4.5 });
+    const receipt = {
+      applied: "wake",
+      at: 1_760_000_000,
+      baseCost: 1.5,
+      benefit: 3.0,
+      events: [],
+      id: "wake:1",
+      measuredCost: 1.2,
+      mode: "active" as const,
+      outcome: "replied",
+      quiet: false,
+      roomId: 1,
+      verdict: "wake",
+    };
+
+    const populatedDoc = expectValidRoundTrip(
+      buildWakeSettingsView({
+        summary: makeSummary(),
+        loading: false,
+        error: null,
+        fit,
+        receipts: [receipt],
+        draft: { baseCost: 2.5, alwaysWakeKinds: "mention, incident" },
+      }),
+    );
+    expect(populatedDoc.id).toBe("wake.settings");
+    const fitSection = populatedDoc.nodes.find((n) => n.kind === "section" && n.id === "wake-fit");
+    expect(fitSection?.kind === "section" && fitSection.children.some((n) => n.kind === "list_row" && n.id === "receipt-wake:1")).toBe(
+      true,
+    );
+  });
+
+  it("memoizes getDocument(), notifies subscribers, manages form draft, and dispatches all callbacks", async () => {
+    const summary = makeSummary();
+    const fit = makeFit();
+    const applied: WakeFitApplyResponse = {
+      applied: true,
+      appliedBaseCost: 2.2,
+      config: { ...summary.config, baseCost: 2.2 },
+      currentLoss: 10,
+      days: 7,
+      fittedLoss: 8,
+      minSamples: 20,
+      previousBaseCost: 1.5,
+      previousQuietHoursPenalty: 4.0,
+      samples: 25,
+    };
+    const receipt = {
+      applied: "wake",
+      at: 1_760_000_000,
+      baseCost: 1.5,
+      benefit: 3.0,
+      events: [],
+      id: "wake:2",
+      measuredCost: 1.1,
+      mode: "active" as const,
+      outcome: "no_reply",
+      quiet: true,
+      roomId: 1,
+      verdict: "wake",
+    };
+    const { http, get } = makeMockHttp();
+    get.mockResolvedValueOnce(summary);
+
+    const store = createWakeSummaryStore(() => http);
+    const onRefresh = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const onUpdateConfig = vi.fn((patch: WakeConfigUpdate): WakeConfigView => {
+      const base = store.getSnapshot().summary?.config ?? summary.config;
+      return {
+        ...base,
+        mode: patch.mode ?? base.mode,
+        askEnabled: patch.askEnabled ?? base.askEnabled,
+        forgetting: patch.forgetting ?? base.forgetting,
+        baseCost: patch.baseCost ?? base.baseCost,
+        quietHoursPenalty: patch.quietHoursPenalty ?? base.quietHoursPenalty,
+        digestAfterSecs: patch.digestAfterSecs ?? base.digestAfterSecs,
+        alwaysWakeKinds: patch.alwaysWakeKinds ?? base.alwaysWakeKinds,
+      };
+    });
+    const onCheckFit = vi.fn(() => Promise.resolve(fit));
+    const onApplyFit = vi.fn(() => Promise.resolve(applied));
+    const onLoadReceipts = vi.fn(() => Promise.resolve([receipt]));
+
+    const provider = createWakeDeclarativeViewProvider({
+      store,
+      onRefresh,
+      onUpdateConfig,
+      onCheckFit,
+      onApplyFit,
+      onLoadReceipts,
+    });
+
+    const listener = vi.fn();
+    const unsub = provider.subscribe(listener);
+
+    const initialDoc = provider.getDocument();
+    expect(provider.getDocument()).toBe(initialDoc);
+    expectValidRoundTrip(initialDoc);
+
+    await store.refresh();
+    const loadedDoc = provider.getDocument();
+    expect(loadedDoc).not.toBe(initialDoc);
+    expect(provider.getDocument()).toBe(loadedDoc);
+
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.setMode, value: "shadow" });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.setMode, value: "invalid" });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.toggleAskEnabled, value: false });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.toggleForgetting });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.setBaseCost, value: "2.5" });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.setQuietHoursPenalty, value: 5.5 });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.setDigestAfterSecs, value: 7200.4 });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.setAlwaysWakeKinds, value: "mention, , alert" });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.saveSettings });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.checkFit });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.applyFit });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.loadReceipts });
+    await provider.onAction?.({ actionId: "unknown_action" });
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(1, { mode: "shadow" });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(2, { askEnabled: false });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(3, { forgetting: false });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(4, {
+      baseCost: 2.5,
+      quietHoursPenalty: 5.5,
+      digestAfterSecs: 7200,
+      alwaysWakeKinds: ["mention", "alert"],
+    });
+    expect(onCheckFit).toHaveBeenCalledTimes(1);
+    expect(onApplyFit).toHaveBeenCalledTimes(1);
+    expect(onLoadReceipts).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().summary?.config.baseCost).toBe(2.2);
+    expectValidRoundTrip(provider.getDocument());
+
+    const beforeUnsubCount = listener.mock.calls.length;
+    unsub();
+    store.reset();
+    expect(listener).toHaveBeenCalledTimes(beforeUnsubCount);
+  });
+
+  it("handles fit errors and falls back to getHttp client", async () => {
+    const summary = makeSummary();
+    const fit = makeFit();
+    const applied: WakeFitApplyResponse = {
+      applied: true,
+      appliedBaseCost: 2.2,
+      config: { ...summary.config, baseCost: 2.2 },
+      currentLoss: 10,
+      days: 7,
+      fittedLoss: 8,
+      minSamples: 20,
+      previousBaseCost: 1.5,
+      previousQuietHoursPenalty: 4.0,
+      samples: 25,
+    };
+    const { http, get, post } = makeMockHttp();
+    get
+      .mockResolvedValueOnce(summary)
+      .mockRejectedValueOnce(new Error("Fit unavailable"))
+      .mockResolvedValueOnce(fit)
+      .mockResolvedValueOnce({ receipts: [] });
+    post.mockResolvedValueOnce({ ...summary.config, mode: "off" }).mockResolvedValueOnce(applied);
+
+    const store = createWakeSummaryStore();
+    const provider = createWakeDeclarativeViewProvider({ store, getHttp: () => http });
+
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.setMode, value: "off" });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.checkFit });
+    const fitSection = provider.getDocument().nodes.find((n) => n.kind === "section" && n.id === "wake-fit");
+    expect(fitSection?.kind === "section" && fitSection.children.some((n) => n.kind === "notice" && n.id === "wake-fit-error")).toBe(true);
+
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.applyFit });
+    await provider.onAction?.({ actionId: WAKE_VIEW_ACTIONS.loadReceipts });
+    expect(post).toHaveBeenNthCalledWith(1, "/api/plugins/wake/config", { mode: "off" });
+    expect(post).toHaveBeenNthCalledWith(2, "/api/plugins/wake/fit/apply", { days: 7 });
+    expect(store.getSnapshot().summary?.config.baseCost).toBe(2.2);
   });
 });

@@ -11,3 +11,11 @@ export {
 } from "./model";
 export { createDarkSummaryStore, type DarkSummarySnapshot, type DarkSummaryStore } from "./store";
 export { createDarkExtension, type DarkExtensionAdapters, type DarkExtensionSlotRegistration } from "./plugin";
+export {
+  DARK_VIEW_ACTIONS,
+  buildDarkSidebarView,
+  createDarkDeclarativeViewProvider,
+  type DarkDeclarativeViewProviderOptions,
+  type DarkViewActionId,
+  type DarkViewState,
+} from "./view";

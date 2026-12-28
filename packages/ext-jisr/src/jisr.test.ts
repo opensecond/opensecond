@@ -1,4 +1,4 @@
-import type { JisrConfigView, JisrStatusResponse } from "@opensecond/api-types";
+import type { JisrConfigUpdateRequest, JisrConfigView, JisrStatusResponse } from "@opensecond/api-types";
 import {
   HOST_HTTP_TOKEN,
   createClientKernel,
@@ -6,10 +6,14 @@ import {
   type HostHttpClient,
   type HostHttpOptions,
 } from "@opensecond/client-kernel";
+import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
   JISR_PLUGIN_ID,
+  JISR_VIEW_ACTIONS,
+  buildJisrSettingsView,
   createJisrClient,
+  createJisrDeclarativeViewProvider,
   createJisrExtension,
   createJisrManifest,
   createJisrStatusStore,
@@ -105,6 +109,7 @@ describe("manifest", () => {
       capabilities: ["ui_slots", "lifecycle", "services", "events"],
       serverManaged: false,
       defaultEnabled: true,
+      activationEvents: ["onSlot:settings_panel"],
     });
     expect(() => validateClientManifest(manifest)).not.toThrow();
 
@@ -114,11 +119,19 @@ describe("manifest", () => {
       defaultEnabled: false,
       serverManaged: true,
       uiSlots: [{ slot: "settings_panel", slotId: "jisr-settings", title: "Jisr Bridges", priority: 60 }],
+      activationEvents: ["onEvent:jisr.updated"],
     });
     expect(() => validateClientManifest(customized)).not.toThrow();
     expect(customized.capabilities).toEqual(["ui_slots", "lifecycle", "services"]);
+    expect(customized.activationEvents).toEqual(["onEvent:jisr.updated"]);
+
+    const clearedEvents = createJisrManifest({ activationEvents: [] });
+    expect(() => validateClientManifest(clearedEvents)).not.toThrow();
+    expect(clearedEvents.activationEvents).toEqual([]);
+
     expect(createJisrManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createJisrManifest().defaultEnabled).toBe(true);
+    expect(createJisrManifest().activationEvents).toEqual(["onSlot:settings_panel"]);
   });
 });
 
@@ -416,5 +429,105 @@ describe("createJisrExtension kernel integration", () => {
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().status).toEqual(status);
+  });
+});
+
+function expectValidRoundTrip(viewDoc: ExtensionViewDocument): ExtensionViewDocument {
+  expect(() => validateExtensionViewDocument(viewDoc)).not.toThrow();
+  const roundTripped = JSON.parse(JSON.stringify(viewDoc)) as ExtensionViewDocument;
+  expect(roundTripped).toStrictEqual(viewDoc);
+  expect(() => validateExtensionViewDocument(roundTripped)).not.toThrow();
+  return roundTripped;
+}
+
+describe("view", () => {
+  it("builds valid JSON-serializable settings views across idle, loading, error, healthy, warn, and down connector states", () => {
+    expectValidRoundTrip(buildJisrSettingsView({ status: null, loading: false, error: null }));
+    expectValidRoundTrip(buildJisrSettingsView({ status: null, loading: true, error: null }));
+    expectValidRoundTrip(buildJisrSettingsView({ status: null, loading: false, error: "Connection refused" }));
+    expectValidRoundTrip(buildJisrSettingsView({ status: makeStatus(), loading: false, error: null }));
+
+    const warnStatus = makeStatus({
+      pollerActive: true,
+      connectors: { ...makeStatus().connectors, warnCount: 1, downCount: 0 },
+    });
+    const warnDoc = expectValidRoundTrip(buildJisrSettingsView({ status: warnStatus, loading: false, error: null }));
+    const warnOverview = warnDoc.nodes.find((n) => n.kind === "section" && n.id === "jisr-overview");
+    expect(
+      warnOverview?.kind === "section" &&
+        warnOverview.children.some((n) => n.kind === "notice" && n.id === "jisr-degraded-connectors" && n.tone === "warn"),
+    ).toBe(true);
+
+    const downStatus = makeStatus({
+      connectors: { ...makeStatus().connectors, warnCount: 0, downCount: 2 },
+    });
+    const downDoc = expectValidRoundTrip(buildJisrSettingsView({ status: downStatus, loading: false, error: null }));
+    const downOverview = downDoc.nodes.find((n) => n.kind === "section" && n.id === "jisr-overview");
+    expect(
+      downOverview?.kind === "section" &&
+        downOverview.children.some((n) => n.kind === "notice" && n.id === "jisr-degraded-connectors" && n.tone === "danger"),
+    ).toBe(true);
+  });
+
+  it("memoizes getDocument(), notifies subscribers, and routes actions via callbacks and getHttp fallback", async () => {
+    const status = makeStatus();
+    const { http, get } = makeMockHttp();
+    get.mockResolvedValueOnce(status);
+
+    const store = createJisrStatusStore(() => http);
+    const onRefresh = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const onUpdateConfig = vi.fn((patch: JisrConfigUpdateRequest): JisrConfigView => {
+      const base = store.getSnapshot().status?.config ?? status.config;
+      return {
+        ...base,
+        enabled: patch.enabled ?? base.enabled,
+        injectTurnContext: patch.injectTurnContext ?? base.injectTurnContext,
+        backgroundPolling: patch.backgroundPolling ?? base.backgroundPolling,
+      };
+    });
+    const provider = createJisrDeclarativeViewProvider({ store, onRefresh, onUpdateConfig });
+
+    const listener = vi.fn();
+    const unsub = provider.subscribe(listener);
+
+    const initialDoc = provider.getDocument();
+    expect(provider.getDocument()).toBe(initialDoc);
+    expectValidRoundTrip(initialDoc);
+
+    await store.refresh();
+    const loadedDoc = provider.getDocument();
+    expect(loadedDoc).not.toBe(initialDoc);
+    expect(provider.getDocument()).toBe(loadedDoc);
+
+    await provider.onAction?.({ actionId: JISR_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: JISR_VIEW_ACTIONS.toggleEnabled, value: true });
+    await provider.onAction?.({ actionId: JISR_VIEW_ACTIONS.toggleInjectTurnContext });
+    await provider.onAction?.({ actionId: JISR_VIEW_ACTIONS.toggleBackgroundPolling, value: true });
+    await provider.onAction?.({ actionId: "unknown_action" });
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(1, { enabled: true });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(2, { injectTurnContext: true });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(3, { backgroundPolling: true });
+    expect(store.getSnapshot().status?.config).toMatchObject({
+      enabled: true,
+      injectTurnContext: true,
+      backgroundPolling: true,
+    });
+
+    const beforeUnsubCount = listener.mock.calls.length;
+    unsub();
+    store.reset();
+    expect(listener).toHaveBeenCalledTimes(beforeUnsubCount);
+
+    const fallbackHttp = makeMockHttp();
+    fallbackHttp.get.mockResolvedValueOnce(status);
+    fallbackHttp.post.mockResolvedValueOnce({ ...status.config, enabled: true });
+    const fallbackProvider = createJisrDeclarativeViewProvider({ store, getHttp: () => fallbackHttp.http });
+
+    await fallbackProvider.onAction?.({ actionId: JISR_VIEW_ACTIONS.refresh });
+    await fallbackProvider.onAction?.({ actionId: JISR_VIEW_ACTIONS.toggleEnabled, value: true });
+    expect(fallbackHttp.post).toHaveBeenCalledWith("/api/plugins/jisr/config", { enabled: true });
+    expect(store.getSnapshot().status?.config.enabled).toBe(true);
   });
 });

@@ -2,6 +2,7 @@ import type {
   PerceiveAnalyzeRequest,
   PerceiveAnalyzeResponse,
   PerceiveCalibrationReloadResponse,
+  PerceiveConfigUpdateRequest,
   PerceiveConfigView,
   PerceiveDecisionsResponse,
   PerceiveFeedbackRequest,
@@ -17,11 +18,15 @@ import {
   type HostHttpClient,
   type HostHttpOptions,
 } from "@opensecond/client-kernel";
+import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
   PERCEIVE_PLUGIN_ID,
+  PERCEIVE_VIEW_ACTIONS,
   buildPerceiveReloadRequest,
+  buildPerceiveSettingsView,
   createPerceiveClient,
+  createPerceiveDeclarativeViewProvider,
   createPerceiveExtension,
   createPerceiveManifest,
   createPerceiveSummaryStore,
@@ -148,6 +153,7 @@ describe("manifest", () => {
       capabilities: ["ui_slots", "lifecycle", "services", "events"],
       serverManaged: false,
       defaultEnabled: true,
+      activationEvents: ["onSlot:settings_panel"],
     });
     expect(() => validateClientManifest(manifest)).not.toThrow();
 
@@ -157,11 +163,19 @@ describe("manifest", () => {
       defaultEnabled: false,
       serverManaged: true,
       uiSlots: [{ slot: "settings_panel", slotId: "perceive-settings", title: "Perceive", priority: 55 }],
+      activationEvents: ["onEvent:perceive.updated"],
     });
     expect(() => validateClientManifest(customized)).not.toThrow();
     expect(customized.capabilities).toEqual(["ui_slots", "lifecycle", "services"]);
+    expect(customized.activationEvents).toEqual(["onEvent:perceive.updated"]);
+
+    const clearedEvents = createPerceiveManifest({ activationEvents: [] });
+    expect(() => validateClientManifest(clearedEvents)).not.toThrow();
+    expect(clearedEvents.activationEvents).toEqual([]);
+
     expect(createPerceiveManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createPerceiveManifest().defaultEnabled).toBe(true);
+    expect(createPerceiveManifest().activationEvents).toEqual(["onSlot:settings_panel"]);
   });
 });
 
@@ -580,5 +594,158 @@ describe("createPerceiveExtension kernel integration", () => {
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().summary).toEqual(summary);
+  });
+});
+
+function expectValidRoundTrip(viewDoc: ExtensionViewDocument): ExtensionViewDocument {
+  expect(() => validateExtensionViewDocument(viewDoc)).not.toThrow();
+  const roundTripped = JSON.parse(JSON.stringify(viewDoc)) as ExtensionViewDocument;
+  expect(roundTripped).toStrictEqual(viewDoc);
+  expect(() => validateExtensionViewDocument(roundTripped)).not.toThrow();
+  return roundTripped;
+}
+
+describe("view", () => {
+  it("builds valid JSON-serializable settings views across idle, loading, error, probe, and inactive grounding states", () => {
+    expectValidRoundTrip(buildPerceiveSettingsView({ summary: null, loading: false, error: null }));
+    expectValidRoundTrip(buildPerceiveSettingsView({ summary: null, loading: true, error: null }));
+    expectValidRoundTrip(
+      buildPerceiveSettingsView({ summary: null, loading: false, error: "Backend offline", actionError: "Reload rejected" }),
+    );
+
+    const summary = makeSummary({
+      calibration: { ...makeSummary().calibration, calibrationSha256: "abcdef0123456789" },
+      artifact: { ...makeSummary().artifact, manifestVersion: "2.0.0" },
+      grounding: { ...makeSummary().grounding, active: false, inactiveReason: "Calibration missing" },
+    });
+    const probe: PerceiveProbeResponse = {
+      artifactVerified: false,
+      artifactError: "Checksum mismatch",
+      backend: { ...summary.backend, reachable: false, latencyMs: 14.2 },
+      calibrationLoaded: false,
+      checkedAt: 1_760_000_000,
+      groundingActive: false,
+    };
+
+    const populatedDoc = expectValidRoundTrip(
+      buildPerceiveSettingsView({
+        summary,
+        loading: false,
+        error: null,
+        probe,
+        reloadForm: { manifestPath: "/m.json", resetOnlinePlatt: true },
+      }),
+    );
+    expect(populatedDoc.id).toBe("perceive.settings");
+    expect(populatedDoc.nodes.some((n) => n.kind === "notice" && n.id === "perceive-probe-result" && n.tone === "warn")).toBe(true);
+    expect(populatedDoc.nodes.some((n) => n.kind === "section" && n.id === "perceive-grounding")).toBe(true);
+    expect(populatedDoc.nodes.some((n) => n.kind === "section" && n.id === "perceive-reload-form")).toBe(true);
+  });
+
+  it("memoizes getDocument(), notifies subscribers, manages reloadForm state, and dispatches callbacks", async () => {
+    const summary = makeSummary();
+    const probe: PerceiveProbeResponse = {
+      artifactVerified: true,
+      backend: { ...summary.backend, latencyMs: 8.5 },
+      calibrationLoaded: true,
+      checkedAt: 1_760_000_000,
+      groundingActive: true,
+    };
+    const { http, get } = makeMockHttp();
+    get.mockResolvedValueOnce(summary);
+
+    const store = createPerceiveSummaryStore(() => http);
+    const onRefresh = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const onUpdateConfig = vi.fn((patch: PerceiveConfigUpdateRequest): PerceiveConfigView => {
+      const base = store.getSnapshot().summary?.config ?? summary.config;
+      return {
+        ...base,
+        injectTurnContext: patch.injectTurnContext ?? base.injectTurnContext,
+        observeTurns: patch.observeTurns ?? base.observeTurns,
+      };
+    });
+    const onProbe = vi.fn(() => Promise.resolve(probe));
+    const onReloadCalibration = vi.fn<() => Promise<void>>(() => Promise.resolve());
+
+    const provider = createPerceiveDeclarativeViewProvider({
+      store,
+      onRefresh,
+      onUpdateConfig,
+      onProbe,
+      onReloadCalibration,
+    });
+
+    const listener = vi.fn();
+    const unsub = provider.subscribe(listener);
+
+    const initialDoc = provider.getDocument();
+    expect(provider.getDocument()).toBe(initialDoc);
+    expectValidRoundTrip(initialDoc);
+
+    await store.refresh();
+    const loadedDoc = provider.getDocument();
+    expect(loadedDoc).not.toBe(initialDoc);
+    expect(provider.getDocument()).toBe(loadedDoc);
+
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.toggleInjectTurnContext, value: false });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.toggleObserveTurns });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.setManifestPath, value: "  /manifest.json " });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.setCalibrationPath, value: "/cal.json" });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.setModelPath, value: "/model.gguf" });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.setExpectedSha256, value: "deadbeef" });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.toggleResetOnlinePlatt, value: true });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.probeBackend });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.reloadCalibration });
+    await provider.onAction?.({ actionId: "unknown_action" });
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(1, { injectTurnContext: false });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(2, { observeTurns: false });
+    expect(onProbe).toHaveBeenCalledTimes(1);
+    expect(onReloadCalibration).toHaveBeenCalledWith({
+      manifestPath: "/manifest.json",
+      calibrationPath: "/cal.json",
+      modelPath: "/model.gguf",
+      expectedSha256: "deadbeef",
+      resetOnlinePlatt: true,
+    });
+    expect(provider.getDocument().nodes.some((n) => n.kind === "notice" && n.id === "perceive-probe-result")).toBe(true);
+    expectValidRoundTrip(provider.getDocument());
+
+    const beforeUnsubCount = listener.mock.calls.length;
+    unsub();
+    store.reset();
+    expect(listener).toHaveBeenCalledTimes(beforeUnsubCount);
+  });
+
+  it("handles probe/reload errors and falls back to getHttp client", async () => {
+    const summary = makeSummary();
+    const { http, get, post } = makeMockHttp();
+    get.mockResolvedValueOnce(summary).mockRejectedValueOnce(new Error("Probe boom"));
+    post.mockResolvedValueOnce({ ...summary.config, observeTurns: false }).mockResolvedValueOnce({
+      artifact: summary.artifact,
+      calibration: summary.calibration,
+      grounding: summary.grounding,
+      onlinePlattReset: false,
+      reloaded: true,
+    });
+    get.mockResolvedValueOnce(summary);
+
+    const store = createPerceiveSummaryStore();
+    const provider = createPerceiveDeclarativeViewProvider({ store, getHttp: () => http });
+
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.toggleObserveTurns, value: false });
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.probeBackend });
+
+    expect(
+      provider.getDocument().nodes.some((n) => n.kind === "notice" && n.id === "perceive-action-error" && n.body === "Probe boom"),
+    ).toBe(true);
+
+    await provider.onAction?.({ actionId: PERCEIVE_VIEW_ACTIONS.reloadCalibration });
+    expect(provider.getDocument().nodes.some((n) => n.kind === "notice" && n.id === "perceive-action-error")).toBe(false);
+    expect(post).toHaveBeenNthCalledWith(1, "/api/plugins/perceive/config", { observeTurns: false });
+    expect(post).toHaveBeenNthCalledWith(2, "/api/plugins/perceive/calibration/reload", { resetOnlinePlatt: false });
   });
 });

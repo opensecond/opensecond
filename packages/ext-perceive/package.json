@@ -14,7 +14,8 @@
     "./api": "./src/api.ts",
     "./model": "./src/model.ts",
     "./store": "./src/store.ts",
-    "./plugin": "./src/plugin.ts"
+    "./plugin": "./src/plugin.ts",
+    "./view": "./src/view.ts"
   },
   "engines": {
     "node": "^22.18.0"

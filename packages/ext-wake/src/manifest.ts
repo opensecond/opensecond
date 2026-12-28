@@ -1,9 +1,11 @@
-import type { ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
+import type { ClientActivationEvent, ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
 
 /** Canonical identifier for the Wake client extension. */
 export const WAKE_PLUGIN_ID = "wake";
 
 const DEFAULT_WAKE_CAPABILITIES: readonly ClientCapability[] = ["ui_slots", "lifecycle", "services", "events"];
+
+const DEFAULT_WAKE_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
 
 const BASE_WAKE_MANIFEST: ClientPluginManifest = {
   id: WAKE_PLUGIN_ID,
@@ -13,6 +15,7 @@ const BASE_WAKE_MANIFEST: ClientPluginManifest = {
   capabilities: DEFAULT_WAKE_CAPABILITIES,
   serverManaged: false,
   defaultEnabled: true,
+  activationEvents: DEFAULT_WAKE_ACTIVATION_EVENTS,
 };
 
 /** Creates a Wake extension manifest, merging optional host-specific overrides cleanly. */
@@ -27,5 +30,6 @@ export function createWakeManifest(overrides?: Partial<ClientPluginManifest>): C
     capabilities: [...(overrides?.capabilities ?? BASE_WAKE_MANIFEST.capabilities)],
     serverManaged: overrides?.serverManaged ?? BASE_WAKE_MANIFEST.serverManaged,
     defaultEnabled: overrides?.defaultEnabled ?? BASE_WAKE_MANIFEST.defaultEnabled,
+    activationEvents: [...(overrides?.activationEvents ?? DEFAULT_WAKE_ACTIVATION_EVENTS)],
   };
 }

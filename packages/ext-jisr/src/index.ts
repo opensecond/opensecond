@@ -13,3 +13,11 @@ export {
 } from "./model";
 export { createJisrStatusStore, type JisrStatusSnapshot, type JisrStatusStore } from "./store";
 export { createJisrExtension, type JisrExtensionAdapters, type JisrExtensionSlotRegistration } from "./plugin";
+export {
+  JISR_VIEW_ACTIONS,
+  buildJisrSettingsView,
+  createJisrDeclarativeViewProvider,
+  type JisrDeclarativeViewProviderOptions,
+  type JisrViewActionId,
+  type JisrViewState,
+} from "./view";
