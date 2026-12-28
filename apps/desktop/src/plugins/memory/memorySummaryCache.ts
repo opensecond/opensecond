@@ -1,32 +1,30 @@
+import { createMemorySummaryStore, type MemorySummarySnapshot, type MemorySummaryStore } from "@opensecond/ext-memory/store";
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { MemoryConfigView, MemorySummaryResponse, PluginLiveEvent } from "@/api/types.ts";
-import { createPluginSummaryStore, usePluginSummary, type PluginSummarySnapshot } from "@/plugins/createPluginSummaryStore.ts";
+import type { MemoryConfigView, PluginLiveEvent } from "@/api/types.ts";
+import { getDesktopHostHttpForClient } from "@/plugins/hostHttp.ts";
+import { useExtensionSummaryStore } from "@/plugins/useExtensionSummaryStore.ts";
 
-export type MemorySummarySnapshot = PluginSummarySnapshot<MemorySummaryResponse>;
+export type { MemorySummarySnapshot, MemorySummaryStore };
 
-const memoryStore = createPluginSummaryStore<MemorySummaryResponse, MemoryConfigView>({
-  pluginId: "memory",
-  fallbackError: "Failed to load Memory summary",
-  fetchSummary: (client) => client.getMemorySummary(),
-  applyConfig: (summary, config) => ({ ...summary, config }),
-});
+/** Shared singleton backing Memory sidebar, settings, and `@opensecond/ext-memory` live refreshes. */
+export const desktopMemorySummaryStore: MemorySummaryStore = createMemorySummaryStore();
 
 /** Clears cached Memory summary state (for test isolation). */
 export function resetMemorySummaryCache(): void {
-  memoryStore.reset();
+  desktopMemorySummaryStore.reset();
 }
 
 /** Updates cached configuration immediately after a `POST /api/plugins/memory/config` call. */
 export function setMemoryConfigInCache(config: MemoryConfigView): void {
-  memoryStore.setConfig(config);
+  desktopMemorySummaryStore.setConfig(config);
 }
 
 /** Fetches the latest Memory summary using `client`, deduplicating concurrent requests. */
 export function refreshMemorySummary(client: OpenSecondApiClient): Promise<void> {
-  return memoryStore.refresh(client);
+  return desktopMemorySummaryStore.refresh(getDesktopHostHttpForClient(client));
 }
 
 /** Shared hook subscribing to the workspace Memory summary and refreshing on live SSE events. */
 export function useMemorySummary(events: readonly PluginLiveEvent[]): MemorySummarySnapshot {
-  return usePluginSummary(memoryStore, events);
+  return useExtensionSummaryStore("memory", desktopMemorySummaryStore, events);
 }

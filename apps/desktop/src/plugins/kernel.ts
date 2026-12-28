@@ -19,17 +19,28 @@ import {
   type LifecycleDispatchResult,
 } from "@opensecond/client-kernel";
 import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
+import { BRIEFINGS_PLUGIN_ID, createBriefingsExtension, type BriefingsExtensionSlotRegistration } from "@opensecond/ext-briefings";
+import { DARK_PLUGIN_ID, createDarkExtension } from "@opensecond/ext-dark";
 import { FOCUS_PLUGIN_ID, createFocusExtension, type FocusExtensionSlotRegistration } from "@opensecond/ext-focus";
 import { HEALTH_PLUGIN_ID, createHealthExtension, type HealthExtensionSlotRegistration } from "@opensecond/ext-health";
+import { JISR_PLUGIN_ID, createJisrExtension, type JisrExtensionSlotRegistration } from "@opensecond/ext-jisr";
+import { MEMORY_PLUGIN_ID, createMemoryExtension, type MemoryExtensionSlotRegistration } from "@opensecond/ext-memory";
+import { PERCEIVE_PLUGIN_ID, createPerceiveExtension, type PerceiveExtensionSlotRegistration } from "@opensecond/ext-perceive";
+import { WAKE_PLUGIN_ID, createWakeExtension, type WakeExtensionSlotRegistration } from "@opensecond/ext-wake";
 import type { StoreApi } from "zustand/vanilla";
 import type { PluginLiveEvent } from "@/api/types.ts";
 import type { DesktopRoute, SettingsPane } from "@/app/routes.ts";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import type { ConnectionMode, WorkspaceState } from "@/state/workspaceStore/types.ts";
+import { desktopBriefingsSummaryStore } from "./briefings/briefingsSummaryCache.ts";
+import { desktopDarkSummaryStore } from "./dark/darkSummaryCache.ts";
 import { bindDesktopFocusRoomStore, desktopFocusRoomStore } from "./focus/roomFocusState.ts";
 import { desktopHealthSummaryStore } from "./health/healthSummaryCache.ts";
 import { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource } from "./hostHttp.ts";
+import { desktopJisrStatusStore } from "./jisr/jisrSummaryCache.ts";
 import { markDesktopKernelBoundStore, setDesktopKernel } from "./kernelRef.ts";
+import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
+import { desktopPerceiveSummaryStore } from "./perceive/perceiveSummaryCache.ts";
 import type { PluginSlotComponentProps } from "./registry.ts";
 
 export { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource };
@@ -126,6 +137,48 @@ const HEALTH_UI_SLOTS: readonly ClientUiSlotDecl[] = [
 const HEALTH_SLOT_LOADERS: readonly HealthExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "health-settings", loader: () => import("./health/HealthSettingsPanel.tsx") },
   { slotId: "health-sidebar", loader: () => import("./health/HealthSidebarSection.tsx") },
+];
+
+const BRIEFINGS_UI_SLOTS: readonly ClientUiSlotDecl[] = [
+  { slot: "settings_panel", slotId: "briefings-settings", title: "Briefings & Digests", priority: 55 },
+  { slot: "sidebar_section", slotId: "briefings-sidebar", title: "Briefings", priority: 50 },
+];
+
+const BRIEFINGS_SLOT_LOADERS: readonly BriefingsExtensionSlotRegistration<DesktopSlotComponent>[] = [
+  { slotId: "briefings-settings", loader: () => import("./briefings/BriefingsSettingsPanel.tsx") },
+  { slotId: "briefings-sidebar", loader: () => import("./briefings/BriefingsSidebarSection.tsx") },
+];
+
+const MEMORY_UI_SLOTS: readonly ClientUiSlotDecl[] = [
+  { slot: "settings_panel", slotId: "memory-settings", title: "Memory & Retrieval", priority: 60 },
+  { slot: "sidebar_section", slotId: "memory-sidebar", title: "Memory Cues", priority: 45 },
+];
+
+const MEMORY_SLOT_LOADERS: readonly MemoryExtensionSlotRegistration<DesktopSlotComponent>[] = [
+  { slotId: "memory-settings", loader: () => import("./memory/MemorySettingsPanel.tsx") },
+  { slotId: "memory-sidebar", loader: () => import("./memory/MemorySidebarSection.tsx") },
+];
+
+const PERCEIVE_UI_SLOTS: readonly ClientUiSlotDecl[] = [
+  { slot: "settings_panel", slotId: "perceive-settings", title: "Perceive", priority: 50 },
+];
+
+const PERCEIVE_SLOT_LOADERS: readonly PerceiveExtensionSlotRegistration<DesktopSlotComponent>[] = [
+  { slotId: "perceive-settings", loader: () => import("./perceive/PerceiveSettingsPanel.tsx") },
+];
+
+const WAKE_UI_SLOTS: readonly ClientUiSlotDecl[] = [{ slot: "settings_panel", slotId: "wake-settings", title: "Wake", priority: 45 }];
+
+const WAKE_SLOT_LOADERS: readonly WakeExtensionSlotRegistration<DesktopSlotComponent>[] = [
+  { slotId: "wake-settings", loader: () => import("./wake/WakeSettingsPanel.tsx") },
+];
+
+const JISR_UI_SLOTS: readonly ClientUiSlotDecl[] = [
+  { slot: "settings_panel", slotId: "jisr-settings", title: "Jisr Bridges", priority: 40 },
+];
+
+const JISR_SLOT_LOADERS: readonly JisrExtensionSlotRegistration<DesktopSlotComponent>[] = [
+  { slotId: "jisr-settings", loader: () => import("./jisr/JisrSettingsPanel.tsx") },
 ];
 
 const defaultHostHttpByKernel = new WeakMap<ClientKernel, HostHttpClient>();
@@ -317,7 +370,7 @@ function bindDesktopFocusRoomStoreToKernel(kernel: ClientKernel): void {
   });
 }
 
-/** Registers Desktop's built-in Focus and Health extensions onto `kernel` using shared live state stores. */
+/** Registers all 8 built-in Desktop extensions onto `kernel` using shared live state stores. */
 export function registerDesktopExtensions(kernel: ClientKernel): void {
   const hasPlugin = (id: string): boolean => kernel.listPlugins().some((entry) => entry.manifest.id === id);
 
@@ -350,6 +403,100 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
         store: desktopHealthSummaryStore,
         getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
         slots: HEALTH_SLOT_LOADERS,
+      }),
+    );
+  }
+
+  if (!hasPlugin(BRIEFINGS_PLUGIN_ID)) {
+    kernel.registerPlugin(
+      createBriefingsExtension<DesktopSlotComponent>({
+        manifest: {
+          platforms: ["desktop"],
+          serverManaged: true,
+          defaultEnabled: true,
+          uiSlots: BRIEFINGS_UI_SLOTS,
+        },
+        store: desktopBriefingsSummaryStore,
+        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
+        slots: BRIEFINGS_SLOT_LOADERS,
+      }),
+    );
+  }
+
+  if (!hasPlugin(MEMORY_PLUGIN_ID)) {
+    kernel.registerPlugin(
+      createMemoryExtension<DesktopSlotComponent>({
+        manifest: {
+          platforms: ["desktop"],
+          serverManaged: true,
+          defaultEnabled: true,
+          uiSlots: MEMORY_UI_SLOTS,
+        },
+        store: desktopMemorySummaryStore,
+        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
+        slots: MEMORY_SLOT_LOADERS,
+      }),
+    );
+  }
+
+  if (!hasPlugin(PERCEIVE_PLUGIN_ID)) {
+    kernel.registerPlugin(
+      createPerceiveExtension<DesktopSlotComponent>({
+        manifest: {
+          platforms: ["desktop"],
+          serverManaged: true,
+          defaultEnabled: true,
+          uiSlots: PERCEIVE_UI_SLOTS,
+        },
+        store: desktopPerceiveSummaryStore,
+        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
+        slots: PERCEIVE_SLOT_LOADERS,
+      }),
+    );
+  }
+
+  if (!hasPlugin(WAKE_PLUGIN_ID)) {
+    kernel.registerPlugin(
+      createWakeExtension<DesktopSlotComponent>({
+        manifest: {
+          platforms: ["desktop"],
+          serverManaged: true,
+          defaultEnabled: true,
+          uiSlots: WAKE_UI_SLOTS,
+        },
+        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
+        slots: WAKE_SLOT_LOADERS,
+      }),
+    );
+  }
+
+  if (!hasPlugin(JISR_PLUGIN_ID)) {
+    kernel.registerPlugin(
+      createJisrExtension<DesktopSlotComponent>({
+        manifest: {
+          platforms: ["desktop"],
+          serverManaged: true,
+          defaultEnabled: true,
+          uiSlots: JISR_UI_SLOTS,
+        },
+        store: desktopJisrStatusStore,
+        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
+        slots: JISR_SLOT_LOADERS,
+      }),
+    );
+  }
+
+  if (!hasPlugin(DARK_PLUGIN_ID)) {
+    kernel.registerPlugin(
+      createDarkExtension<DesktopSlotComponent>({
+        manifest: {
+          platforms: ["desktop"],
+          serverManaged: true,
+          defaultEnabled: true,
+          capabilities: ["lifecycle", "services", "events"],
+        },
+        store: desktopDarkSummaryStore,
+        getHttp: (ctx) => resolveExtensionHttp(kernel, ctx),
       }),
     );
   }
@@ -414,6 +561,11 @@ export function dispatchDesktopLifecycle(event: ClientLifecycleEvent): Promise<L
 export function resetDesktopKernelForTests(options: CreateDesktopKernelOptions = {}): ClientKernel {
   desktopFocusRoomStore.reset();
   desktopHealthSummaryStore.reset();
+  desktopBriefingsSummaryStore.reset();
+  desktopMemorySummaryStore.reset();
+  desktopPerceiveSummaryStore.reset();
+  desktopJisrStatusStore.reset();
+  desktopDarkSummaryStore.reset();
   desktopKernel = createDesktopKernel(options);
   bindDesktopFocusRoomStoreToKernel(desktopKernel);
   setDesktopKernel(desktopKernel);

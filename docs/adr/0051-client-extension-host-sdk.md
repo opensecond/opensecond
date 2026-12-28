@@ -57,14 +57,17 @@ Model each optional client feature as a standalone workspace package under `pack
 exposing `.`, `./manifest`, `./api`, `./model`, `./store`, and `./plugin`, depending **only** on
 `@opensecond/client-kernel` and `@opensecond/api-types`.
 
-Two real features prove the contract across Desktop and Mobile:
+All 12 built-in optional client features are migrated as isolated vertical-slice packages:
 
-- **`@opensecond/ext-focus`** (`packages/ext-focus/`): Focus API client over `HostHttpClient`,
-  shared pure helpers/formatters used by both Mobile and Desktop, generation-guarded per-room
-  store, Focus live-event refresh, and the `"work_strip.room_focus"` contribution point.
-- **`@opensecond/ext-health`** (`packages/ext-health/`): Health API client over `HostHttpClient`,
-  shared today-activity formatting helpers, generation-guarded summary store, Health live-event
-  refresh, and optional lifecycle callbacks preserving Mobile Apple Health background sync.
+- **Shared / Desktop + Mobile:** `@opensecond/ext-focus` (Focus API client, shared helpers,
+  generation-guarded room store, live-event refresh, `"work_strip.room_focus"` contribution
+  point) and `@opensecond/ext-health` (Health API client, formatting helpers, summary store,
+  live-event refresh, optional Apple Health lifecycle callbacks).
+- **Desktop built-ins:** `@opensecond/ext-briefings`, `@opensecond/ext-memory`,
+  `@opensecond/ext-perceive`, `@opensecond/ext-wake`, `@opensecond/ext-jisr`, and
+  `@opensecond/ext-dark`.
+- **Mobile optional features:** `@opensecond/ext-diary`, `@opensecond/ext-ops`,
+  `@opensecond/ext-cloud-vm`, and `@opensecond/ext-browser`.
 
 ### 3. Platform Host Adapters and Zero-Entry-JS-Bloat Integration
 
@@ -74,13 +77,18 @@ Two real features prove the contract across Desktop and Mobile:
     pulling `@opensecond/client-kernel`, `@opensecond/ext-focus`, or `@opensecond/ext-health`
     into the Entry JS bundle.
   - `src/plugins/kernel.ts` binds `HOST_HTTP_TOKEN` (`src/plugins/hostHttp.ts`),
-    `HOST_STORAGE_TOKEN`, and `HOST_NAVIGATION_TOKEN`, registers `focus` and `health` by
-    default with lazy slot loaders, syncs `state.plugins`, and forwards new `pluginEvents`
-    across ring-buffer slices.
+    `HOST_STORAGE_TOKEN`, and `HOST_NAVIGATION_TOKEN`, registers all 8 built-in Desktop
+    extensions (`focus`, `health`, `briefings`, `memory`, `perceive`, `wake`, `jisr`, `dark`)
+    with lazy slot loaders, syncs `state.plugins`, and forwards new `pluginEvents` across
+    ring-buffer slices.
+  - `src/plugins/registry.ts` retires all static built-in slot registrations
+    (`registerBuiltInPluginSlots()` is a no-op with zero imports of built-in plugin folders),
+    keeping `registerPluginSlotComponent` strictly for dynamic external plugins and tests.
   - `src/features/workStrip/workStripItems.ts` reads room Focus state purely through the
     `"work_strip.room_focus"` contribution point and returns `null` when absent.
-  - `vite.config.ts` keeps `host.ts`, `ext-focus`, and `ext-health` inside `desktop-kernel-lazy`
-    and keeps both packages in `devDependencies` (matching Electron bundling policy).
+  - `vite.config.ts` keeps `host.ts`, all `packages/ext-*/src/` modules, and extension summary
+    caches inside `desktop-kernel-lazy` and keeps all extension packages in `devDependencies`
+    (matching Electron bundling policy).
 - **Mobile (`apps/mobile`):**
   - `src/plugins/kernel.ts` binds `HOST_HTTP_TOKEN` (over `OpenSecondHttp`), `HOST_STORAGE_TOKEN`,
     and `HOST_NAVIGATION_TOKEN`, and wires `onEventError`.
@@ -88,8 +96,9 @@ Two real features prove the contract across Desktop and Mobile:
     with `SectionDynamic` and `SectionDivider` (`src/ui/Section.tsx`) so absent extensions leave
     no trailing hairline dividers.
   - `src/plugins/PluginRouteScreen.tsx` resolves extension routes dynamically with
-    `PluginErrorBoundary` and a calm unavailable fallback; `RootStack.tsx` routes `Focus` and
-    generic `ExtensionRoute` through it.
+    `PluginErrorBoundary` and a calm unavailable fallback; `RootStack.tsx` routes `Focus`,
+    `Browser`, `LiveScreen`, `Diary`, `QuickNote`, and generic `ExtensionRoute` through it with
+    zero static imports of those optional feature screens.
   - `SettingsGroupScreen.tsx` mounts `connections` and `devices` rows through `PluginSlot`
     without importing Focus or Health code.
 
@@ -99,24 +108,34 @@ Two real features prove the contract across Desktop and Mobile:
 
 1. `@opensecond/client-kernel/host` is exported and obeys Layer 1 purity (zero Node, React, DOM,
    Electron, or Layer-2 imports).
-2. Every `packages/ext-*` directory exports `.`, `./manifest`, `./api`, `./model`, `./store`,
-   and `./plugin`, and imports only local modules within `src/`, `@opensecond/client-kernel`, or
-   `@opensecond/api-types` (no `apps/*`, sibling `ext-*`, `client-sync*`, `client-live*`,
-   `client-api*`, platform packages, Node built-ins, or DOM globals).
+2. All 12 `packages/ext-*` directories (`ext-briefings`, `ext-browser`, `ext-cloud-vm`, `ext-dark`,
+   `ext-diary`, `ext-focus`, `ext-health`, `ext-jisr`, `ext-memory`, `ext-ops`, `ext-perceive`,
+   `ext-wake`) export `.`, `./manifest`, `./api`, `./model`, `./store`, and `./plugin`, and
+   import only local modules within `src/`, `@opensecond/client-kernel`, or `@opensecond/api-types`
+   (no `apps/*`, sibling `ext-*`, `client-sync*`, `client-live*`, `client-api*`, platform
+   packages, Node built-ins, or DOM globals).
 3. Core-to-extension inversion guards: Desktop `src/features/**` never imports
-   `@/plugins/focus` or `@/plugins/health`; Mobile `SettingsGroupScreen.tsx` never imports
-   `@/features/focus` or `./HealthRow`; Mobile `RootStack.tsx` never imports `@/features/focus`.
+   `@/plugins/focus` or `@/plugins/health`; Desktop `src/plugins/registry.ts` never imports any
+   built-in plugin directory; Mobile `SettingsGroupScreen.tsx` never imports `@/features/focus`
+   or `./HealthRow`; Mobile `RootStack.tsx` never imports `@/features/focus`, `@/features/diary`,
+   `@/features/cloudVm`, or `@/features/browser`.
 
 ### 5. Extraction Readiness (`opensecond/extensions`)
 
-Moving `packages/ext-*` into a standalone `opensecond/extensions` repository (mirroring
-`opensecond/connectors` on the server) is ready once:
+Moving extensions into a standalone full-stack vertical `opensecond/extensions` repository
+(`<name>/client/` now, optional `<name>/server/` later, mirroring VS Code and
+`opensecond/connectors`) is ready once:
 
-1. `@opensecond/client-kernel` (including `./host`) and `@opensecond/api-types` publish
-   versioned `.d.ts` + ESM artifacts consumed externally.
-2. Additional rapidly changing optional features (such as `diary`, `briefings`, `ops`,
-   `cloud-vm`, and `browser`) migrate off legacy static slot registries onto the Host SDK.
-3. Each extension package executes its unit and contract tests hermetically outside the
+1. **[Completed]** All 12 built-in optional client features are migrated off static slot
+   registries and static optional `RootStack` imports onto `@opensecond/client-kernel/host`.
+2. `@opensecond/client-kernel` (including `./host` and planned `./ui` declarative schema plus
+   `activationEvents`), `@opensecond/design-tokens`, and `@opensecond/api-types` expose stable
+   versioned `.d.ts` + ESM artifacts.
+3. Simple settings/sidebar extensions (`health`, `briefings`, `perceive`, `wake`, `jisr`, `dark`)
+   adopt the declarative UI schema rendered once per shell, while rich custom extensions (`focus`,
+   `diary`, `cloud-vm`, `browser`, `ops`, `memory` cognition) colocate their platform views
+   inside their extension package so deleting one folder removes 100% of logic and UI.
+4. Each extension package executes its unit and contract tests hermetically outside the
    monorepo.
 
 ## Consequences

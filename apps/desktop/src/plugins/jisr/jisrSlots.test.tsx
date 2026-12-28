@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { JisrConfigView, JisrStatusResponse, PluginDescriptor } from "@/api/types.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
-import { clearPluginSlotRegistry, registerBuiltInPluginSlots } from "@/plugins/registry.ts";
+import { bindDesktopKernelLifecycle, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { clearPluginSlotRegistry } from "@/plugins/registry.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { resetJisrSummaryCache } from "./JisrSettingsPanel.tsx";
@@ -68,6 +69,8 @@ function makeStatus(overrides?: Partial<JisrStatusResponse>): JisrStatusResponse
   };
 }
 
+const unbinders: (() => void)[] = [];
+
 function createConnectedStore(mockClient: Partial<OpenSecondApiClient>, enabled = true) {
   const store = createWorkspaceStore({ demoMode: null });
   store.setState({
@@ -76,6 +79,7 @@ function createConnectedStore(mockClient: Partial<OpenSecondApiClient>, enabled 
     pluginsLoaded: true,
     getClient: () => mockClient as unknown as OpenSecondApiClient,
   });
+  unbinders.push(bindDesktopKernelLifecycle(store, { emitBoot: false }));
   return store;
 }
 
@@ -83,15 +87,19 @@ let errorSpy: ReturnType<typeof vi.spyOn> | null = null;
 
 beforeEach(() => {
   clearPluginSlotRegistry();
-  registerBuiltInPluginSlots();
   resetJisrSummaryCache();
+  resetDesktopKernelForTests();
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
+  for (const unbind of unbinders.splice(0)) {
+    unbind();
+  }
   clearPluginSlotRegistry();
   resetJisrSummaryCache();
+  resetDesktopKernelForTests();
   errorSpy?.mockRestore();
   errorSpy = null;
 });

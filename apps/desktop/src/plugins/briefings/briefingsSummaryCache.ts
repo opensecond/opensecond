@@ -1,32 +1,30 @@
+import { createBriefingsSummaryStore, type BriefingsSummarySnapshot, type BriefingsSummaryStore } from "@opensecond/ext-briefings/store";
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { BriefingsConfigView, BriefingsSummaryResponse, PluginLiveEvent } from "@/api/types.ts";
-import { createPluginSummaryStore, usePluginSummary, type PluginSummarySnapshot } from "@/plugins/createPluginSummaryStore.ts";
+import type { BriefingsConfigView, PluginLiveEvent } from "@/api/types.ts";
+import { getDesktopHostHttpForClient } from "@/plugins/hostHttp.ts";
+import { useExtensionSummaryStore } from "@/plugins/useExtensionSummaryStore.ts";
 
-export type BriefingsSummarySnapshot = PluginSummarySnapshot<BriefingsSummaryResponse>;
+export type { BriefingsSummarySnapshot, BriefingsSummaryStore };
 
-const briefingsStore = createPluginSummaryStore<BriefingsSummaryResponse, BriefingsConfigView>({
-  pluginId: "briefings",
-  fallbackError: "Failed to load Briefings summary",
-  fetchSummary: (client) => client.getBriefingsSummary(),
-  applyConfig: (summary, config) => ({ ...summary, config }),
-});
+/** Shared singleton backing Briefings sidebar, settings, and `@opensecond/ext-briefings` live refreshes. */
+export const desktopBriefingsSummaryStore: BriefingsSummaryStore = createBriefingsSummaryStore();
 
 /** Clears cached Briefings summary state (for test isolation). */
 export function resetBriefingsSummaryCache(): void {
-  briefingsStore.reset();
+  desktopBriefingsSummaryStore.reset();
 }
 
 /** Updates cached configuration immediately after a `POST /api/plugins/briefings/config` call. */
 export function setBriefingsConfigInCache(config: BriefingsConfigView): void {
-  briefingsStore.setConfig(config);
+  desktopBriefingsSummaryStore.setConfig(config);
 }
 
 /** Fetches the latest Briefings summary using `client`, deduplicating concurrent requests. */
 export function refreshBriefingsSummary(client: OpenSecondApiClient): Promise<void> {
-  return briefingsStore.refresh(client);
+  return desktopBriefingsSummaryStore.refresh(getDesktopHostHttpForClient(client));
 }
 
 /** Shared hook subscribing to the workspace Briefings summary and refreshing on live SSE events. */
 export function useBriefingsSummary(events: readonly PluginLiveEvent[]): BriefingsSummarySnapshot {
-  return usePluginSummary(briefingsStore, events);
+  return useExtensionSummaryStore("briefings", desktopBriefingsSummaryStore, events);
 }

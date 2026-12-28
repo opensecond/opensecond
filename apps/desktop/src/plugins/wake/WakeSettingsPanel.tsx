@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
+import {
+  formatWakeAlwaysKinds,
+  formatWakeAskLabel,
+  formatWakeCostPairLabel,
+  formatWakeFitLossLabel,
+  formatWakeFitSamplesLabel,
+  formatWakeForgettingLabel,
+  formatWakePrecisionRecallLabel,
+  formatWakeVerdictsLabel,
+  getWakeModeTone,
+  getWakeReceiptOutcomeTone,
+  parseWakeAlwaysKinds,
+} from "@opensecond/ext-wake/model";
 import type { WakeFitResponse, WakeReceiptView, WakeSummaryResponse } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, Input, SegmentedControl, Switch, useToast } from "@/design-system/index.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
-
-const pct = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(v * 100)}%` : "—");
 
 /** Lazy Wake Active / Shadow / Off gate configuration, scoreboard, and fit/apply panel. */
 export default function WakeSettingsPanel() {
@@ -27,7 +38,7 @@ export default function WakeSettingsPanel() {
     setBaseCost(String(s.config.baseCost));
     setQuietPenalty(String(s.config.quietHoursPenalty));
     setDigestSecs(String(s.config.digestAfterSecs));
-    setAlwaysKinds(s.config.alwaysWakeKinds.join(", "));
+    setAlwaysKinds(formatWakeAlwaysKinds(s.config.alwaysWakeKinds));
   };
 
   const loadSummary = useCallback(async () => {
@@ -109,7 +120,7 @@ export default function WakeSettingsPanel() {
           <div>
             <div className="flex items-center gap-2 text-list font-semibold text-[var(--eh-text)]">
               <span>Wake Gate</span>
-              {cfg && <Badge tone={cfg.mode === "active" ? "success" : "neutral"}>{cfg.mode}</Badge>}
+              {cfg && <Badge tone={getWakeModeTone(cfg.mode)}>{cfg.mode}</Badge>}
             </div>
             <p className="text-caption text-[var(--eh-text-muted)]">
               Value-of-Computation gate for event wakes with online forgetting and cost-constant fitting.
@@ -153,20 +164,16 @@ export default function WakeSettingsPanel() {
             <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-2.5 py-2">
               <div className="text-micro text-[var(--eh-text-faint)]">Precision / Recall</div>
               <div className="text-body font-semibold tabular-nums text-[var(--eh-text)]">
-                {pct(summary.score.precision)} / {pct(summary.score.recall)}
+                {formatWakePrecisionRecallLabel(summary.score)}
               </div>
             </div>
             <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-2.5 py-2">
               <div className="text-micro text-[var(--eh-text-faint)]">W / A / D / X</div>
-              <div className="text-body font-semibold tabular-nums text-[var(--eh-text)]">
-                {summary.score.wouldWake} / {summary.score.wouldAsk} / {summary.score.wouldDefer} / {summary.score.wouldDrop}
-              </div>
+              <div className="text-body font-semibold tabular-nums text-[var(--eh-text)]">{formatWakeVerdictsLabel(summary.score)}</div>
             </div>
             <div className="rounded-[var(--eh-radius-md)] border border-[var(--eh-border-subtle)] px-2.5 py-2">
               <div className="text-micro text-[var(--eh-text-faint)]">Base / Quiet cost</div>
-              <div className="text-body font-semibold tabular-nums text-[var(--eh-text)]">
-                {summary.config.baseCost} / {summary.config.quietHoursPenalty}
-              </div>
+              <div className="text-body font-semibold tabular-nums text-[var(--eh-text)]">{formatWakeCostPairLabel(summary.config)}</div>
             </div>
           </div>
         )}
@@ -176,14 +183,14 @@ export default function WakeSettingsPanel() {
             <div className="flex flex-wrap gap-5">
               <Switch
                 checked={cfg.askEnabled}
-                label={`Ask outcome (act ${pct(cfg.actThreshold)}, ask ${pct(cfg.askThreshold)})`}
+                label={formatWakeAskLabel(cfg)}
                 onCheckedChange={(askEnabled) => {
                   updateConfig({ askEnabled }).catch(() => undefined);
                 }}
               />
               <Switch
                 checked={cfg.forgetting}
-                label={`Forgetting & CUSUM (${cfg.forgetting ? `${Math.round(cfg.forgettingHalfLifeSecs / 86_400)}d · ${cfg.cusumThreshold.toFixed(1)} nats` : "off"})`}
+                label={formatWakeForgettingLabel(cfg)}
                 onCheckedChange={(forgetting) => {
                   updateConfig({ forgetting }).catch(() => undefined);
                 }}
@@ -208,10 +215,7 @@ export default function WakeSettingsPanel() {
                 variant="secondary"
                 loading={saving}
                 onClick={() => {
-                  const kinds = alwaysKinds
-                    .split(",")
-                    .map((k) => k.trim())
-                    .filter(Boolean);
+                  const kinds = parseWakeAlwaysKinds(alwaysKinds);
                   updateConfig({
                     baseCost: Number(baseCost),
                     quietHoursPenalty: Number(quietPenalty),
@@ -263,14 +267,10 @@ export default function WakeSettingsPanel() {
           </div>
           {fit && (
             <div className="flex flex-wrap items-center gap-2 text-caption text-[var(--eh-text-muted)]">
-              <Badge tone="neutral">
-                {fit.samples} / {fit.minSamples} samples
-              </Badge>
+              <Badge tone="neutral">{formatWakeFitSamplesLabel(fit)}</Badge>
               <span>day={fit.daytimeSamples}</span>
               <span>quiet={fit.quietSamples}</span>
-              <span>
-                loss {fit.currentLoss.toFixed(2)} → {fit.fittedLoss.toFixed(2)}
-              </span>
+              <span>{formatWakeFitLossLabel(fit)}</span>
               {fit.baseCost != null && <span>base={fit.baseCost.toFixed(2)}</span>}
               {fit.quietHoursPenalty != null && <span>quiet={fit.quietHoursPenalty.toFixed(2)}</span>}
             </div>
@@ -289,7 +289,7 @@ export default function WakeSettingsPanel() {
                 <span className="font-mono text-[var(--eh-text)]">{r.id}</span>
                 <Badge tone="neutral">{r.verdict}</Badge>
                 <span>applied={r.applied}</span>
-                {r.outcome && <Badge tone={r.outcome === "no_reply" ? "neutral" : "success"}>{r.outcome}</Badge>}
+                {r.outcome && <Badge tone={getWakeReceiptOutcomeTone(r.outcome)}>{r.outcome}</Badge>}
               </div>
             ))}
           </div>

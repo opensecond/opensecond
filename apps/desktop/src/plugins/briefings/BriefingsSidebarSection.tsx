@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatBriefingsPrepSubtitle, formatBriefingsSidebarStatusLabel, hasActiveBriefingsPreps } from "@opensecond/ext-briefings/model";
 import { Badge, Icon, ListRow, Section } from "@/design-system/index.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
@@ -10,9 +11,10 @@ export function BriefingsSidebarSection({ events }: PluginSlotComponentProps) {
   const store = useWorkspaceStoreApi();
   const { summary } = useBriefingsSummary(events);
   const activePreps = summary?.activePreps ?? [];
-  const totalBadge = activePreps.length > 0 ? activePreps.length : undefined;
+  const hasActivePreps = hasActiveBriefingsPreps(summary);
+  const totalBadge = hasActivePreps ? activePreps.length : undefined;
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const expanded = userExpanded ?? activePreps.length > 0;
+  const expanded = userExpanded ?? hasActivePreps;
 
   return (
     <Section
@@ -39,7 +41,7 @@ export function BriefingsSidebarSection({ events }: PluginSlotComponentProps) {
             compact
             data-testid={`briefings-sidebar-prep-${prep.dedupKey}`}
             title={prep.meetingTitle}
-            subtitle={prep.location ? `${prep.localTime} · ${prep.location}` : prep.localTime}
+            subtitle={formatBriefingsPrepSubtitle(prep)}
             leading={<Icon name="calendar-clock" className="h-3.5 w-3.5 text-[var(--eh-text)]" />}
             trailing={
               prep.taskId ? (
@@ -59,7 +61,7 @@ export function BriefingsSidebarSection({ events }: PluginSlotComponentProps) {
         ))
       ) : (
         <div className="flex flex-col items-start gap-1.5 px-2.5 py-1.5 text-caption text-[var(--eh-text-faint)]">
-          <span>{summary ? "No upcoming meeting briefs scheduled yet." : "Checking briefings…"}</span>
+          <span>{formatBriefingsSidebarStatusLabel(summary ? { activePrepsCount: activePreps.length } : null)}</span>
           {summary && (
             <button
               type="button"

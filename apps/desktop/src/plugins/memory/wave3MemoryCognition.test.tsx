@@ -5,18 +5,19 @@ import type { MemorySummaryResponse, PerceiveSummaryResponse, PluginDescriptor, 
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { SettingsAboutYouPane } from "@/features/settings/SettingsPrivacyUpdatesShortcutsPanes.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { resetMemorySummaryCache } from "@/plugins/memory/memorySummaryCache.ts";
 import { resetPerceiveSummaryCache } from "@/plugins/perceive/PerceiveSettingsPanel.tsx";
-import { clearPluginSlotRegistry, registerBuiltInPluginSlots } from "@/plugins/registry.ts";
+import { clearPluginSlotRegistry } from "@/plugins/registry.ts";
 import WakeSettingsPanel from "@/plugins/wake/WakeSettingsPanel.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
 beforeEach(() => {
   clearPluginSlotRegistry();
-  registerBuiltInPluginSlots();
   resetMemorySummaryCache();
   resetPerceiveSummaryCache();
+  resetDesktopKernelForTests();
 });
 
 afterEach(() => {
@@ -24,6 +25,7 @@ afterEach(() => {
   clearPluginSlotRegistry();
   resetMemorySummaryCache();
   resetPerceiveSummaryCache();
+  resetDesktopKernelForTests();
 });
 
 function wrap(ui: React.ReactNode, store: ReturnType<typeof createWorkspaceStore>) {

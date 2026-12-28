@@ -73,15 +73,7 @@ export function getPluginRegistryVersion(): number {
   return registryVersion;
 }
 
-/** Registers lazy code-split UI slot components for OpenSecond's built-in plugins not yet migrated onto the extension host SDK. */
+/** Backward-compatible no-op; all built-in Desktop plugin slots now register via `@opensecond/client-kernel` in `registerDesktopExtensions()`. */
 export function registerBuiltInPluginSlots(): void {
-  registerPluginSlotComponent("briefings", "briefings-settings", () => import("./briefings/BriefingsSettingsPanel.tsx"));
-  registerPluginSlotComponent("briefings", "briefings-sidebar", () => import("./briefings/BriefingsSidebarSection.tsx"));
-  registerPluginSlotComponent("memory", "memory-settings", () => import("./memory/MemorySettingsPanel.tsx"));
-  registerPluginSlotComponent("memory", "memory-sidebar", () => import("./memory/MemorySidebarSection.tsx"));
-  registerPluginSlotComponent("perceive", "perceive-settings", () => import("./perceive/PerceiveSettingsPanel.tsx"));
-  registerPluginSlotComponent("wake", "wake-settings", () => import("./wake/WakeSettingsPanel.tsx"));
-  registerPluginSlotComponent("jisr", "jisr-settings", () => import("./jisr/JisrSettingsPanel.tsx"));
+  // Intentionally empty. Use registerPluginSlotComponent() only for dynamic external plugins and test stubs.
 }
-
-registerBuiltInPluginSlots();

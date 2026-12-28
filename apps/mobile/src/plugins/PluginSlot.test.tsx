@@ -41,10 +41,16 @@ const reactDomServer = createRequire(import.meta.url)("react-dom/server") as {
   ) => Promise<ReadableStream<Uint8Array> & { allReady: Promise<void> }>;
 };
 
+const { browserPlugin } = await import("./browser");
+const { chatPlugin } = await import("./chat");
+const { cloudVmPlugin } = await import("./cloud-vm");
+const { diaryPlugin } = await import("./diary");
 const { BUILT_IN_MOBILE_PLUGINS, createMobileKernel } = await import("./kernel");
+const { opsPlugin } = await import("./ops");
 const { PluginErrorBoundary } = await import("./PluginErrorBoundary");
 const { PluginRouteScreen } = await import("./PluginRouteScreen");
 const { PluginSlot } = await import("./PluginSlot");
+const { settingsPlugin } = await import("./settings");
 
 const stripComments = (html: string): string => html.replace(/<!--[\s\S]*?-->/g, "");
 
@@ -272,6 +278,48 @@ describe("PluginSlot", () => {
       expect(logged).toEqual([]);
     }
   });
+
+  it("renders empty markup with zero errors when ops and cloud-vm extensions are omitted or unregistered", async () => {
+    const strippedKernel = createMobileKernel({
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "ops" && p.manifest.id !== "cloud-vm"),
+    });
+    const unregisteredKernel = createMobileKernel();
+    unregisteredKernel.unregisterPlugin("ops");
+    unregisteredKernel.unregisterPlugin("cloud-vm");
+
+    for (const kernel of [strippedKernel, unregisteredKernel]) {
+      const errors: unknown[] = [];
+      const opsHtml = await renderAsync(<PluginSlot slot="chat_message_action" kernel={kernel} />, (err) => errors.push(err));
+      const cloudVmHtml = await renderAsync(<PluginSlot slot="right_rail" kernel={kernel} />, (err) => errors.push(err));
+      expect(stripComments(opsHtml)).toBe("");
+      expect(stripComments(cloudVmHtml)).toBe("");
+      expect(errors).toEqual([]);
+      expect(logged).toEqual([]);
+    }
+  });
+
+  it("guards diary, ops, cloud-vm, and browser slot loaders without importing native screens when context is absent", async () => {
+    const cases = [
+      { id: "diary", slot: "sidebar_section", plugins: [settingsPlugin, diaryPlugin] },
+      { id: "ops", slot: "chat_message_action", plugins: [settingsPlugin, chatPlugin, opsPlugin] },
+      { id: "cloud-vm", slot: "right_rail", plugins: [settingsPlugin, cloudVmPlugin] },
+      { id: "browser", slot: "chat_header_action", plugins: [settingsPlugin, chatPlugin, browserPlugin] },
+    ] as const;
+
+    for (const { id, slot, plugins } of cases) {
+      const kernel = createMobileKernel({ plugins });
+      const errors: unknown[] = [];
+      const mounted = await renderAsync(<PluginSlot slot={slot} kernel={kernel} bare />, (err) => errors.push(err));
+      expect(stripComments(mounted), id).toBe("");
+      expect(errors, id).toEqual([]);
+
+      expect(kernel.unregisterPlugin(id)).toBe(true);
+      const removed = await renderAsync(<PluginSlot slot={slot} kernel={kernel} bare />, (err) => errors.push(err));
+      expect(stripComments(removed), `${id} removed`).toBe("");
+      expect(errors, `${id} removed`).toEqual([]);
+      expect(logged, id).toEqual([]);
+    }
+  });
 });
 
 describe("PluginRouteScreen", () => {
@@ -289,6 +337,44 @@ describe("PluginRouteScreen", () => {
       <PluginRouteScreen routeId="Focus" kernel={strippedKernel} fallbackTitle="Custom unavailable" />,
     );
     expect(custom).toContain("Custom unavailable");
+  });
+
+  it("renders calm unavailable fallbacks when diary, cloud-vm, or browser are omitted or unregistered", () => {
+    const cases = [
+      { pluginId: "diary", routeId: "Diary", fallbackTitle: "Diary is unavailable" },
+      { pluginId: "diary", routeId: "QuickNote", fallbackTitle: "Quick note is unavailable" },
+      { pluginId: "cloud-vm", routeId: "LiveScreen", fallbackTitle: "Live screen is unavailable" },
+      { pluginId: "browser", routeId: "Browser", fallbackTitle: "Browser is unavailable" },
+    ] as const;
+
+    for (const { pluginId, routeId, fallbackTitle } of cases) {
+      const omitted = createMobileKernel({
+        plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== pluginId),
+      });
+      const unregistered = createMobileKernel();
+      expect(unregistered.unregisterPlugin(pluginId)).toBe(true);
+
+      for (const kernel of [omitted, unregistered]) {
+        const html = reactDomServer.renderToStaticMarkup(
+          <PluginRouteScreen routeId={routeId} kernel={kernel} fallbackTitle={fallbackTitle} />,
+        );
+        expect(html, `${pluginId}:${routeId}`).toContain(`data-testid="plugin-route-unavailable-${routeId}"`);
+        expect(html, `${pluginId}:${routeId}`).toContain('role="summary"');
+        expect(html, `${pluginId}:${routeId}`).toContain(fallbackTitle);
+        expect(html, `${pluginId}:${routeId}`).toContain("No enabled extension currently provides this screen.");
+      }
+    }
+  });
+
+  it("guards Diary, QuickNote, LiveScreen, and Browser route loaders without importing native screens when navigation/route are absent", async () => {
+    const kernel = createMobileKernel();
+    for (const routeId of ["Diary", "QuickNote", "LiveScreen", "Browser"] as const) {
+      const errors: unknown[] = [];
+      const html = await renderAsync(<PluginRouteScreen routeId={routeId} kernel={kernel} />, (err) => errors.push(err));
+      expect(stripComments(html), routeId).toBe("");
+      expect(errors, routeId).toEqual([]);
+    }
+    expect(logged).toEqual([]);
   });
 
   it("lazily mounts a registered route, reacts to disable/unregister, and isolates route errors", async () => {
