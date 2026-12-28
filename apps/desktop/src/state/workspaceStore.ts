@@ -55,6 +55,8 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
     homeLastSeq: 0,
     homeFocusSyncSeq: 0,
     homeFocusRoom: null,
+    deltaSync: null,
+    deltaSyncLoadPromise: null,
     connSseAbort: null,
     reportAbort: null,
     prefetchAbort: null,

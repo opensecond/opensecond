@@ -270,7 +270,7 @@ describe("durable failedSends backed by SQLite mirror outbox", () => {
     const store2 = createWorkspaceStore({ fetchImpl: firstFetch, demoMode: null });
     await store2.getState().connect({ primaryUrl: HUT, accessToken: "tok" });
 
-    expect(outbox.listOutbox).toHaveBeenCalledWith(HUT, ["pending", "sending", "failed"]);
+    expect(outbox.listOutbox).toHaveBeenCalledWith(HUT, ["pending", "sending", "failed", "review"]);
     await vi.waitFor(() => {
       expect(sentBodies).toEqual([expect.objectContaining({ text: "Queued before restart", clientId: savedClientId })]);
     });
@@ -360,5 +360,157 @@ describe("durable failedSends backed by SQLite mirror outbox", () => {
     });
 
     store.getState().dispose();
+  });
+});
+
+describe("durable ops_report outbox backed by SQLite mirror", () => {
+  const storageKey = `opensecond.opsOutbox.v1:${HUT}`;
+
+  afterEach(() => {
+    localStorage.removeItem(storageKey);
+  });
+
+  function makeOpsPayload(messageId: number, overrides: Record<string, unknown> = {}) {
+    return {
+      roomId: 1,
+      messageId,
+      targetRoomName: "ops",
+      note: "Broken output",
+      includeContext: true,
+      digestVersion: 1,
+      previewDigest: `digest-${messageId}`,
+      clientReportId: `ops-cid-${messageId}`,
+      clientReportedAt: "2026-12-28T10:00:00.000Z",
+      ...overrides,
+    };
+  }
+
+  it("migrates localStorage opsOutbox entries into SQLite once and clears the localStorage key", async () => {
+    const outbox = installStatefulOutboxBridge();
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        42: {
+          clientId: "ops-cid-42",
+          status: "pending",
+          lastError: null,
+          payload: makeOpsPayload(42),
+        },
+        43: {
+          clientId: "ops-cid-43",
+          status: "review",
+          lastError: "The message changed.",
+          payload: makeOpsPayload(43, {
+            reviewReason: "message_changed",
+            reviewMessage: "The message changed.",
+            reviewPayload: { reason: "message_changed" },
+          }),
+        },
+      }),
+    );
+
+    const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/health") return Promise.resolve(json(200, { ok: true }));
+      if (url.pathname === "/api/state") return Promise.resolve(json(200, makeRoomState(1)));
+      if (url.pathname === "/api/live") return Promise.resolve(openSseStream(init?.signal).response);
+      if (url.pathname === "/api/plugins/ops/reports" && init?.method === "POST") {
+        return Promise.resolve(json(500, { error: "Temporary outage" }));
+      }
+      return Promise.resolve(json(200, { ok: true }));
+    }) as unknown as typeof fetch;
+
+    const store = createWorkspaceStore({ fetchImpl, demoMode: null });
+    await store.getState().connect({ primaryUrl: HUT, accessToken: "tok" });
+
+    await vi.waitFor(() => {
+      expect(outbox.rows.has(`${HUT}::ops-report:42`)).toBe(true);
+      expect(outbox.rows.has(`${HUT}::ops-report:43`)).toBe(true);
+      expect(localStorage.getItem(storageKey)).toBeNull();
+    });
+
+    // Review status is encoded as SQLite "failed" with reviewReason preserved inside payload.
+    const row43 = outbox.rows.get(`${HUT}::ops-report:43`)!;
+    expect(row43.kind).toBe("ops_report");
+    expect(row43.status).toBe("failed");
+    expect(JSON.parse(row43.payloadJson)).toMatchObject({ reviewReason: "message_changed" });
+    expect(store.getState().opsOutboxByMessage[43]?.status).toBe("review");
+
+    store.getState().dispose();
+  });
+
+  it("round-trips review status across restart, clears review on retry, and deletes on drain success or discard", async () => {
+    const outbox = installStatefulOutboxBridge();
+    let opsCalls = 0;
+
+    const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/health") return Promise.resolve(json(200, { ok: true }));
+      if (url.pathname === "/api/state") return Promise.resolve(json(200, makeRoomState(1)));
+      if (url.pathname === "/api/live") return Promise.resolve(openSseStream(init?.signal).response);
+      if (url.pathname === "/api/plugins/ops/reports" && init?.method === "POST") {
+        opsCalls += 1;
+        if (opsCalls === 1) {
+          return Promise.resolve(
+            json(409, {
+              error: "The message changed.",
+              code: "preview_mismatch",
+              mismatch: { reason: "message_changed" },
+            }),
+          );
+        }
+        return Promise.resolve(
+          json(200, {
+            ok: true,
+            reportId: 9,
+            receipt: {
+              reportId: 9,
+              opsRoomId: 99,
+              opsRoomName: "ops",
+              incidentMessageId: 500,
+              status: "open",
+            },
+          }),
+        );
+      }
+      return Promise.resolve(json(200, { ok: true }));
+    }) as unknown as typeof fetch;
+
+    const store1 = createWorkspaceStore({ fetchImpl, demoMode: null });
+    await store1.getState().connect({ primaryUrl: HUT, accessToken: "tok" });
+
+    store1.getState().enqueueOpsReport(makeOpsPayload(55));
+    await vi.waitFor(() => {
+      expect(store1.getState().opsOutboxByMessage[55]?.status).toBe("review");
+    });
+
+    const persisted = outbox.rows.get(`${HUT}::ops-report:55`)!;
+    expect(persisted.status).toBe("failed");
+    expect(JSON.parse(persisted.payloadJson)).toMatchObject({ reviewReason: "message_changed" });
+    store1.getState().dispose();
+
+    // Fresh store hydrates review entry intact.
+    const store2 = createWorkspaceStore({ fetchImpl, demoMode: null });
+    await store2.getState().connect({ primaryUrl: HUT, accessToken: "tok" });
+    await vi.waitFor(() => {
+      expect(store2.getState().opsOutboxByMessage[55]?.status).toBe("review");
+      expect(store2.getState().opsOutboxByMessage[55]?.payload.reviewReason).toBe("message_changed");
+    });
+
+    // Retry clears reviewReason, succeeds on server, and removes row from SQLite.
+    store2.getState().retryOpsReport(55);
+    await vi.waitFor(() => {
+      expect(store2.getState().opsOutboxByMessage[55]).toBeUndefined();
+      expect(outbox.rows.has(`${HUT}::ops-report:55`)).toBe(false);
+    });
+
+    // Discard removes persisted row without sending.
+    store2.setState({ connectionMode: "offline" });
+    store2.getState().enqueueOpsReport(makeOpsPayload(56));
+    await vi.waitFor(() => expect(outbox.rows.has(`${HUT}::ops-report:56`)).toBe(true));
+    store2.getState().discardOpsReport(56);
+    await vi.waitFor(() => expect(outbox.rows.has(`${HUT}::ops-report:56`)).toBe(false));
+
+    store2.getState().dispose();
   });
 });

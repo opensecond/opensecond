@@ -52,6 +52,7 @@ export interface HydratedColdStartResult extends HydratedWorkspaceResult {
   hasEarlier?: boolean;
   roomMessagesByRoom?: Record<number, ChatMsg[]>;
   roomHasEarlierByRoom?: Record<number, boolean>;
+  syncMeta?: { lastSeq: number; etag: string | null } | null;
 }
 
 export interface CachedRoomResult {

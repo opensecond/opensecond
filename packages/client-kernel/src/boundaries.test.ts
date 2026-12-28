@@ -756,6 +756,27 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     expect(specs).toContain("@opensecond/client-kernel");
     expect(stripComments(content)).toMatch(/\bcreateClientKernel\b/);
   });
+
+  it("wires Desktop lazy delta sync and Mobile drafts store to @opensecond/client-sync subpaths", () => {
+    const guards = [
+      { relPath: "apps/desktop/src/state/workspaceStore/deltaSyncLazy.ts", subpath: "@opensecond/client-sync/deltaCoordinator" },
+      { relPath: "apps/mobile/src/state/drafts.ts", subpath: "@opensecond/client-sync/draftsStore" },
+    ] as const;
+
+    const violations: string[] = [];
+    for (const guard of guards) {
+      const fullPath = path.join(REPO_ROOT, guard.relPath);
+      if (!existsSync(fullPath)) {
+        violations.push(`${guard.relPath} missing`);
+        continue;
+      }
+      const specs = extractImportSpecifiers(readFileSync(fullPath, "utf8"));
+      if (!specs.includes(guard.subpath)) {
+        violations.push(`${guard.relPath} must import ${guard.subpath}`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
 
 describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 0051)", () => {
@@ -1141,5 +1162,35 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
     }
 
     expect(violations).toEqual([]);
+  });
+
+  it("wires Mobile Health plugin to @opensecond/ext-health/view and DeclarativeExtensionView", () => {
+    const healthDir = path.join(REPO_ROOT, "apps", "mobile", "src", "plugins", "health");
+    const files = walkSourceFiles(healthDir).filter((file) => {
+      const ext = path.extname(file);
+      return ext === ".ts" || ext === ".tsx";
+    });
+    expect(files.length).toBeGreaterThan(0);
+
+    let importsHealthView = false;
+    let importsDeclarativeView = false;
+
+    for (const file of files) {
+      const content = readFileSync(file, "utf8");
+      const stripped = stripComments(content);
+      const specs = extractImportSpecifiers(content);
+      if (specs.includes("@opensecond/ext-health/view")) {
+        importsHealthView = true;
+      }
+      const hasDeclarativeImportClause =
+        /\bimport\s+(?!type\s)(?:DeclarativeExtensionView\b|\{[^}]*\bDeclarativeExtensionView\b[^}]*\})/.test(stripped);
+      const importsDeclarativeModule = specs.some((spec) => /(?:^|\/)DeclarativeExtensionView(?:\.[cm]?[jt]sx?)?$/.test(spec));
+      if (hasDeclarativeImportClause || importsDeclarativeModule) {
+        importsDeclarativeView = true;
+      }
+    }
+
+    expect(importsHealthView).toBe(true);
+    expect(importsDeclarativeView).toBe(true);
   });
 });

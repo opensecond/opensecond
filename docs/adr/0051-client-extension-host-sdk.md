@@ -142,6 +142,9 @@ colocated platform UI subpaths directly inside `opensecond/extensions`, built ag
     zero static imports of those optional feature screens.
   - `SettingsGroupScreen.tsx` mounts `connections` and `devices` rows through `PluginSlot`
     without importing Focus or Health code.
+  - `src/plugins/health/HealthDetailsRoute.tsx` provides a live `HealthDetails`
+    `<DeclarativeExtensionView>` route backed by `@opensecond/ext-health/view` and
+    `HOST_HTTP_TOKEN`, while keeping the native `HealthRow.tsx` summary row intact.
   - Duplicate in-tree feature directories `apps/mobile/src/features/focus` and
     `apps/mobile/src/features/cloudVm` are deleted after colocating their views inside
     `opensecond/extensions`.
@@ -172,7 +175,10 @@ activation:
   `activateForEvent("onRoute:*")` lazily on mount. Desktop's 5 simple built-in extension panels
   (`health`, `briefings`, `perceive`, `wake`, `jisr`) switch onto `<DeclarativeExtensionView>` +
   `registerLazyPlugin` with `activationEvents`, while `dark` remains slot-less (registering
-  lifecycle/non-UI behavior without UI slots).
+  lifecycle/non-UI behavior without UI slots). On Mobile, the Health plugin mounts a live
+  `HealthDetails` `<DeclarativeExtensionView>` route
+  (`apps/mobile/src/plugins/health/HealthDetailsRoute.tsx`, backed by `@opensecond/ext-health/view`
+  and `HOST_HTTP_TOKEN`) while keeping the native `HealthRow.tsx` row intact.
 
 ### 5. Mechanical Enforcement in CI
 
@@ -182,18 +188,19 @@ activation:
    from `@opensecond/client-kernel/src/index.ts`), `@opensecond/client-kernel/perf`, and
    `@opensecond/client-kernel/ui` are exported and obey Layer 1 purity (zero Node, React, DOM,
    Electron, or Layer-2 imports).
-2. All 20 `@opensecond/client-api/endpoints*` subpath exports (`./endpoints` plus the 19 domain
-   facades `agents`, `approvals`, `auth`, `chat`, `devices`, `files`, `issues`, `notes`, `ops`,
-   `plugins`, `providers`, `roomNotifications`, `scopes`, `sessions`, `settings`, `spaces`, `state`,
-   `tasks`, `threads`) exist in `packages/client-api/package.json` with no unguarded
-   `./endpoints/*` exports, resolve to `./src/endpoints/*.ts`, are reachable from `./endpoints`,
-   and obey Layer 1 purity.
-3. Shared headless view-models and tokens obey layer purity: Layer 0
-   `@opensecond/content-core/{thumbHash,mentions,composer}` and `@opensecond/design-tokens` (`.`,
-   `./colors`, `./spacing`, `./typography`, `./motion`) obey Layer 0 purity; Layer 2
-   `@opensecond/client-sync/{needsViewModel,threadViewModel}` contain zero `node:*`, bare Node
-   built-in, platform/Electron, React/DOM, `@opensecond/client-sync-node`, or DOM global leaks
-   across their transitive local module graphs.
+2. All 22 `@opensecond/client-api/endpoints*` subpath exports (`./endpoints` plus the 21 domain
+   facades `agents`, `approvals`, `auth`, `chat`, `connections`, `devices`, `files`, `issues`,
+   `notes`, `ops`, `plugins`, `providers` — including agent-provider endpoints —
+   `roomNotifications`, `scopes`, `sessions`, `settings`, `spaces`, `state`, `tasks`, `threads`,
+   `workspace`) exist in `packages/client-api/package.json` with no unguarded `./endpoints/*`
+   exports, resolve to `./src/endpoints/*.ts`, are reachable from `./endpoints`, and obey Layer 1
+   purity.
+3. Shared headless view-models, Layer 2 coordinator/drafts subpaths, and tokens obey layer purity:
+   Layer 0 `@opensecond/content-core/{thumbHash,mentions,composer}` and `@opensecond/design-tokens`
+   (`.`, `./colors`, `./spacing`, `./typography`, `./motion`) obey Layer 0 purity; Layer 2
+   `@opensecond/client-sync/{deltaCoordinator,draftsStore,needsViewModel,threadViewModel}` contain
+   zero `node:*`, bare Node built-in, platform/Electron, React/DOM, `@opensecond/client-sync-node`,
+   or DOM global leaks across their transitive local module graphs.
 4. SDK prebuilt build-pipeline contracts across `@opensecond/api-types`, `@opensecond/design-tokens`,
    and `@opensecond/client-kernel`: `"files": ["dist"]`, `publishConfig.main` (`./dist/index.js`),
    `publishConfig.types` (`./dist/index.d.ts`), `publishConfig.exports` covering every live
@@ -228,6 +235,10 @@ activation:
    `registerService(HOST_UI_TOKEN, ...)`; and the migrated directories
    `apps/desktop/src/features/{cloudVm,diary,browser}` and
    `apps/mobile/src/features/{focus,cloudVm}` do not exist.
+8. Live Mobile declarative view guard: non-test `.ts`/`.tsx` files under
+   `apps/mobile/src/plugins/health/` (covering `index.ts` and `HealthDetailsRoute.tsx`) import
+   `@opensecond/ext-health/view` and `DeclarativeExtensionView`, keeping Mobile's live
+   `HealthDetails` declarative route wired without removing native `HealthRow.tsx`.
 
 ### 6. Extraction Status (`opensecond/extensions`)
 
@@ -244,17 +255,19 @@ server plugins):
    extensions (`ext-health`, `ext-briefings`, `ext-perceive`, `ext-wake`, `ext-jisr`, `ext-dark`);
    Desktop's 5 simple built-in panels (`health`, `briefings`, `perceive`, `wake`, `jisr`) run on
    `<DeclarativeExtensionView>` + `registerLazyPlugin` with `activationEvents`, with `dark`
-   remaining slot-less.
+   remaining slot-less, and Mobile mounts a live `HealthDetails` `<DeclarativeExtensionView>` route
+   (`apps/mobile/src/plugins/health/HealthDetailsRoute.tsx`, backed by `@opensecond/ext-health/view`
+   + `HOST_HTTP_TOKEN`) while keeping native `HealthRow.tsx` intact.
 3. **[Completed]** All 12 client extensions ship prebuilt ESM (`dist/*.js`) and TypeScript
    declarations (`dist/*.d.ts`) from `opensecond/extensions` with hermetic CI checks (`build`,
    `typecheck`, `lint`, `format:check`, `test`, `check:dist`), consumed in `opensecond/opensecond`
    via a single 40-hex commit SHA pin with zero install scripts.
-4. **[Completed in `opensecond/extensions`, wiring into host apps]** Tier 2 colocated rich custom
-   views ship inside `opensecond/extensions` under `./desktop` (`focus`, `memory`, `cloud-vm`,
-   `ops`, `diary`, `browser`) and `./mobile` (`focus`, `cloud-vm`, `ops`, `diary`, `browser`)
-   against `@opensecond/design-tokens` + `HOST_UI_TOKEN` + injected `*MobileUiKit` contracts, with
-   `HOST_UI_TOKEN` bound on both Desktop (`desktopToastSink.ts` + `hostUi.ts`) and Mobile
-   (`hostUi.ts`), Desktop lazy chunking (`ext-*-desktop`, `ops-report-dialog`), deletion of
+4. **[Completed]** Tier 2 colocated rich custom views ship inside `opensecond/extensions` under
+   `./desktop` (`focus`, `memory`, `cloud-vm`, `ops`, `diary`, `browser`) and `./mobile` (`focus`,
+   `cloud-vm`, `ops`, `diary`, `browser`) against `@opensecond/design-tokens` + `HOST_UI_TOKEN` +
+   injected `*MobileUiKit` contracts, with `HOST_UI_TOKEN` bound on both Desktop
+   (`desktopToastSink.ts` + `hostUi.ts`) and Mobile (`hostUi.ts`), Desktop lazy chunking
+   (`ext-*-desktop`, `ops-report-dialog`), deletion of
    `apps/desktop/src/features/{cloudVm,diary,browser}` and `apps/mobile/src/features/{focus,cloudVm}`,
    and expanded CI boundary checks in `packages/client-kernel/src/boundaries.test.ts`.
 
