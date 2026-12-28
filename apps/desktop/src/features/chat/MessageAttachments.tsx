@@ -3,6 +3,7 @@ import type { ChatFile, TaskArtifact } from "@/api/types.ts";
 import { cn, useToast, Icon } from "@/design-system/index.ts";
 import { inferFileMimeType } from "@/features/fileViewer/fileViewerUtils.ts";
 import { decodeHeicBytesToBlobUrl, isHeicFile } from "@/features/fileViewer/heicClient.ts";
+import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 const LazyInlineVideoPlayer = lazy(() => import("./InlineVideoPlayer.tsx").then((m) => ({ default: m.InlineVideoPlayer })));
 const LazyXReplyCard = lazy(() => import("./XReplyCard.tsx").then((m) => ({ default: m.XReplyCard })));
@@ -83,29 +84,65 @@ function ChatImageAttachment({ file, mine, onOpenFile }: { file: ChatFile; mine:
     setFallbackToChip(false);
     const controller = new AbortController();
     let createdBlob: string | null = null;
-    client
-      .fetchBytes(file.url, controller.signal)
-      .then(async (buf) => {
+    const st = store.getState();
+    const serverUrl = st.primaryUrl ?? st.activeUrl ?? client.getBaseUrl?.() ?? "";
+    const mediaCache = serverUrl ? getDesktopBridge().mediaCache : undefined;
+
+    const renderBytes = async (data: ArrayBuffer | Uint8Array, cachedMime?: string) => {
+      if (controller.signal.aborted) return;
+      if (isHeic) {
+        const decoded = await decodeHeicBytesToBlobUrl(file.url, data);
         if (controller.signal.aborted) return;
-        if (isHeic) {
-          const decoded = await decodeHeicBytesToBlobUrl(file.url, buf);
-          if (controller.signal.aborted) return;
-          if (decoded.ok) {
-            setPreviewUrl(decoded.url);
-            setFallbackToChip(false);
-          } else {
-            setFallbackToChip(true);
-          }
-          return;
+        if (decoded.ok) {
+          setPreviewUrl(decoded.url);
+          setFallbackToChip(false);
+        } else {
+          setFallbackToChip(true);
         }
-        const mime = inferFileMimeType(file.name || file.url);
-        createdBlob = URL.createObjectURL(new Blob([buf], { type: mime }));
-        setPreviewUrl(createdBlob);
-        setFallbackToChip(false);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFallbackToChip(true);
-      });
+        return;
+      }
+      const mime = cachedMime || inferFileMimeType(file.name || file.url);
+      const blobPart = data instanceof Uint8Array ? new Uint8Array(data) : data;
+      createdBlob = URL.createObjectURL(new Blob([blobPart], { type: mime }));
+      setPreviewUrl(createdBlob);
+      setFallbackToChip(false);
+    };
+
+    const fetchAndRender = () => {
+      client
+        .fetchBytes(file.url, controller.signal)
+        .then(async (buf) => {
+          if (controller.signal.aborted) return;
+          const mime = inferFileMimeType(file.name || file.url);
+          if (mediaCache && serverUrl) {
+            mediaCache.put(serverUrl, file.url, new Uint8Array(buf), mime).catch(() => undefined);
+          }
+          await renderBytes(buf, mime);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setFallbackToChip(true);
+        });
+    };
+
+    if (mediaCache && serverUrl) {
+      mediaCache
+        .get(serverUrl, file.url)
+        .then((hit) => {
+          if (controller.signal.aborted) return;
+          if (hit && hit.bytes.byteLength > 0) {
+            renderBytes(hit.bytes, hit.mimeType).catch(() => {
+              if (!controller.signal.aborted) setFallbackToChip(true);
+            });
+            return;
+          }
+          fetchAndRender();
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) fetchAndRender();
+        });
+    } else {
+      fetchAndRender();
+    }
 
     return () => {
       controller.abort();

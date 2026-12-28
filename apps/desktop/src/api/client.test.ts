@@ -1910,4 +1910,62 @@ describe("OpenSecondApiClient shared endpoint delegation (Wave 3C)", () => {
       },
     ]);
   });
+
+  it("delegates Core 5 chat, threads, agents, providers, and sessions clients without changing Desktop signatures", async () => {
+    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      accessToken: "tok-2b",
+      fetchImpl: (input, init) => {
+        const url = urlString(input);
+        const method = init?.method ?? "GET";
+        calls.push({ method, url, body: parseJsonBody(init?.body) });
+        const reply =
+          url.includes("/api/agents?") || url.endsWith("/api/agents")
+            ? { agents: [] }
+            : url.includes("/api/runner/sessions") && method === "GET"
+              ? { sessions: [] }
+              : { ok: true };
+        return Promise.resolve(jsonResponse(200, reply));
+      },
+    });
+    const ctrl = new AbortController();
+
+    await client.markSeen(3);
+    await client.createThread({ title: "New thread", spaceId: 1 });
+    await client.sendThreadMessage(9, { text: "hello", files: [] });
+    await client.assignThread(9, { assigneeKind: "human" });
+    await client.listThreadDelegations(9, ctrl.signal);
+    await client.listAgents(ctrl.signal);
+    await client.listAgents({ space: 2, includeGuests: false }, ctrl.signal);
+    await client.getAcpRegistry({ q: "claude", device: "Home (PC)", limit: 5, refresh: true }, ctrl.signal);
+    await client.installRegistryProvider("Home (PC)", { id: "claude" } as Parameters<typeof client.installRegistryProvider>[1]);
+    await client.updateRegistryProvider("Home (PC)", "inst-1", { version: "1.0.0" });
+    await client.listSessions({ room: 3, direct: true });
+    await client.sessionTranscript("sess/1", { after: 10, limit: 20, agent: "main" });
+    await client.sendToSession("sess/1", "ping", [{ name: "a.txt", url: "/u/a.txt", kind: "file" }]);
+    await client.trackSession("sess/1", { title: "Track" });
+    await client.listFolders("mac-1", "/tmp");
+    await client.listBranches("mac-1", "/repo");
+
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://127.0.0.1:18990", "")}`)).toEqual([
+      "POST /api/seen",
+      "POST /api/threads",
+      "POST /api/threads/9/messages",
+      "POST /api/threads/9/assign",
+      "GET /api/threads/9/delegations",
+      "GET /api/agents",
+      "GET /api/agents?space=2&includeGuests=false",
+      "GET /api/acp-registry?q=claude&device=Home+%28PC%29&limit=5&refresh=true",
+      "POST /api/providers/Home%20(PC)/registry",
+      "POST /api/providers/Home%20(PC)/inst-1/update",
+      "GET /api/runner/sessions?room=3&direct=1",
+      "GET /api/runner/sessions/sess%2F1/transcript?after=10&limit=20&agent=main",
+      "POST /api/runner/sessions/sess%2F1/send",
+      "POST /api/runner/sessions/sess%2F1/track",
+      "GET /api/runner/folders?machine=mac-1&path=%2Ftmp",
+      "GET /api/runner/branches?machine=mac-1&cwd=%2Frepo",
+    ]);
+    expect(calls[12]?.body).toEqual({ text: "ping", files: [{ name: "a.txt", url: "/u/a.txt", kind: "file", path: "" }] });
+  });
 });

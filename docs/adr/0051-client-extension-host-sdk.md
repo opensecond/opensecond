@@ -102,25 +102,53 @@ All 12 built-in optional client features are migrated as isolated vertical-slice
   - `SettingsGroupScreen.tsx` mounts `connections` and `devices` rows through `PluginSlot`
     without importing Focus or Health code.
 
-### 4. Mechanical Enforcement in CI
+### 4. Declarative Extension UI Schema and Lazy `activationEvents`
+
+To support simple settings and sidebar extensions without duplicating React/React Native view trees,
+`@opensecond/client-kernel` adds a pure Layer 1 declarative UI contract and VS Code-style lazy
+activation:
+
+- **Declarative UI schema (`@opensecond/client-kernel/ui`):** Defines `ExtensionViewDocument`,
+  `DeclarativeViewProvider`, `ExtensionViewActionEvent`, `MAX_EXTENSION_VIEW_DEPTH = 16`,
+  `validateExtensionViewDocument`, and 8 pure JSON-serializable node kinds (`section`, `kpi_grid`,
+  `metric_row`, `toggle_row`, `list_row`, `action_row`, `notice`, `field`).
+- **Lazy `activationEvents` (`manifest.ts` + `registry.ts`):** Adds optional `activationEvents`
+  (`onBoot`, `onSlot:*`, `onRoute:*`, `onCommand:*`, `onEvent:*`) to `ClientPluginManifest`, plus
+  `registerLazyPlugin`, `isPluginActivated`, `activatePlugin` (deduped concurrent loads with
+  rollback on error), and fault-isolated `activateForEvent`.
+- **Six declarative extension `./view` subpaths:** `ext-health`, `ext-briefings`, `ext-perceive`,
+  `ext-wake`, `ext-jisr`, and `ext-dark` declare default `activationEvents` (overridable by host
+  manifests) and export `./view` (`build*SettingsView` / `build*SidebarView` and
+  `create<Name>DeclarativeViewProvider`) while remaining strictly pure (zero DOM, React, or Node).
+- **Platform renderers & triggers:** Desktop (`apps/desktop/src/plugins/DeclarativeExtensionView.tsx`,
+  kept out of Entry JS via type-only imports) and Mobile
+  (`apps/mobile/src/plugins/DeclarativeExtensionView.tsx`, importing `@/ui/*` primitives directly)
+  render all 8 node kinds and subscribe via `useSyncExternalStore`. `PluginSlot` (Desktop & Mobile)
+  and `PluginRouteScreen` (Mobile) trigger `activateForEvent("onSlot:*")` /
+  `activateForEvent("onRoute:*")` lazily on mount.
+
+### 5. Mechanical Enforcement in CI
 
 `packages/client-kernel/src/boundaries.test.ts` enforces:
 
-1. `@opensecond/client-kernel/host` is exported and obeys Layer 1 purity (zero Node, React, DOM,
-   Electron, or Layer-2 imports).
-2. All 12 `packages/ext-*` directories (`ext-briefings`, `ext-browser`, `ext-cloud-vm`, `ext-dark`,
+1. `@opensecond/client-kernel/host` and `@opensecond/client-kernel/ui` are exported and obey Layer 1
+   purity (zero Node, React, DOM, Electron, or Layer-2 imports).
+2. `@opensecond/design-tokens` (`.`, `./colors`, `./spacing`, `./typography`, `./motion`) obeys
+   Layer 0 purity.
+3. All 12 `packages/ext-*` directories (`ext-briefings`, `ext-browser`, `ext-cloud-vm`, `ext-dark`,
    `ext-diary`, `ext-focus`, `ext-health`, `ext-jisr`, `ext-memory`, `ext-ops`, `ext-perceive`,
-   `ext-wake`) export `.`, `./manifest`, `./api`, `./model`, `./store`, and `./plugin`, and
-   import only local modules within `src/`, `@opensecond/client-kernel`, or `@opensecond/api-types`
-   (no `apps/*`, sibling `ext-*`, `client-sync*`, `client-live*`, `client-api*`, platform
-   packages, Node built-ins, or DOM globals).
-3. Core-to-extension inversion guards: Desktop `src/features/**` never imports
+   `ext-wake`) export `.`, `./manifest`, `./api`, `./model`, `./store`, and `./plugin` (and the 6
+   declarative extensions also export `"./view": "./src/view.ts"`), importing only local modules
+   within `src/`, `@opensecond/client-kernel`, or `@opensecond/api-types` (no `apps/*`, sibling
+   `ext-*`, `client-sync*`, `client-live*`, `client-api*`, platform packages, Node built-ins, or
+   DOM globals).
+4. Core-to-extension inversion guards: Desktop `src/features/**` never imports
    `@/plugins/focus` or `@/plugins/health`; Desktop `src/plugins/registry.ts` never imports any
    built-in plugin directory; Mobile `SettingsGroupScreen.tsx` never imports `@/features/focus`
    or `./HealthRow`; Mobile `RootStack.tsx` never imports `@/features/focus`, `@/features/diary`,
    `@/features/cloudVm`, or `@/features/browser`.
 
-### 5. Extraction Readiness (`opensecond/extensions`)
+### 6. Extraction Readiness (`opensecond/extensions`)
 
 Moving extensions into a standalone full-stack vertical `opensecond/extensions` repository
 (`<name>/client/` now, optional `<name>/server/` later, mirroring VS Code and
@@ -128,15 +156,16 @@ Moving extensions into a standalone full-stack vertical `opensecond/extensions` 
 
 1. **[Completed]** All 12 built-in optional client features are migrated off static slot
    registries and static optional `RootStack` imports onto `@opensecond/client-kernel/host`.
-2. `@opensecond/client-kernel` (including `./host` and planned `./ui` declarative schema plus
-   `activationEvents`), `@opensecond/design-tokens`, and `@opensecond/api-types` expose stable
-   versioned `.d.ts` + ESM artifacts.
-3. Simple settings/sidebar extensions (`health`, `briefings`, `perceive`, `wake`, `jisr`, `dark`)
-   adopt the declarative UI schema rendered once per shell, while rich custom extensions (`focus`,
-   `diary`, `cloud-vm`, `browser`, `ops`, `memory` cognition) colocate their platform views
-   inside their extension package so deleting one folder removes 100% of logic and UI.
-4. Each extension package executes its unit and contract tests hermetically outside the
-   monorepo.
+2. **[Completed]** `@opensecond/client-kernel/ui` declarative UI schema, VS Code-style
+   `activationEvents`, and Layer 0 `@opensecond/design-tokens` are implemented and verified with
+   platform `<DeclarativeExtensionView>` renderers and `./view` builders across the 6 simple
+   extensions (`ext-health`, `ext-briefings`, `ext-perceive`, `ext-wake`, `ext-jisr`, `ext-dark`).
+3. `@opensecond/client-kernel`, `@opensecond/design-tokens`, and `@opensecond/api-types` emit
+   stable versioned `.d.ts` + ESM artifacts.
+4. Rich custom extensions (`focus`, `diary`, `cloud-vm`, `browser`, `ops`, `memory` cognition)
+   colocate their platform views inside their extension package so deleting one folder removes 100%
+   of logic and UI, and each extension package executes its unit and contract tests hermetically
+   outside the monorepo.
 
 ## Consequences
 

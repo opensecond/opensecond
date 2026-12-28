@@ -129,6 +129,12 @@ const bridge: OpenSecondBridge = {
     clearServer: (serverUrl) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_CLEAR_SERVER, serverUrl),
     clearAll: () => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_CLEAR_ALL),
   },
+  mediaCache: {
+    get: (serverUrl, urlPath) => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_CACHE_GET, { serverUrl, urlPath }),
+    put: (serverUrl, urlPath, bytes, mimeType) => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_CACHE_PUT, { serverUrl, urlPath, bytes, mimeType }),
+    clearServer: (serverUrl) => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_CACHE_CLEAR_SERVER, serverUrl),
+    clearAll: () => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_CACHE_CLEAR_ALL),
+  },
   claude: {
     getStatus: (options?: ClaudeProbeOptions) => ipcRenderer.invoke(IPC_CHANNELS.CLAUDE_STATUS, options),
     signIn: (options?: ClaudeProbeOptions) => ipcRenderer.invoke(IPC_CHANNELS.CLAUDE_SIGN_IN, options),

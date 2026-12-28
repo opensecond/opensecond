@@ -15,6 +15,7 @@ import {
 import { HOST_STORAGE_TOKEN, type ClientLifecycleEvent, type ClientPlugin, type ClientPluginContext, type ServiceToken } from "./lifecycle";
 import {
   validateClientManifest,
+  type ClientActivationEvent,
   type ClientPlatform,
   type ClientPluginManifest,
   type ClientSlotKind,
@@ -23,6 +24,9 @@ import {
 
 /** Dynamic loader returning a lazily loaded UI slot component. */
 export type ClientSlotLoader<TComponent = unknown> = () => Promise<{ default: TComponent }>;
+
+/** Dynamic loader returning a lazily activated client plugin module. */
+export type ClientLazyPluginLoader = () => Promise<ClientPlugin | { default: ClientPlugin }>;
 
 /** Resolved slot entry ready for a platform shell to mount. */
 export interface ClientSlotEntry<TComponent = unknown> {
@@ -37,6 +41,7 @@ export interface ClientPluginRecord {
   readonly manifest: ClientPluginManifest;
   readonly enabled: boolean;
   readonly order: number;
+  readonly activated?: boolean;
 }
 
 /** Per-event dispatch summary reporting isolated plugin failures without aborting siblings. */
@@ -60,6 +65,10 @@ export interface ClientKernel {
   requireService<T>(token: ServiceToken<T>): T;
   hasService<T>(token: ServiceToken<T>): boolean;
   registerPlugin(plugin: ClientPlugin): boolean;
+  registerLazyPlugin(manifest: ClientPluginManifest, loader: ClientLazyPluginLoader): boolean;
+  isPluginActivated(pluginId: string): boolean;
+  activatePlugin(pluginId: string): Promise<boolean>;
+  activateForEvent(trigger: ClientActivationEvent): Promise<readonly string[]>;
   unregisterPlugin(pluginId: string): boolean;
   enablePlugin(pluginId: string): boolean;
   disablePlugin(pluginId: string): boolean;
@@ -86,6 +95,21 @@ interface StoredPlugin {
   readonly order: number;
   readonly context: ClientPluginContext;
   readonly disposables: CompositeDisposable;
+}
+
+interface StoredLazyPlugin {
+  readonly manifest: ClientPluginManifest;
+  readonly loader: ClientLazyPluginLoader;
+  enabled: boolean;
+  readonly order: number;
+  inFlight: Promise<boolean> | null;
+}
+
+function unwrapLoadedPlugin(loaded: ClientPlugin | { default: ClientPlugin }): ClientPlugin {
+  if ("default" in loaded) {
+    return loaded.default;
+  }
+  return loaded;
 }
 
 interface StoredSlot {
@@ -210,6 +234,7 @@ async function runPluginHook(entry: StoredPlugin, event: ClientLifecycleEvent): 
 export function createClientKernel(options: ClientKernelOptions): ClientKernel {
   const services = new Map<string, unknown>();
   const plugins = new Map<string, StoredPlugin>();
+  const lazyPlugins = new Map<string, StoredLazyPlugin>();
   const slots = new Map<string, StoredSlot>();
   const routes = new Map<string, StoredRoute>();
   const commands = new Map<string, StoredCommand>();
@@ -292,16 +317,8 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     }
   };
 
-  const registerPlugin = (plugin: ClientPlugin): boolean => {
-    validateClientManifest(plugin.manifest);
+  const createPluginEntry = (plugin: ClientPlugin, enabled: boolean, order: number): StoredPlugin => {
     const id = plugin.manifest.id;
-    if (plugins.has(id)) {
-      throw new Error(`Client plugin "${id}" is already registered.`);
-    }
-    if (!isPlatformSupported(plugin.manifest, options.platform)) {
-      return false;
-    }
-
     const disposables = new CompositeDisposable();
     const namespacedStorageCache = new WeakMap<HostStorage, HostStorage>();
 
@@ -402,21 +419,34 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
       registerContribution,
     };
 
-    const stored: StoredPlugin = {
+    return {
       plugin,
-      enabled: plugin.manifest.defaultEnabled ?? true,
-      order: nextPluginOrder++,
+      enabled,
+      order,
       context,
       disposables,
     };
+  };
+
+  const registerPlugin = (plugin: ClientPlugin): boolean => {
+    validateClientManifest(plugin.manifest);
+    const id = plugin.manifest.id;
+    if (plugins.has(id) || lazyPlugins.has(id)) {
+      throw new Error(`Client plugin "${id}" is already registered.`);
+    }
+    if (!isPlatformSupported(plugin.manifest, options.platform)) {
+      return false;
+    }
+
+    const stored = createPluginEntry(plugin, plugin.manifest.defaultEnabled ?? true, nextPluginOrder++);
     plugins.set(id, stored);
     try {
-      plugin.setup?.(context);
+      plugin.setup?.(stored.context);
     } catch (error) {
       plugins.delete(id);
       clearPluginRegistrations(id);
       try {
-        disposables.dispose();
+        stored.disposables.dispose();
       } catch {
         // Preserve the original setup error during rollback.
       }
@@ -426,9 +456,133 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     return true;
   };
 
+  const registerLazyPlugin = (manifest: ClientPluginManifest, loader: ClientLazyPluginLoader): boolean => {
+    validateClientManifest(manifest);
+    const id = manifest.id;
+    if (plugins.has(id) || lazyPlugins.has(id)) {
+      throw new Error(`Client plugin "${id}" is already registered.`);
+    }
+    if (!isPlatformSupported(manifest, options.platform)) {
+      return false;
+    }
+
+    lazyPlugins.set(id, {
+      manifest,
+      loader,
+      enabled: manifest.defaultEnabled ?? true,
+      order: nextPluginOrder++,
+      inFlight: null,
+    });
+    notify();
+    return true;
+  };
+
+  const isPluginActivated = (pluginId: string): boolean => plugins.has(pluginId);
+
+  const activatePlugin = (pluginId: string): Promise<boolean> => {
+    const active = plugins.get(pluginId);
+    if (active) {
+      return Promise.resolve(active.enabled);
+    }
+    const lazyEntry = lazyPlugins.get(pluginId);
+    if (!lazyEntry || !lazyEntry.enabled) {
+      return Promise.resolve(false);
+    }
+    if (lazyEntry.inFlight) {
+      return lazyEntry.inFlight;
+    }
+
+    const run = async (): Promise<boolean> => {
+      let raw: ClientPlugin | { default: ClientPlugin };
+      try {
+        raw = await lazyEntry.loader();
+      } catch (error) {
+        if (lazyPlugins.get(pluginId) !== lazyEntry) return false;
+        throw error;
+      }
+
+      if (lazyPlugins.get(pluginId) !== lazyEntry) return false;
+      if (!lazyEntry.enabled) return false;
+
+      const plugin = unwrapLoadedPlugin(raw);
+      if (typeof plugin !== "object" || plugin === null || typeof plugin.manifest !== "object" || plugin.manifest === null) {
+        throw new Error(`Lazy client plugin "${pluginId}" loader did not return a valid plugin object.`);
+      }
+      if (plugin.manifest.id !== pluginId) {
+        throw new Error(`Lazy client plugin "${pluginId}" loaded mismatched manifest id "${plugin.manifest.id}".`);
+      }
+      validateClientManifest(plugin.manifest);
+
+      const stored = createPluginEntry(plugin, lazyEntry.enabled, lazyEntry.order);
+      lazyPlugins.delete(pluginId);
+      plugins.set(pluginId, stored);
+      try {
+        plugin.setup?.(stored.context);
+      } catch (error) {
+        plugins.delete(pluginId);
+        lazyPlugins.set(pluginId, lazyEntry);
+        clearPluginRegistrations(pluginId);
+        try {
+          stored.disposables.dispose();
+        } catch {
+          // Preserve the original setup error during rollback.
+        }
+        throw error;
+      }
+      notify();
+      return true;
+    };
+
+    const promise = run().finally(() => {
+      if (lazyEntry.inFlight === promise) {
+        lazyEntry.inFlight = null;
+      }
+    });
+    lazyEntry.inFlight = promise;
+    return promise;
+  };
+
+  const activateForEvent = async (trigger: ClientActivationEvent): Promise<readonly string[]> => {
+    const matchingIds = [...lazyPlugins.values()]
+      .filter((entry) => entry.enabled && (entry.manifest.activationEvents?.some((ev) => ev === "*" || ev === trigger) ?? false))
+      .sort((a, b) => a.order - b.order)
+      .map((entry) => entry.manifest.id);
+
+    const results = await Promise.all(
+      matchingIds.map(async (pluginId): Promise<string | null> => {
+        try {
+          const activated = await activatePlugin(pluginId);
+          return activated ? pluginId : null;
+        } catch (error) {
+          if (trigger === "onBoot") {
+            try {
+              options.onPluginError?.(pluginId, { type: "boot", serverId: null }, error);
+            } catch {
+              // Fault-isolated activation must not abort sibling plugins.
+            }
+          }
+          return null;
+        }
+      }),
+    );
+
+    const activatedIds: string[] = [];
+    for (const pluginId of results) {
+      if (pluginId !== null) activatedIds.push(pluginId);
+    }
+    return activatedIds;
+  };
+
   const unregisterPlugin = (pluginId: string): boolean => {
     const entry = plugins.get(pluginId);
-    if (!entry) return false;
+    if (!entry) {
+      const lazyEntry = lazyPlugins.get(pluginId);
+      if (!lazyEntry) return false;
+      lazyPlugins.delete(pluginId);
+      lazyEntry.inFlight = null;
+      notify();
+      return true;
+    }
     plugins.delete(pluginId);
     clearPluginRegistrations(pluginId);
     try {
@@ -447,11 +601,20 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
 
   const setPluginEnabled = (pluginId: string, enabled: boolean): boolean => {
     const entry = plugins.get(pluginId);
-    if (!entry) return false;
-    if (entry.enabled === enabled) return true;
-    entry.enabled = enabled;
-    notify();
-    return true;
+    if (entry) {
+      if (entry.enabled === enabled) return true;
+      entry.enabled = enabled;
+      notify();
+      return true;
+    }
+    const lazyEntry = lazyPlugins.get(pluginId);
+    if (lazyEntry) {
+      if (lazyEntry.enabled === enabled) return true;
+      lazyEntry.enabled = enabled;
+      notify();
+      return true;
+    }
+    return false;
   };
 
   const syncServerPlugins = (descriptors: readonly ServerPluginDescriptor[]): void => {
@@ -465,6 +628,18 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
       if (byId.has(id)) {
         nextEnabled = byId.get(id);
       } else if (entry.plugin.manifest.serverManaged === true) {
+        nextEnabled = false;
+      }
+      if (nextEnabled !== undefined && entry.enabled !== nextEnabled) {
+        entry.enabled = nextEnabled;
+        changed = true;
+      }
+    }
+    for (const [id, entry] of lazyPlugins) {
+      let nextEnabled: boolean | undefined;
+      if (byId.has(id)) {
+        nextEnabled = byId.get(id);
+      } else if (entry.manifest.serverManaged === true) {
         nextEnabled = false;
       }
       if (nextEnabled !== undefined && entry.enabled !== nextEnabled) {
@@ -572,10 +747,17 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     return delivered;
   };
 
-  const listPlugins = (): readonly ClientPluginRecord[] =>
-    [...plugins.values()]
-      .sort((a, b) => a.order - b.order)
-      .map((entry) => ({ manifest: entry.plugin.manifest, enabled: entry.enabled, order: entry.order }));
+  const listPlugins = (): readonly ClientPluginRecord[] => {
+    const records: ClientPluginRecord[] = [];
+    for (const entry of plugins.values()) {
+      records.push({ manifest: entry.plugin.manifest, enabled: entry.enabled, order: entry.order, activated: true });
+    }
+    for (const entry of lazyPlugins.values()) {
+      records.push({ manifest: entry.manifest, enabled: entry.enabled, order: entry.order, activated: false });
+    }
+    records.sort((a, b) => a.order - b.order);
+    return records;
+  };
 
   const resolveSlots = <TComponent = unknown>(slotKind: ClientSlotKind): readonly ClientSlotEntry<TComponent>[] => {
     const matched: { entry: ClientSlotEntry<TComponent>; order: number }[] = [];
@@ -629,10 +811,14 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     requireService,
     hasService,
     registerPlugin,
+    registerLazyPlugin,
+    isPluginActivated,
+    activatePlugin,
+    activateForEvent,
     unregisterPlugin,
     enablePlugin: (id) => setPluginEnabled(id, true),
     disablePlugin: (id) => setPluginEnabled(id, false),
-    isPluginEnabled: (id) => plugins.get(id)?.enabled ?? false,
+    isPluginEnabled: (id) => plugins.get(id)?.enabled ?? lazyPlugins.get(id)?.enabled ?? false,
     syncServerPlugins,
     listPlugins,
     registerSlot,

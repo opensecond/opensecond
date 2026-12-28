@@ -1,9 +1,11 @@
-import type { ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
+import type { ClientActivationEvent, ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
 
 /** Canonical identifier for the Jisr client extension. */
 export const JISR_PLUGIN_ID = "jisr";
 
 const DEFAULT_JISR_CAPABILITIES: readonly ClientCapability[] = ["ui_slots", "lifecycle", "services", "events"];
+
+const DEFAULT_JISR_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
 
 const BASE_JISR_MANIFEST: ClientPluginManifest = {
   id: JISR_PLUGIN_ID,
@@ -13,6 +15,7 @@ const BASE_JISR_MANIFEST: ClientPluginManifest = {
   capabilities: DEFAULT_JISR_CAPABILITIES,
   serverManaged: false,
   defaultEnabled: true,
+  activationEvents: DEFAULT_JISR_ACTIVATION_EVENTS,
 };
 
 /** Creates a Jisr extension manifest, merging optional host-specific overrides cleanly. */
@@ -27,5 +30,6 @@ export function createJisrManifest(overrides?: Partial<ClientPluginManifest>): C
     capabilities: [...(overrides?.capabilities ?? BASE_JISR_MANIFEST.capabilities)],
     serverManaged: overrides?.serverManaged ?? BASE_JISR_MANIFEST.serverManaged,
     defaultEnabled: overrides?.defaultEnabled ?? BASE_JISR_MANIFEST.defaultEnabled,
+    activationEvents: [...(overrides?.activationEvents ?? DEFAULT_JISR_ACTIVATION_EVENTS)],
   };
 }

@@ -1,129 +1,51 @@
+import { createProvidersClient } from "@opensecond/client-api/endpoints/providers";
 import type { OpenSecondHttp } from "../http";
-import type {
-  AcpRegistryPage,
-  AcpRegistryQuery,
-  ComputePoliciesPage,
-  FailoverHistoryPage,
-  FailoverHistoryQuery,
-  PoolView,
-  PoolWrite,
-  PoolsPage,
-  ProviderCreate,
-  ProviderInstance,
-  ProviderPatch,
-  ProviderPreferences,
-  ProvidersPage,
-  ProviderWrite,
-  RegistryInstallReply,
-  RegistryInstallRequest,
-  RegistryUpdateRequest,
-} from "../types";
+import type { ComputePoliciesPage } from "../types";
 import { isMissingRoute } from "./spaces";
 
-/** `/api/providers/{device}/{id}`, both names escaped. */
-const one = (device: string, id: string) => `/api/providers/${encodeURIComponent(device)}/${encodeURIComponent(id)}`;
-const onePool = (id: string) => `/api/pools/${encodeURIComponent(id)}`;
-
-const registryInstallMs = 120_000;
-
 export function providerEndpoints(http: OpenSecondHttp) {
+  const client = createProvidersClient(http);
   return {
     /** GET /api/providers: the drivers the server knows, every instance on every device, and the devices that didn't answer. */
-    list(signal?: AbortSignal): Promise<ProvidersPage> {
-      return http.get<ProvidersPage>("/api/providers", undefined, { signal });
-    },
+    list: client.list,
     /** PATCH /api/providers/{device}/{id}: changes its label, accent or switch; answers the instance as it stands after. */
-    patch(device: string, id: string, patch: ProviderPatch): Promise<ProviderInstance> {
-      return http.patch<ProviderInstance>(one(device, id), patch);
-    },
+    patch: client.patch,
     /** POST /api/providers: a new instance on a device; answers it as the runner made it. */
-    create(create: ProviderCreate): Promise<ProviderInstance> {
-      return http.post<ProviderInstance>("/api/providers", create);
-    },
+    create: client.create,
     /** PUT /api/providers/{device}/{id}: its identity, configuration, secrets, environment and modes. */
-    write(device: string, id: string, write: ProviderWrite): Promise<ProviderInstance> {
-      return http.put<ProviderInstance>(one(device, id), write);
-    },
+    write: client.write,
     /** DELETE /api/providers/{device}/{id}: takes it off its device. */
-    async remove(device: string, id: string): Promise<void> {
-      await http.delete<unknown>(one(device, id));
-    },
+    remove: client.delete,
     /** GET /api/acp-registry: searches host-compatible ACP Registry agents on a device. */
-    registry(query: AcpRegistryQuery = {}, signal?: AbortSignal): Promise<AcpRegistryPage> {
-      return http.get<AcpRegistryPage>(
-        "/api/acp-registry",
-        {
-          q: query.q?.trim() || undefined,
-          device: query.device || undefined,
-          limit: query.limit,
-          refresh: query.refresh ? true : undefined,
-        },
-        { signal, timeoutMs: 30_000 },
-      );
-    },
+    registry: client.searchRegistry,
     /** POST /api/providers/{device}/registry: requests an `install_agent` Proof approval or completes installation once approved. */
-    installRegistry(device: string, body: RegistryInstallRequest): Promise<RegistryInstallReply> {
-      return http.post<RegistryInstallReply>(`/api/providers/${encodeURIComponent(device)}/registry`, body, {
-        timeoutMs: registryInstallMs,
-      });
-    },
+    installRegistry: client.installRegistry,
     /** POST /api/providers/{device}/{id}/update: requests an `install_agent` Proof approval or updates an installed registry agent. */
-    updateRegistry(device: string, id: string, body: RegistryUpdateRequest): Promise<RegistryInstallReply> {
-      return http.post<RegistryInstallReply>(`${one(device, id)}/update`, body, {
-        timeoutMs: registryInstallMs,
-      });
-    },
+    updateRegistry: client.updateRegistry,
     /** GET /api/compute/policies: configured cross-provider compute policies; empty on older servers. */
     async computePolicies(signal?: AbortSignal): Promise<ComputePoliciesPage> {
       try {
-        return await http.get<ComputePoliciesPage>("/api/compute/policies", undefined, { signal });
+        return await client.listComputePolicies(signal);
       } catch (error) {
         if (isMissingRoute(error)) return { policies: [] };
         throw error;
       }
     },
     /** GET /api/providers/preferences: owner-synced favorites, model order, hidden models, and defaults. */
-    preferences(signal?: AbortSignal): Promise<ProviderPreferences> {
-      return http.get<ProviderPreferences>("/api/providers/preferences", undefined, { signal });
-    },
+    preferences: client.getPreferences,
     /** PUT /api/providers/preferences: saves owner-synced provider preferences. */
-    savePreferences(prefs: ProviderPreferences): Promise<ProviderPreferences> {
-      return http.put<ProviderPreferences>("/api/providers/preferences", prefs);
-    },
+    savePreferences: client.savePreferences,
     /** GET /api/pools: configured unified failover pools with live member states. */
-    pools(signal?: AbortSignal): Promise<PoolsPage> {
-      return http.get<PoolsPage>("/api/pools", undefined, { signal });
-    },
+    pools: client.listPools,
     /** GET /api/pools/{id}: one failover pool with live member states. */
-    pool(id: string, signal?: AbortSignal): Promise<PoolView> {
-      return http.get<PoolView>(onePool(id), undefined, { signal });
-    },
+    pool: client.getPool,
     /** POST /api/pools: creates a unified failover pool. */
-    createPool(body: PoolWrite): Promise<PoolView> {
-      return http.post<PoolView>("/api/pools", body);
-    },
+    createPool: client.createPool,
     /** PUT /api/pools/{id}: updates a failover pool. */
-    updatePool(id: string, body: PoolWrite): Promise<PoolView> {
-      return http.put<PoolView>(onePool(id), body);
-    },
+    updatePool: client.updatePool,
     /** DELETE /api/pools/{id}: removes a failover pool. */
-    async deletePool(id: string): Promise<void> {
-      await http.delete<unknown>(onePool(id));
-    },
+    deletePool: client.deletePool,
     /** GET /api/pools/failover-history: structured failover history timeline. */
-    failoverHistory(query: FailoverHistoryQuery = {}, signal?: AbortSignal): Promise<FailoverHistoryPage> {
-      return http.get<FailoverHistoryPage>(
-        "/api/pools/failover-history",
-        {
-          pool: query.pool?.trim() || undefined,
-          instance: query.instance?.trim() || undefined,
-          device: query.device?.trim() || undefined,
-          room: query.room,
-          limit: query.limit,
-          before: query.before,
-        },
-        { signal },
-      );
-    },
+    failoverHistory: client.getFailoverHistory,
   };
 }

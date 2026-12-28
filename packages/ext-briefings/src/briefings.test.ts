@@ -1,4 +1,9 @@
-import type { BriefingsConfigView, BriefingsDigestResponse, BriefingsSummaryResponse } from "@opensecond/api-types";
+import type {
+  BriefingsConfigUpdateRequest,
+  BriefingsConfigView,
+  BriefingsDigestResponse,
+  BriefingsSummaryResponse,
+} from "@opensecond/api-types";
 import {
   HOST_HTTP_TOKEN,
   createClientKernel,
@@ -6,11 +11,16 @@ import {
   type HostHttpClient,
   type HostHttpOptions,
 } from "@opensecond/client-kernel";
+import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
   BRIEFINGS_PLUGIN_ID,
+  BRIEFINGS_VIEW_ACTIONS,
+  buildBriefingsSettingsView,
+  buildBriefingsSidebarView,
   countBriefingsPendingReviews,
   createBriefingsClient,
+  createBriefingsDeclarativeViewProvider,
   createBriefingsExtension,
   createBriefingsManifest,
   createBriefingsSummaryStore,
@@ -116,6 +126,7 @@ describe("manifest", () => {
       capabilities: ["ui_slots", "lifecycle", "services", "events"],
       serverManaged: false,
       defaultEnabled: true,
+      activationEvents: ["onSlot:settings_panel", "onSlot:sidebar_section"],
     });
     expect(() => validateClientManifest(manifest)).not.toThrow();
 
@@ -126,14 +137,22 @@ describe("manifest", () => {
       serverManaged: true,
       dependsOn: ["settings"],
       uiSlots: [{ slot: "settings_panel", slotId: "briefings-settings", title: "Briefings", priority: 50 }],
+      activationEvents: ["onEvent:briefings.updated"],
     });
     expect(() => validateClientManifest(customized)).not.toThrow();
     expect(customized.platforms).toEqual(["desktop"]);
     expect(customized.capabilities).toEqual(["ui_slots", "lifecycle", "services"]);
     expect(customized.defaultEnabled).toBe(false);
     expect(customized.serverManaged).toBe(true);
+    expect(customized.activationEvents).toEqual(["onEvent:briefings.updated"]);
+
+    const clearedEvents = createBriefingsManifest({ activationEvents: [] });
+    expect(() => validateClientManifest(clearedEvents)).not.toThrow();
+    expect(clearedEvents.activationEvents).toEqual([]);
+
     expect(createBriefingsManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createBriefingsManifest().defaultEnabled).toBe(true);
+    expect(createBriefingsManifest().activationEvents).toEqual(["onSlot:settings_panel", "onSlot:sidebar_section"]);
   });
 });
 
@@ -443,5 +462,165 @@ describe("createBriefingsExtension kernel integration", () => {
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().summary).toEqual(summary);
+  });
+});
+
+function expectValidRoundTrip(viewDoc: ExtensionViewDocument): ExtensionViewDocument {
+  expect(() => validateExtensionViewDocument(viewDoc)).not.toThrow();
+  const roundTripped = JSON.parse(JSON.stringify(viewDoc)) as ExtensionViewDocument;
+  expect(roundTripped).toStrictEqual(viewDoc);
+  expect(() => validateExtensionViewDocument(roundTripped)).not.toThrow();
+  return roundTripped;
+}
+
+describe("view", () => {
+  it("builds valid JSON-serializable settings views across idle, loading, error, and populated states", () => {
+    const digest: BriefingsDigestResponse = {
+      generatedAt: 1234,
+      includeInContext: false,
+      kind: "morning_brief",
+      markdown: "# Morning Brief",
+      persisted: true,
+      runId: "run-1",
+      title: "Morning Brief",
+    };
+    expectValidRoundTrip(buildBriefingsSettingsView({ summary: null, loading: false, error: null }));
+    expectValidRoundTrip(buildBriefingsSettingsView({ summary: null, loading: true, error: null }));
+    expectValidRoundTrip(buildBriefingsSettingsView({ summary: null, loading: false, error: "Request failed" }));
+
+    const noNightly = makeSummary({ config: { ...makeSummary().config, lastNightlyRunDay: null }, contextFramesServed: 1 });
+    expectValidRoundTrip(buildBriefingsSettingsView({ summary: noNightly, loading: false, error: null }));
+
+    const withDigest = expectValidRoundTrip(
+      buildBriefingsSettingsView({ summary: makeSummary(), loading: false, error: null, generatingDigest: true, digestPreview: digest }),
+    );
+    expect(withDigest.id).toBe("briefings.settings");
+    expect(withDigest.nodes.some((n) => n.kind === "section" && n.id === "briefings-digest-preview")).toBe(true);
+  });
+
+  it("builds valid JSON-serializable sidebar views across loading, error, empty, and active prep states", () => {
+    expectValidRoundTrip(buildBriefingsSidebarView({ summary: null, loading: true, error: null }));
+    expectValidRoundTrip(buildBriefingsSidebarView({ summary: null, loading: false, error: "Unavailable" }));
+
+    const empty = makeSummary({ activePreps: [], activePrepsCount: 0 });
+    const emptyDoc = expectValidRoundTrip(buildBriefingsSidebarView({ summary: empty, loading: false, error: null }));
+    const emptySection = emptyDoc.nodes[0];
+    expect(emptySection?.kind === "section" && emptySection.defaultExpanded).toBe(false);
+
+    const activeDoc = expectValidRoundTrip(buildBriefingsSidebarView({ summary: makeSummary(), loading: false, error: null }));
+    const activeSection = activeDoc.nodes[0];
+    expect(activeSection?.kind === "section" && activeSection.badge).toBe("1");
+    expect(activeSection?.kind === "section" && activeSection.children[0]?.kind === "list_row").toBe(true);
+  });
+
+  it("memoizes getDocument(), notifies subscribers, captures digest previews, and routes prep actions", async () => {
+    const summary = makeSummary();
+    const digest: BriefingsDigestResponse = {
+      generatedAt: 1234,
+      includeInContext: false,
+      kind: "morning_brief",
+      markdown: "# Digest",
+      persisted: true,
+      runId: "run-9",
+      title: "Morning Brief",
+    };
+    const { http, get } = makeMockHttp();
+    get.mockResolvedValueOnce(summary);
+
+    const store = createBriefingsSummaryStore(() => http);
+    const onRefresh = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const onUpdateConfig = vi.fn((patch: BriefingsConfigUpdateRequest): BriefingsConfigView => {
+      const base = store.getSnapshot().summary?.config ?? summary.config;
+      return {
+        contextTokenBudget: patch.contextTokenBudget ?? base.contextTokenBudget,
+        meetingPrepEnabled: patch.meetingPrepEnabled ?? base.meetingPrepEnabled,
+        nightlyReviewEnabled: patch.nightlyReviewEnabled ?? base.nightlyReviewEnabled,
+        reportDigestEnabled: patch.reportDigestEnabled ?? base.reportDigestEnabled,
+        lastNightlyRunDay: base.lastNightlyRunDay,
+      };
+    });
+    const onGenerateDigest = vi.fn(() => Promise.resolve(digest));
+    const onOpenSettings = vi.fn();
+    const onOpenPrep = vi.fn();
+
+    const provider = createBriefingsDeclarativeViewProvider({
+      store,
+      onRefresh,
+      onUpdateConfig,
+      onGenerateDigest,
+      onOpenSettings,
+      onOpenPrep,
+    });
+
+    const listener = vi.fn();
+    const unsub = provider.subscribe(listener);
+
+    const initialDoc = provider.getDocument();
+    expect(provider.getDocument()).toBe(initialDoc);
+    expectValidRoundTrip(initialDoc);
+
+    await store.refresh();
+    const loadedDoc = provider.getDocument();
+    expect(loadedDoc).not.toBe(initialDoc);
+    expect(provider.getDocument()).toBe(loadedDoc);
+
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.openSettings });
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.toggleMeetingPrep, value: false });
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.toggleNightlyReview });
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.toggleReportDigest, value: false });
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.generateDigest });
+    await provider.onAction?.({ actionId: "open_prep:prep-1" });
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.openPrep, value: "prep-1" });
+    await provider.onAction?.({ actionId: "open_prep:missing" });
+    await provider.onAction?.({ actionId: "unknown_action" });
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onOpenSettings).toHaveBeenCalledTimes(2);
+    expect(onOpenPrep).toHaveBeenCalledTimes(2);
+    expect(onOpenPrep).toHaveBeenCalledWith(summary.activePreps[0]);
+    expect(onGenerateDigest).toHaveBeenCalledTimes(1);
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(1, { meetingPrepEnabled: false });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(2, { nightlyReviewEnabled: false });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(3, { reportDigestEnabled: false });
+    expect(provider.getDocument().nodes.some((n) => n.kind === "section" && n.id === "briefings-digest-preview")).toBe(true);
+    expectValidRoundTrip(provider.getDocument());
+
+    const beforeUnsubCount = listener.mock.calls.length;
+    unsub();
+    store.reset();
+    expect(listener).toHaveBeenCalledTimes(beforeUnsubCount);
+
+    const sidebarProvider = createBriefingsDeclarativeViewProvider({ store, surface: "sidebar", onOpenSettings });
+    expect(sidebarProvider.getDocument().id).toBe("briefings.sidebar");
+    expectValidRoundTrip(sidebarProvider.getDocument());
+  });
+
+  it("falls back to getHttp client for refresh, config toggle, and digest generation", async () => {
+    const summary = makeSummary();
+    const updatedConfig: BriefingsConfigView = { ...summary.config, reportDigestEnabled: false };
+    const digest: BriefingsDigestResponse = {
+      generatedAt: 5000,
+      includeInContext: false,
+      kind: "morning_brief",
+      markdown: "# Fresh Digest",
+      persisted: true,
+      runId: "run-2",
+      title: "Morning Brief",
+    };
+    const { http, get, post } = makeMockHttp();
+    get.mockResolvedValueOnce(summary).mockResolvedValueOnce(summary);
+    post.mockResolvedValueOnce(updatedConfig).mockResolvedValueOnce(digest);
+
+    const store = createBriefingsSummaryStore();
+    const provider = createBriefingsDeclarativeViewProvider({ store, getHttp: () => http });
+
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.toggleReportDigest, value: false });
+    await provider.onAction?.({ actionId: BRIEFINGS_VIEW_ACTIONS.generateDigest });
+
+    expect(post).toHaveBeenNthCalledWith(1, "/api/plugins/briefings/config", { reportDigestEnabled: false });
+    expect(post).toHaveBeenNthCalledWith(2, "/api/plugins/briefings/digests", { kind: "morning_brief", persist: true });
+    expect(provider.getDocument().nodes.some((n) => n.kind === "section" && n.id === "briefings-digest-preview")).toBe(true);
   });
 });

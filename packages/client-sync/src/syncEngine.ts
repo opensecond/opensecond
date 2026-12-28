@@ -1333,6 +1333,13 @@ export function createSyncEngine<TPushResult extends SyncPushPreHydrationResult 
           });
           return { opsReportResponse: res };
         }
+        case "create_note":
+        case "create_task":
+        case "diary_save":
+        case "pin_message":
+        case "decide_approval": {
+          throw new ApiError(501, `Outbox mutation kind '${kind}' executor is unavailable`);
+        }
       }
     },
   });

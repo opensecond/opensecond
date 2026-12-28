@@ -1,4 +1,4 @@
-import type { DarkConfigView, DarkSummaryResponse } from "@opensecond/api-types";
+import type { DarkConfigUpdateRequest, DarkConfigView, DarkSummaryResponse } from "@opensecond/api-types";
 import {
   HOST_HTTP_TOKEN,
   createClientKernel,
@@ -6,11 +6,15 @@ import {
   type HostHttpClient,
   type HostHttpOptions,
 } from "@opensecond/client-kernel";
+import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
   DARK_PLUGIN_ID,
+  DARK_VIEW_ACTIONS,
   areDarkIsolationGuaranteesIntact,
+  buildDarkSidebarView,
   createDarkClient,
+  createDarkDeclarativeViewProvider,
   createDarkExtension,
   createDarkManifest,
   createDarkSummaryStore,
@@ -101,6 +105,7 @@ describe("manifest", () => {
       capabilities: ["ui_slots", "lifecycle", "services", "events"],
       serverManaged: false,
       defaultEnabled: true,
+      activationEvents: ["onSlot:sidebar_section", "onEvent:dark.updated"],
     });
     expect(() => validateClientManifest(manifest)).not.toThrow();
 
@@ -110,11 +115,19 @@ describe("manifest", () => {
       defaultEnabled: false,
       serverManaged: true,
       uiSlots: [{ slot: "settings_panel", slotId: "dark-settings", title: "Dark Room Policy", priority: 50 }],
+      activationEvents: ["onBoot"],
     });
     expect(() => validateClientManifest(customized)).not.toThrow();
     expect(customized.capabilities).toEqual(["ui_slots", "lifecycle", "services"]);
+    expect(customized.activationEvents).toEqual(["onBoot"]);
+
+    const clearedEvents = createDarkManifest({ activationEvents: [] });
+    expect(() => validateClientManifest(clearedEvents)).not.toThrow();
+    expect(clearedEvents.activationEvents).toEqual([]);
+
     expect(createDarkManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createDarkManifest().defaultEnabled).toBe(true);
+    expect(createDarkManifest().activationEvents).toEqual(["onSlot:sidebar_section", "onEvent:dark.updated"]);
   });
 });
 
@@ -443,5 +456,99 @@ describe("createDarkExtension kernel integration", () => {
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().summary).toEqual(summary);
+  });
+});
+
+function expectValidRoundTrip(viewDoc: ExtensionViewDocument): ExtensionViewDocument {
+  expect(() => validateExtensionViewDocument(viewDoc)).not.toThrow();
+  const roundTripped = JSON.parse(JSON.stringify(viewDoc)) as ExtensionViewDocument;
+  expect(roundTripped).toStrictEqual(viewDoc);
+  expect(() => validateExtensionViewDocument(roundTripped)).not.toThrow();
+  return roundTripped;
+}
+
+describe("view", () => {
+  it("builds valid JSON-serializable sidebar views across idle, loading, error, intact, and degraded isolation states", () => {
+    expectValidRoundTrip(buildDarkSidebarView({ summary: null, loading: false, error: null }));
+    expectValidRoundTrip(buildDarkSidebarView({ summary: null, loading: true, error: null }));
+    expectValidRoundTrip(buildDarkSidebarView({ summary: null, loading: false, error: "Unavailable" }));
+
+    const intactDoc = expectValidRoundTrip(buildDarkSidebarView({ summary: makeSummary(), loading: false, error: null }));
+    expect(intactDoc.id).toBe("dark.sidebar");
+    const intactSection = intactDoc.nodes[0];
+    expect(intactSection?.kind === "section" && intactSection.badge).toBe("Local-first");
+
+    const degraded = makeSummary({
+      routing: { ...makeSummary().routing, busy: true },
+      isolation: { ...makeSummary().isolation, zeroTurnHooks: false, storeInitialized: true },
+    });
+    const degradedDoc = expectValidRoundTrip(buildDarkSidebarView({ summary: degraded, loading: false, error: null }));
+    const degradedSection = degradedDoc.nodes[0];
+    expect(degradedSection?.kind === "section" && degradedSection.badge).toBe("Busy");
+    expect(
+      degradedSection?.kind === "section" &&
+        degradedSection.children.some((n) => n.kind === "notice" && n.id === "dark-isolation-warning" && n.tone === "warn"),
+    ).toBe(true);
+  });
+
+  it("memoizes getDocument(), notifies subscribers, and routes actions via callbacks and getHttp fallback", async () => {
+    const summary = makeSummary();
+    const { http, get } = makeMockHttp();
+    get.mockResolvedValueOnce(summary);
+
+    const store = createDarkSummaryStore(() => http);
+    const onRefresh = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const onOpenDarkRoom = vi.fn();
+    const onUpdateConfig = vi.fn((patch: DarkConfigUpdateRequest): DarkConfigView => {
+      const base = store.getSnapshot().summary?.config ?? summary.config;
+      return {
+        ...base,
+        preferLocal: patch.preferLocal ?? base.preferLocal,
+        allowCloudFallback: patch.allowCloudFallback ?? base.allowCloudFallback,
+      };
+    });
+    const provider = createDarkDeclarativeViewProvider({ store, onRefresh, onOpenDarkRoom, onUpdateConfig });
+
+    const listener = vi.fn();
+    const unsub = provider.subscribe(listener);
+
+    const initialDoc = provider.getDocument();
+    expect(provider.getDocument()).toBe(initialDoc);
+    expectValidRoundTrip(initialDoc);
+
+    await store.refresh();
+    const loadedDoc = provider.getDocument();
+    expect(loadedDoc).not.toBe(initialDoc);
+    expect(provider.getDocument()).toBe(loadedDoc);
+
+    await provider.onAction?.({ actionId: DARK_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: DARK_VIEW_ACTIONS.openDarkRoom });
+    await provider.onAction?.({ actionId: DARK_VIEW_ACTIONS.togglePreferLocal, value: false });
+    await provider.onAction?.({ actionId: DARK_VIEW_ACTIONS.toggleAllowCloudFallback });
+    await provider.onAction?.({ actionId: "unknown_action" });
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onOpenDarkRoom).toHaveBeenCalledTimes(1);
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(1, { preferLocal: false });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(2, { allowCloudFallback: false });
+    expect(store.getSnapshot().summary?.config).toMatchObject({
+      preferLocal: false,
+      allowCloudFallback: false,
+    });
+
+    const beforeUnsubCount = listener.mock.calls.length;
+    unsub();
+    store.reset();
+    expect(listener).toHaveBeenCalledTimes(beforeUnsubCount);
+
+    const fallbackHttp = makeMockHttp();
+    fallbackHttp.get.mockResolvedValueOnce(summary);
+    fallbackHttp.post.mockResolvedValueOnce({ ...summary.config, allowCloudFallback: false });
+    const fallbackProvider = createDarkDeclarativeViewProvider({ store, getHttp: () => fallbackHttp.http });
+
+    await fallbackProvider.onAction?.({ actionId: DARK_VIEW_ACTIONS.refresh });
+    await fallbackProvider.onAction?.({ actionId: DARK_VIEW_ACTIONS.toggleAllowCloudFallback, value: false });
+    expect(fallbackHttp.post).toHaveBeenCalledWith("/api/plugins/dark/config", { allowCloudFallback: false });
+    expect(store.getSnapshot().summary?.config.allowCloudFallback).toBe(false);
   });
 });

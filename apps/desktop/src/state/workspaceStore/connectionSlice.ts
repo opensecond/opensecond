@@ -255,6 +255,7 @@ export function createConnectionSlice(
         session: session ?? null,
         connectionMode: "live",
         state: null,
+        enteringRoomUnread: null,
         lastError: null,
         failover: ctrl.getSnapshot(),
         roomMessages: {},

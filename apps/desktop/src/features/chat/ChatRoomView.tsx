@@ -150,6 +150,9 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const room = state?.rooms?.find((r) => r.id === roomId) ?? state?.rooms?.[0];
   const issuesRoom = isIssuesChannel(room);
   const issuesView = useIssuesRoomView(roomId);
+  const enteringUnread = useWorkspace((s) =>
+    s.enteringRoomUnread?.roomId === roomId ? s.enteringRoomUnread.count : (s.state?.rooms?.find((r) => r.id === roomId)?.unread ?? 0),
+  );
   const agent = roomAgent(roomId, state?.rooms ?? [], state?.agents);
   const isDirectDm = isDirectDmRoom(room, state?.agents);
   const roomName =
@@ -498,6 +501,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                   <MessageList
                     roomId={roomId}
                     roomName={roomName}
+                    unreadCount={enteringUnread}
                     authorLabel={authorLabel}
                     authorRole={authorRole}
                     authorTitle={authorTitle}

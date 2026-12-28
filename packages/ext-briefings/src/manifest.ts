@@ -1,9 +1,11 @@
-import type { ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
+import type { ClientActivationEvent, ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
 
 /** Canonical identifier for the Briefings client extension. */
 export const BRIEFINGS_PLUGIN_ID = "briefings";
 
 const DEFAULT_BRIEFINGS_CAPABILITIES: readonly ClientCapability[] = ["ui_slots", "lifecycle", "services", "events"];
+
+const DEFAULT_BRIEFINGS_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel", "onSlot:sidebar_section"];
 
 const BASE_BRIEFINGS_MANIFEST: ClientPluginManifest = {
   id: BRIEFINGS_PLUGIN_ID,
@@ -13,6 +15,7 @@ const BASE_BRIEFINGS_MANIFEST: ClientPluginManifest = {
   capabilities: DEFAULT_BRIEFINGS_CAPABILITIES,
   serverManaged: false,
   defaultEnabled: true,
+  activationEvents: DEFAULT_BRIEFINGS_ACTIVATION_EVENTS,
 };
 
 /** Creates a Briefings extension manifest, merging optional host-specific overrides cleanly. */
@@ -27,5 +30,6 @@ export function createBriefingsManifest(overrides?: Partial<ClientPluginManifest
     capabilities: [...(overrides?.capabilities ?? BASE_BRIEFINGS_MANIFEST.capabilities)],
     serverManaged: overrides?.serverManaged ?? BASE_BRIEFINGS_MANIFEST.serverManaged,
     defaultEnabled: overrides?.defaultEnabled ?? BASE_BRIEFINGS_MANIFEST.defaultEnabled,
+    activationEvents: [...(overrides?.activationEvents ?? DEFAULT_BRIEFINGS_ACTIVATION_EVENTS)],
   };
 }

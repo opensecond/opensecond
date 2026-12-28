@@ -18,7 +18,7 @@ const PURE_PACKAGES = [
   "tool-lines",
 ] as const;
 
-const LAYER0_PACKAGES = ["api-types", "bot-icons", "content-core", "tool-lines"] as const;
+const LAYER0_PACKAGES = ["api-types", "bot-icons", "content-core", "design-tokens", "tool-lines"] as const;
 const LAYER1_PACKAGES = ["client-api", "connect", "client-kernel"] as const;
 const LAYER2_PACKAGES = ["client-live", "client-sync"] as const;
 const ADAPTER_PACKAGES = ["client-sync-node"] as const;
@@ -54,20 +54,33 @@ const DOM_GLOBAL_RE =
 
 const WAVE_SHARED_SUBPATHS = [
   { pkg: "content-core", subpath: "./thumbHash", expectedTarget: "./src/thumbHash.ts", layer: 0 },
+  { pkg: "design-tokens", subpath: ".", expectedTarget: "./src/index.ts", layer: 0 },
+  { pkg: "design-tokens", subpath: "./colors", expectedTarget: "./src/colors.ts", layer: 0 },
+  { pkg: "design-tokens", subpath: "./spacing", expectedTarget: "./src/spacing.ts", layer: 0 },
+  { pkg: "design-tokens", subpath: "./typography", expectedTarget: "./src/typography.ts", layer: 0 },
+  { pkg: "design-tokens", subpath: "./motion", expectedTarget: "./src/motion.ts", layer: 0 },
   { pkg: "connect", subpath: "./failover", expectedTarget: "./src/failoverMachine.ts", layer: 1 },
   { pkg: "client-kernel", subpath: "./perf", expectedTarget: "./src/perf.ts", layer: 1 },
   { pkg: "client-kernel", subpath: "./host", expectedTarget: "./src/host.ts", layer: 1 },
+  { pkg: "client-kernel", subpath: "./ui", expectedTarget: "./src/ui.ts", layer: 1 },
 ] as const;
 
 const REQUIRED_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./store", "./plugin"] as const;
 
+const DECLARATIVE_VIEW_EXT_PACKAGES = ["ext-health", "ext-briefings", "ext-perceive", "ext-wake", "ext-jisr", "ext-dark"] as const;
+
 const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints", expectedTarget: "./src/endpoints/index.ts" },
-  { subpath: "./endpoints/ops", expectedTarget: "./src/endpoints/ops.ts" },
-  { subpath: "./endpoints/issues", expectedTarget: "./src/endpoints/issues.ts" },
+  { subpath: "./endpoints/agents", expectedTarget: "./src/endpoints/agents.ts" },
   { subpath: "./endpoints/approvals", expectedTarget: "./src/endpoints/approvals.ts" },
-  { subpath: "./endpoints/spaces", expectedTarget: "./src/endpoints/spaces.ts" },
+  { subpath: "./endpoints/chat", expectedTarget: "./src/endpoints/chat.ts" },
+  { subpath: "./endpoints/issues", expectedTarget: "./src/endpoints/issues.ts" },
+  { subpath: "./endpoints/ops", expectedTarget: "./src/endpoints/ops.ts" },
+  { subpath: "./endpoints/providers", expectedTarget: "./src/endpoints/providers.ts" },
   { subpath: "./endpoints/roomNotifications", expectedTarget: "./src/endpoints/roomNotifications.ts" },
+  { subpath: "./endpoints/sessions", expectedTarget: "./src/endpoints/sessions.ts" },
+  { subpath: "./endpoints/spaces", expectedTarget: "./src/endpoints/spaces.ts" },
+  { subpath: "./endpoints/threads", expectedTarget: "./src/endpoints/threads.ts" },
 ] as const;
 
 const SSE_V5_ENTITY_EVENT_LITERALS = [
@@ -552,7 +565,7 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("exposes all 6 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
+  it("exposes all 11 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
     expect((LAYER1_PACKAGES as readonly string[]).includes("client-api")).toBe(true);
 
     const pkgDir = path.join(REPO_ROOT, "packages", "client-api");
@@ -688,6 +701,22 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       }
     }
 
+    expect(violations).toEqual([]);
+  });
+
+  it("exports declarative ./view builders for the 6 simple extensions", () => {
+    const violations: string[] = [];
+    for (const extDir of DECLARATIVE_VIEW_EXT_PACKAGES) {
+      const pkgDir = path.join(REPO_ROOT, "packages", extDir);
+      const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { exports?: unknown };
+      const exportsObj = pkgJson.exports as Record<string, unknown> | undefined;
+      if (resolveExportEntryTarget(exportsObj?.["./view"]) !== "./src/view.ts") {
+        violations.push(`packages/${extDir}/package.json must export "./view": "./src/view.ts"`);
+      }
+      if (!existsSync(path.join(pkgDir, "src", "view.ts"))) {
+        violations.push(`packages/${extDir}/src/view.ts is missing`);
+      }
+    }
     expect(violations).toEqual([]);
   });
 

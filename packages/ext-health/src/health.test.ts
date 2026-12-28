@@ -1,4 +1,10 @@
-import type { HealthConfigView, HealthPluginSummaryResponse, HealthSaved, HealthUpload } from "@opensecond/api-types";
+import type {
+  HealthConfigUpdateRequest,
+  HealthConfigView,
+  HealthPluginSummaryResponse,
+  HealthSaved,
+  HealthUpload,
+} from "@opensecond/api-types";
 import {
   HOST_HTTP_TOKEN,
   createClientKernel,
@@ -6,10 +12,15 @@ import {
   type HostHttpClient,
   type HostHttpOptions,
 } from "@opensecond/client-kernel";
+import { validateExtensionViewDocument, type ExtensionViewDocument } from "@opensecond/client-kernel/ui";
 import { describe, expect, it, vi } from "vitest";
 import {
   HEALTH_PLUGIN_ID,
+  HEALTH_VIEW_ACTIONS,
+  buildHealthSettingsView,
+  buildHealthSidebarView,
   createHealthClient,
+  createHealthDeclarativeViewProvider,
   createHealthExtension,
   createHealthManifest,
   createHealthSummaryStore,
@@ -101,6 +112,7 @@ describe("manifest", () => {
       capabilities: ["ui_slots", "lifecycle", "services", "events"],
       serverManaged: false,
       defaultEnabled: true,
+      activationEvents: ["onSlot:settings_panel", "onSlot:sidebar_section"],
     });
     expect(() => validateClientManifest(manifest)).not.toThrow();
 
@@ -111,14 +123,22 @@ describe("manifest", () => {
       serverManaged: true,
       dependsOn: ["settings"],
       uiSlots: [{ slot: "settings_panel", slotId: "health-settings-row", title: "Share Health", priority: 60 }],
+      activationEvents: ["onBoot"],
     });
     expect(() => validateClientManifest(customized)).not.toThrow();
     expect(customized.platforms).toEqual(["mobile"]);
     expect(customized.capabilities).toEqual(["ui_slots", "lifecycle", "services"]);
     expect(customized.defaultEnabled).toBe(false);
     expect(customized.serverManaged).toBe(true);
+    expect(customized.activationEvents).toEqual(["onBoot"]);
+
+    const clearedEvents = createHealthManifest({ activationEvents: [] });
+    expect(() => validateClientManifest(clearedEvents)).not.toThrow();
+    expect(clearedEvents.activationEvents).toEqual([]);
+
     expect(createHealthManifest().capabilities).toEqual(["ui_slots", "lifecycle", "services", "events"]);
     expect(createHealthManifest().defaultEnabled).toBe(true);
+    expect(createHealthManifest().activationEvents).toEqual(["onSlot:settings_panel", "onSlot:sidebar_section"]);
   });
 });
 
@@ -406,5 +426,139 @@ describe("createHealthExtension kernel integration", () => {
     expect(defaultHttp.get).not.toHaveBeenCalled();
     expect(customHttp.get).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().summary).toEqual(summary);
+  });
+});
+
+function expectValidRoundTrip(viewDoc: ExtensionViewDocument): ExtensionViewDocument {
+  expect(() => validateExtensionViewDocument(viewDoc)).not.toThrow();
+  const roundTripped = JSON.parse(JSON.stringify(viewDoc)) as ExtensionViewDocument;
+  expect(roundTripped).toStrictEqual(viewDoc);
+  expect(() => validateExtensionViewDocument(roundTripped)).not.toThrow();
+  return roundTripped;
+}
+
+describe("view", () => {
+  it("builds valid JSON-serializable settings views across idle, loading, error, and populated states", () => {
+    expectValidRoundTrip(buildHealthSettingsView({ summary: null, loading: false, error: null }));
+    const loadingDoc = expectValidRoundTrip(buildHealthSettingsView({ summary: null, loading: true, error: null }));
+    expect(loadingDoc.nodes.some((n) => n.kind === "notice" && n.id === "health-loading")).toBe(true);
+
+    const errorDoc = expectValidRoundTrip(buildHealthSettingsView({ summary: null, loading: false, error: "Server offline" }));
+    expect(errorDoc.nodes.some((n) => n.kind === "notice" && n.id === "health-error" && n.tone === "danger")).toBe(true);
+
+    const summary = makeSummary({
+      sync: { ...makeSummary().sync, notSentWhy: "Background refresh disabled", timeZone: null, healthAt: null },
+      today: { ...makeSummary().today, steps: null, exerciseMin: null },
+    });
+    const populatedDoc = expectValidRoundTrip(buildHealthSettingsView({ summary, loading: false, error: null }));
+    expect(populatedDoc.id).toBe("health.settings");
+    expect(populatedDoc.nodes.some((n) => n.kind === "section" && n.id === "health-config")).toBe(true);
+    expect(populatedDoc.nodes.some((n) => n.kind === "section" && n.id === "health-sync")).toBe(true);
+  });
+
+  it("builds valid JSON-serializable sidebar views across loading, error, empty activity, and active states", () => {
+    expectValidRoundTrip(buildHealthSidebarView({ summary: null, loading: true, error: null }));
+    expectValidRoundTrip(buildHealthSidebarView({ summary: null, loading: false, error: "Offline" }));
+
+    const emptySummary = makeSummary({ today: { ...makeSummary().today, steps: null, exerciseMin: null, openWalkTasks: 0 } });
+    const emptyDoc = expectValidRoundTrip(buildHealthSidebarView({ summary: emptySummary, loading: false, error: null }));
+    const emptySection = emptyDoc.nodes[0];
+    expect(emptySection?.kind === "section" && emptySection.defaultExpanded).toBe(false);
+
+    const activeDoc = expectValidRoundTrip(buildHealthSidebarView({ summary: makeSummary(), loading: false, error: null }));
+    const activeSection = activeDoc.nodes[0];
+    expect(activeSection?.kind === "section" && activeSection.badge).toBe("1");
+    expect(activeSection?.kind === "section" && activeSection.children[0]?.kind === "list_row").toBe(true);
+  });
+
+  it("memoizes getDocument(), notifies subscribers, and routes settings & sidebar actions via callbacks", async () => {
+    const summary = makeSummary();
+    const { http, get } = makeMockHttp();
+    get.mockResolvedValueOnce(summary);
+
+    const store = createHealthSummaryStore(() => http);
+    const onRefresh = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const onOpenSettings = vi.fn();
+    const onUpdateConfig = vi.fn((patch: HealthConfigUpdateRequest): HealthConfigView => {
+      const base = store.getSnapshot().summary?.config ?? summary.config;
+      return {
+        turnContextEnabled: patch.turnContextEnabled ?? base.turnContextEnabled,
+        autoCloseWalkTasks: patch.autoCloseWalkTasks ?? base.autoCloseWalkTasks,
+        stepsTarget: patch.stepsTarget ?? base.stepsTarget,
+        minWalkMinutes: patch.minWalkMinutes ?? base.minWalkMinutes,
+      };
+    });
+
+    const provider = createHealthDeclarativeViewProvider({
+      store,
+      surface: "settings",
+      onRefresh,
+      onUpdateConfig,
+      onOpenSettings,
+    });
+
+    const listener = vi.fn();
+    const unsub = provider.subscribe(listener);
+
+    const initialDoc = provider.getDocument();
+    expect(provider.getDocument()).toBe(initialDoc);
+    expectValidRoundTrip(initialDoc);
+
+    await store.refresh();
+    const loadedDoc = provider.getDocument();
+    expect(loadedDoc).not.toBe(initialDoc);
+    expect(provider.getDocument()).toBe(loadedDoc);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.refresh });
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.openSettings });
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.toggleTurnContext, value: false });
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.toggleAutoCloseWalkTasks });
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.setStepsTarget, value: "10000" });
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.setMinWalkMinutes, value: 30 });
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.setStepsTarget, value: "bad" });
+    await provider.onAction?.({ actionId: "unknown_action" });
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(1, { turnContextEnabled: false });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(2, { autoCloseWalkTasks: false });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(3, { stepsTarget: 10000 });
+    expect(onUpdateConfig).toHaveBeenNthCalledWith(4, { minWalkMinutes: 30 });
+    expect(onUpdateConfig).toHaveBeenCalledTimes(4);
+    expect(store.getSnapshot().summary?.config).toEqual({
+      turnContextEnabled: false,
+      autoCloseWalkTasks: false,
+      stepsTarget: 10000,
+      minWalkMinutes: 30,
+    });
+
+    const beforeUnsubCount = listener.mock.calls.length;
+    unsub();
+    store.reset();
+    expect(listener).toHaveBeenCalledTimes(beforeUnsubCount);
+
+    const sidebarProvider = createHealthDeclarativeViewProvider({ store, surface: "sidebar", onOpenSettings });
+    expect(sidebarProvider.getDocument().id).toBe("health.sidebar");
+    expectValidRoundTrip(sidebarProvider.getDocument());
+    await sidebarProvider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.openSettings });
+    expect(onOpenSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to getHttp client for refresh and config updates when callbacks are omitted", async () => {
+    const summary = makeSummary();
+    const updatedConfig: HealthConfigView = { ...summary.config, turnContextEnabled: false };
+    const { http, get, post } = makeMockHttp();
+    get.mockResolvedValueOnce(summary);
+    post.mockResolvedValueOnce(updatedConfig);
+
+    const store = createHealthSummaryStore();
+    const provider = createHealthDeclarativeViewProvider({ store, getHttp: () => http });
+
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.refresh });
+    expect(get).toHaveBeenCalledWith("/api/plugins/health/summary");
+    await provider.onAction?.({ actionId: HEALTH_VIEW_ACTIONS.toggleTurnContext, value: false });
+    expect(post).toHaveBeenCalledWith("/api/plugins/health/config", { turnContextEnabled: false });
+    expect(store.getSnapshot().summary?.config.turnContextEnabled).toBe(false);
   });
 });

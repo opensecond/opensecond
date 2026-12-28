@@ -1,7 +1,8 @@
 import type { ChatFile, ChatQuote, CreateOpsReportResponse, OpsClientTelemetry } from "@opensecond/api-types";
 import { ApiError, errorCodeOf } from "@opensecond/client-api";
-import type { MirrorChatMsg, MirrorOutboxRecord } from "./mappers";
+import { parseJsonSafe, type MirrorChatMsg, type MirrorOutboxRecord } from "./mappers";
 import type { MirrorDb } from "./mirrorDb";
+import { safeMirrorJson } from "./serverId";
 import type { GroupBriefConflict } from "./syncTypes";
 
 export type OutboxKind =
@@ -14,7 +15,12 @@ export type OutboxKind =
   | "remove_group_member"
   | "patch_room_notifications"
   | "apply_settings"
-  | "report_ops";
+  | "report_ops"
+  | "create_note"
+  | "create_task"
+  | "diary_save"
+  | "pin_message"
+  | "decide_approval";
 
 export type OpsReviewReason =
   "message_changed" | "note_redacted" | "message_redacted" | "details_changed" | "version_mismatch" | "message_deleted";
@@ -64,6 +70,49 @@ export interface SeenOutboxPayload {
   latestMessageId?: number | null;
 }
 
+export interface CreateNoteMutationPayload {
+  readonly text: string;
+  readonly title?: string;
+  readonly createdAt?: string;
+}
+
+export interface CreateTaskMutationPayload {
+  readonly title: string;
+  readonly roomId?: number | null;
+  readonly createdAt?: string;
+}
+
+export interface DiarySaveMutationPayload {
+  readonly uid: string;
+  readonly text: string;
+  readonly title?: string;
+  readonly updatedAt?: string;
+}
+
+export interface PinMessageMutationPayload {
+  readonly roomId: number;
+  readonly messageId: number;
+  readonly pinned: boolean;
+}
+
+export interface DecideApprovalMutationPayload {
+  readonly approvalId: number | string;
+  readonly decision: string;
+  readonly note?: string;
+}
+
+export interface DurableMutationEntry {
+  readonly clientId: string;
+  readonly serverId: string;
+  readonly kind: OutboxKind;
+  readonly status: MirrorOutboxRecord["status"];
+  readonly attempts: number;
+  readonly nextRetryAt: number;
+  readonly lastError: string | null;
+  readonly createdAt: number;
+  readonly payload: unknown;
+}
+
 export interface OutboxExecutionResult {
   serverMessage?: MirrorChatMsg | null;
   /** Server queued or did not immediately create a message bubble; remove both outbox row and temp `id < 0` row. */
@@ -88,11 +137,45 @@ export function generateClientId(nowMs: number = Date.now(), randomBytes?: (size
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+/**
+ * Classifies whether a failed outbox attempt is transient and retryable.
+ * Matches Mobile `syncQueue.ts` retryability (`0 | 401 | 404 | 408 | 429 | >= 500`):
+ * - `401` is intercepted earlier in `runDrain` to pause the queue without burning attempts.
+ * - `report_ops` `404` is intercepted earlier in `runDrain` to transition into `"review"` (`message_deleted`).
+ * - Other `4xx` codes (`400`, `403`, `409` outside conflict/ops handlers, `422`, etc.) are permanent refusals.
+ */
 function isRetryableError(error: unknown): boolean {
   if (error instanceof ApiError) {
-    return error.status === 0 || error.status === 429 || error.status >= 500;
+    return (
+      error.status === 0 ||
+      error.status === 401 ||
+      error.status === 404 ||
+      error.status === 408 ||
+      error.status === 429 ||
+      error.status >= 500
+    );
   }
   return true;
+}
+
+function parseTimestampMs(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function toDurableMutationEntry(record: MirrorOutboxRecord): DurableMutationEntry {
+  return {
+    clientId: record.clientId,
+    serverId: record.serverId,
+    kind: record.kind as OutboxKind,
+    status: record.status,
+    attempts: record.attempts,
+    nextRetryAt: parseTimestampMs(record.nextRetryAt),
+    lastError: record.lastError,
+    createdAt: parseTimestampMs(record.createdAt),
+    payload: parseJsonSafe<unknown>(record.payloadJson, null),
+  };
 }
 
 export interface OutboxProcessorOptions {
@@ -281,22 +364,116 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
 
   function enqueueMutation(
     serverId: string,
+    kind: OutboxKind,
+    payload: unknown,
+    opts?: { clientId?: string; roomId?: number | null; targetId?: string | null },
+  ): string;
+  function enqueueMutation(
+    serverId: string,
     input: { kind: OutboxKind; roomId?: number | null; targetId?: string | null; payload: unknown; clientId?: string },
-  ): MirrorOutboxRecord {
+  ): MirrorOutboxRecord;
+  function enqueueMutation(
+    serverId: string,
+    kindOrInput: OutboxKind | { kind: OutboxKind; roomId?: number | null; targetId?: string | null; payload: unknown; clientId?: string },
+    payload?: unknown,
+    opts?: { clientId?: string; roomId?: number | null; targetId?: string | null },
+  ): string | MirrorOutboxRecord {
     const nowMs = now();
+    if (typeof kindOrInput === "string") {
+      const clientId = opts?.clientId ?? generateClientId(nowMs, randomBytes);
+      const serializedPayload = payload === undefined ? "null" : safeMirrorJson(payload);
+      mirror.enqueueOutbox(serverId, {
+        clientId,
+        kind: kindOrInput,
+        roomId: opts?.roomId ?? null,
+        targetId: opts?.targetId ?? null,
+        payload: serializedPayload,
+        createdAt: new Date(nowMs).toISOString(),
+      });
+      onChanged?.(serverId);
+      if (!stopped && canSend() && !isDeviceOffline()) {
+        drain(serverId).catch(() => undefined);
+      }
+      return clientId;
+    }
     const record = mirror.enqueueOutbox(serverId, {
-      clientId: input.clientId ?? generateClientId(nowMs, randomBytes),
-      kind: input.kind,
-      roomId: input.roomId ?? null,
-      targetId: input.targetId ?? null,
-      payload: input.payload,
+      clientId: kindOrInput.clientId ?? generateClientId(nowMs, randomBytes),
+      kind: kindOrInput.kind,
+      roomId: kindOrInput.roomId ?? null,
+      targetId: kindOrInput.targetId ?? null,
+      payload: kindOrInput.payload,
       createdAt: new Date(nowMs).toISOString(),
     });
     onChanged?.(serverId);
-    if (!stopped && canSend()) {
+    if (!stopped && canSend() && !isDeviceOffline()) {
       drain(serverId).catch(() => undefined);
     }
     return record;
+  }
+
+  function listPendingMutations(serverId: string, kinds?: readonly OutboxKind[]): DurableMutationEntry[] {
+    const rows = mirror.listOutbox(serverId);
+    if (kinds === undefined) {
+      return rows.map(toDurableMutationEntry);
+    }
+    const kindSet = new Set<string>(kinds);
+    return rows.filter((row) => kindSet.has(row.kind)).map(toDurableMutationEntry);
+  }
+
+  /**
+   * Counts active `"pending"` and `"sending"` mutations for `serverId`.
+   * Excludes `"failed"` (and `"review"`) rows to match Mobile `syncQueue.ts` `pendingSyncCount` semantics,
+   * while `listPendingMutations` still returns them for inspection, retry, or removal.
+   */
+  function countPendingMutations(serverId: string, kinds?: readonly OutboxKind[]): number {
+    const rows = mirror.listOutbox(serverId, ["pending", "sending"]);
+    if (kinds === undefined) {
+      return rows.length;
+    }
+    const kindSet = new Set<string>(kinds);
+    return rows.filter((row) => kindSet.has(row.kind)).length;
+  }
+
+  function removeMutation(serverId: string, clientId: string): boolean {
+    const existing = mirror.listOutbox(serverId).find((item) => item.clientId === clientId);
+    if (!existing) return false;
+    pausedClientIds.delete(clientId);
+    if (existing.kind === "send_message" && existing.roomId !== null) {
+      mirror.discardOptimisticSend(serverId, existing.roomId, clientId);
+    } else {
+      mirror.removeOutbox(serverId, clientId);
+    }
+    onChanged?.(serverId);
+    return true;
+  }
+
+  function retryFailedMutations(serverId: string, kinds?: readonly OutboxKind[]): Promise<void> {
+    const failedRows = mirror.listOutbox(serverId, ["failed"]);
+    const targets =
+      kinds === undefined
+        ? failedRows
+        : (() => {
+            const kindSet = new Set<string>(kinds);
+            return failedRows.filter((item) => kindSet.has(item.kind));
+          })();
+    if (targets.length === 0) {
+      return Promise.resolve();
+    }
+    mirror.adapter.withTransactionSync(() => {
+      for (const item of targets) {
+        mirror.enqueueOutbox(serverId, {
+          clientId: item.clientId,
+          kind: item.kind,
+          roomId: item.roomId,
+          targetId: item.targetId,
+          payload: item.payloadJson,
+          createdAt: item.createdAt,
+          nextRetryAt: null,
+        });
+      }
+    });
+    onChanged?.(serverId);
+    return drain(serverId);
   }
 
   const pausedClientIds = new Set<string>();
@@ -567,6 +744,10 @@ export function createOutboxProcessor(options: OutboxProcessorOptions) {
     updateOpsReport,
     setOutboxItemPaused,
     enqueueMutation,
+    listPendingMutations,
+    countPendingMutations,
+    removeMutation,
+    retryFailedMutations,
     drain,
     retryItem,
     discardItem,

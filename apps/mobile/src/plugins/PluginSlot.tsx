@@ -1,6 +1,7 @@
 import type { ClientKernel, ClientSlotKind, ClientSlotLoader } from "@opensecond/client-kernel";
-import { lazy, Suspense, useMemo, useSyncExternalStore, type ErrorInfo, type LazyExoticComponent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, type ErrorInfo, type LazyExoticComponent, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { inBackground } from "@/log";
 import { mobileKernel } from "./kernel";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import type { MobilePluginSlotComponent } from "./tokens";
@@ -42,6 +43,12 @@ export function PluginSlot({
 }: PluginSlotProps) {
   const version = useSyncExternalStore(kernel.subscribe, kernel.getVersion, kernel.getVersion);
   const entries = useMemo(() => (version >= 0 ? kernel.resolveSlots<MobilePluginSlotComponent>(slot) : []), [kernel, slot, version]);
+
+  useEffect(() => {
+    if (typeof kernel.activateForEvent === "function") {
+      inBackground(kernel.activateForEvent(`onSlot:${slot}`), `PluginSlot: activate onSlot:${slot}`);
+    }
+  }, [kernel, slot]);
 
   if (entries.length === 0) {
     return null;

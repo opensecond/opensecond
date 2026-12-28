@@ -1,9 +1,11 @@
-import type { ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
+import type { ClientActivationEvent, ClientCapability, ClientPluginManifest } from "@opensecond/client-kernel";
 
 /** Canonical identifier for the Perceive client extension. */
 export const PERCEIVE_PLUGIN_ID = "perceive";
 
 const DEFAULT_PERCEIVE_CAPABILITIES: readonly ClientCapability[] = ["ui_slots", "lifecycle", "services", "events"];
+
+const DEFAULT_PERCEIVE_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
 
 const BASE_PERCEIVE_MANIFEST: ClientPluginManifest = {
   id: PERCEIVE_PLUGIN_ID,
@@ -13,6 +15,7 @@ const BASE_PERCEIVE_MANIFEST: ClientPluginManifest = {
   capabilities: DEFAULT_PERCEIVE_CAPABILITIES,
   serverManaged: false,
   defaultEnabled: true,
+  activationEvents: DEFAULT_PERCEIVE_ACTIVATION_EVENTS,
 };
 
 /** Creates a Perceive extension manifest, merging optional host-specific overrides cleanly. */
@@ -27,5 +30,6 @@ export function createPerceiveManifest(overrides?: Partial<ClientPluginManifest>
     capabilities: [...(overrides?.capabilities ?? BASE_PERCEIVE_MANIFEST.capabilities)],
     serverManaged: overrides?.serverManaged ?? BASE_PERCEIVE_MANIFEST.serverManaged,
     defaultEnabled: overrides?.defaultEnabled ?? BASE_PERCEIVE_MANIFEST.defaultEnabled,
+    activationEvents: [...(overrides?.activationEvents ?? DEFAULT_PERCEIVE_ACTIVATION_EVENTS)],
   };
 }

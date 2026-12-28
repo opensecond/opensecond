@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ChatFile } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { getDesktopBridge } from "@/platform/bridge.ts";
+import type { OpenSecondBridge } from "@/shared/ipc.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { MessageAttachments } from "./MessageAttachments.tsx";
@@ -211,5 +213,73 @@ describe("MessageAttachments frame-0 image placeholders", () => {
     expect(screen.queryByTestId("chat-image-frame")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "demo.png" })).toBeInTheDocument();
     expect(previewFetch).not.toHaveBeenCalled();
+  });
+
+  it("reads from desktop mediaCache before fetching and writes back on miss", async () => {
+    const originalBridge = window.opensecond;
+    const serverUrl = "https://hut.example.com";
+    const get = vi.fn<NonNullable<OpenSecondBridge["mediaCache"]>["get"]>();
+    const put = vi.fn<NonNullable<OpenSecondBridge["mediaCache"]>["put"]>().mockResolvedValue(true);
+    window.opensecond = {
+      ...getDesktopBridge(),
+      mediaCache: {
+        get,
+        put,
+        clearServer: vi.fn().mockResolvedValue(undefined),
+        clearAll: vi.fn().mockResolvedValue(undefined),
+      },
+    };
+    try {
+      const cachedBytes = new Uint8Array([1, 2, 3, 4]);
+      get.mockResolvedValueOnce({ bytes: cachedBytes, mimeType: "image/png" });
+      const fetchOnHit = vi.fn(() => Promise.resolve(new ArrayBuffer(0)));
+      const storeHit = createWorkspaceStore({ demoMode: null });
+      storeHit.setState({ primaryUrl: serverUrl, getClient: () => ({ fetchBytes: fetchOnHit }) as unknown as OpenSecondApiClient });
+      const hitView = render(
+        <ThemeProvider>
+          <ToastProvider>
+            <WorkspaceStoreProvider value={storeHit}>
+              <MessageAttachments
+                files={[{ name: "hit.png", url: "/uploads/hit.png", kind: "image" }]}
+                mine={false}
+                onOpenFile={vi.fn()}
+                onOpenExternal={vi.fn()}
+              />
+            </WorkspaceStoreProvider>
+          </ToastProvider>
+        </ThemeProvider>,
+      );
+      await screen.findByAltText("hit.png");
+      expect(get).toHaveBeenCalledWith(serverUrl, "/uploads/hit.png");
+      expect(fetchOnHit).not.toHaveBeenCalled();
+      expect(put).not.toHaveBeenCalled();
+      hitView.unmount();
+
+      get.mockResolvedValueOnce(null);
+      const fetchedBytes = new Uint8Array([9, 8, 7]).buffer;
+      const fetchOnMiss = vi.fn(() => Promise.resolve(fetchedBytes));
+      const storeMiss = createWorkspaceStore({ demoMode: null });
+      storeMiss.setState({ primaryUrl: serverUrl, getClient: () => ({ fetchBytes: fetchOnMiss }) as unknown as OpenSecondApiClient });
+      render(
+        <ThemeProvider>
+          <ToastProvider>
+            <WorkspaceStoreProvider value={storeMiss}>
+              <MessageAttachments
+                files={[{ name: "miss.png", url: "/uploads/miss.png", kind: "image" }]}
+                mine={false}
+                onOpenFile={vi.fn()}
+                onOpenExternal={vi.fn()}
+              />
+            </WorkspaceStoreProvider>
+          </ToastProvider>
+        </ThemeProvider>,
+      );
+      await screen.findByAltText("miss.png");
+      expect(fetchOnMiss).toHaveBeenCalledWith("/uploads/miss.png", expect.any(AbortSignal));
+      expect(put).toHaveBeenCalledWith(serverUrl, "/uploads/miss.png", new Uint8Array(fetchedBytes), "image/png");
+    } finally {
+      if (originalBridge) window.opensecond = originalBridge;
+      else delete window.opensecond;
+    }
   });
 });

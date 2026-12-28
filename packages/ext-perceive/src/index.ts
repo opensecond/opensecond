@@ -17,3 +17,11 @@ export {
 } from "./model";
 export { createPerceiveSummaryStore, type PerceiveSummarySnapshot, type PerceiveSummaryStore } from "./store";
 export { createPerceiveExtension, type PerceiveExtensionAdapters, type PerceiveExtensionSlotRegistration } from "./plugin";
+export {
+  PERCEIVE_VIEW_ACTIONS,
+  buildPerceiveSettingsView,
+  createPerceiveDeclarativeViewProvider,
+  type PerceiveDeclarativeViewProviderOptions,
+  type PerceiveViewActionId,
+  type PerceiveViewState,
+} from "./view";

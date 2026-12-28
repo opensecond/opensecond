@@ -60,6 +60,7 @@ function live(text: string): Live {
 
 function list(props: {
   roomId?: number;
+  unreadCount?: number;
   isDirectDm?: boolean;
   messages?: ChatMsg[];
   liveTurn?: Live | null;
@@ -72,6 +73,7 @@ function list(props: {
           <MessageList
             roomId={props.roomId ?? 1}
             roomName="OpenSecond"
+            unreadCount={props.unreadCount}
             authorLabel="Ember"
             isDirectDm={props.isDirectDm}
             messages={props.messages ?? baseMessages}
@@ -292,6 +294,68 @@ describe("MessageList stick-to-bottom", () => {
     view.rerender(list({ messages: [...baseMessages, reply, mine], liveTurn: null }));
     expect(geo.scrollTop).toBe(bottom());
     expect(latestButton()).not.toBeInTheDocument();
+  });
+
+  it("restores saved scroll offset when returning to a previously scrolled-up room", () => {
+    const { view, el, geo, bottom, userScrollTo } = setup();
+    fireEvent.wheel(el, { deltaY: -4 });
+    userScrollTo(600);
+    expect(latestButton()).toBeInTheDocument();
+
+    geo.scrollHeight = 3000;
+    view.rerender(
+      list({
+        roomId: 2,
+        liveTurn: null,
+        messages: [{ id: 50, mine: false, time: "10:00", at: "2026-12-09T10:00:00Z", text: "Another room" }],
+      }),
+    );
+    expect(geo.scrollTop).toBe(bottom());
+    expect(latestButton()).not.toBeInTheDocument();
+
+    geo.scrollHeight = 2000;
+    view.rerender(
+      list({
+        roomId: 1,
+        liveTurn: null,
+        messages: [...baseMessages, { id: 9, mine: true, time: "09:05", at: "2026-12-09T09:05:00Z", text: "Tail mine" }],
+      }),
+    );
+    flushFrames();
+    expect(geo.scrollTop).toBe(600);
+    expect(latestButton()).toBeInTheDocument();
+  });
+
+  it("shows unread messages divider on room entry and clears on sending or switching away", () => {
+    const { view } = setup();
+    const room2Messages: ChatMsg[] = [
+      { id: 10, mine: true, time: "10:00", at: "2026-12-09T10:00:00Z", text: "Morning" },
+      { id: 11, mine: false, time: "10:01", at: "2026-12-09T10:01:00Z", text: "First unread" },
+      { id: 12, mine: false, time: "10:02", at: "2026-12-09T10:02:00Z", text: "Second unread" },
+    ];
+    view.rerender(list({ roomId: 2, unreadCount: 2, messages: room2Messages, liveTurn: null }));
+    const divider = screen.getByTestId("unread-messages-divider");
+    expect(divider).toHaveTextContent("2 unread messages");
+    const msg11 = screen.getByTestId("chat-message-11");
+    expect(divider.compareDocumentPosition(msg11) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Sending a message clears the divider.
+    view.rerender(
+      list({
+        roomId: 2,
+        unreadCount: 0,
+        messages: [...room2Messages, { id: 13, mine: true, time: "10:03", at: "2026-12-09T10:03:00Z", text: "Got it" }],
+        liveTurn: null,
+      }),
+    );
+    expect(screen.queryByTestId("unread-messages-divider")).not.toBeInTheDocument();
+
+    // Single unread uses singular label and clears when switching away and back.
+    view.rerender(list({ roomId: 3, unreadCount: 1, messages: room2Messages, liveTurn: null }));
+    expect(screen.getByTestId("unread-messages-divider")).toHaveTextContent("1 unread message");
+    view.rerender(list({ roomId: 1, unreadCount: 0, messages: baseMessages, liveTurn: null }));
+    view.rerender(list({ roomId: 3, unreadCount: 0, messages: room2Messages, liveTurn: null }));
+    expect(screen.queryByTestId("unread-messages-divider")).not.toBeInTheDocument();
   });
 });
 
