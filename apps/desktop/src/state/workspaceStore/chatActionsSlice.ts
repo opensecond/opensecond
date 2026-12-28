@@ -12,6 +12,7 @@ import {
 import { hasQuoteComment, queuedPreviewOf, replyTargetsToChatQuotes, replyTargetsToQuoteInputs } from "@/features/chat/quoteTargets.ts";
 import { roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
+import { getDesktopBridge } from "@/platform/bridge.ts";
 import { desktopPerf } from "../clientPerf.ts";
 import { persistWorkspaceSnapshot } from "../offlineCache.ts";
 import { PREVIEW_LIVE_TURN } from "../previewFixtures.ts";
@@ -22,6 +23,48 @@ function isRetryableSendFailure(err: unknown, offlineNow: boolean): boolean {
   if (offlineNow) return true;
   if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408) return false;
   return isTransportFailure(err);
+}
+
+function outboxKeyForFailed(item: FailedOutgoing): string {
+  return item.clientId ?? item.localId;
+}
+
+function persistFailedOutgoing(primaryUrl: string | null, roomId: number, item: FailedOutgoing): void {
+  if (!primaryUrl) return;
+  const mirror = getDesktopBridge().mirror;
+  const clientId = outboxKeyForFailed(item);
+  const status = item.retryable ? "pending" : "failed";
+  if (mirror?.enqueueOutbox) {
+    mirror
+      .enqueueOutbox({
+        serverUrl: primaryUrl,
+        clientId,
+        kind: "send_message",
+        roomId,
+        payload: item,
+        status,
+        lastError: item.error,
+      })
+      .catch(() => undefined);
+    return;
+  }
+  if (mirror?.markOutboxRetry) {
+    mirror
+      .markOutboxRetry({
+        serverUrl: primaryUrl,
+        clientId,
+        lastError: item.error,
+        status,
+      })
+      .catch(() => undefined);
+  }
+}
+
+function removeFailedOutgoing(primaryUrl: string | null, item: FailedOutgoing): void {
+  if (!primaryUrl) return;
+  const removeOutbox = getDesktopBridge().mirror?.removeOutbox;
+  if (!removeOutbox) return;
+  removeOutbox(primaryUrl, outboxKeyForFailed(item)).catch(() => undefined);
 }
 
 type ChatActionsSlice = Pick<
@@ -134,6 +177,7 @@ export function createChatActionsSlice(
         return true;
       }
 
+      const myConnectGen = rt.connectGeneration;
       const sendStartedAt = Date.now();
       const queueBehind = isWorkingNow && (mode ?? "queue") === "queue";
       const optimisticId = rt.nextOptimisticId;
@@ -274,6 +318,9 @@ export function createChatActionsSlice(
             failedSends: { ...cur.failedSends, [roomId]: [...(cur.failedSends[roomId] ?? []), failedItem] },
           };
         });
+        if (myConnectGen === rt.connectGeneration) {
+          persistFailedOutgoing(get().primaryUrl, roomId, failedItem);
+        }
         return false;
       }
     },
@@ -321,10 +368,11 @@ export function createChatActionsSlice(
       }),
 
     retryFailedSend: async (roomId, localId) => {
-      const failed = (get().failedSends[roomId] ?? []).find((f) => f.localId === localId);
+      const curState = get();
+      const failed = (curState.failedSends[roomId] ?? []).find((f) => f.localId === localId);
       if (!failed) return false;
-      get().dismissFailedSend(roomId, localId);
       if (!rt.client) {
+        get().dismissFailedSend(roomId, localId);
         get().setDraft(roomId, failed.text);
         if (failed.replyTargets && failed.replyTargets.length > 0) {
           for (const target of failed.replyTargets) {
@@ -333,6 +381,14 @@ export function createChatActionsSlice(
         }
         return get().sendMessage(roomId, failed.mode);
       }
+      const myConnectGen = rt.connectGeneration;
+      const serverUrl = curState.primaryUrl;
+      set((s) => ({
+        failedSends: {
+          ...s.failedSends,
+          [roomId]: (s.failedSends[roomId] ?? []).filter((f) => f.localId !== localId),
+        },
+      }));
       try {
         const legacyQuote = failed.replyQuote ?? failed.quotes?.[0]?.excerpt;
         const legacyReplyTo = failed.replyTo ?? failed.quotes?.[0]?.messageId;
@@ -356,31 +412,48 @@ export function createChatActionsSlice(
             ...(failed.mode !== undefined ? { mode: failed.mode } : {}),
           });
         }
+        if (myConnectGen === rt.connectGeneration) {
+          removeFailedOutgoing(serverUrl, failed);
+        }
         await get().refreshRoomState(roomId);
         return true;
       } catch (err) {
+        if (myConnectGen !== rt.connectGeneration) return false;
         const offlineNow =
           get().connectionMode === "no_internet" ||
           (!isLoopbackUrl(get().activeUrl) && typeof navigator !== "undefined" && navigator.onLine === false);
         const retryable = isRetryableSendFailure(err, offlineNow);
         const errMsg = err instanceof Error ? err.message : "Retry failed";
+        const updatedFailed: FailedOutgoing = { ...failed, error: errMsg, retryable };
         set((cur) => ({
           failedSends: {
             ...cur.failedSends,
-            [roomId]: [...(cur.failedSends[roomId] ?? []), { ...failed, error: errMsg, retryable }],
+            [roomId]: [...(cur.failedSends[roomId] ?? []), updatedFailed],
           },
         }));
+        persistFailedOutgoing(serverUrl, roomId, updatedFailed);
         return false;
       }
     },
 
-    dismissFailedSend: (roomId, localId) =>
-      set((s) => ({
-        failedSends: {
-          ...s.failedSends,
-          [roomId]: (s.failedSends[roomId] ?? []).filter((f) => f.localId !== localId),
-        },
-      })),
+    dismissFailedSend: (roomId, localId) => {
+      let removed: FailedOutgoing | undefined;
+      let primaryUrl: string | null = null;
+      set((s) => {
+        primaryUrl = s.primaryUrl;
+        const list = s.failedSends[roomId] ?? [];
+        removed = list.find((f) => f.localId === localId);
+        return {
+          failedSends: {
+            ...s.failedSends,
+            [roomId]: list.filter((f) => f.localId !== localId),
+          },
+        };
+      });
+      if (removed) {
+        removeFailedOutgoing(primaryUrl, removed);
+      }
+    },
 
     interruptTurn: async (roomId) => {
       if (!rt.client || get().connectionMode === "preview") {

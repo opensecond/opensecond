@@ -55,44 +55,29 @@ import type { UpdaterManager } from "./updater.ts";
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
 const MAX_PICKED_FILE_BYTES = 50 * 1024 * 1024;
 
+const MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".heic": "image/heic",
+  ".heif": "image/heif",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".txt": "text/plain",
+  ".md": "text/plain",
+  ".log": "text/plain",
+  ".json": "application/json",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".wav": "audio/wav",
+};
+
 export function inferMimeType(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  switch (ext) {
-    case ".png":
-      return "image/png";
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".gif":
-      return "image/gif";
-    case ".webp":
-      return "image/webp";
-    case ".heic":
-      return "image/heic";
-    case ".heif":
-      return "image/heif";
-    case ".svg":
-      return "image/svg+xml";
-    case ".pdf":
-      return "application/pdf";
-    case ".html":
-    case ".htm":
-      return "text/html";
-    case ".txt":
-    case ".md":
-    case ".log":
-      return "text/plain";
-    case ".json":
-      return "application/json";
-    case ".mp4":
-      return "video/mp4";
-    case ".webm":
-      return "video/webm";
-    case ".wav":
-      return "audio/wav";
-    default:
-      return "application/octet-stream";
-  }
+  return MIME_BY_EXT[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
 }
 
 /** Tracks user-selected file paths from native open dialogs and restricts IPC file reads strictly to granted paths. */
@@ -198,6 +183,9 @@ export interface IpcDependencies {
 /** Registers validated IPC handlers for the single BrowserWindow renderer. */
 export function registerIpcHandlers(deps: IpcDependencies): void {
   const handle = ipcMain.handle.bind(ipcMain);
+  function noAccount(): never {
+    throw new Error("Cloud account support is unavailable.");
+  }
   const pickedRegistry = new PickedFileRegistry();
   const updaterState: UpdaterStatus = {
     channel: "alpha",
@@ -316,7 +304,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   });
 
   handle(IPC_CHANNELS.HOMES_PAIR_ACCOUNT, async (_event, homeMachineId: unknown): Promise<HomeAccountPairResult> => {
-    if (!deps.sealedHomes || !deps.accountAuth) throw new Error("Cloud account support is unavailable.");
+    if (!deps.sealedHomes || !deps.accountAuth) noAccount();
     if (typeof homeMachineId !== "string" || !homeMachineId.trim()) throw new Error("homeMachineId must be non-empty");
     const machines = await deps.accountAuth.listMachines();
     const home = machines.find((machine) => machine.id === homeMachineId && (machine.role ?? "home") === "home");
@@ -624,13 +612,13 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   });
 
   handle(IPC_CHANNELS.ACCOUNT_START_DEVICE, (_event, rawCfg?: unknown) => {
-    if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
+    if (!deps.accountAuth) noAccount();
     const cfg = rawCfg && typeof rawCfg === "object" ? (rawCfg as AccountProviderConfig) : undefined;
     return deps.accountAuth.startDeviceGrant(cfg);
   });
 
   handle(IPC_CHANNELS.ACCOUNT_START_PKCE, (_event, rawCfg?: unknown, rawProvider?: unknown) => {
-    if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
+    if (!deps.accountAuth) noAccount();
     const cfg = rawCfg && typeof rawCfg === "object" ? (rawCfg as AccountProviderConfig) : undefined;
     const provider = isAccountSignInProvider(rawProvider) ? rawProvider : undefined;
     return deps.accountAuth.startPkceSignIn(cfg, provider);
@@ -641,7 +629,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   });
 
   handle(IPC_CHANNELS.ACCOUNT_SWITCH, (_event, key: unknown) => {
-    if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
+    if (!deps.accountAuth) noAccount();
     if (typeof key !== "string" || !key.trim()) throw new Error("Account key must be non-empty");
     return deps.accountAuth.switchAccount(key);
   });
@@ -664,7 +652,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   });
 
   handle(IPC_CHANNELS.ACCOUNT_LINK_MACHINE, (_event, rawLink: unknown) => {
-    if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
+    if (!deps.accountAuth) noAccount();
     const link = rawLink as Partial<AccountSignedLink> | null;
     if (!link || typeof link.publicKey !== "string" || typeof link.signature !== "string" || typeof link.account !== "string") {
       throw new Error("Invalid signed link payload");
@@ -673,13 +661,13 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   });
 
   handle(IPC_CHANNELS.ACCOUNT_UNLINK_MACHINE, (_event, machineId: unknown) => {
-    if (!deps.accountAuth) throw new Error("Cloud account support is unavailable.");
+    if (!deps.accountAuth) noAccount();
     if (typeof machineId !== "string" || !machineId.trim()) throw new Error("machineId must be non-empty");
     return deps.accountAuth.unlinkMachine(machineId);
   });
 
   handle(IPC_CHANNELS.ACCOUNT_JOIN_HOME, async (_event, homeMachineId: unknown) => {
-    if (!deps.accountAuth || !deps.joinHome) throw new Error("Cloud account support is unavailable.");
+    if (!deps.accountAuth || !deps.joinHome) noAccount();
     if (typeof homeMachineId !== "string" || !homeMachineId.trim()) throw new Error("homeMachineId must be non-empty");
     const machines = await deps.accountAuth.listMachines();
     const home = machines.find((machine) => machine.id === homeMachineId && (machine.role ?? "home") === "home");
@@ -760,6 +748,10 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
       [IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE, false],
       [IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES, false],
       [IPC_CHANNELS.MIRROR_SEARCH_MESSAGES, []],
+      [IPC_CHANNELS.MIRROR_OUTBOX_ENQUEUE, null],
+      [IPC_CHANNELS.MIRROR_OUTBOX_LIST, []],
+      [IPC_CHANNELS.MIRROR_OUTBOX_MARK_RETRY, false],
+      [IPC_CHANNELS.MIRROR_OUTBOX_REMOVE, false],
       [IPC_CHANNELS.MIRROR_CLEAR_SERVER, undefined],
       [IPC_CHANNELS.MIRROR_CLEAR_ALL, undefined],
     ],
