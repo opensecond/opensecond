@@ -2,6 +2,7 @@ export {
   HOST_HTTP_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
+  HOST_UI_TOKEN,
   MOBILE_API_TOKEN,
   MOBILE_CONNECTION_TOKEN,
   MOBILE_HEALTH_TOKEN,
@@ -32,6 +33,7 @@ export {
   type CreateMobileKernelOptions,
   type MobileLifecycleObserverDeps,
 } from "./kernel";
+export { createMobileHostUi, type CreateMobileHostUiOptions, type MobileAlertFn } from "./hostUi";
 export { DeclarativeExtensionView, type DeclarativeExtensionViewProps } from "./DeclarativeExtensionView";
 export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary";
 export { PluginRouteScreen, type PluginRouteScreenProps } from "./PluginRouteScreen";

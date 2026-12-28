@@ -2,6 +2,7 @@ import {
   HOST_HTTP_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
+  HOST_UI_TOKEN,
   ManifestValidationError,
   createMemoryHostStorage,
   validateClientManifest,
@@ -9,7 +10,9 @@ import {
   type ClientPlugin,
   type ClientPluginManifest,
   type HostNavigation,
+  type HostUiBridge,
 } from "@opensecond/client-kernel";
+import type { AlertButton, AlertOptions } from "react-native";
 import { BROWSER_ROUTE_ID } from "@opensecond/ext-browser";
 import { LIVE_SCREEN_ROUTE_ID } from "@opensecond/ext-cloud-vm";
 import { DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID } from "@opensecond/ext-diary";
@@ -29,6 +32,7 @@ import { createRoomSyncStore } from "@/state/roomSync";
 import type { SessionState } from "@/state/session";
 import type { ThemeState } from "@/state/theme";
 import type { SyncEngine } from "@/sync";
+import { createMobileHostUi, type MobileAlertFn } from "./hostUi";
 import {
   BUILT_IN_MOBILE_PLUGINS,
   attachMobileLifecycleObservers,
@@ -119,11 +123,32 @@ function makeTestPlugin(id: string, overrides: Partial<ClientPluginManifest> = {
   };
 }
 
+const rnMocks = vi.hoisted(() => ({
+  alert: vi.fn<(title: string, message?: string, buttons?: AlertButton[], options?: AlertOptions) => void>(),
+  openURL: vi.fn<(url: string) => Promise<void>>(async () => undefined),
+}));
+
+vi.mock("react-native", () => ({
+  Alert: { alert: rnMocks.alert },
+  Linking: { openURL: rnMocks.openURL },
+}));
+
+const clipboardMocks = vi.hoisted(() => ({
+  setStringAsync: vi.fn<(text: string) => Promise<boolean>>(async () => true),
+}));
+
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: clipboardMocks.setStringAsync,
+}));
+
 let prevLogSink: LogSink | null = null;
 const logged: { where: string; cause: unknown }[] = [];
 
 beforeEach(() => {
   logged.length = 0;
+  rnMocks.alert.mockReset();
+  rnMocks.openURL.mockReset().mockResolvedValue(undefined);
+  clipboardMocks.setStringAsync.mockReset().mockResolvedValue(true);
   prevLogSink = setLogSink((where, cause) => {
     logged.push({ where, cause });
   });
@@ -711,5 +736,132 @@ describe("mobile microkernel plugin host", () => {
         expect(result.failed).toEqual([]);
       }
     }
+  });
+
+  it("binds default HOST_UI_TOKEN and honors custom hostUi overrides without clobbering existing bindings", () => {
+    expect(mobileKernel.hasService(HOST_UI_TOKEN)).toBe(true);
+    const defaultUi = mobileKernel.requireService(HOST_UI_TOKEN);
+    expect(typeof defaultUi.confirm).toBe("function");
+    expect(typeof defaultUi.notify).toBe("function");
+    expect(typeof defaultUi.copyText).toBe("function");
+    expect(typeof defaultUi.openExternal).toBe("function");
+
+    const customUi: HostUiBridge = {
+      confirm: vi.fn(async () => true),
+      notify: vi.fn(),
+      copyText: vi.fn(async () => true),
+      openExternal: vi.fn(async () => true),
+    };
+
+    const injected = createMobileKernel({ plugins: [], services: { hostUi: customUi } });
+    expect(injected.requireService(HOST_UI_TOKEN)).toBe(customUi);
+
+    bindMobileServices(injected, {});
+    expect(injected.requireService(HOST_UI_TOKEN)).toBe(customUi);
+
+    const bound = createMobileKernel({ plugins: [] });
+    expect(bound.hasService(HOST_UI_TOKEN)).toBe(true);
+    bindMobileServices(bound, { hostUi: customUi });
+    expect(bound.requireService(HOST_UI_TOKEN)).toBe(customUi);
+  });
+
+  it("resolves confirm buttons once across confirm, cancel, dismiss, non-function, and throwing alert handlers", async () => {
+    const alert = vi.fn<MobileAlertFn>();
+    const ui = createMobileHostUi({ alert });
+
+    const confirmed = ui.confirm({ title: "Delete item?", message: "This cannot be undone.", destructive: true });
+    expect(alert).toHaveBeenCalledTimes(1);
+    const [title, message, buttons, options] = alert.mock.calls[0]!;
+    expect(title).toBe("Delete item?");
+    expect(message).toBe("This cannot be undone.");
+    expect(buttons?.[0]).toMatchObject({ text: "Cancel", style: "cancel" });
+    expect(buttons?.[1]).toMatchObject({ text: "Confirm", style: "destructive" });
+    expect(options?.cancelable).toBe(true);
+    buttons?.[1]?.onPress?.();
+    buttons?.[0]?.onPress?.();
+    options?.onDismiss?.();
+    await expect(confirmed).resolves.toBe(true);
+
+    alert.mockClear();
+    const cancelled = ui.confirm({ title: "Discard draft?", cancelLabel: "Keep", confirmLabel: "Discard" });
+    const [, , customButtons] = alert.mock.calls[0]!;
+    expect(customButtons?.[0]).toMatchObject({ text: "Keep", style: "cancel" });
+    expect(customButtons?.[1]).toMatchObject({ text: "Discard", style: "default" });
+    customButtons?.[0]?.onPress?.();
+    customButtons?.[1]?.onPress?.();
+    await expect(cancelled).resolves.toBe(false);
+
+    alert.mockClear();
+    const dismissed = ui.confirm({ title: "Proceed?" });
+    const [, , , dismissOptions] = alert.mock.calls[0]!;
+    dismissOptions?.onDismiss?.();
+    await expect(dismissed).resolves.toBe(false);
+
+    const nonFnUi = createMobileHostUi({ alert: "not-a-fn" as unknown as MobileAlertFn });
+    await expect(nonFnUi.confirm({ title: "Nope" })).resolves.toBe(false);
+
+    const throwingUi = createMobileHostUi({
+      alert: () => {
+        throw new Error("alert boom");
+      },
+    });
+    await expect(throwingUi.confirm({ title: "Boom" })).resolves.toBe(false);
+
+    const defaultUi = createMobileHostUi();
+    const defaultConfirm = defaultUi.confirm({ title: "Default alert?" });
+    await vi.waitFor(() => {
+      expect(rnMocks.alert).toHaveBeenCalledTimes(1);
+    });
+    rnMocks.alert.mock.calls[0]?.[2]?.[1]?.onPress?.();
+    await expect(defaultConfirm).resolves.toBe(true);
+  });
+
+  it("handles notify, copyText, and openExternal overrides, defaults, and error fallbacks", async () => {
+    const notify = vi.fn();
+    const alert = vi.fn<MobileAlertFn>();
+    const copyText = vi.fn(async () => true);
+    const openExternal = vi.fn(async () => true);
+
+    const overrideUi = createMobileHostUi({ notify, alert, copyText, openExternal });
+    overrideUi.notify({ title: "Synced", body: "3 rooms updated", tone: "success" });
+    expect(notify).toHaveBeenCalledWith({ title: "Synced", body: "3 rooms updated", tone: "success" });
+    expect(alert).not.toHaveBeenCalled();
+    await expect(overrideUi.copyText("hello")).resolves.toBe(true);
+    expect(copyText).toHaveBeenCalledWith("hello");
+    await expect(overrideUi.openExternal("https://example.com")).resolves.toBe(true);
+    expect(openExternal).toHaveBeenCalledWith("https://example.com");
+
+    const alertFallbackUi = createMobileHostUi({ alert });
+    alertFallbackUi.notify({ title: "Notice", body: "Body text" });
+    expect(alert).toHaveBeenCalledWith("Notice", "Body text");
+
+    const failingOverrideUi = createMobileHostUi({
+      copyText: async () => {
+        throw new Error("copy fail");
+      },
+      openExternal: async () => {
+        throw new Error("open fail");
+      },
+    });
+    await expect(failingOverrideUi.copyText("x")).resolves.toBe(false);
+    await expect(failingOverrideUi.openExternal("https://bad.example")).resolves.toBe(false);
+
+    const defaultUi = createMobileHostUi();
+    defaultUi.notify({ title: "Default notice", body: "From Alert" });
+    await vi.waitFor(() => {
+      expect(rnMocks.alert).toHaveBeenCalledWith("Default notice", "From Alert");
+    });
+
+    await expect(defaultUi.copyText("clip-me")).resolves.toBe(true);
+    expect(clipboardMocks.setStringAsync).toHaveBeenCalledWith("clip-me");
+    clipboardMocks.setStringAsync.mockResolvedValueOnce(false);
+    await expect(defaultUi.copyText("clip-false")).resolves.toBe(false);
+    clipboardMocks.setStringAsync.mockRejectedValueOnce(new Error("clipboard unavailable"));
+    await expect(defaultUi.copyText("clip-err")).resolves.toBe(false);
+
+    await expect(defaultUi.openExternal("https://opensecond.ai")).resolves.toBe(true);
+    expect(rnMocks.openURL).toHaveBeenCalledWith("https://opensecond.ai");
+    rnMocks.openURL.mockRejectedValueOnce(new Error("cannot open url"));
+    await expect(defaultUi.openExternal("bad://url")).resolves.toBe(false);
   });
 });

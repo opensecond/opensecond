@@ -258,7 +258,7 @@ export default defineConfig({
             return "home-live-lazy";
           }
           if (
-            /[\\/]src[\\/]plugins[\\/](?:kernel|hostHttp|useExtensionSummaryStore)\.ts$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/](?:kernel|hostHttp|hostUi|useExtensionSummaryStore)\.ts$/.test(id) ||
             /[\\/]src[\\/]plugins[\\/]focus[\\/]roomFocusState\.ts$/.test(id) ||
             /[\\/]src[\\/]plugins[\\/](?:health|briefings|memory|perceive|jisr|dark)[\\/](?:healthSummaryCache|briefingsSummaryCache|memorySummaryCache|perceiveSummaryCache|jisrSummaryCache|darkSummaryCache)\.ts$/.test(
               id,
