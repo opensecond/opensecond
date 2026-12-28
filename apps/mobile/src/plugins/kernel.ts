@@ -10,9 +10,10 @@ import {
   type ClientPlugin,
   type LifecycleDispatchResult,
 } from "@opensecond/client-kernel";
-import { createMemoryHostStorage, type ClientLiveEvent, type HostHttpClient, type HostHttpOptions } from "@opensecond/client-kernel/host";
+import { createMemoryHostStorage, type ClientLiveEvent, type HostHttpClient } from "@opensecond/client-kernel/host";
 import type { StoreApi } from "zustand/vanilla";
-import type { OpenSecondHttp, RequestOptions } from "@/api/http";
+import { toHostHttp } from "@/api/endpoints/hostHttp";
+import type { OpenSecondHttp } from "@/api/http";
 import type { NetworkLinkKind } from "@/connect/networkMonitor";
 import { logError } from "@/log";
 import { isNoInternet, type ConnectionState } from "@/state/connection";
@@ -68,37 +69,9 @@ export interface CreateMobileKernelOptions {
   readonly onEventError?: (pluginId: string, event: ClientLiveEvent, error: unknown) => void;
 }
 
-function toRequestOptions(options?: HostHttpOptions): Pick<RequestOptions, "query" | "signal" | "timeoutMs"> {
-  return {
-    ...(options?.query !== undefined ? { query: { ...options.query } } : {}),
-    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
-    ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-  };
-}
-
 /** Adapts mobile's [`OpenSecondHttp`] transport to the framework-neutral [`HostHttpClient`] extension port. */
 export function createMobileHostHttp(http: OpenSecondHttp): HostHttpClient {
-  return {
-    get<T>(path: string, options?: HostHttpOptions): Promise<T> {
-      const reqOpts: Omit<RequestOptions, "query"> = {
-        ...(options?.signal !== undefined ? { signal: options.signal } : {}),
-        ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-      };
-      return http.get<T>(path, options?.query !== undefined ? { ...options.query } : undefined, reqOpts);
-    },
-    post<T>(path: string, body?: unknown, options?: HostHttpOptions): Promise<T> {
-      return http.post<T>(path, body, toRequestOptions(options));
-    },
-    put<T>(path: string, body?: unknown, options?: HostHttpOptions): Promise<T> {
-      return http.put<T>(path, body, toRequestOptions(options));
-    },
-    patch<T>(path: string, body?: unknown, options?: HostHttpOptions): Promise<T> {
-      return http.patch<T>(path, body, toRequestOptions(options));
-    },
-    delete<T>(path: string, options?: HostHttpOptions): Promise<T> {
-      return http.delete<T>(path, toRequestOptions(options));
-    },
-  };
+  return toHostHttp(http);
 }
 
 /** Binds any provided mobile core services onto the corresponding typed kernel service tokens. */

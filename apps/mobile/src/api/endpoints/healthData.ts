@@ -1,11 +1,11 @@
+import { createHealthClient } from "@opensecond/ext-health/api";
 import type { OpenSecondHttp } from "../http";
-import type { HealthSaved, HealthUpload } from "../types";
+import { toHostHttp } from "./hostHttp";
 
 export function healthDataEndpoints(http: OpenSecondHttp) {
+  const health = createHealthClient(toHostHttp(http));
   return {
     /** The phone's daily Health summaries, or why it has none to send. */
-    send(upload: HealthUpload): Promise<HealthSaved> {
-      return http.post<HealthSaved>("/api/health", upload);
-    },
+    send: health.uploadDaily,
   };
 }
