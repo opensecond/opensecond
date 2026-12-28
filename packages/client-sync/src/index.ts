@@ -126,6 +126,39 @@ export {
   type SseGapTracker,
   type SseGapTrackerOptions,
 } from "./sseGapTracker";
+export {
+  createDeltaSyncCoordinator,
+  type DeltaSyncCoordinator,
+  type DeltaSyncCoordinatorDeps,
+  type DeltaSyncCoordinatorState,
+  type DeltaSyncEnvelopeResult,
+  type DeltaSyncOnceOptions,
+  type DeltaSyncOnceResult,
+  type DeltaSyncPlanStage2Params,
+  type DeltaSyncStage2Plan,
+  type SetServerInitialState,
+} from "./deltaCoordinator";
+export {
+  appendDraftQuote,
+  applyRoomDraftUpdate,
+  createDraftsStateCreator,
+  createDraftsStore,
+  DEFAULT_DRAFT_DEBOUNCE_MS,
+  DEFAULT_DRAFT_SERVER_KEY,
+  DRAFTS_STORAGE_KEY,
+  EMPTY_DRAFT_ATTACHMENTS,
+  EMPTY_DRAFT_QUOTES,
+  EMPTY_SERVER_DRAFTS,
+  formatDraftPreview,
+  normalizeDraftServerKey,
+  removeDraftQuote,
+  sameDraftAttachments,
+  sameDraftQuotes,
+  type DraftCoreOptions,
+  type DraftsStore,
+  type DraftState,
+  type RoomDraft,
+} from "./draftsStore";
 export { buildFts5Query, extractSearchTokens, hasSearchPunctuation } from "./stores/search";
 export { DEFAULT_BULK_WRITE_CHUNK_SIZE } from "./stores/context";
 export {
