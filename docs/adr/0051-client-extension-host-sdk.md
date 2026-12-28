@@ -269,14 +269,19 @@ vertical layout (`extensions/<name>/client/` and `extensions/<name>/server/`):
    (`ext-*-desktop`, `ops-report-dialog`), deletion of
    `apps/desktop/src/features/{cloudVm,diary,browser}` and `apps/mobile/src/features/{focus,cloudVm}`,
    and expanded CI boundary checks in `packages/client-kernel/src/boundaries.test.ts`.
-5. **[Completed — first 7 server plugins]** Seven optional Rust microkernel plugins
-   (`opensecond-plugin-connectors` at `extensions/jisr/server`, `dark`, `focus`, `health`, `ops`,
-   `perceive`, and `wake`) are extracted alongside their `extensions/<name>/client/` siblings and
+5. **[Completed — 17 vertical server plugins]** Seventeen optional Rust microkernel plugins
+   (`beliefs`, `briefings`, `calendar`, `calls`, `connectors` at `extensions/jisr/server`, `dark`,
+   `family`, `focus`, `hands` at `extensions/browser/server`, `health`, `notes` at
+   `extensions/diary/server`, `ops`, `perceive`, `provisioning` at `extensions/cloud-vm/server`,
+   `screen`, `voice`, and `wake`) are extracted into `opensecond/extensions` (11 of 12 client
+   extensions now paired with colocated `server/` twins, plus 6 server-only vertical extensions) and
    consumed via a single immutable commit SHA in `Cargo.toml` with
    `[patch."https://github.com/opensecond/opensecond"]` pointing `opensecond-api`,
    `opensecond-core`, and `opensecond-plugin-sdk` back to local `crates/*`, allow-listed in
    `deny.toml`, and mechanically verified in
-   `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs`.
+   `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs`. Seven core workbench plugins
+   (`compact`, `connections`, `messaging`, `onboarding`, `routines`, `theme`, `workspace-transfer`)
+   stay in-tree, and `memory` / `lab` remain deferred in-tree pending active work.
 
 ## Consequences
 
