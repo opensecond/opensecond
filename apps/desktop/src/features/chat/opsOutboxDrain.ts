@@ -2,7 +2,7 @@ import { ApiError, apiErrorCode, type OpenSecondApiClient } from "@/api/client.t
 import type { ChatMsg } from "@/api/types.ts";
 import type { WorkspaceGet, WorkspaceSet } from "@/state/workspaceStore/types.ts";
 import {
-  saveDesktopOpsOutbox,
+  writeOpsOutboxChange,
   type DesktopOpsOutboxEntry,
   type DesktopOpsReportPayload,
   type DesktopOpsReviewReason,
@@ -53,7 +53,7 @@ export async function drainOpsOutboxEntries({
       });
       const rest = { ...get().opsOutboxByMessage };
       delete rest[msgId];
-      saveDesktopOpsOutbox(get().primaryUrl, rest);
+      writeOpsOutboxChange(get().primaryUrl, rest, { kind: "remove", messageId: msgId });
       set((cur) => {
         const patchReceipt = (msgs: ChatMsg[]) =>
           msgs.map((m) => {
@@ -105,7 +105,7 @@ export async function drainOpsOutboxEntries({
             },
           };
           const nextMap = { ...get().opsOutboxByMessage, [msgId]: updatedEntry };
-          saveDesktopOpsOutbox(get().primaryUrl, nextMap);
+          writeOpsOutboxChange(get().primaryUrl, nextMap, { kind: "put", entry: updatedEntry });
           set({ opsOutboxByMessage: nextMap });
           continue;
         }
@@ -124,7 +124,7 @@ export async function drainOpsOutboxEntries({
           },
         };
         const nextMap = { ...get().opsOutboxByMessage, [msgId]: updatedEntry };
-        saveDesktopOpsOutbox(get().primaryUrl, nextMap);
+        writeOpsOutboxChange(get().primaryUrl, nextMap, { kind: "put", entry: updatedEntry });
         set({ opsOutboxByMessage: nextMap });
         continue;
       }
@@ -136,7 +136,7 @@ export async function drainOpsOutboxEntries({
         lastError: err instanceof Error ? err.message : "Could not send report.",
       };
       const nextMap = { ...get().opsOutboxByMessage, [msgId]: nextEntry };
-      saveDesktopOpsOutbox(get().primaryUrl, nextMap);
+      writeOpsOutboxChange(get().primaryUrl, nextMap, { kind: "retry", entry: nextEntry });
       set({ opsOutboxByMessage: nextMap });
       if (unreachable) return;
     }

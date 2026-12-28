@@ -1,4 +1,5 @@
 import type { StoreApi } from "zustand/vanilla";
+import type { SyncSseEvent } from "@opensecond/client-sync/syncTypes";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { FailoverController, FailoverSnapshot } from "@/api/failover.ts";
 import type {
@@ -324,6 +325,23 @@ export interface CreateWorkspaceStoreOptions {
 export type WorkspaceSet = StoreApi<WorkspaceState>["setState"];
 export type WorkspaceGet = StoreApi<WorkspaceState>["getState"];
 
+export interface DesktopDeltaSyncState {
+  serverId: string | null;
+  lastSeq: number;
+  etag: string | null;
+  syncSupported: boolean;
+  bufferedCount: number;
+}
+
+/** Lazily loaded handle to `deltaSyncLazy.ts` so `deltaCoordinator` stays out of Entry JS. */
+export interface DesktopDeltaSyncHandle {
+  setServer: (serverId: string | null, initial?: { lastSeq?: number; etag?: string | null }) => void;
+  getState: () => DesktopDeltaSyncState;
+  receiveSseEvent: (event: SyncSseEvent) => void;
+  syncOnce: () => Promise<{ kind: "ok" | "not_modified" | "unsupported" | "skipped"; lastSeq: number }>;
+  dispose: () => void;
+}
+
 export interface WorkspaceRuntime {
   options: CreateWorkspaceStoreOptions;
   liveStore: StoreApi<LiveState>;
@@ -338,6 +356,8 @@ export interface WorkspaceRuntime {
   homeLastSeq: number;
   homeFocusSyncSeq: number;
   homeFocusRoom: number | null;
+  deltaSync: DesktopDeltaSyncHandle | null;
+  deltaSyncLoadPromise: Promise<DesktopDeltaSyncHandle | null> | null;
   connSseAbort: AbortController | null;
   reportAbort: AbortController | null;
   prefetchAbort: AbortController | null;
@@ -382,5 +402,6 @@ export interface WorkspaceSyncController {
   startLiveStream: (activeClient: OpenSecondApiClient, room: number) => void;
   focusLiveRoom: (room: number) => void;
   retryPendingFailedSends: () => Promise<void>;
+  syncDeltaNow: (initial?: { lastSeq?: number; etag?: string | null } | null) => Promise<void>;
   preloadTopRooms: (options?: { spaceId?: number }) => Promise<void>;
 }

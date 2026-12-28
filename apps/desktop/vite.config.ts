@@ -228,7 +228,7 @@ export default defineConfig({
               id,
             ) ||
             /[\\/]packages[\\/]connect[\\/]src[\\/]opsDigest\.ts$/.test(id) ||
-            /[\\/]@opensecond[\\/]ext-ops[\\/]dist[\\/]/.test(id)
+            /[\\/]@opensecond[\\/]ext-ops[\\/]dist[\\/](?:desktop[\\/]|api\.js$)/.test(id)
           ) {
             return "ops-report-dialog";
           }
@@ -248,8 +248,10 @@ export default defineConfig({
             return "thread-updates-lazy";
           }
           if (
-            /[\\/]src[\\/]state[\\/](?:mirrorHydration\.ts|workspaceStore[\\/]mirrorPreload\.ts)$/.test(id) ||
-            /[\\/]packages[\\/]client-sync[\\/]src[\\/](?:prefetchPolicy|mappers)\.ts$/.test(id)
+            /[\\/]src[\\/]state[\\/](?:mirrorHydration\.ts|workspaceStore[\\/](?:mirrorPreload|deltaSyncLazy)\.ts)$/.test(id) ||
+            /[\\/]packages[\\/]client-sync[\\/]src[\\/](?:prefetchPolicy|mappers|deltaCoordinator|syncEndpoint|sseGapTracker|bootstrap)\.ts$/.test(
+              id,
+            )
           ) {
             return "mirror-sync-lazy";
           }

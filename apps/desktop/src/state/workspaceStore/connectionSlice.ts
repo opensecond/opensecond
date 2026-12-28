@@ -10,10 +10,10 @@ import { FailoverController, isTransportFailure, NO_INTERNET_ERROR, SLOW_CONNECT
 import { SessionKeeper } from "@/api/sessionKeeper.ts";
 import type { BusySendMode } from "@/api/types.ts";
 import { clearHeicPreviewCache } from "@/features/fileViewer/heicClient.ts";
-import { clearDesktopOpsOutbox, loadDesktopOpsOutbox } from "@/features/chat/opsOutbox.ts";
+import { clearDesktopOpsOutbox, decodeOpsOutboxRecords, loadDesktopOpsOutbox, persistOpsOutboxEntry } from "@/features/chat/opsOutbox.ts";
 import { clearRoomIconCaches } from "@/features/notifications/roomIconRenderer.ts";
 import { applyScopeView } from "@/features/shell/channels.ts";
-import { getDesktopBridge } from "@/platform/bridge.ts";
+import { getDesktopBridge, isElectronMirrorBridge } from "@/platform/bridge.ts";
 import type { SessionTokens } from "@/shared/ipc.ts";
 import { desktopPerf } from "../clientPerf.ts";
 import { clearServerOfflineCache, hydrateWorkspaceFromMirrorOrCache } from "../offlineCache.ts";
@@ -197,6 +197,7 @@ export function createConnectionSlice(
             onSignedOut: () => {
               if (myConnectGen !== rt.connectGeneration) return;
               sync.stopStreams();
+              rt.deltaSync?.setServer(null);
               rt.homeStreamId = null;
               rt.homeLastSeq = 0;
               rt.optimisticMeta.clear();
@@ -305,6 +306,9 @@ export function createConnectionSlice(
         };
       }
       rt.client = ctrl.getActiveClient();
+      const normalizedCacheUrl = ctrl.getPrimaryClient().getBaseUrl();
+      const useMirrorOutbox = isElectronMirrorBridge(getDesktopBridge());
+      const legacyOpsOutbox = loadDesktopOpsOutbox(normalizedCacheUrl);
       rt.hasBaselineState = false;
       rt.seenNeedTaskIds.clear();
       rt.seenApprovalIds.clear();
@@ -312,7 +316,7 @@ export function createConnectionSlice(
       rt.roomLruOrder = [];
       revokeAllAttachments(get().attachments);
       set({
-        primaryUrl: ctrl.getPrimaryClient().getBaseUrl(),
+        primaryUrl: normalizedCacheUrl,
         fallbackUrl,
         activeUrl: rt.client.getBaseUrl(),
         session: session ?? null,
@@ -329,7 +333,7 @@ export function createConnectionSlice(
         roomNotificationsLoading: {},
         attachments: {},
         failedSends: {},
-        opsOutboxByMessage: loadDesktopOpsOutbox(ctrl.getPrimaryClient().getBaseUrl()),
+        opsOutboxByMessage: useMirrorOutbox ? {} : legacyOpsOutbox,
         replyTargets: {},
         liveTurn: null,
         taskLiveById: {},
@@ -344,17 +348,25 @@ export function createConnectionSlice(
       });
 
       const room = get().activeRoom;
-      const normalizedCacheUrl = ctrl.getPrimaryClient().getBaseUrl();
       const listOutbox = getDesktopBridge().mirror?.listOutbox;
       if (listOutbox) {
-        listOutbox(normalizedCacheUrl, ["pending", "sending", "failed"])
+        listOutbox(normalizedCacheUrl, ["pending", "sending", "failed", "review"])
           .then((rows) => {
             if (myConnectGen !== rt.connectGeneration || keeper?.isSignedOut() || get().connectionMode === "signed_out") return;
-            if (!Array.isArray(rows) || rows.length === 0) return;
-            const decoded = decodePersistedOutbox(rows);
+            const decoded = Array.isArray(rows) && rows.length > 0 ? decodePersistedOutbox(rows) : {};
             const roomEntries = Object.entries(decoded);
-            if (roomEntries.length === 0) return;
+            const decodedOps = useMirrorOutbox && Array.isArray(rows) && rows.length > 0 ? decodeOpsOutboxRecords(rows) : {};
+            const migratedOpsEntries = useMirrorOutbox ? Object.entries(legacyOpsOutbox).filter(([k]) => !(Number(k) in decodedOps)) : [];
+            if (useMirrorOutbox && Object.keys(legacyOpsOutbox).length > 0) {
+              for (const [, entry] of migratedOpsEntries) {
+                persistOpsOutboxEntry(normalizedCacheUrl, entry);
+              }
+              clearDesktopOpsOutbox(normalizedCacheUrl);
+            }
+            const hasOpsUpdates = Object.keys(decodedOps).length > 0 || migratedOpsEntries.length > 0;
+            if (roomEntries.length === 0 && !hasOpsUpdates) return;
             let hasRetryable = false;
+            let hasPendingOps = false;
             set((prev) => {
               if (myConnectGen !== rt.connectGeneration || keeper?.isSignedOut() || prev.connectionMode === "signed_out") return prev;
               const nextFailedSends = { ...prev.failedSends };
@@ -373,58 +385,87 @@ export function createConnectionSlice(
                   nextFailedSends[rid] = [...toAdd, ...existing];
                 }
               }
-              return { failedSends: nextFailedSends };
+              let nextOpsOutbox = prev.opsOutboxByMessage;
+              if (hasOpsUpdates) {
+                nextOpsOutbox = { ...prev.opsOutboxByMessage };
+                for (const [rawMsgId, entry] of migratedOpsEntries) {
+                  const mid = Number(rawMsgId);
+                  if (!(mid in nextOpsOutbox)) {
+                    nextOpsOutbox[mid] = entry;
+                    if (entry.status === "pending") hasPendingOps = true;
+                  }
+                }
+                for (const [rawMsgId, entry] of Object.entries(decodedOps)) {
+                  const mid = Number(rawMsgId);
+                  if (!(mid in nextOpsOutbox)) {
+                    nextOpsOutbox[mid] = entry;
+                    if (entry.status === "pending") hasPendingOps = true;
+                  }
+                }
+              }
+              return {
+                ...(roomEntries.length > 0 ? { failedSends: nextFailedSends } : {}),
+                ...(hasOpsUpdates ? { opsOutboxByMessage: nextOpsOutbox } : {}),
+              };
             });
             const curMode = get().connectionMode;
             if (hasRetryable && rt.liveStateArrived && (curMode === "live" || curMode === "fallback")) {
               sync.retryPendingFailedSends().catch(() => undefined);
             }
+            if (hasPendingOps && rt.liveStateArrived && (curMode === "live" || curMode === "fallback")) {
+              get()
+                .drainOpsOutbox()
+                .catch(() => undefined);
+            }
           })
           .catch(() => undefined);
       }
       const endColdBoot = desktopPerf.startSpan("cold_boot", { roomId: room });
-      hydrateWorkspaceFromMirrorOrCache(normalizedCacheUrl, room)
+      const hydratePromise = hydrateWorkspaceFromMirrorOrCache(normalizedCacheUrl, room)
         .then((hydrated) => {
           endColdBoot({ source: hydrated.source, hydratedRooms: Object.keys(hydrated.roomMessagesByRoom ?? {}).length });
-          if (myConnectGen !== rt.connectGeneration || rt.liveStateArrived) return;
-          if (!hydrated.workspace && !hydrated.room && !hydrated.roomMessagesByRoom) return;
-          set((prev) => {
-            if (myConnectGen !== rt.connectGeneration || rt.liveStateArrived) return prev;
-            const hydratedState = hydrated.workspace?.state ?? prev.state;
-            const hydratedMessages = hydrated.room?.messages ?? hydratedState?.chat ?? prev.roomMessages[room] ?? [];
-            const hydratedPinned = hydrated.room?.pinned ?? hydratedState?.pinned ?? prev.pinnedByRoom[room] ?? [];
-            const hydratedContext = hydratedState?.roomContext;
-            const mergedRoomMessages = {
-              ...prev.roomMessages,
-              ...(hydrated.roomMessagesByRoom ?? {}),
-              ...(hydratedMessages.length > 0 ? { [room]: hydratedMessages } : {}),
-            };
-            const mergedRoomHasEarlier = {
-              ...prev.roomHasEarlier,
-              ...(hydrated.roomHasEarlierByRoom ?? {}),
-              ...(hydrated.hasEarlier !== undefined ? { [room]: hydrated.hasEarlier } : {}),
-            };
-            const mergedPinnedByRoom = {
-              ...prev.pinnedByRoom,
-              ...(hydratedPinned.length > 0 ? { [room]: hydratedPinned } : {}),
-            };
-            const pruned = pruneStoreRooms(rt, prev, mergedRoomMessages, mergedRoomHasEarlier, mergedPinnedByRoom, room);
-            return {
-              ...(hydratedState ? { state: hydratedState, roomNotificationsByRoom: extractRoomNotificationsMap(hydratedState) } : {}),
-              ...(hydratedContext !== undefined
-                ? { roomContextByRoom: { ...prev.roomContextByRoom, [room]: hydratedContext ?? null } }
-                : {}),
-              ...(Object.keys(pruned.roomMessages).length > 0 ? { roomMessages: pruned.roomMessages } : {}),
-              ...(Object.keys(pruned.roomHasEarlier).length > 0 ? { roomHasEarlier: pruned.roomHasEarlier } : {}),
-              ...(Object.keys(pruned.pinnedByRoom).length > 0 ? { pinnedByRoom: pruned.pinnedByRoom } : {}),
-              ...(!prev.spacesLoaded && hydrated.spaces && hydrated.spaces.length > 0
-                ? { spaces: hydrated.spaces, spacesLoaded: true }
-                : {}),
-            };
-          });
+          if (myConnectGen !== rt.connectGeneration) return null;
+          if (!rt.liveStateArrived && (hydrated.workspace || hydrated.room || hydrated.roomMessagesByRoom)) {
+            set((prev) => {
+              if (myConnectGen !== rt.connectGeneration || rt.liveStateArrived) return prev;
+              const hydratedState = hydrated.workspace?.state ?? prev.state;
+              const hydratedMessages = hydrated.room?.messages ?? hydratedState?.chat ?? prev.roomMessages[room] ?? [];
+              const hydratedPinned = hydrated.room?.pinned ?? hydratedState?.pinned ?? prev.pinnedByRoom[room] ?? [];
+              const hydratedContext = hydratedState?.roomContext;
+              const mergedRoomMessages = {
+                ...prev.roomMessages,
+                ...(hydrated.roomMessagesByRoom ?? {}),
+                ...(hydratedMessages.length > 0 ? { [room]: hydratedMessages } : {}),
+              };
+              const mergedRoomHasEarlier = {
+                ...prev.roomHasEarlier,
+                ...(hydrated.roomHasEarlierByRoom ?? {}),
+                ...(hydrated.hasEarlier !== undefined ? { [room]: hydrated.hasEarlier } : {}),
+              };
+              const mergedPinnedByRoom = {
+                ...prev.pinnedByRoom,
+                ...(hydratedPinned.length > 0 ? { [room]: hydratedPinned } : {}),
+              };
+              const pruned = pruneStoreRooms(rt, prev, mergedRoomMessages, mergedRoomHasEarlier, mergedPinnedByRoom, room);
+              return {
+                ...(hydratedState ? { state: hydratedState, roomNotificationsByRoom: extractRoomNotificationsMap(hydratedState) } : {}),
+                ...(hydratedContext !== undefined
+                  ? { roomContextByRoom: { ...prev.roomContextByRoom, [room]: hydratedContext ?? null } }
+                  : {}),
+                ...(Object.keys(pruned.roomMessages).length > 0 ? { roomMessages: pruned.roomMessages } : {}),
+                ...(Object.keys(pruned.roomHasEarlier).length > 0 ? { roomHasEarlier: pruned.roomHasEarlier } : {}),
+                ...(Object.keys(pruned.pinnedByRoom).length > 0 ? { pinnedByRoom: pruned.pinnedByRoom } : {}),
+                ...(!prev.spacesLoaded && hydrated.spaces && hydrated.spaces.length > 0
+                  ? { spaces: hydrated.spaces, spacesLoaded: true }
+                  : {}),
+              };
+            });
+          }
+          return hydrated.syncMeta ?? null;
         })
         .catch(() => {
           endColdBoot({ source: "error" });
+          return null;
         });
 
       rt.lastThemeSyncCallback = onThemePage ?? rt.options.onThemeSync ?? rt.lastThemeSyncCallback;
@@ -482,6 +523,12 @@ export function createConnectionSlice(
       ctrl.start();
       sync.startLiveStream(rt.client, room);
       sync.startConnectionsStream(rt.client);
+      hydratePromise
+        .then((syncMeta) => {
+          if (myConnectGen !== rt.connectGeneration || keeper?.isSignedOut()) return;
+          sync.syncDeltaNow(syncMeta).catch(() => undefined);
+        })
+        .catch(() => undefined);
       if (stateResult.status === "fulfilled") {
         sync.preloadTopRooms().catch(() => undefined);
       }
@@ -509,6 +556,9 @@ export function createConnectionSlice(
       clearHeicPreviewCache();
       clearRoomIconCaches();
       sync.stopStreams();
+      rt.deltaSync?.dispose();
+      rt.deltaSync = null;
+      rt.deltaSyncLoadPromise = null;
       rt.homeStreamSupported = true;
       rt.homeStreamId = null;
       rt.homeLastSeq = 0;
@@ -648,6 +698,9 @@ export function createConnectionSlice(
 
     dispose: () => {
       sync.stopStreams();
+      rt.deltaSync?.dispose();
+      rt.deltaSync = null;
+      rt.deltaSyncLoadPromise = null;
       rt.homeStreamSupported = true;
       rt.homeStreamId = null;
       rt.homeLastSeq = 0;

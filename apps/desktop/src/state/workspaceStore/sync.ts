@@ -1,3 +1,4 @@
+import type { SyncSseEvent } from "@opensecond/client-sync/syncTypes";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type {
   BusySendMode,
@@ -43,8 +44,117 @@ export function resolveRoomLiveDelivery(roomId: number, state: OpenSecondState |
   return isDirect ? LIVE_DELIVERY_STREAMING : LIVE_DELIVERY_BUFFERED;
 }
 
+function normServerUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim().replace(/\/+$/, "");
+  return trimmed || null;
+}
+
 export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, get: WorkspaceGet): WorkspaceSyncController {
   let activeStream: { client: OpenSecondApiClient; room: number; delivery: LiveDeliveryMode } | null = null;
+  let pendingHomeEvents: SyncSseEvent[] = [];
+  let homeConnectedOnce = false;
+  let deltaSyncInitial: { lastSeq?: number; etag?: string | null } | null = null;
+
+  const scheduleHomePoll = (): void => {
+    if (rt.pollTimer !== null) {
+      clearInterval(rt.pollTimer);
+      rt.pollTimer = null;
+    }
+    if (!rt.homeSseAbort) return;
+    const useLongPoll = Boolean(rt.homeSseAbort) && get().sseConnected && Boolean(rt.deltaSync?.getState().syncSupported);
+    const intervalMs = useLongPoll ? 60_000 : 10_000;
+    rt.pollTimer = setInterval(() => {
+      get()
+        .refreshRoomState(get().activeRoom)
+        .catch(() => undefined);
+    }, intervalMs);
+  };
+
+  const ensureDeltaSync = (serverId: string) => {
+    if (rt.deltaSync) {
+      if (rt.deltaSync.getState().serverId !== serverId) {
+        rt.deltaSync.setServer(serverId, deltaSyncInitial ?? undefined);
+        scheduleHomePoll();
+      }
+      return Promise.resolve(rt.deltaSync);
+    }
+    if (rt.deltaSyncLoadPromise) {
+      return rt.deltaSyncLoadPromise;
+    }
+    const myGen = rt.connectGeneration;
+    const load = import("./deltaSyncLazy.ts")
+      .then(({ createDesktopDeltaSyncController }) => {
+        if (myGen !== rt.connectGeneration) return null;
+        const curServer = normServerUrl(get().primaryUrl);
+        if (!curServer) return null;
+        const controller = createDesktopDeltaSyncController({
+          rt,
+          set,
+          get,
+          onIncomingChatMessage: handleIncomingChatMessage,
+          onLastSeqChange: (lastSeq) => {
+            if (myGen === rt.connectGeneration) rt.homeLastSeq = lastSeq;
+          },
+          onUnsupported: () => {
+            if (myGen !== rt.connectGeneration) return;
+            scheduleHomePoll();
+            get()
+              .refreshRoomState()
+              .catch(() => undefined);
+          },
+        });
+        rt.deltaSync = controller;
+        controller.setServer(curServer, deltaSyncInitial ?? undefined);
+        scheduleHomePoll();
+        if (pendingHomeEvents.length > 0) {
+          const queued = pendingHomeEvents.splice(0);
+          for (const queuedEvt of queued) {
+            controller.receiveSseEvent(queuedEvt);
+          }
+        }
+        return controller;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (rt.deltaSyncLoadPromise === load) rt.deltaSyncLoadPromise = null;
+      });
+    rt.deltaSyncLoadPromise = load;
+    return load;
+  };
+
+  const syncDeltaNow = async (initial?: { lastSeq?: number; etag?: string | null } | null): Promise<void> => {
+    const serverId = normServerUrl(get().primaryUrl);
+    if (!serverId || !rt.client?.transport) return;
+    const mode = get().connectionMode;
+    if (mode === "preview" || mode === "signed_out") return;
+    if (initial !== undefined) {
+      deltaSyncInitial = initial;
+    }
+    const myGen = rt.connectGeneration;
+    const controller = await ensureDeltaSync(serverId);
+    if (!controller || myGen !== rt.connectGeneration) return;
+    const activeServer = normServerUrl(get().primaryUrl);
+    if (!activeServer) return;
+    const curState = controller.getState();
+    if (curState.serverId !== activeServer) {
+      controller.setServer(activeServer, deltaSyncInitial ?? undefined);
+    } else if (
+      initial &&
+      curState.lastSeq === 0 &&
+      typeof initial.lastSeq === "number" &&
+      initial.lastSeq > 0 &&
+      curState.bufferedCount === 0
+    ) {
+      controller.setServer(activeServer, initial);
+    }
+    const res = await controller.syncOnce().catch(() => null);
+    if (myGen !== rt.connectGeneration) return;
+    rt.homeLastSeq = controller.getState().lastSeq;
+    if (res?.kind === "unsupported") {
+      scheduleHomePoll();
+    }
+  };
 
   const notifyRoomOs = (opts: {
     roomId: number;
@@ -333,6 +443,8 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     rt.homeStreamId = null;
     rt.homeStreamClient = null;
     rt.homeFocusRoom = null;
+    pendingHomeEvents = [];
+    homeConnectedOnce = false;
     if (rt.pollTimer !== null) {
       clearInterval(rt.pollTimer);
       rt.pollTimer = null;
@@ -357,6 +469,8 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     rt.prefetchAbort?.abort();
     rt.prefetchAbort = null;
     rt.homeLastSeq = 0;
+    deltaSyncInitial = null;
+    rt.deltaSync?.setServer(null);
   };
 
   const startConnectionsStream = (activeClient: OpenSecondApiClient) => {
@@ -691,7 +805,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     activeClient
       .followHomeLive({
         signal: controller.signal,
-        getSince: () => rt.homeLastSeq ?? 0,
+        getSince: () => (rt.deltaSync ? rt.deltaSync.getState().lastSeq : (rt.homeLastSeq ?? 0)),
         getFocusRoom: () => {
           openedFocusRoom = rt.homeFocusRoom ?? get().activeRoom;
           return openedFocusRoom;
@@ -709,7 +823,15 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
           if (!following) rt.homeStreamId = null;
           const focused = rt.homeFocusRoom ?? get().activeRoom;
           rt.liveStore.getState().setFollowing(focused, following);
+          const wasConnected = get().sseConnected;
           handleSseConnectionChange(following, controller.signal.aborted);
+          scheduleHomePoll();
+          if (following && !wasConnected && homeConnectedOnce) {
+            syncDeltaNow().catch(() => undefined);
+          }
+          if (following) {
+            homeConnectedOnce = true;
+          }
         },
         onUnsupported: () => {
           if (controller.signal.aborted || rt.client !== activeClient) return;
@@ -719,58 +841,18 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
         },
         onEvent: (evt) => {
           if (controller.signal.aborted) return;
-          if (typeof evt.seq === "number" && evt.seq > (rt.homeLastSeq ?? 0)) {
-            rt.homeLastSeq = evt.seq;
+          const curServer = normServerUrl(get().primaryUrl);
+          if (!curServer) return;
+          if (rt.deltaSync) {
+            if (rt.deltaSync.getState().serverId !== curServer) {
+              rt.deltaSync.setServer(curServer, deltaSyncInitial ?? undefined);
+              scheduleHomePoll();
+            }
+            rt.deltaSync.receiveSseEvent(evt);
+            return;
           }
-          switch (evt.kind) {
-            case "chat_message":
-              handleIncomingChatMessage(evt.roomId, evt.message, {
-                turn: evt.turn,
-                agentId: evt.agentId,
-                clientId: evt.clientId ?? evt.message.clientId ?? null,
-                updateRoomPreview: true,
-              });
-              break;
-            case "room_updated":
-              activeClient.resetStateCache();
-              if (evt.deleted) {
-                get().removeRoomLocally(evt.roomId);
-              }
-              get()
-                .refreshRoomState()
-                .catch(() => undefined);
-              break;
-            case "group_info_updated":
-            case "approval_updated":
-            case "thread_updated":
-            case "agent_updated":
-              activeClient.resetStateCache();
-              get()
-                .refreshRoomState()
-                .catch(() => undefined);
-              break;
-            case "space_updated":
-              activeClient.resetStateCache();
-              if (evt.deleted) {
-                set((s) => ({
-                  spaces: s.spaces.filter((sp) => sp.id !== evt.spaceId),
-                  activeSpaceId: s.activeSpaceId === evt.spaceId ? 1 : s.activeSpaceId,
-                }));
-              } else if (evt.space) {
-                const space = evt.space;
-                set((s) => ({
-                  spaces: [...s.spaces.filter((sp) => sp.id !== space.id), space],
-                  spacesLoaded: true,
-                }));
-              }
-              get()
-                .refreshSpaces()
-                .catch(() => undefined);
-              get()
-                .refreshRoomState()
-                .catch(() => undefined);
-              break;
-          }
+          pendingHomeEvents.push(evt);
+          ensureDeltaSync(curServer).catch(() => undefined);
         },
         onStreamEvent: (streamEvt, streamFocusRoom) => {
           if (controller.signal.aborted) return;
@@ -835,11 +917,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
       })
       .catch(() => undefined);
 
-    rt.pollTimer = setInterval(() => {
-      get()
-        .refreshRoomState(get().activeRoom)
-        .catch(() => undefined);
-    }, 10_000);
+    scheduleHomePoll();
   };
 
   const startLiveStream = (activeClient: OpenSecondApiClient, room: number): void => {
@@ -899,6 +977,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     startLiveStream,
     focusLiveRoom,
     retryPendingFailedSends,
+    syncDeltaNow,
     preloadTopRooms,
   };
 }

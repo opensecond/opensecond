@@ -14,6 +14,7 @@ export interface ProjectedMirrorColdStart {
   hasEarlier?: boolean;
   roomMessagesByRoom?: Record<number, ChatMsg[]>;
   roomHasEarlierByRoom?: Record<number, boolean>;
+  syncMeta?: { lastSeq: number; etag: string | null } | null;
 }
 
 const isSnapshotState = (raw: unknown): raw is OpenSecondState =>
@@ -97,6 +98,7 @@ function projectMirrorColdStart(
     hasEarlier: projected.earlier,
     ...(roomMessagesByRoom ? { roomMessagesByRoom } : {}),
     ...(roomHasEarlierByRoom ? { roomHasEarlierByRoom } : {}),
+    syncMeta: hydrated.syncMeta ? { lastSeq: hydrated.syncMeta.lastSeq, etag: hydrated.syncMeta.etag } : null,
   };
 }
 

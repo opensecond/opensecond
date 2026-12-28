@@ -5,14 +5,15 @@ import type { BusySendMode, ChatMsg, PinnedMessage, QueuedMessage, TalkRequest }
 import { prepareMentionTextForSend, type MentionTagEntry } from "@/features/chat/mentionTags.ts";
 import {
   clearDesktopOpsOutbox,
-  saveDesktopOpsOutbox,
+  removeOpsOutboxEntry,
+  writeOpsOutboxChange,
   type DesktopOpsOutboxEntry,
   type DesktopOpsReportPayload,
 } from "@/features/chat/opsOutbox.ts";
 import { hasQuoteComment, queuedPreviewOf, replyTargetsToChatQuotes, replyTargetsToQuoteInputs } from "@/features/chat/quoteTargets.ts";
 import { roomRoster, rosterName, spaceAgents } from "@/features/shell/channels.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
-import { getDesktopBridge } from "@/platform/bridge.ts";
+import { getDesktopBridge, isElectronMirrorBridge } from "@/platform/bridge.ts";
 import { desktopPerf } from "../clientPerf.ts";
 import { persistWorkspaceSnapshot } from "../offlineCache.ts";
 import { PREVIEW_LIVE_TURN } from "../previewFixtures.ts";
@@ -645,11 +646,9 @@ export function createChatActionsSlice(
     },
 
     enqueueOpsReport: (payload) => {
-      const next: Record<number, DesktopOpsOutboxEntry> = {
-        ...get().opsOutboxByMessage,
-        [payload.messageId]: { clientId: payload.clientReportId, status: "pending", lastError: null, payload },
-      };
-      saveDesktopOpsOutbox(get().primaryUrl, next);
+      const entry: DesktopOpsOutboxEntry = { clientId: payload.clientReportId, status: "pending", lastError: null, payload };
+      const next: Record<number, DesktopOpsOutboxEntry> = { ...get().opsOutboxByMessage, [payload.messageId]: entry };
+      writeOpsOutboxChange(get().primaryUrl, next, { kind: "put", entry });
       set({ opsOutboxByMessage: next });
       const mode = get().connectionMode;
       if ((rt.client ?? get().getClient()) && (mode === "live" || mode === "fallback")) {
@@ -666,11 +665,13 @@ export function createChatActionsSlice(
     retryOpsReport: (messageId) => {
       const existing = get().opsOutboxByMessage[messageId];
       if (!existing) return;
-      const next: Record<number, DesktopOpsOutboxEntry> = {
-        ...get().opsOutboxByMessage,
-        [messageId]: { ...existing, status: "pending", lastError: null },
-      };
-      saveDesktopOpsOutbox(get().primaryUrl, next);
+      const hadReview = existing.payload.reviewReason != null;
+      const cleanPayload: DesktopOpsReportPayload = hadReview
+        ? { ...existing.payload, reviewReason: undefined, reviewMessage: undefined, reviewPayload: undefined }
+        : existing.payload;
+      const updated: DesktopOpsOutboxEntry = { ...existing, status: "pending", lastError: null, payload: cleanPayload };
+      const next: Record<number, DesktopOpsOutboxEntry> = { ...get().opsOutboxByMessage, [messageId]: updated };
+      writeOpsOutboxChange(get().primaryUrl, next, { kind: hadReview ? "put" : "retry", entry: updated });
       set({ opsOutboxByMessage: next });
       get()
         .drainOpsOutbox()
@@ -680,12 +681,21 @@ export function createChatActionsSlice(
     discardOpsReport: (messageId) => {
       const next = { ...get().opsOutboxByMessage };
       delete next[messageId];
-      saveDesktopOpsOutbox(get().primaryUrl, next);
+      writeOpsOutboxChange(get().primaryUrl, next, { kind: "remove", messageId });
       set({ opsOutboxByMessage: next });
     },
 
     clearOpsOutbox: () => {
-      clearDesktopOpsOutbox(get().primaryUrl);
+      const primaryUrl = get().primaryUrl;
+      if (isElectronMirrorBridge()) {
+        for (const rawId of Object.keys(get().opsOutboxByMessage)) {
+          const msgId = Number(rawId);
+          if (Number.isFinite(msgId) && msgId > 0) {
+            removeOpsOutboxEntry(primaryUrl, msgId);
+          }
+        }
+      }
+      clearDesktopOpsOutbox(primaryUrl);
       set({ opsOutboxByMessage: {} });
     },
 
