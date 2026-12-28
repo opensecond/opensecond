@@ -1,3 +1,4 @@
+import { SPACING } from "@opensecond/design-tokens/spacing";
 import type { TextStyle } from "react-native";
 import type { ThemeContrastMode, ThemeDensity, ThemeFont, ThemeRadius } from "@/api";
 
@@ -26,7 +27,7 @@ export interface RadiusScale {
 
 export const spacingByDensity: Readonly<Record<ThemeDensity, SpacingScale>> = {
   compact: { xs: 3, sm: 6, md: 9, lg: 12, xl: 18, xxl: 24 },
-  comfortable: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 },
+  comfortable: { xs: SPACING.xs, sm: SPACING.sm, md: SPACING.md, lg: SPACING.lg, xl: SPACING.xl, xxl: SPACING.xxl },
   spacious: { xs: 6, sm: 10, md: 16, lg: 20, xl: 30, xxl: 40 },
 };
 

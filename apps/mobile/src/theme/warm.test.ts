@@ -1,3 +1,4 @@
+import { DARK_COLORS, LIGHT_COLORS } from "@opensecond/design-tokens/colors";
 import { describe, expect, it } from "vitest";
 import { builtInTheme } from "./builtIn";
 import { typeFor } from "./tokens";
@@ -9,6 +10,8 @@ import {
   EVENING,
   MORNING,
   SUN,
+  SUN_INK,
+  SUN_PRESSED,
   WARM_PRESET,
   appearanceForLight,
   toggledLight,
@@ -135,5 +138,56 @@ describe("the warm look", () => {
     expect([warm.chat.fontSize, warm.chat.lineHeight]).toEqual([16, 22.5]);
     expect(other.chat.fontSize).toBe(14.5);
     expect(warm.body).toEqual(other.body);
+  });
+
+  it("sources shared sun, CTA, ink, Morning surface, and status tokens from @opensecond/design-tokens", () => {
+    expect([SUN, SUN_PRESSED, SUN_INK]).toEqual([LIGHT_COLORS.sun, LIGHT_COLORS.sunHover, LIGHT_COLORS.sunInk]);
+    expect(MORNING).toMatchObject({
+      surface: LIGHT_COLORS.bgPrimary,
+      text: LIGHT_COLORS.textPrimary,
+      surfaceL1: LIGHT_COLORS.surfaceL1,
+      surfaceL2: LIGHT_COLORS.surfaceL2,
+      brand: LIGHT_COLORS.cta,
+      brandFg: LIGHT_COLORS.ctaFg,
+      focal: LIGHT_COLORS.cta,
+      focalText: LIGHT_COLORS.cta,
+      onFocal: LIGHT_COLORS.ctaFg,
+      cta: LIGHT_COLORS.cta,
+      ctaFg: LIGHT_COLORS.ctaFg,
+      controlActive: LIGHT_COLORS.surfaceL1,
+      statusSuccess: LIGHT_COLORS.statusSuccess,
+      statusWarning: LIGHT_COLORS.statusWarning,
+      statusError: LIGHT_COLORS.statusError,
+      statusInfo: LIGHT_COLORS.statusInfo,
+      statusSuccessBg: LIGHT_COLORS.statusSuccessBg,
+      statusWarningBg: LIGHT_COLORS.statusWarningBg,
+      statusErrorBg: LIGHT_COLORS.statusErrorBg,
+      statusInfoBg: LIGHT_COLORS.statusInfoBg,
+      statusSuccessText: LIGHT_COLORS.statusSuccessText,
+      statusWarningText: LIGHT_COLORS.statusWarningText,
+      statusErrorText: LIGHT_COLORS.statusErrorText,
+      statusInfoText: LIGHT_COLORS.statusInfoText,
+    });
+    expect(EVENING).toMatchObject({
+      text: DARK_COLORS.textPrimary,
+      brand: DARK_COLORS.cta,
+      brandHover: DARK_COLORS.ctaHover,
+      focal: DARK_COLORS.cta,
+      focalText: DARK_COLORS.cta,
+      cta: DARK_COLORS.cta,
+      ctaPressed: DARK_COLORS.ctaHover,
+      statusSuccess: DARK_COLORS.statusSuccess,
+      statusWarning: DARK_COLORS.statusWarning,
+      statusError: DARK_COLORS.statusError,
+      statusInfo: DARK_COLORS.statusInfo,
+      statusSuccessBg: DARK_COLORS.statusSuccessBg,
+      statusWarningBg: DARK_COLORS.statusWarningBg,
+      statusErrorBg: DARK_COLORS.statusErrorBg,
+      statusInfoBg: DARK_COLORS.statusInfoBg,
+      statusSuccessText: DARK_COLORS.statusSuccessText,
+      statusWarningText: DARK_COLORS.statusWarningText,
+      statusErrorText: DARK_COLORS.statusErrorText,
+      statusInfoText: DARK_COLORS.statusInfoText,
+    });
   });
 });

@@ -1,6 +1,18 @@
+import { SPACING } from "@opensecond/design-tokens/spacing";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_APPEARANCE_OPTIONS, resolveThemeOptions } from "./builtIn";
-import { dividerWidthFor, drawerWidthFor, fontFamilyFor, radiusFor, shellChrome, spacingFor, type, typeFor } from "./tokens";
+import {
+  dividerWidthFor,
+  drawerWidthFor,
+  fontFamilyFor,
+  radiusFor,
+  shellChrome,
+  spacing,
+  spacingByDensity,
+  spacingFor,
+  type,
+  typeFor,
+} from "./tokens";
 
 describe("type scale", () => {
   it("sets body at iOS's 17 on iOS and Material's 16 on Android, the rest alike", () => {
@@ -35,6 +47,19 @@ describe("spacing, radius, contrast, and option normalization", () => {
     expect(comfortable.md).toBeLessThan(spacious.md);
     expect(compact.lg).toBeLessThan(comfortable.lg);
     expect(comfortable.lg).toBeLessThan(spacious.lg);
+  });
+
+  it("sources comfortable spacing directly from @opensecond/design-tokens", () => {
+    const expected = {
+      xs: SPACING.xs,
+      sm: SPACING.sm,
+      md: SPACING.md,
+      lg: SPACING.lg,
+      xl: SPACING.xl,
+      xxl: SPACING.xxl,
+    };
+    expect(spacingByDensity.comfortable).toEqual(expected);
+    expect(spacing).toEqual(expected);
   });
 
   it("scales corner radii cleanly across sharp, balanced, and rounded", () => {

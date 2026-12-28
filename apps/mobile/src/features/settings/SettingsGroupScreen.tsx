@@ -1,5 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import Constants from "expo-constants";
+import { useState } from "react";
 import { Alert, Linking, Platform, View } from "react-native";
 import { aboutYouTitle } from "@/features/aboutYou/facts";
 import { emberCalled } from "@/features/ember/name";
@@ -8,6 +9,7 @@ import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
 import { PluginSlot } from "@/plugins";
 import { sessionStore } from "@/services";
+import { getMobilePerfSnapshot, mobilePerf, type ClientPerfSnapshot } from "@/state/clientPerf";
 import { connectionDiagnosis, offlineReason } from "@/state/connection";
 import { useConnection, useSession } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
@@ -32,6 +34,44 @@ import { useSettingsNow } from "./useSettingsNow";
 const dataFlow =
   "Your messages, and what your assistant reads to answer them (facts about you, mail, pages), go to the model you picked. " +
   "Gmail and Slack are read from their own servers. Phone alerts pass through Apple's push service.";
+
+export interface PerfDiagnosticLine {
+  readonly key: string;
+  readonly kind: "span" | "counter";
+  readonly title: string;
+  readonly subtitle: string;
+}
+
+function formatDurationMs(ms: number): string {
+  const safe = Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 0;
+  return `${safe}ms`;
+}
+
+/** Formats passive mobilePerf span summaries and counter entries into concise diagnostic rows. */
+export function formatPerfDiagnosticLines(snapshot: ClientPerfSnapshot): PerfDiagnosticLine[] {
+  const lines: PerfDiagnosticLine[] = [];
+  for (const kind of Object.keys(snapshot.summaryByKind).sort((a, b) => a.localeCompare(b))) {
+    const summary = snapshot.summaryByKind[kind];
+    if (!summary || summary.count <= 0) continue;
+    lines.push({
+      key: `span:${kind}`,
+      kind: "span",
+      title: kind,
+      subtitle: `p50 ${formatDurationMs(summary.p50Ms)} · p95 ${formatDurationMs(summary.p95Ms)} · max ${formatDurationMs(summary.maxMs)} · n=${summary.count}`,
+    });
+  }
+  for (const name of Object.keys(snapshot.counters).sort((a, b) => a.localeCompare(b))) {
+    const value = snapshot.counters[name];
+    if (value === undefined || !Number.isFinite(value) || value === 0) continue;
+    lines.push({
+      key: `counter:${name}`,
+      kind: "counter",
+      title: `${name}: ${value}`,
+      subtitle: "Counter",
+    });
+  }
+  return lines;
+}
 
 /** One group of Settings on a screen of its own, built of the rows Settings had: how it stands first, then its rows. */
 export function SettingsGroupScreen({ route }: RootScreenProps<"SettingsGroup">) {
@@ -304,6 +344,14 @@ function AdvancedRows() {
     ]);
   const mode = state.data?.auth?.mode;
   const called = emberCalled(state.data);
+  const [perfSnapshot, setPerfSnapshot] = useState<ClientPerfSnapshot>(() => getMobilePerfSnapshot());
+  const perfLines = formatPerfDiagnosticLines(perfSnapshot);
+  const hasPerfData = perfLines.length > 0;
+  const refreshPerf = () => setPerfSnapshot(getMobilePerfSnapshot());
+  const clearPerf = () => {
+    mobilePerf.clear();
+    setPerfSnapshot(getMobilePerfSnapshot());
+  };
   return (
     <>
       <Section title={`Where ${called} lives`}>
@@ -351,6 +399,51 @@ function AdvancedRows() {
         {machineId ? (
           // The id its key proved at pairing, to compare with the one the server prints.
           <ListRow key="machine" icon="finger-print-outline" title="Device id" subtitle={machineId} />
+        ) : null}
+      </Section>
+      <Section
+        title="Client performance"
+        footer={
+          perfSnapshot.totalRecorded > 0
+            ? `${perfSnapshot.totalRecorded} spans recorded · buffer ${perfSnapshot.spans.length}/${perfSnapshot.capacity}`
+            : "Passive on-device timing spans and counters."
+        }
+      >
+        {hasPerfData ? (
+          perfLines.map((line) => (
+            <ListRow
+              key={line.key}
+              icon={line.kind === "span" ? "speedometer-outline" : "pulse-outline"}
+              title={line.title}
+              subtitle={line.subtitle}
+            />
+          ))
+        ) : (
+          <ListRow
+            key="perf-empty"
+            icon="speedometer-outline"
+            title="No spans recorded yet"
+            subtitle="Metrics appear here as you switch rooms, search, and sync"
+          />
+        )}
+        <ListRow
+          key="perf-refresh"
+          icon="refresh-outline"
+          title="Refresh metrics"
+          subtitle="Read the latest local performance snapshot"
+          onPress={refreshPerf}
+          opens={false}
+        />
+        {hasPerfData ? (
+          <ListRow
+            key="perf-clear"
+            icon="trash-outline"
+            title="Clear metrics"
+            subtitle="Reset recorded spans and counters"
+            onPress={clearPerf}
+            opens={false}
+            destructive
+          />
         ) : null}
       </Section>
       {serverUrl !== null ? <Environments show="workplaces" /> : null}
