@@ -233,29 +233,29 @@ importers:
         specifier: workspace:*
         version: link:../../packages/design-tokens
       '@opensecond/ext-briefings':
-        specifier: workspace:*
-        version: link:../../packages/ext-briefings
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/briefings/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/briefings/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-dark':
-        specifier: workspace:*
-        version: link:../../packages/ext-dark
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/dark/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/dark/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-focus':
-        specifier: workspace:*
-        version: link:../../packages/ext-focus
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/focus/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/focus/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-health':
-        specifier: workspace:*
-        version: link:../../packages/ext-health
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/health/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-jisr':
-        specifier: workspace:*
-        version: link:../../packages/ext-jisr
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/jisr/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/jisr/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-memory':
-        specifier: workspace:*
-        version: link:../../packages/ext-memory
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/memory/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/memory/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-perceive':
-        specifier: workspace:*
-        version: link:../../packages/ext-perceive
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/perceive/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/perceive/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-wake':
-        specifier: workspace:*
-        version: link:../../packages/ext-wake
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/wake/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/wake/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines
@@ -440,23 +440,23 @@ importers:
         specifier: workspace:*
         version: link:../../packages/design-tokens
       '@opensecond/ext-browser':
-        specifier: workspace:*
-        version: link:../../packages/ext-browser
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/browser/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/browser/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-cloud-vm':
-        specifier: workspace:*
-        version: link:../../packages/ext-cloud-vm
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/cloud-vm/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/cloud-vm/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-diary':
-        specifier: workspace:*
-        version: link:../../packages/ext-diary
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/diary/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/diary/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-focus':
-        specifier: workspace:*
-        version: link:../../packages/ext-focus
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/focus/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/focus/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-health':
-        specifier: workspace:*
-        version: link:../../packages/ext-health
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/health/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-ops':
-        specifier: workspace:*
-        version: link:../../packages/ext-ops
+        specifier: github:opensecond/extensions#d76fa1fb871402c148dc6c1743eb947d143e4a3e&path:extensions/ops/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/ops/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines
@@ -969,450 +969,6 @@ importers:
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
 
   packages/design-tokens:
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-briefings:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-browser:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-cloud-vm:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-dark:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-diary:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-focus:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-health:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-jisr:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-memory:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-ops:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-perceive:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
-    devDependencies:
-      '@eslint-community/eslint-plugin-eslint-comments':
-        specifier: ^4.8.1
-        version: 4.8.1(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint/js':
-        specifier: ^9.39.5
-        version: 9.39.5
-      '@types/node':
-        specifier: ~22.18.13
-        version: 22.18.13
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-config-prettier:
-        specifier: ^10.1.8
-        version: 10.1.8(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))
-      prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.18.13)(jiti@2.7.0)(jsdom@26.1.0(supports-color@10.2.2))(lightningcss@1.33.0)(supports-color@10.2.2)
-
-  packages/ext-wake:
-    dependencies:
-      '@opensecond/api-types':
-        specifier: workspace:*
-        version: link:../api-types
-      '@opensecond/client-kernel':
-        specifier: workspace:*
-        version: link:../client-kernel
     devDependencies:
       '@eslint-community/eslint-plugin-eslint-comments':
         specifier: ^4.8.1
@@ -2753,6 +2309,102 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@opensecond/ext-briefings@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/briefings/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/briefings/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-browser@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/browser/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/browser/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-cloud-vm@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/cloud-vm/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/cloud-vm/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-dark@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/dark/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/dark/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-diary@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/diary/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/diary/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-focus@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/focus/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/focus/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-health@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/health/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/health/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-jisr@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/jisr/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/jisr/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-memory@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/memory/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/memory/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-ops@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/ops/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/ops/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-perceive@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/perceive/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/perceive/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-wake@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/wake/client':
+    resolution: {gitHosted: true, integrity: sha512-PzpigPkMQ+P6niyDK+6q629QdCWlRaJIwsjk0krpz06Lfcp8Bzb467Svz2YC8qw5qAS5Joueo+UoT+ITK5vwCw==, path: extensions/wake/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
 
   '@oxc-project/types@0.154.0':
     resolution: {integrity: sha512-KYOUGQFlLWR+s4QMV2Q9ko38TZm7EdO87Qm7rvZLqk/webse/cDjtyxKhg/47l0byCbs/k46LT8qc4PKjAikzA==}
@@ -8752,6 +8404,66 @@ snapshots:
 
   '@noxcturnal/noxcturnal-win32-x64-msvc@0.1.14':
     optional: true
+
+  '@opensecond/ext-briefings@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/briefings/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-browser@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/browser/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-cloud-vm@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/cloud-vm/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-dark@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/dark/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-diary@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/diary/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-focus@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/focus/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-health@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-jisr@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/jisr/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-memory@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/memory/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-ops@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/ops/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-perceive@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/perceive/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-wake@https://codeload.github.com/opensecond/extensions/tar.gz/d76fa1fb871402c148dc6c1743eb947d143e4a3e#path:extensions/wake/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
 
   '@oxc-project/types@0.154.0': {}
 
