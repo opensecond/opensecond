@@ -1,7 +1,7 @@
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { ApiError, type NoteSave } from "@/api";
-import type { Book } from "@/features/diary/book";
+import type { DiaryBook as Book } from "@opensecond/ext-diary/model";
 import { inBackground } from "@/log";
 import type { MirrorDb } from "@/mirror";
 import {

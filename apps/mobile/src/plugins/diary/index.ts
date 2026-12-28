@@ -1,17 +1,199 @@
 import type { ClientPlugin, ClientPluginManifest } from "@opensecond/client-kernel";
 import { DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID, createDiaryExtension } from "@opensecond/ext-diary";
-import { createElement, lazy } from "react";
+import type { DiaryScreenHeaderOptions, QuickNoteHeaderOptions } from "@opensecond/ext-diary/mobile";
+import { createElement, lazy, useCallback, useMemo } from "react";
 import type { RootScreenProps } from "@/navigation/types";
 import { MOBILE_CONNECTION_TOKEN, MOBILE_SESSION_TOKEN, type MobilePluginRouteComponent, type MobilePluginSlotComponent } from "../tokens";
 
 const LazyDiaryScreen = lazy(async () => {
-  const { DiaryScreen } = await import("@/features/diary/DiaryScreen");
-  return { default: DiaryScreen };
+  const [
+    { DiaryScreen },
+    { ConnectionPill },
+    { isOlderServer },
+    { emberName },
+    { useEmberTint },
+    { inBackground },
+    { headerItems },
+    { diaryStore },
+    { useDiary },
+    { useNotes, useOpenSecondState },
+    { useTheme },
+    { usePullRefresh },
+    { createMobileHostUi },
+    { toMobileHostNavigation, useDiaryMobileUiKit },
+  ] = await Promise.all([
+    import("@opensecond/ext-diary/mobile"),
+    import("@/features/connection/ConnectionPill"),
+    import("@/features/diary/store"),
+    import("@/features/ember/name"),
+    import("@/features/ember/useEmberTint"),
+    import("@/log"),
+    import("@/navigation/headerButtons"),
+    import("@/services"),
+    import("@/state/hooks"),
+    import("@/state/queries"),
+    import("@/theme"),
+    import("@/ui"),
+    import("../hostUi"),
+    import("../mobileHostUiKit"),
+  ]);
+  function DiaryRouteAdapter({ navigation }: { readonly navigation: RootScreenProps<"Diary">["navigation"] }) {
+    const { colors } = useTheme();
+    const emberTint = useEmberTint();
+    const uiKit = useDiaryMobileUiKit({ emberTint });
+    const hostUi = useMemo(() => createMobileHostUi(), []);
+    const hostNavigation = useMemo(() => toMobileHostNavigation(navigation), [navigation]);
+    const notes = useNotes();
+    const { refetch: refetchNotes } = notes;
+    const pull = usePullRefresh(refetchNotes);
+    const book = useDiary((s) => s.book);
+    const problem = useDiary((s) => s.problem);
+    const older = useDiary((s) => s.older) || isOlderServer(notes.error);
+    const assistantName = emberName(useOpenSecondState().data);
+
+    const onRemoveNote = useCallback((uid: string) => {
+      diaryStore.getState().remove(uid);
+    }, []);
+    const onDismissProblem = useCallback(() => {
+      diaryStore.getState().dismissProblem();
+    }, []);
+    const onSetHeaderOptions = useCallback(
+      (options: DiaryScreenHeaderOptions) => {
+        if (options.actionId && options.actionSymbol && options.actionLabel && options.onAction) {
+          navigation.setOptions({
+            unstable_headerRightItems: () =>
+              headerItems(
+                [
+                  {
+                    id: options.actionId!,
+                    symbol: options.actionSymbol as Parameters<typeof headerItems>[0][number]["symbol"],
+                    label: options.actionLabel!,
+                    onPress: options.onAction!,
+                  },
+                ],
+                colors.text,
+              ),
+          });
+          return;
+        }
+        if (options.headerRight) {
+          navigation.setOptions({ headerRight: options.headerRight });
+        }
+      },
+      [navigation, colors.text],
+    );
+    const connectionBanner = useMemo(
+      () => createElement(ConnectionPill, { onRetry: () => inBackground(refetchNotes(), "DiaryScreen: refetch") }),
+      [refetchNotes],
+    );
+
+    return createElement(DiaryScreen, {
+      uiKit,
+      book,
+      problem,
+      older,
+      loading: notes.isLoading,
+      refreshing: pull.refreshing,
+      emberName: assistantName,
+      navigation: hostNavigation,
+      ui: hostUi,
+      onRefresh: pull.onRefresh,
+      onRemoveNote,
+      onDismissProblem,
+      onSetHeaderOptions,
+      connectionBanner,
+    });
+  }
+  return { default: DiaryRouteAdapter };
 });
 
 const LazyQuickNoteScreen = lazy(async () => {
-  const { QuickNoteScreen } = await import("@/features/diary/QuickNoteScreen");
-  return { default: QuickNoteScreen };
+  const [
+    { QuickNoteScreen },
+    { Pressable },
+    { useEmberTint },
+    { inBackground },
+    { diaryStore },
+    { useDiary },
+    { useNotes },
+    { useTheme },
+    { Icon },
+    { createMobileHostUi },
+    { toMobileHostNavigation, useDiaryMobileUiKit },
+  ] = await Promise.all([
+    import("@opensecond/ext-diary/mobile"),
+    import("react-native"),
+    import("@/features/ember/useEmberTint"),
+    import("@/log"),
+    import("@/services"),
+    import("@/state/hooks"),
+    import("@/state/queries"),
+    import("@/theme"),
+    import("@/ui"),
+    import("../hostUi"),
+    import("../mobileHostUiKit"),
+  ]);
+  function QuickNoteRouteAdapter({
+    navigation,
+    route,
+  }: {
+    readonly navigation: RootScreenProps<"QuickNote">["navigation"];
+    readonly route: RootScreenProps<"QuickNote">["route"];
+  }) {
+    const { colors } = useTheme();
+    const emberTint = useEmberTint();
+    const uiKit = useDiaryMobileUiKit({ emberTint });
+    const hostUi = useMemo(() => createMobileHostUi(), []);
+    const hostNavigation = useMemo(() => toMobileHostNavigation(navigation), [navigation]);
+    const notes = useNotes();
+    const { refetch: refetchNotes } = notes;
+    const book = useDiary((s) => s.book);
+    const uid = route.params?.uid ?? null;
+
+    const onSaveNote = useCallback((text: string, targetUid: string | null) => {
+      diaryStore.getState().save(text, targetUid);
+    }, []);
+    const onRemoveNote = useCallback((targetUid: string) => {
+      diaryStore.getState().remove(targetUid);
+    }, []);
+    const onKeepDraft = useCallback((draft: string) => {
+      diaryStore.getState().keepDraft(draft);
+    }, []);
+    const onRefreshNotes = useCallback(() => {
+      inBackground(refetchNotes(), "QuickNoteScreen: refetch");
+    }, [refetchNotes]);
+    const onSetHeaderOptions = useCallback(
+      (options: QuickNoteHeaderOptions) => {
+        navigation.setOptions({
+          title: options.title,
+          headerLeft:
+            options.headerLeft ??
+            (() =>
+              createElement(
+                Pressable,
+                { onPress: options.onLeftPress, accessibilityRole: "button", accessibilityLabel: options.leftLabel, hitSlop: 12 },
+                createElement(Icon, { name: "chevron-back", size: 22, color: colors.accent }),
+              )),
+          headerRight: options.headerRight,
+        });
+      },
+      [navigation, colors.accent],
+    );
+
+    return createElement(QuickNoteScreen, {
+      uiKit,
+      uid,
+      book,
+      navigation: hostNavigation,
+      ui: hostUi,
+      onSaveNote,
+      onRemoveNote,
+      onKeepDraft,
+      onRefreshNotes,
+      onSetHeaderOptions,
+    });
+  }
+  return { default: QuickNoteRouteAdapter };
 });
 
 function isDiaryScreenProps(
@@ -22,14 +204,13 @@ function isDiaryScreenProps(
 
 const DiaryNotesSlot: MobilePluginSlotComponent = ({ context }) => {
   if (!isDiaryScreenProps(context)) return null;
-  return createElement(LazyDiaryScreen, { navigation: context.navigation, route: context.route });
+  return createElement(LazyDiaryScreen, { navigation: context.navigation });
 };
 
 const DiaryRouteView: MobilePluginRouteComponent = ({ navigation, route }) => {
   if (!navigation || !route) return null;
   return createElement(LazyDiaryScreen, {
     navigation: navigation as RootScreenProps<"Diary">["navigation"],
-    route: route as RootScreenProps<"Diary">["route"],
   });
 };
 

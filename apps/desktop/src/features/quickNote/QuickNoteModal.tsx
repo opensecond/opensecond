@@ -3,15 +3,14 @@ import type { Note } from "@/api/types.ts";
 import { Button, Dialog, Textarea, useToast } from "@/design-system/index.ts";
 import { WarmButton, WarmLabel, WarmPage } from "@/design-system/warm/Warm.tsx";
 import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
-import {
-  MAX_NOTE_LEN,
-  generateNoteUid,
-  loadDiaryBook,
-  localIsoDayNow,
-  mergeBookNotes,
-  saveDiaryBook,
-} from "@/features/diary/diaryStore.ts";
+import { MAX_NOTE_LEN, generateNoteUid, localIsoDayNow, mergeBookNotes } from "@opensecond/ext-diary/model";
+import { createDiaryBookStorage } from "@opensecond/ext-diary/store";
+import { desktopRawHostStorage } from "@/plugins/rawHostStorage.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+
+const diaryBookStorage = createDiaryBookStorage(desktopRawHostStorage);
+const loadDiaryBook = (isPreview: boolean) => diaryBookStorage.load(isPreview);
+const saveDiaryBook = (book: Parameters<typeof diaryBookStorage.save>[0], isPreview = false) => diaryBookStorage.save(book, isPreview);
 
 function useQuickNoteController() {
   const store = useWorkspaceStoreApi();

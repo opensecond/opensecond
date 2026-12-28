@@ -10,15 +10,15 @@ const MAIN_BUNDLE = path.join(DIST_DIR, "main", "index.cjs");
 const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 
 const BUDGETS = {
-  // Always-on sidebar teammate rings, # issues GroupAvatar ring & header [Board | Chat] switch, work-items API client wiring, Report to Ops v2, message menu wiring, inline one-line mention tags, 4-state failover, shared ring story text cleaning, parent-chat timeline ask-dedup & attachment fold detection, Wave 2B mirror hydration / shared @opensecond/client-live wiring, Wave 2A shared failover/perf/placeholder wiring, Wave 3B multiplexed Home SSE focus switching, 0ms optimistic send/dedup reconciliation, and reconnect auto-retry (`home-live-lazy` and `desktop-kernel-lazy` stay lazy), and PR 2 Wave 2B Core 5 shared REST clients, media-cache renderer wiring, per-room scroll/unread divider memory, and lazy `onSlot:*` activation (+4.3 KiB gzip headroom for Ubuntu CI zlib delta).
-  entryJsRawBytes: 855_000,
-  entryJsGzipBytes: 259_000,
+  // Tightened after colocating the 6 rich extension views into standalone lazy chunks (`ext-*-desktop`, `ops-report-dialog`), reducing Entry JS from 831.2/249.8 KiB to 726.6/218.2 KiB (+headroom for Ubuntu CI zlib delta).
+  entryJsRawBytes: 760_000,
+  entryJsGzipBytes: 232_000,
   // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
   entryCssRawBytes: 124_000,
   entryCssGzipBytes: 21_500,
-  // W3–W8 pages, lazy Cloud VM Live Screen viewer chunk, composer image preview lightbox, calm waiting/Thinking sheet motion, inline decision cards, Hair Bot thinking animation, lazy Report to Ops v2 dialog, cards, shared digest, and offline outbox/review, lazy Rings & Issues popover/blocks/dialogs, lazy Issues PR 5 Board/Detail/Older/Report views, inline one-line mention tags, Report to Ops design parity, live-truth Paused ring/issue states, 4-state slow-connection failover handling, shared ring story text cleaning, lazy parent-chat thread updates, 1:1 direct-chat live token streaming, lazy Wave 2B SQLite mirror projection + room preloader chunk (`mirror-sync-lazy`), Wave 1D bulk top-N hydration, bounded RAM LRU, legacy migration, and FTS5 Spotlight search, Wave 2A shared failover machine, passive client perf spans, and lazy `thumbhash-lazy` chunk (4.6 KiB), Wave 3B lazy `desktop-kernel-lazy` and `home-live-lazy` (9.7 KiB raw / 3.3 KiB gzip) chunks, Wave 3A extension host SDK + migrated `ext-focus` / `ext-health` inside lazy `desktop-kernel-lazy`, Wave 2A migration of remaining built-in extensions (`briefings`, `memory`, `perceive`, `wake`, `jisr`, `dark`) inside lazy `desktop-kernel-lazy` (59.7 kB raw / 15.4 kB gzip), PR 2 Wave 2B Core 5 shared REST clients, media-cache renderer wiring, per-room scroll/unread divider memory, and lazy `onSlot:*` activation, plus Desktop convergence (lazy `<DeclarativeExtensionView>` panels with `registerLazyPlugin`, `desktopPerf` Diagnostics card, durable SQLite outbox wiring, and remaining shared REST/view-model delegation; +4.9 KiB gzip headroom for Ubuntu CI zlib delta).
-  totalRendererRawBytes: 4_105_000,
-  totalRendererGzipBytes: 1_456_000,
+  // All renderer assets including the 6 standalone inline-styled colocated `@opensecond/ext-*/desktop` lazy chunks (self-contained styles/SVGs/token fallbacks; +~10 KiB gzip headroom for Ubuntu CI zlib delta).
+  totalRendererRawBytes: 4_185_000,
+  totalRendererGzipBytes: 1_488_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };

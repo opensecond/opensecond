@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StateStorage } from "zustand/middleware";
 import { ApiError, ASSISTANT, OWNER, type Note, type NoteSave } from "@/api";
 import { fakeApi, json, type Sent } from "@/test/fakes";
-import { hasUnsent, isUnsent, MAX_NOTE_LEN, noteOf, refusal, shown } from "./book";
+import { hasUnsent, isUnsent, MAX_NOTE_LEN, noteOf, refusal, shownDiaryNotes as shown } from "@opensecond/ext-diary/model";
 import { createDiaryStore, isOlderServer, outcomeOf, RETRY_MS } from "./store";
 
 /** A storage kept in memory, as the phone's is across launches. */

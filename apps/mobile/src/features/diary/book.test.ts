@@ -2,25 +2,25 @@ import { describe, expect, it } from "vitest";
 import { ASSISTANT, OWNER, type Note } from "@/api";
 import {
   days,
-  emptyBook,
+  emptyDiaryBook as emptyBook,
   hasUnsent,
   isUnsent,
+  markDiaryNoteRefused as refused,
+  markDiaryNoteSent as sent,
   MAX_NOTE_LEN,
   noteLength,
   noteOf,
   overLimit,
   ownNotesOf,
   refusal,
-  refused,
-  save,
-  sent,
+  saveDiaryNote as save,
   setDraft,
-  shown,
-  takeNotes,
+  shownDiaryNotes as shown,
+  takeDiaryNotes as takeNotes,
   toSend,
   trimNote,
-  type Book,
-} from "./book";
+  type DiaryBook as Book,
+} from "@opensecond/ext-diary/model";
 
 function note(uid: string, who: Note["who"], day: string, at: string, text: string): Note {
   return { uid, who, day, at, text, created: at, updated: at };

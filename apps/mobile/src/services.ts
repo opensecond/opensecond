@@ -27,7 +27,7 @@ import {
 import { createDirectory, preferredRelayUrl, type Directory } from "@/account/directory";
 import { accountConfig } from "@/config/account";
 import { resolveLiteUrl } from "@/config/lite";
-import { hasUnsent } from "@/features/diary/book";
+import { hasUnsent } from "@opensecond/ext-diary/model";
 import { createDiaryStore } from "@/features/diary/store";
 import { createExpoMediaFs } from "@/features/files/expoMediaFs";
 import { createMediaCache } from "@/features/files/mediaCache";

@@ -227,10 +227,16 @@ export default defineConfig({
             /[\\/]src[\\/]features[\\/]chat[\\/](?:ReportToOpsDialog\.tsx|OpsReportReceiptPill\.tsx|opsTelemetry\.ts|opsFormatting\.ts|opsOutboxDrain\.ts)$/.test(
               id,
             ) ||
-            /[\\/]packages[\\/]connect[\\/]src[\\/]opsDigest\.ts$/.test(id)
+            /[\\/]packages[\\/]connect[\\/]src[\\/]opsDigest\.ts$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-ops[\\/]dist[\\/]/.test(id)
           ) {
             return "ops-report-dialog";
           }
+          if (/[\\/]@opensecond[\\/]ext-focus[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-focus-desktop";
+          if (/[\\/]@opensecond[\\/]ext-memory[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-memory-desktop";
+          if (/[\\/]@opensecond[\\/]ext-cloud-vm[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-cloud-vm-desktop";
+          if (/[\\/]@opensecond[\\/]ext-diary[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-diary-desktop";
+          if (/[\\/]@opensecond[\\/]ext-browser[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-browser-desktop";
           if (
             /[\\/]src[\\/]features[\\/]issues[\\/](?:TeammateIssuesPopover\.tsx|IssueBlocks\.tsx|decideIssue\.ts|TrackIssueDialog\.tsx|IssueQuickChips\.tsx|localDuplicates\.ts)$/.test(
               id,
@@ -264,8 +270,8 @@ export default defineConfig({
               id,
             ) ||
             /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui)\.ts$/.test(id) ||
-            /[\\/]@opensecond[\\/]ext-[^\\/]+[\\/]/.test(id) ||
-            /[\\/]packages[\\/]ext-[^\\/]+[\\/]src[\\/]/.test(id)
+            /[\\/]@opensecond[\\/]ext-[^\\/]+[\\/]dist[\\/][^\\/]+\.js$/.test(id) ||
+            /[\\/]packages[\\/]ext-[^\\/]+[\\/]src[\\/][^\\/]+\.ts$/.test(id)
           ) {
             return "desktop-kernel-lazy";
           }

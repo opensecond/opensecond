@@ -3,10 +3,10 @@ import type { DesktopRoute } from "@/app/routes.ts";
 import type { ThemePage } from "@/design-system/theme/types.ts";
 import type { HutStatusSnapshot } from "@/shared/ipc.ts";
 
-const BrowserPage = lazy(() => import("./browser/BrowserPage.tsx").then((m) => ({ default: m.BrowserPage })));
+const BrowserPage = lazy(() => import("@/plugins/browser/DesktopBrowserPage.tsx").then((m) => ({ default: m.DesktopBrowserPage })));
 const CalendarPage = lazy(() => import("./calendar/CalendarPage.tsx").then((m) => ({ default: m.CalendarPage })));
 const ConnectionsPage = lazy(() => import("./connections/ConnectionsPage.tsx").then((m) => ({ default: m.ConnectionsPage })));
-const DiaryPage = lazy(() => import("./diary/DiaryPage.tsx").then((m) => ({ default: m.DiaryPage })));
+const DiaryPage = lazy(() => import("@/plugins/diary/DesktopDiaryPage.tsx").then((m) => ({ default: m.DesktopDiaryPage })));
 const GoalDetailPage = lazy(() => import("./goals/GoalDetailPage.tsx").then((m) => ({ default: m.GoalDetailPage })));
 const GoalsPage = lazy(() => import("./goals/GoalsPage.tsx").then((m) => ({ default: m.GoalsPage })));
 const PeoplePage = lazy(() => import("./people/PeoplePage.tsx").then((m) => ({ default: m.PeoplePage })));

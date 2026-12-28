@@ -49,10 +49,10 @@ const source = (path: string) => readFileSync(new URL(path, import.meta.url), "u
 // file paths below so modal chrome checks still cover them.
 const files = new Map<string, string>();
 const dynamicScreenFiles = new Map<string, string>([
-  ["Browser", "../features/browser/BrowserScreen.tsx"],
-  ["LiveScreen", "../features/cloudVm/LiveScreenScreen.tsx"],
-  ["Diary", "../features/diary/DiaryScreen.tsx"],
-  ["QuickNote", "../features/diary/QuickNoteScreen.tsx"],
+  ["Browser", "../../node_modules/@opensecond/ext-browser/dist/mobile/BrowserScreen.js"],
+  ["LiveScreen", "../../node_modules/@opensecond/ext-cloud-vm/dist/mobile/LiveScreenScreen.js"],
+  ["Diary", "../../node_modules/@opensecond/ext-diary/dist/mobile/DiaryScreen.js"],
+  ["QuickNote", "../../node_modules/@opensecond/ext-diary/dist/mobile/QuickNoteScreen.js"],
 ]);
 for (const [, names, path] of source("./RootStack.tsx").matchAll(/import \{ ([^}]*Screen[^}]*) \} from "@\/(features\/[^"]+)";/g)) {
   const module: Record<string, { screen: string }> = {};
@@ -138,7 +138,7 @@ const optionsOf = (screen: ScreenProps, params: Record<string, unknown> = { role
 const modals = [...screens.values()].filter((s) => ["modal", "fullScreenModal"].includes(optionsOf(s).presentation ?? ""));
 const screenFile = (s: ScreenProps): string =>
   typeof s.component === "function" ? dynamicScreenFiles.get(s.name)! : files.get(s.component.screen)!;
-const floats = (s: ScreenProps) => source(screenFile(s)).includes("<FloatingTopBar");
+const floats = (s: ScreenProps) => /<FloatingTopBar|_jsx\(FloatingTopBar/.test(source(screenFile(s)));
 
 describe("the stack's modals", () => {
   it("never presents full-screen pages as fullScreenModal", () => {

@@ -30,7 +30,7 @@ import {
 } from "@/api";
 import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
-import { handoffLine } from "@/features/browser/browser";
+import { handoffLine } from "@opensecond/ext-browser/model";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
 import { useBrowserInput } from "@/features/browser/useBrowserInput";
 import { chipText } from "@/features/ember/picker";

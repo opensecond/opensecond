@@ -55,7 +55,7 @@ import { collectThreadOutputs, fallbackCloudVmSnapshot, resolveDesktopLiveScreen
 const LazyOpsReportReceiptPill = lazy(() => import("../OpsReportReceiptPill.tsx").then((m) => ({ default: m.OpsReportReceiptPill })));
 
 const LazyThreadOutputsPanel = lazy(() => import("./ThreadOutputsPanel.tsx").then((m) => ({ default: m.ThreadOutputsPanel })));
-const LazyLiveScreenModal = lazy(() => import("@/features/cloudVm/LiveScreenModal.tsx").then((m) => ({ default: m.LiveScreenModal })));
+const LazyLiveScreenModal = lazy(() => import("@opensecond/ext-cloud-vm/desktop").then((m) => ({ default: m.LiveScreenModal })));
 const LazyMessageBlocks = lazy(() => import("../MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 const LazyDelegationGroupCard = lazy(() => import("../DelegationGroupCard.tsx").then((m) => ({ default: m.DelegationGroupCard })));
 const LazyAssignThreadPopover = lazy(() => import("./AssignThreadPopover.tsx").then((m) => ({ default: m.AssignThreadPopover })));
@@ -2127,14 +2127,24 @@ export function ThreadPane({
 
       {liveScreenOpen && liveScreenVm && (
         <Suspense fallback={null}>
-          <LazyLiveScreenModal
-            open={liveScreenOpen}
-            vm={liveScreenVm}
-            onOpenChange={(open) => {
-              setLiveScreenOpen(open);
-              if (!open) setLiveScreenVm(null);
-            }}
-          />
+          {(() => {
+            const client = store.getState().getClient();
+            return (
+              <LazyLiveScreenModal
+                open={liveScreenOpen}
+                vm={liveScreenVm}
+                createScreenSession={client ? (req) => client.createScreenSession(req) : undefined}
+                sendScreenSignal={client ? (id, req) => client.sendScreenSignal(id, req) : undefined}
+                takeoverScreenSession={client ? (id, req) => client.takeoverScreenSession(id, req) : undefined}
+                handbackScreenSession={client ? (id, req) => client.handbackScreenSession(id, req) : undefined}
+                closeScreenSession={client ? (id) => client.closeScreenSession(id) : undefined}
+                onOpenChange={(open) => {
+                  setLiveScreenOpen(open);
+                  if (!open) setLiveScreenVm(null);
+                }}
+              />
+            );
+          })()}
         </Suspense>
       )}
       {reportingState && (

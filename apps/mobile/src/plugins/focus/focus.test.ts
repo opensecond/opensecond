@@ -11,7 +11,7 @@ import {
   readingNotice,
   toggleUpdate,
   turnOnFocus,
-} from "./focus";
+} from "@opensecond/ext-focus";
 
 const status = (over: Partial<FocusExtractionStatusView>): FocusExtractionStatusView => ({
   enabled: true,

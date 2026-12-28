@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { injected, keyScript, pasteScript, screenSize, typedChange } from "./scripts";
+import { injected, keyScript, pasteScript, screenSize, typedChange } from "@opensecond/ext-browser/model";
 
 describe("live view scripts", () => {
   it("report the stream to the app every 2 s: its pictures so far, and whether its connection is open", () => {
@@ -9,13 +9,14 @@ describe("live view scripts", () => {
       ReactNativeWebView: { postMessage: (m: string) => posted.push(JSON.parse(m)) },
       videoChunksReceived: 0,
       selkiesTransport: null,
+      document: {
+        createElement: () => ({}),
+        documentElement: { appendChild: () => undefined },
+        addEventListener: () => undefined,
+      },
     };
-    // The page's window, as the WebView runs the script in it (its own scripts publish the stream's state there).
-    new Function("window", "document", injected("view", null))(page, {
-      createElement: () => ({}),
-      documentElement: { appendChild: () => undefined },
-      addEventListener: () => undefined,
-    });
+    // Run against a simulated WebView globalThis where stream scripts publish state.
+    new Function("globalThis", injected("view", null))(page);
     page.selkiesTransport = { readyState: 1 };
     vi.advanceTimersByTime(2000);
     page.videoChunksReceived = 42;
@@ -38,7 +39,7 @@ describe("live view scripts", () => {
     expect(view).toContain("width: 1920, height: 1080");
     expect(view).not.toContain("__opensecondKey");
     const control = injected("control", { width: 1920, height: 1080 });
-    expect(control).toContain("window.__opensecondKey");
+    expect(control).toContain("globalThis.__opensecondKey");
     expect(control).toContain("touchstart");
     expect(control).not.toContain("stream_resolution");
     expect(screenSize(800, 600)).toContain("width: 800, height: 600");
@@ -60,9 +61,9 @@ describe("live view scripts", () => {
 
   it("quotes what goes into the page", () => {
     expect(keyScript("Enter", "Enter", 13)).toBe(
-      'window.__opensecondKey && __opensecondKey("Enter", "Enter", 13, {"ctrl":false,"shift":false}); true;',
+      'globalThis.__opensecondKey && globalThis.__opensecondKey("Enter", "Enter", 13, {"ctrl":false,"shift":false}); true;',
     );
-    expect(pasteScript('a"b')).toBe('window.__opensecondPaste && __opensecondPaste("a\\"b"); true;');
+    expect(pasteScript('a"b')).toBe('globalThis.__opensecondPaste && globalThis.__opensecondPaste("a\\"b"); true;');
   });
 
   it("turns the typing row's edits into keys", () => {

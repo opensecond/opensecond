@@ -87,6 +87,10 @@ const REQUIRED_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./store", 
 
 const DECLARATIVE_VIEW_EXT_PACKAGES = ["ext-health", "ext-briefings", "ext-perceive", "ext-wake", "ext-jisr", "ext-dark"] as const;
 
+const RICH_EXT_PACKAGES = ["browser", "cloud-vm", "diary", "focus", "memory", "ops"] as const;
+
+const MOBILE_UI_EXT_PACKAGES = ["browser", "cloud-vm", "diary", "focus", "ops"] as const;
+
 const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints", expectedTarget: "./src/endpoints/index.ts" },
   { subpath: "./endpoints/agents", expectedTarget: "./src/endpoints/agents.ts" },
@@ -145,6 +149,26 @@ function walkSourceFiles(dir: string): string[] {
     if (info.isDirectory()) {
       files.push(...walkSourceFiles(full));
     } else if (SOURCE_EXTS.has(path.extname(name)) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name)) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+function walkJsFiles(dir: string): string[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const files: string[] = [];
+  for (const name of entries) {
+    const full = path.join(dir, name);
+    const info = statSync(full);
+    if (info.isDirectory()) {
+      files.push(...walkJsFiles(full));
+    } else if (name.endsWith(".js")) {
       files.push(full);
     }
   }
@@ -749,7 +773,20 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
     const desktopRuntimeExt = Object.keys(desktopPkg.dependencies ?? {}).filter((k) => k.startsWith("@opensecond/ext-"));
     expect(desktopRuntimeExt).toEqual([]);
 
-    const expectedDesktop = ["briefings", "dark", "focus", "health", "jisr", "memory", "perceive", "wake"] as const;
+    const expectedDesktop = [
+      "briefings",
+      "browser",
+      "cloud-vm",
+      "dark",
+      "diary",
+      "focus",
+      "health",
+      "jisr",
+      "memory",
+      "ops",
+      "perceive",
+      "wake",
+    ] as const;
     const expectedMobile = ["browser", "cloud-vm", "diary", "focus", "health", "ops"] as const;
     const pinRe = /^github:opensecond\/extensions#([0-9a-f]{40})&path:extensions\/([a-z0-9-]+)\/client$/;
     const seenShas = new Set<string>();
@@ -822,6 +859,74 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
           violations.push(`${rel} -> DOM global "${m[0]}"`);
         }
       }
+
+      const checkPlatformSubpath = (platform: "desktop" | "mobile"): void => {
+        const subpath = `./${platform}`;
+        const expectedTypes = `./dist/${platform}/index.d.ts`;
+        const expectedImport = `./dist/${platform}/index.js`;
+        const entry = installedPkg.exports?.[subpath];
+        if (!entry?.types || !entry?.import) {
+          violations.push(`${pkgName} (${appName}) missing { types, import } export for "${subpath}"`);
+        } else {
+          if (entry.types !== expectedTypes || entry.import !== expectedImport) {
+            violations.push(
+              `${pkgName} (${appName}) "${subpath}" export must target { types: "${expectedTypes}", import: "${expectedImport}" } (got { types: "${entry.types}", import: "${entry.import}" })`,
+            );
+          }
+          if (!existsSync(path.resolve(installedDir, entry.types))) {
+            violations.push(`${pkgName} (${appName}) missing types target ${entry.types}`);
+          }
+          if (!existsSync(path.resolve(installedDir, entry.import))) {
+            violations.push(`${pkgName} (${appName}) missing import target ${entry.import}`);
+          }
+        }
+
+        const subDir = path.join(distDir, platform);
+        const subJsFiles = existsSync(subDir) ? walkJsFiles(subDir) : [];
+        if (subJsFiles.length === 0) {
+          violations.push(`${pkgName} (${appName}) missing dist/${platform}/**/*.js files`);
+          return;
+        }
+        for (const full of subJsFiles) {
+          const content = readFileSync(full, "utf8");
+          const rel = path.relative(REPO_ROOT, full).split(path.sep).join("/");
+          for (const imp of extractImportSpecifiers(content)) {
+            if (/\.css(?:[?#]|$)/.test(imp)) {
+              violations.push(`${rel} -> forbidden CSS import ${imp}`);
+              continue;
+            }
+            if (imp.startsWith("./") || imp.startsWith("../")) {
+              const resolved = path.resolve(path.dirname(full), imp);
+              if (!resolved.startsWith(`${distDir}${path.sep}`)) {
+                violations.push(`${rel} -> escaping relative import ${imp}`);
+              }
+              continue;
+            }
+            const allowed =
+              imp === "react" ||
+              imp === "react/jsx-runtime" ||
+              matchesPackage(imp, "@opensecond/api-types") ||
+              matchesPackage(imp, "@opensecond/client-kernel") ||
+              matchesPackage(imp, "@opensecond/design-tokens");
+            if (!allowed) {
+              violations.push(`${rel} -> forbidden ${platform} import ${imp}`);
+            }
+          }
+          if (platform === "mobile") {
+            const stripped = stripComments(content);
+            for (const m of stripped.matchAll(DOM_GLOBAL_RE)) {
+              violations.push(`${rel} -> DOM global "${m[0]}"`);
+            }
+          }
+        }
+      };
+
+      if (appName === "desktop" && (RICH_EXT_PACKAGES as readonly string[]).includes(name)) {
+        checkPlatformSubpath("desktop");
+      }
+      if (appName === "mobile" && (MOBILE_UI_EXT_PACKAGES as readonly string[]).includes(name)) {
+        checkPlatformSubpath("mobile");
+      }
     };
 
     for (const name of expectedDesktop) checkAppExt("desktop", name, desktopPkg.devDependencies);
@@ -874,6 +979,32 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
         spec.startsWith("@/features/browser")
       ) {
         violations.push(`apps/mobile/src/navigation/RootStack.tsx -> ${spec}`);
+      }
+    }
+
+    for (const kernelRelPath of ["apps/desktop/src/plugins/kernel.ts", "apps/mobile/src/plugins/kernel.ts"] as const) {
+      const strippedKernel = stripComments(readFileSync(path.join(REPO_ROOT, kernelRelPath), "utf8"));
+      const importsHostUiToken = /\bimport\s*\{[^}]*\bHOST_UI_TOKEN\b[^}]*\}\s*from\s*["']@opensecond\/client-kernel(?:\/host)?["']/.test(
+        strippedKernel,
+      );
+      if (!importsHostUiToken) {
+        violations.push(`${kernelRelPath} must import HOST_UI_TOKEN from @opensecond/client-kernel`);
+      }
+      if (!/\bregisterService\(\s*HOST_UI_TOKEN\b/.test(strippedKernel)) {
+        violations.push(`${kernelRelPath} must call registerService(HOST_UI_TOKEN, ...)`);
+      }
+    }
+
+    const deletedFeatureDirs = [
+      "apps/desktop/src/features/cloudVm",
+      "apps/desktop/src/features/diary",
+      "apps/desktop/src/features/browser",
+      "apps/mobile/src/features/focus",
+      "apps/mobile/src/features/cloudVm",
+    ] as const;
+    for (const relDir of deletedFeatureDirs) {
+      if (existsSync(path.join(REPO_ROOT, relDir))) {
+        violations.push(`${relDir} must be deleted (migrated to opensecond/extensions)`);
       }
     }
 
