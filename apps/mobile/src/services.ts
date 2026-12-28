@@ -67,10 +67,10 @@ import { createLiveActivitySync, type LiveActivityKept } from "@/services/liveAc
 import { activityKit } from "@/services/liveActivityNative";
 import { createSessionStore } from "@/state/session";
 import { createStateSnapshot } from "@/state/stateSnapshot";
-import { createSyncQueueStore } from "@/state/syncQueue";
+import { createSyncQueueStore, LOCAL_UNPAIRED_SERVER_ID, mobileQueueServerId } from "@/state/syncQueue";
 import { createTalkStore } from "@/state/talk";
 import { createThemeStore } from "@/state/theme";
-import { createSyncEngine } from "@/sync";
+import { createOutboxProcessor, createSyncEngine, type DiarySaveMutationPayload } from "@/sync";
 import { createExpoPushPreHydrationStorage } from "@/sync/expoPushPreHydrationStorage";
 
 // The app's one set of services, built from the native pieces. Tests build their own from the same factories.
@@ -501,6 +501,7 @@ function serverChanged(): void {
   if (sid !== null) {
     syncEngine.start(sid, prefsStore.getState().room);
   }
+  syncQueueStore.getState().refresh();
 }
 
 export const fallbackStore = createFallbackStore({
@@ -591,8 +592,62 @@ export const actionsStore = createActionsStore(api, {
   roomNotifications: roomNotificationsStore,
 });
 
+// Dedicated passive SQLite outbox processor for mobile local-queue mutations (`create_note`, `create_task`, `diary_save`).
+const mobileMutationOutbox = createOutboxProcessor({
+  mirror: mirrorDb,
+  canSend: () => false,
+  execute: () => Promise.resolve(),
+  randomBytes: (size) => Crypto.getRandomBytes(size),
+});
+const localMutationPartition = () => mobileQueueServerId(activeServerId());
+const diaryOutboxPartitionByUid = new Map<string, string>();
+const diaryOutboxClientId = (uid: string) => `diary:${uid}`;
+
 // The diary and the quick note: kept on this phone with what the server hasn't taken yet (src/features/diary/store.ts).
-export const diaryStore = createDiaryStore({ notes: api.notes, storage: AsyncStorage, newId: Crypto.randomUUID });
+export const diaryStore = createDiaryStore({
+  notes: api.notes,
+  storage: AsyncStorage,
+  newId: Crypto.randomUUID,
+  onOutboxUpsert: (note) => {
+    try {
+      const partition = localMutationPartition();
+      const prevPartition = diaryOutboxPartitionByUid.get(note.uid);
+      const clientId = diaryOutboxClientId(note.uid);
+      if (prevPartition && prevPartition !== partition) {
+        mobileMutationOutbox.removeMutation(prevPartition, clientId);
+      }
+      if (partition !== LOCAL_UNPAIRED_SERVER_ID) {
+        mobileMutationOutbox.removeMutation(LOCAL_UNPAIRED_SERVER_ID, clientId);
+      }
+      const payload: DiarySaveMutationPayload = {
+        uid: note.uid,
+        text: note.text,
+        updatedAt: note.updated || note.at,
+      };
+      mobileMutationOutbox.enqueueMutation(partition, "diary_save", payload, {
+        clientId,
+        targetId: note.uid,
+      });
+      diaryOutboxPartitionByUid.set(note.uid, partition);
+    } catch (cause) {
+      logError("services: diary outbox upsert", cause);
+    }
+  },
+  onOutboxRemove: (uid) => {
+    try {
+      const clientId = diaryOutboxClientId(uid);
+      const partitions = new Set<string>([localMutationPartition(), LOCAL_UNPAIRED_SERVER_ID]);
+      const tracked = diaryOutboxPartitionByUid.get(uid);
+      if (tracked) partitions.add(tracked);
+      for (const partition of partitions) {
+        mobileMutationOutbox.removeMutation(partition, clientId);
+      }
+      diaryOutboxPartitionByUid.delete(uid);
+    } catch (cause) {
+      logError("services: diary outbox remove", cause);
+    }
+  },
+});
 
 const liteClient = createLiteClient({
   url: configuredLiteUrl,
@@ -612,6 +667,12 @@ export const syncQueueStore = createSyncQueueStore({
   canFlush: canFlushQueue,
   sendTask: (title) => api.settings.apply({ taskCreate: title }),
   sendNote: (note) => api.notes.save(note),
+  durableOutbox: {
+    mirror: mirrorDb,
+    outbox: mobileMutationOutbox,
+    getServerId: localMutationPartition,
+    unpairedServerId: LOCAL_UNPAIRED_SERVER_ID,
+  },
   onSynced: (kind) => {
     if (kind === "task") {
       inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "services: syncQueue task");
@@ -627,6 +688,7 @@ const sendWaitingNotes = () => {
   if (hasUnsent(diaryStore.getState().book) && sessionStore.getState().status === "signedIn") diaryStore.getState().kick();
 };
 const flushWaitingCaptures = () => {
+  syncQueueStore.getState().refresh();
   if (canFlushQueue() && syncQueueStore.getState().items.some((item) => item.status === "pending")) {
     inBackground(syncQueueStore.getState().flush(), "services: flush syncQueue");
   }
@@ -706,6 +768,7 @@ sessionStore.subscribe((now, before) => {
     }
     queryClient.clear();
     diaryStore.getState().forgetServer();
+    syncQueueStore.getState().refresh();
   }
 });
 

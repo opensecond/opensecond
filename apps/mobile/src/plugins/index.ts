@@ -32,6 +32,7 @@ export {
   type CreateMobileKernelOptions,
   type MobileLifecycleObserverDeps,
 } from "./kernel";
+export { DeclarativeExtensionView, type DeclarativeExtensionViewProps } from "./DeclarativeExtensionView";
 export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary";
 export { PluginRouteScreen, type PluginRouteScreenProps } from "./PluginRouteScreen";
 export { PluginSlot, type PluginSlotProps } from "./PluginSlot";

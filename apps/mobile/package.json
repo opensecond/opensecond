@@ -36,6 +36,7 @@
     "@opensecond/client-sync": "workspace:*",
     "@opensecond/connect": "workspace:*",
     "@opensecond/content-core": "workspace:*",
+    "@opensecond/design-tokens": "workspace:*",
     "@opensecond/ext-browser": "workspace:*",
     "@opensecond/ext-cloud-vm": "workspace:*",
     "@opensecond/ext-diary": "workspace:*",

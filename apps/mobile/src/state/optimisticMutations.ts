@@ -1,5 +1,7 @@
+import type { DecideApprovalMutationPayload, PinMessageMutationPayload } from "@opensecond/client-sync/outbox";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import {
+  ApiError,
   isUnsupportedThreadRoute,
   type Approval,
   type ApprovalState,
@@ -69,6 +71,13 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+function isRetryableOfflineError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.unreachable || error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+  }
+  return true;
+}
+
 function optimisticPinnedSummary(message: ChatMsg): PinnedMessage {
   const oneLine = message.text.replace(/\s+/g, " ").trim();
   const preview = oneLine.length > 160 ? `${oneLine.slice(0, 159)}…` : oneLine;
@@ -109,11 +118,12 @@ export interface RunOptimisticMessagePinParams {
   message: ChatMsg;
   pinned: boolean;
   onError?: (message: string, error: unknown) => void;
+  enqueueOfflineRetry?: (payload: PinMessageMutationPayload, error: unknown) => void;
 }
 
 /** Pins or unpins a message optimistically across `chatStore` and query cache, rolling back on failure. */
 export async function runOptimisticMessagePin(params: RunOptimisticMessagePinParams): Promise<boolean> {
-  const { api, queryClient, chat, room, message, pinned, onError } = params;
+  const { api, queryClient, chat, room, message, pinned, onError, enqueueOfflineRetry } = params;
   if (pinned && message.event) return false;
 
   await queryClient.cancelQueries({ queryKey: queryKeys.state(room) });
@@ -132,6 +142,14 @@ export async function runOptimisticMessagePin(params: RunOptimisticMessagePinPar
     inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.state(room) }), "optimisticPin: invalidate");
     return true;
   } catch (error) {
+    if (enqueueOfflineRetry && isRetryableOfflineError(error)) {
+      try {
+        enqueueOfflineRetry({ roomId: room, messageId: message.id, pinned }, error);
+        return true;
+      } catch {
+        // Fall through to standard rollback if durable queueing fails.
+      }
+    }
     chat?.getState().setPinned(room, message.id, prevPinned);
     if (prevState !== undefined) {
       queryClient.setQueryData(queryKeys.state(room), prevState);
@@ -407,11 +425,12 @@ export interface RunOptimisticApprovalDecisionParams {
   id: number;
   action: ApprovalAction;
   onError?: (message: string, error: unknown) => void;
+  enqueueOfflineRetry?: (payload: DecideApprovalMutationPayload, error: unknown) => void;
 }
 
 /** Sends an approval decision/withdrawal with immediate local updates and rollback + 404/409 refresh on error. */
 export async function runOptimisticApprovalDecision(params: RunOptimisticApprovalDecisionParams): Promise<Approval | null> {
-  const { api, queryClient, id, action, onError } = params;
+  const { api, queryClient, id, action, onError, enqueueOfflineRetry } = params;
   const detailSnap = snapshotQueries(queryClient, queryKeys.approval(id));
   const listSnap = snapshotQueries(queryClient, queryKeys.allApprovals);
   const stateSnap = snapshotQueries(queryClient, queryKeys.allStates);
@@ -429,6 +448,20 @@ export async function runOptimisticApprovalDecision(params: RunOptimisticApprova
     }
     return updated;
   } catch (error) {
+    if (enqueueOfflineRetry && isRetryableOfflineError(error)) {
+      try {
+        enqueueOfflineRetry(
+          {
+            approvalId: id,
+            decision: action.kind === "withdraw" ? "withdraw" : action.decision,
+          },
+          error,
+        );
+        return null;
+      } catch {
+        // Fall through to standard rollback if durable queueing fails.
+      }
+    }
     restoreQueries(queryClient, detailSnap);
     restoreQueries(queryClient, listSnap);
     restoreQueries(queryClient, stateSnap);

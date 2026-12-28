@@ -3,6 +3,7 @@ import {
   createElement,
   lazy,
   Suspense,
+  useEffect,
   useMemo,
   useSyncExternalStore,
   type ErrorInfo,
@@ -10,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { inBackground } from "@/log";
 import { mobileKernel } from "./kernel";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import type { MobilePluginRouteComponent } from "./tokens";
@@ -54,6 +56,12 @@ export function PluginRouteScreen({
     () => (version >= 0 ? kernel.resolveRoute<MobilePluginRouteComponent>(routeId) : undefined),
     [kernel, routeId, version],
   );
+
+  useEffect(() => {
+    if (typeof kernel.activateForEvent === "function") {
+      inBackground(kernel.activateForEvent(`onRoute:${routeId}`), `PluginRouteScreen: activate onRoute:${routeId}`);
+    }
+  }, [kernel, routeId]);
 
   if (!entry) {
     return (

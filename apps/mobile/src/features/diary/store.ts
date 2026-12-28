@@ -51,6 +51,10 @@ export interface DiaryDeps {
   /** Timers, the test's own in the tests. */
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  /** Optional mirror hook invoked whenever an unsent diary note is added or updated in the local outbox. */
+  onOutboxUpsert?: (note: Note) => void;
+  /** Optional mirror hook invoked whenever a diary note leaves the local outbox (sent or permanently refused). */
+  onOutboxRemove?: (uid: string) => void;
 }
 
 export interface DiaryState {
@@ -91,9 +95,25 @@ export function createDiaryStore(deps: DiaryDeps) {
   return createStore<DiaryState>()(
     persist(
       (set, get) => {
+        const mirrorOutboxDiff = (prevOutbox: Record<string, Note>, nextOutbox: Record<string, Note>) => {
+          if ((!deps.onOutboxUpsert && !deps.onOutboxRemove) || prevOutbox === nextOutbox) return;
+          for (const [uid, note] of Object.entries(nextOutbox)) {
+            if (prevOutbox[uid] !== note) {
+              deps.onOutboxUpsert?.(note);
+            }
+          }
+          for (const uid of Object.keys(prevOutbox)) {
+            if (!(uid in nextOutbox)) {
+              deps.onOutboxRemove?.(uid);
+            }
+          }
+        };
+
         const change = (next: diary.Book | null): boolean => {
           if (next === null) return false;
+          const prevOutbox = get().book.outbox;
           set({ book: next });
+          mirrorOutboxDiff(prevOutbox, next.outbox);
           return true;
         };
 
@@ -189,6 +209,12 @@ export function createDiaryStore(deps: DiaryDeps) {
           ...current,
           book: { ...diary.emptyBook, ...(kept as { book?: Partial<diary.Book> } | undefined)?.book },
         }),
+        onRehydrateStorage: () => (state, error) => {
+          if (error || !state || !deps.onOutboxUpsert) return;
+          for (const note of Object.values(state.book.outbox)) {
+            deps.onOutboxUpsert(note);
+          }
+        },
       },
     ),
   );
