@@ -229,6 +229,9 @@ importers:
       '@opensecond/content-core':
         specifier: workspace:*
         version: link:../../packages/content-core
+      '@opensecond/design-tokens':
+        specifier: workspace:*
+        version: link:../../packages/design-tokens
       '@opensecond/ext-briefings':
         specifier: workspace:*
         version: link:../../packages/ext-briefings
@@ -433,6 +436,9 @@ importers:
       '@opensecond/content-core':
         specifier: workspace:*
         version: link:../../packages/content-core
+      '@opensecond/design-tokens':
+        specifier: workspace:*
+        version: link:../../packages/design-tokens
       '@opensecond/ext-browser':
         specifier: workspace:*
         version: link:../../packages/ext-browser
