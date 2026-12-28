@@ -629,8 +629,23 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
     const extDirs = readdirSync(packagesRoot)
       .filter((name) => name.startsWith("ext-") && statSync(path.join(packagesRoot, name)).isDirectory())
       .sort();
-    expect(extDirs).toContain("ext-focus");
-    expect(extDirs).toContain("ext-health");
+    const expectedExtDirs = [
+      "ext-briefings",
+      "ext-browser",
+      "ext-cloud-vm",
+      "ext-dark",
+      "ext-diary",
+      "ext-focus",
+      "ext-health",
+      "ext-jisr",
+      "ext-memory",
+      "ext-ops",
+      "ext-perceive",
+      "ext-wake",
+    ] as const;
+    for (const expected of expectedExtDirs) {
+      expect(extDirs).toContain(expected);
+    }
 
     const violations: string[] = [];
 
@@ -700,10 +715,24 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       }
     }
 
+    const desktopRegistryPath = path.join(REPO_ROOT, "apps", "desktop", "src", "plugins", "registry.ts");
+    const desktopRegistry = readFileSync(desktopRegistryPath, "utf8");
+    const registryForbiddenRe = /^\.\/(?:briefings|dark|focus|health|jisr|memory|perceive|wake)(?:\/|$)/;
+    for (const spec of extractImportSpecifiers(desktopRegistry)) {
+      if (registryForbiddenRe.test(spec)) {
+        violations.push(`apps/desktop/src/plugins/registry.ts -> ${spec}`);
+      }
+    }
+
     const mobileRootStackPath = path.join(REPO_ROOT, "apps", "mobile", "src", "navigation", "RootStack.tsx");
     const mobileRootStack = readFileSync(mobileRootStackPath, "utf8");
     for (const spec of extractImportSpecifiers(mobileRootStack)) {
-      if (spec.startsWith("@/features/focus")) {
+      if (
+        spec.startsWith("@/features/focus") ||
+        spec.startsWith("@/features/diary") ||
+        spec.startsWith("@/features/cloudVm") ||
+        spec.startsWith("@/features/browser")
+      ) {
         violations.push(`apps/mobile/src/navigation/RootStack.tsx -> ${spec}`);
       }
     }
