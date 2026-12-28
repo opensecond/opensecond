@@ -97,6 +97,7 @@ const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints/approvals", expectedTarget: "./src/endpoints/approvals.ts" },
   { subpath: "./endpoints/auth", expectedTarget: "./src/endpoints/auth.ts" },
   { subpath: "./endpoints/chat", expectedTarget: "./src/endpoints/chat.ts" },
+  { subpath: "./endpoints/connections", expectedTarget: "./src/endpoints/connections.ts" },
   { subpath: "./endpoints/devices", expectedTarget: "./src/endpoints/devices.ts" },
   { subpath: "./endpoints/files", expectedTarget: "./src/endpoints/files.ts" },
   { subpath: "./endpoints/issues", expectedTarget: "./src/endpoints/issues.ts" },
@@ -112,9 +113,12 @@ const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints/state", expectedTarget: "./src/endpoints/state.ts" },
   { subpath: "./endpoints/tasks", expectedTarget: "./src/endpoints/tasks.ts" },
   { subpath: "./endpoints/threads", expectedTarget: "./src/endpoints/threads.ts" },
+  { subpath: "./endpoints/workspace", expectedTarget: "./src/endpoints/workspace.ts" },
 ] as const;
 
 const CLIENT_SYNC_VIEW_MODEL_SUBPATHS = [
+  { subpath: "./deltaCoordinator", expectedTarget: "./src/deltaCoordinator.ts" },
+  { subpath: "./draftsStore", expectedTarget: "./src/draftsStore.ts" },
   { subpath: "./needsViewModel", expectedTarget: "./src/needsViewModel.ts" },
   { subpath: "./threadViewModel", expectedTarget: "./src/threadViewModel.ts" },
 ] as const;
@@ -628,9 +632,9 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("exposes all 20 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
+  it("exposes all 22 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
     expect((LAYER1_PACKAGES as readonly string[]).includes("client-api")).toBe(true);
-    expect(CLIENT_API_ENDPOINT_SUBPATHS).toHaveLength(20);
+    expect(CLIENT_API_ENDPOINT_SUBPATHS).toHaveLength(22);
 
     const pkgDir = path.join(REPO_ROOT, "packages", "client-api");
     const srcRoot = path.join(pkgDir, "src");
