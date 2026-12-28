@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { formatMemoryPercent, formatMemoryRetentionReviewSummary, getMemoryStatusTone } from "@opensecond/ext-memory/model";
 import type {
   MemoryConceptLinkKind,
   MemoryGraphResponse,
@@ -8,7 +9,7 @@ import type {
   MemoryRevisionsResponse,
   SpaceView,
 } from "@/api/types.ts";
-import { Badge, Button, Checkbox, Input, SegmentedControl, Select, useToast, type BadgeTone } from "@/design-system/index.ts";
+import { Badge, Button, Checkbox, Input, SegmentedControl, Select, useToast } from "@/design-system/index.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 
 export type MemoryCognitionTab = "grounding" | "graph" | "retention";
@@ -30,14 +31,8 @@ const REVIEW_OUTCOMES: { value: MemoryRetentionOutcome; label: string }[] = [
   { value: "ignore", label: "Ignore" },
 ];
 
-const statusTone = (status: string): BadgeTone => {
-  if (status === "grounded" || status === "solid" || status === "conflict_resolved" || status === "reinforced") return "success";
-  if (status === "low_trust" || status === "fading" || status === "due" || status === "contested" || status === "superseded") return "warn";
-  if (status === "ungrounded" || status === "rejected_by_entrenchment") return "danger";
-  return "neutral";
-};
-
-const pct = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(v * 100)}%` : "—");
+const statusTone = getMemoryStatusTone;
+const pct = formatMemoryPercent;
 
 export interface MemoryCognitionPanelProps {
   tab: MemoryCognitionTab;
@@ -500,10 +495,7 @@ export default function MemoryCognitionPanel({ tab, spaceId, onMutated }: Memory
                   </span>
                   {item.stabilityDays != null && <span className="text-[var(--eh-text-muted)]">S {item.stabilityDays.toFixed(1)}d</span>}
                   {item.difficulty != null && <span className="text-[var(--eh-text-muted)]">D {item.difficulty.toFixed(1)}</span>}
-                  <span className="text-micro text-[var(--eh-text-faint)]">
-                    {item.reviewCount} rev · {item.lapses} lapses
-                    {item.overdueDays > 0 ? ` · ${item.overdueDays.toFixed(1)}d overdue` : ""}
-                  </span>
+                  <span className="text-micro text-[var(--eh-text-faint)]">{formatMemoryRetentionReviewSummary(item)}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {REVIEW_OUTCOMES.map((o) => (

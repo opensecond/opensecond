@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { MemoryConfigView, MemoryProfileResponse, MemorySummaryResponse, PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
-import { clearPluginSlotRegistry, registerBuiltInPluginSlots, registerPluginSlotComponent } from "@/plugins/registry.ts";
+import { bindDesktopKernelLifecycle, desktopKernel, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { clearPluginSlotRegistry } from "@/plugins/registry.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { resetMemorySummaryCache } from "./memorySummaryCache.ts";
@@ -110,6 +111,8 @@ function makeSummary(overrides?: Partial<MemorySummaryResponse>): MemorySummaryR
   };
 }
 
+const unbinders: (() => void)[] = [];
+
 function createConnectedStore(mockClient: Partial<OpenSecondApiClient>) {
   const store = createWorkspaceStore({ demoMode: null });
   store.setState({
@@ -118,6 +121,7 @@ function createConnectedStore(mockClient: Partial<OpenSecondApiClient>) {
     pluginsLoaded: true,
     getClient: () => mockClient as unknown as OpenSecondApiClient,
   });
+  unbinders.push(bindDesktopKernelLifecycle(store, { emitBoot: false }));
   return store;
 }
 
@@ -125,15 +129,19 @@ let errorSpy: ReturnType<typeof vi.spyOn> | null = null;
 
 beforeEach(() => {
   clearPluginSlotRegistry();
-  registerBuiltInPluginSlots();
   resetMemorySummaryCache();
+  resetDesktopKernelForTests();
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
+  for (const unbind of unbinders.splice(0)) {
+    unbind();
+  }
   clearPluginSlotRegistry();
   resetMemorySummaryCache();
+  resetDesktopKernelForTests();
   errorSpy?.mockRestore();
   errorSpy = null;
 });
@@ -231,7 +239,7 @@ describe("Memory Desktop plugin UI slots", () => {
 
   it("isolates a failing memory slot inside PluginErrorBoundary", async () => {
     clearPluginSlotRegistry();
-    registerPluginSlotComponent("memory", "memory-settings", () =>
+    desktopKernel.registerSlot("memory", "memory-settings", () =>
       Promise.resolve({
         default: () => {
           throw new Error("boom in memory panel");

@@ -1,4 +1,9 @@
 import { useState } from "react";
+import {
+  countBriefingsPendingReviews,
+  formatBriefingsActivePrepsLabel,
+  formatBriefingsLastNightlyLabel,
+} from "@opensecond/ext-briefings/model";
 import type { BriefingsConfigUpdateRequest, BriefingsDigestResponse } from "@/api/types.ts";
 import { Badge, Button, Icon } from "@/design-system/index.ts";
 import { PluginSettingsCard } from "@/plugins/PluginSettingsKit.tsx";
@@ -30,7 +35,8 @@ export function BriefingsSettingsPanel({ plugin, events }: PluginSlotComponentPr
     }
   };
 
-  const pendingReviews = summary ? summary.pendingTrialsCount + summary.untriagedCandidatesCount + summary.pendingFactsCount : null;
+  const pendingReviews = summary ? countBriefingsPendingReviews(summary) : null;
+  const lastNightlyLabel = summary ? formatBriefingsLastNightlyLabel(summary.config) : null;
 
   return (
     <PluginSettingsCard
@@ -57,7 +63,7 @@ export function BriefingsSettingsPanel({ plugin, events }: PluginSlotComponentPr
         </Button>
       }
       kpis={[
-        { label: "Active Preps", value: summary ? `${summary.activePrepsCount} / ${summary.totalPrepsCount}` : "—" },
+        { label: "Active Preps", value: summary ? formatBriefingsActivePrepsLabel(summary) : "—" },
         { label: "Upcoming Meetings", value: summary ? summary.upcomingMeetingsCount : "—" },
         { label: "Pending Reviews", value: pendingReviews ?? "—" },
         { label: "Report Mode Hits", value: summary ? summary.reportDigest.totalNoted : "—" },
@@ -85,11 +91,7 @@ export function BriefingsSettingsPanel({ plugin, events }: PluginSlotComponentPr
           onToggle: (reportDigestEnabled) => applyConfigToggle({ reportDigestEnabled })(),
         },
       ]}
-      badges={
-        summary?.config.lastNightlyRunDay
-          ? [{ key: "lastNightly", label: `Last nightly: ${summary.config.lastNightlyRunDay}`, tone: "accent" }]
-          : []
-      }
+      badges={lastNightlyLabel ? [{ key: "lastNightly", label: lastNightlyLabel, tone: "accent" }] : []}
     >
       {digestPreview && (
         <div

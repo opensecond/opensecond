@@ -10,7 +10,8 @@ import type {
   PluginLiveEvent,
 } from "@/api/types.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
-import { clearPluginSlotRegistry, registerBuiltInPluginSlots, registerPluginSlotComponent } from "@/plugins/registry.ts";
+import { bindDesktopKernelLifecycle, desktopKernel, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { clearPluginSlotRegistry } from "@/plugins/registry.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { resetBriefingsSummaryCache } from "./briefingsSummaryCache.ts";
@@ -101,6 +102,8 @@ function makeSummary(overrides?: Partial<BriefingsSummaryResponse>): BriefingsSu
   };
 }
 
+const unbinders: (() => void)[] = [];
+
 function createConnectedStore(mockClient: Partial<OpenSecondApiClient>) {
   const store = createWorkspaceStore({ demoMode: null });
   store.setState({
@@ -109,6 +112,7 @@ function createConnectedStore(mockClient: Partial<OpenSecondApiClient>) {
     pluginsLoaded: true,
     getClient: () => mockClient as unknown as OpenSecondApiClient,
   });
+  unbinders.push(bindDesktopKernelLifecycle(store, { emitBoot: false }));
   return store;
 }
 
@@ -116,15 +120,19 @@ let errorSpy: ReturnType<typeof vi.spyOn> | null = null;
 
 beforeEach(() => {
   clearPluginSlotRegistry();
-  registerBuiltInPluginSlots();
   resetBriefingsSummaryCache();
+  resetDesktopKernelForTests();
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
+  for (const unbind of unbinders.splice(0)) {
+    unbind();
+  }
   clearPluginSlotRegistry();
   resetBriefingsSummaryCache();
+  resetDesktopKernelForTests();
   errorSpy?.mockRestore();
   errorSpy = null;
 });
@@ -225,7 +233,7 @@ describe("Briefings Desktop plugin UI slots", () => {
 
   it("isolates a failing briefings slot inside PluginErrorBoundary", async () => {
     clearPluginSlotRegistry();
-    registerPluginSlotComponent("briefings", "briefings-settings", () =>
+    desktopKernel.registerSlot("briefings", "briefings-settings", () =>
       Promise.resolve({
         default: () => {
           throw new Error("boom in briefings panel");

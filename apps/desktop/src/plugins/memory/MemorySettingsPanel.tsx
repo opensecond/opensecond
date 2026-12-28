@@ -1,4 +1,5 @@
 import { Suspense, lazy, useState } from "react";
+import { formatMemoryActiveCuesKpi, formatMemoryFactsKpi, formatMemoryLearningKpi } from "@opensecond/ext-memory/model";
 import type { MemoryConfigUpdateRequest, MemoryProfileResponse } from "@/api/types.ts";
 import { Badge, Button, Icon, SegmentedControl, Select } from "@/design-system/index.ts";
 import { PluginSettingsCard } from "@/plugins/PluginSettingsKit.tsx";
@@ -86,10 +87,10 @@ export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps
         </div>
       }
       kpis={[
-        { label: "Confirmed Facts", value: summary ? `${summary.facts.confirmed} / ${summary.facts.total}` : "—" },
-        { label: "Learning Rules", value: summary ? `${summary.learning.lessons} + ${summary.learning.activeTrials}` : "—" },
+        { label: "Confirmed Facts", value: summary ? formatMemoryFactsKpi(summary.facts) : "—" },
+        { label: "Learning Rules", value: summary ? formatMemoryLearningKpi(summary.learning) : "—" },
         { label: "Recall Index", value: summary ? summary.recall.indexedDocs : "—" },
-        { label: "Active Cues", value: summary ? `${summary.cuesCount} (${summary.contextFramesServed} served)` : "—" },
+        { label: "Active Cues", value: summary ? formatMemoryActiveCuesKpi(summary) : "—" },
       ]}
       toggles={[
         {

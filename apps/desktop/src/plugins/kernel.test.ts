@@ -10,6 +10,7 @@ import {
 } from "@opensecond/client-kernel";
 import { createClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ApiTransport } from "@/api/client/transport.ts";
 import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import { useKernelRoomFocusState, useWorkStripItems } from "@/features/workStrip/workStripItems.ts";
@@ -25,6 +26,8 @@ import {
   createDesktopHostHttp,
   createDesktopKernel,
   getPluginSlotComponent,
+  hasPluginSlotComponent,
+  registerBuiltInPluginSlots,
   registerPluginSlotComponent,
   resetDesktopKernelForTests,
   setDesktopKernel,
@@ -276,13 +279,24 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("registers host SDK tokens, default focus/health slots, work_strip contribution, and event error accounting", () => {
+  it("registers host SDK tokens, all 8 default built-in extensions, work_strip contribution, and event error accounting", () => {
     const perf = createClientPerfBuffer({ capacity: 16 });
     const kernel = createDesktopKernel({ services: { perf } });
 
     expect(kernel.hasService(HOST_HTTP_TOKEN)).toBe(true);
     expect(kernel.hasService(HOST_STORAGE_TOKEN)).toBe(true);
     expect(kernel.hasService(HOST_NAVIGATION_TOKEN)).toBe(true);
+
+    expect(kernel.listPlugins().map((entry) => entry.manifest.id)).toEqual([
+      "focus",
+      "health",
+      "briefings",
+      "memory",
+      "perceive",
+      "wake",
+      "jisr",
+      "dark",
+    ]);
 
     expect(kernel.resolveSlots("right_rail").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "focus:focus-stack-rail:80",
@@ -295,13 +309,35 @@ describe("desktop client kernel lifecycle", () => {
     ]);
     expect(kernel.resolveSlots("settings_panel").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "focus:focus-settings:60",
+      "memory:memory-settings:60",
       "health:health-settings:55",
+      "briefings:briefings-settings:55",
+      "perceive:perceive-settings:50",
+      "wake:wake-settings:45",
+      "jisr:jisr-settings:40",
     ]);
     expect(kernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "briefings:briefings-sidebar:50",
+      "memory:memory-sidebar:45",
       "health:health-sidebar:40",
     ]);
     expect(kernel.resolveContributions("work_strip.room_focus")).toHaveLength(1);
     expect(kernel.resolveContributions("work_strip.room_focus")[0]?.pluginId).toBe("focus");
+
+    clearPluginSlotRegistry();
+    registerBuiltInPluginSlots();
+    for (const [pluginId, slotId] of [
+      ["briefings", "briefings-settings"],
+      ["briefings", "briefings-sidebar"],
+      ["memory", "memory-settings"],
+      ["memory", "memory-sidebar"],
+      ["perceive", "perceive-settings"],
+      ["wake", "wake-settings"],
+      ["jisr", "jisr-settings"],
+      ["dark", "dark-settings"],
+    ] as const) {
+      expect(hasPluginSlotComponent(pluginId, slotId)).toBe(false);
+    }
 
     const throwingEventPlugin: ClientPlugin = {
       manifest: {
@@ -349,6 +385,76 @@ describe("desktop client kernel lifecycle", () => {
     expect(put).toHaveBeenCalledWith("plugins/focus/config", { enabled: true }, undefined);
     expect(patch).toHaveBeenCalledWith("plugins/external/demo", { enabled: false }, undefined);
     expect(del).toHaveBeenCalledWith("plugins/external/demo", { force: 1 }, { query: { force: 1 }, signal: controller.signal });
+  });
+
+  it("supports partial mock OpenSecondApiClient fallback routes for all migrated extensions", async () => {
+    const controller = new AbortController();
+    const getBriefingsSummary = vi.fn().mockResolvedValue({ plugin: "briefings" });
+    const updateBriefingsConfig = vi.fn().mockResolvedValue({ meetingPrepEnabled: false });
+    const generateBriefingsDigest = vi.fn().mockResolvedValue({ kind: "morning_brief" });
+    const getMemorySummary = vi.fn().mockResolvedValue({ plugin: "memory" });
+    const getMemoryProfile = vi.fn().mockResolvedValue({ day: "2026-12-28" });
+    const reviewMemoryRetention = vi.fn().mockResolvedValue({ rating: "Good" });
+    const getPerceivePluginSummary = vi.fn().mockResolvedValue({ plugin: "perceive" });
+    const reloadPerceiveCalibration = vi.fn().mockResolvedValue({ ok: true });
+    const getWakeSummary = vi.fn().mockResolvedValue({ plugin: "wake" });
+    const applyWakeFit = vi.fn().mockResolvedValue({ applied: true });
+    const getJisrPluginStatus = vi.fn().mockResolvedValue({ plugin: "jisr" });
+    const updateJisrPluginConfig = vi.fn().mockResolvedValue({ enabled: true });
+    const getDarkPluginSummary = vi.fn().mockResolvedValue({ plugin: "dark" });
+    const updateDarkPluginConfig = vi.fn().mockResolvedValue({ preferLocal: true });
+
+    const mockClient: Partial<OpenSecondApiClient> = {
+      getBriefingsSummary,
+      updateBriefingsConfig,
+      generateBriefingsDigest,
+      getMemorySummary,
+      getMemoryProfile,
+      reviewMemoryRetention,
+      getPerceivePluginSummary,
+      reloadPerceiveCalibration,
+      getWakeSummary,
+      applyWakeFit,
+      getJisrPluginStatus,
+      updateJisrPluginConfig,
+      getDarkPluginSummary,
+      updateDarkPluginConfig,
+    };
+
+    const http = createDesktopHostHttp(() => mockClient as OpenSecondApiClient);
+
+    await expect(http.get("/api/plugins/briefings/summary")).resolves.toEqual({ plugin: "briefings" });
+    await expect(http.post("/api/plugins/briefings/config", { meetingPrepEnabled: false })).resolves.toEqual({
+      meetingPrepEnabled: false,
+    });
+    await expect(http.post("/api/plugins/briefings/digests", { kind: "morning_brief", persist: true })).resolves.toEqual({
+      kind: "morning_brief",
+    });
+    await expect(http.get("/api/plugins/memory/summary", { signal: controller.signal })).resolves.toEqual({ plugin: "memory" });
+    await expect(http.get("/api/plugins/memory/profile", { query: { persistSnapshot: false } })).resolves.toEqual({
+      day: "2026-12-28",
+    });
+    await expect(http.post("/api/plugins/memory/retention/fact%3Aprefs%2Feditor/review", { outcome: "good" })).resolves.toEqual({
+      rating: "Good",
+    });
+    await expect(http.get("/api/plugins/perceive/summary")).resolves.toEqual({ plugin: "perceive" });
+    await expect(http.post("/api/plugins/perceive/calibration/reload")).resolves.toEqual({ ok: true });
+    await expect(http.get("/api/plugins/wake/summary", { query: { days: 7 } })).resolves.toEqual({ plugin: "wake" });
+    await expect(http.post("/api/plugins/wake/fit/apply")).resolves.toEqual({ applied: true });
+    await expect(http.get("/api/plugins/jisr/status")).resolves.toEqual({ plugin: "jisr" });
+    await expect(http.post("/api/plugins/jisr/config", { enabled: true })).resolves.toEqual({ enabled: true });
+    await expect(http.get("/api/plugins/dark/summary")).resolves.toEqual({ plugin: "dark" });
+    await expect(http.post("/api/plugins/dark/config", { preferLocal: true })).resolves.toEqual({ preferLocal: true });
+
+    expect(getBriefingsSummary).toHaveBeenCalledWith();
+    expect(getMemorySummary).toHaveBeenCalledWith(controller.signal);
+    expect(getMemoryProfile).toHaveBeenCalledWith({ persistSnapshot: false });
+    expect(reviewMemoryRetention).toHaveBeenCalledWith("fact:prefs/editor", { outcome: "good" });
+    expect(reloadPerceiveCalibration).toHaveBeenCalledWith({});
+    expect(getWakeSummary).toHaveBeenCalledWith({ days: 7 });
+    expect(applyWakeFit).toHaveBeenCalledWith({});
+
+    await expect(http.get("/api/plugins/perceive/probe")).rejects.toThrow("Desktop host HTTP transport unavailable");
   });
 
   it("syncs server plugin enablement only once loaded and forwards live pluginEvents across ring-buffer slices", () => {
@@ -423,49 +529,86 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("satisfies the delete-one-extension invariant when focus and health are unregistered or kernel is null", async () => {
+  it.each(["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const)(
+    "satisfies the delete-one-extension invariant when %s is unregistered individually",
+    (extensionId) => {
+      const kernel = createDesktopKernel();
+      const allIds = ["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const;
+      const allSlotKinds: readonly ClientSlotKind[] = [
+        "tab_bar",
+        "sidebar_section",
+        "right_rail",
+        "settings_panel",
+        "task_badge",
+        "command_palette",
+        "chat_message_action",
+        "chat_header_action",
+        "composer_action",
+      ];
+
+      expect(kernel.emitEvent({ topic: "probe", pluginId: extensionId })).toBe(1);
+      expect(kernel.unregisterPlugin(extensionId)).toBe(true);
+      expect(kernel.unregisterPlugin(extensionId)).toBe(false);
+
+      expect(kernel.listPlugins().map((entry) => entry.manifest.id)).toEqual(allIds.filter((id) => id !== extensionId));
+      for (const kind of allSlotKinds) {
+        expect(kernel.resolveSlots(kind).filter((slot) => slot.pluginId === extensionId)).toEqual([]);
+      }
+      expect(kernel.resolveContributions("work_strip.room_focus").filter((c) => c.pluginId === extensionId)).toEqual([]);
+      expect(kernel.emitEvent({ topic: "probe", pluginId: extensionId })).toBe(0);
+    },
+  );
+
+  it("satisfies the delete-one-extension invariant when all 8 extensions are unregistered or kernel is null", async () => {
     const kernel = resetDesktopKernelForTests();
     const store = createWorkspaceStore({ demoMode: null });
+    const makeDesc = (id: string, name: string, uiSlots: PluginDescriptor["uiSlots"]): PluginDescriptor => ({
+      id,
+      name,
+      version: "0.1.0",
+      description: `${name} extension`,
+      enabled: true,
+      defaultEnabled: true,
+      capabilities: [],
+      hooks: [],
+      migrations: [],
+      uiSlots,
+      health: { status: "healthy", consecutiveFailures: 0, totalFailures: 0 },
+    });
     const descriptors: PluginDescriptor[] = [
-      {
-        id: "focus",
-        name: "Focus",
-        version: "0.1.0",
-        description: "Focus extension",
-        enabled: true,
-        defaultEnabled: true,
-        capabilities: [],
-        hooks: [],
-        migrations: [],
-        uiSlots: [{ slot: "chat.rightRail", slotId: "focus-stack-rail", title: "Focus", priority: 80 }],
-        health: { status: "healthy", consecutiveFailures: 0, totalFailures: 0 },
-      },
-      {
-        id: "health",
-        name: "Health",
-        version: "0.1.0",
-        description: "Health extension",
-        enabled: true,
-        defaultEnabled: true,
-        capabilities: [],
-        hooks: [],
-        migrations: [],
-        uiSlots: [{ slot: "sidebar.section", slotId: "health-sidebar", title: "Health", priority: 40 }],
-        health: { status: "healthy", consecutiveFailures: 0, totalFailures: 0 },
-      },
+      makeDesc("focus", "Focus", [{ slot: "chat.rightRail", slotId: "focus-stack-rail", title: "Focus", priority: 80 }]),
+      makeDesc("health", "Health", [{ slot: "sidebar.section", slotId: "health-sidebar", title: "Health", priority: 40 }]),
+      makeDesc("briefings", "Briefings", [{ slot: "settings.panel", slotId: "briefings-settings", title: "Briefings", priority: 55 }]),
+      makeDesc("memory", "Memory", [{ slot: "settings.panel", slotId: "memory-settings", title: "Memory", priority: 60 }]),
+      makeDesc("perceive", "Perceive", [{ slot: "settings.panel", slotId: "perceive-settings", title: "Perceive", priority: 50 }]),
+      makeDesc("wake", "Wake", [{ slot: "settings.panel", slotId: "wake-settings", title: "Wake", priority: 45 }]),
+      makeDesc("jisr", "Jisr", [{ slot: "settings.panel", slotId: "jisr-settings", title: "Jisr", priority: 40 }]),
+      makeDesc("dark", "Dark Room Policy", []),
     ];
     store.setState({ connectionMode: "preview", plugins: descriptors, pluginsLoaded: true });
 
-    expect(kernel.unregisterPlugin("focus")).toBe(true);
-    expect(kernel.unregisterPlugin("health")).toBe(true);
+    for (const id of ["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const) {
+      expect(kernel.unregisterPlugin(id)).toBe(true);
+    }
 
-    const slotKinds: readonly ClientSlotKind[] = ["right_rail", "task_badge", "command_palette", "settings_panel", "sidebar_section"];
+    const slotKinds: readonly ClientSlotKind[] = [
+      "tab_bar",
+      "sidebar_section",
+      "right_rail",
+      "settings_panel",
+      "task_badge",
+      "command_palette",
+      "chat_message_action",
+      "chat_header_action",
+      "composer_action",
+    ];
     for (const kind of slotKinds) {
       expect(kernel.resolveSlots(kind)).toEqual([]);
     }
     expect(kernel.resolveContributions("work_strip.room_focus")).toEqual([]);
-    expect(kernel.emitEvent({ topic: "stack_updated", pluginId: "focus", payload: { roomId: 1 } })).toBe(0);
-    expect(kernel.emitEvent({ topic: "health_synced", pluginId: "health", payload: { daysSaved: 1 } })).toBe(0);
+    for (const id of ["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const) {
+      expect(kernel.emitEvent({ topic: "probe", pluginId: id })).toBe(0);
+    }
 
     function WorkStripProbe() {
       const focusState = useKernelRoomFocusState(1, true);
@@ -484,11 +627,13 @@ describe("desktop client kernel lifecycle", () => {
         { value: store },
         createElement(PluginSlot, { slot: "chat.rightRail", context: { roomId: 1 } }),
         createElement(PluginSlot, { slot: "sidebar.section" }),
+        createElement(PluginSlot, { slot: "settings.panel" }),
         createElement(WorkStripProbe),
       ),
     );
     expect(screen.queryByTestId("plugin-slot-chat.rightRail")).not.toBeInTheDocument();
     expect(screen.queryByTestId("plugin-slot-sidebar.section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("plugin-slot-settings.panel")).not.toBeInTheDocument();
     expect(screen.getByTestId("focus-state")).toHaveTextContent("null");
     expect(screen.getByTestId("has-frame")).toHaveTextContent("false");
 
@@ -505,6 +650,7 @@ describe("desktop client kernel lifecycle", () => {
     await waitFor(() => {
       expect(screen.getByTestId("plugin-slot-chat.rightRail")).toBeInTheDocument();
       expect(screen.getByTestId("plugin-slot-sidebar.section")).toBeInTheDocument();
+      expect(screen.getByTestId("plugin-slot-settings.panel")).toBeInTheDocument();
     });
 
     store.getState().dispose();
