@@ -177,7 +177,11 @@ export async function clearServerOfflineCache(serverUrl: string): Promise<void> 
   wsTimers.delete(key);
   clearTimers(rmTimers, `${key}::`);
   const bridge = getDesktopBridge();
-  await Promise.all([bridge.cache.clearServer(key).catch(() => undefined), bridge.mirror?.clearServer?.(key).catch(() => undefined)]);
+  await Promise.all([
+    bridge.cache.clearServer(key).catch(() => undefined),
+    bridge.mirror?.clearServer?.(key).catch(() => undefined),
+    bridge.mediaCache?.clearServer?.(key).catch(() => undefined),
+  ]);
 }
 
 /** Cancels all pending snapshot writes and clears the entire offline cache. */
@@ -185,5 +189,9 @@ export async function clearAllOfflineCache(): Promise<void> {
   clearTimers(wsTimers);
   clearTimers(rmTimers);
   const bridge = getDesktopBridge();
-  await Promise.all([bridge.cache.clearAll().catch(() => undefined), bridge.mirror?.clearAll?.().catch(() => undefined)]);
+  await Promise.all([
+    bridge.cache.clearAll().catch(() => undefined),
+    bridge.mirror?.clearAll?.().catch(() => undefined),
+    bridge.mediaCache?.clearAll?.().catch(() => undefined),
+  ]);
 }

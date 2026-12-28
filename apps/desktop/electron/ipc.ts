@@ -47,6 +47,7 @@ import type { RunnerSidecar } from "./runnerSidecar.ts";
 import type { AppLockController } from "./lock.ts";
 import { buildElectronNotificationOptions } from "./notificationIcon.ts";
 import { exportHtmlToPdf } from "./pdfExport.ts";
+import type { MediaCacheIpcChannel } from "./mediaCache.ts";
 import type { MirrorIpcChannel } from "./mirrorCache.ts";
 import type { SnapshotCacheStore } from "./snapshotCache.ts";
 import type { UpdaterManager } from "./updater.ts";
@@ -181,6 +182,8 @@ export interface IpcDependencies {
   snapshotCache?: SnapshotCacheStore;
   /** Dispatches `mirror:*` IPC calls through the lazy-loaded SQLite mirror chunk. */
   mirrorIpc?: (channel: MirrorIpcChannel, rawReq: unknown) => unknown;
+  /** Dispatches `mediaCache:*` IPC calls through the lazy-loaded media disk cache chunk. */
+  mediaCacheIpc?: (channel: MediaCacheIpcChannel, rawReq: unknown) => unknown;
   htmlPreview?: HtmlPreviewStore;
   /** The sealed Homes, loaded on first use. */
   sealedHomes?: () => SealedHomesApi;
@@ -286,6 +289,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.credentials.clearSession(serverUrl);
     deps.snapshotCache?.clearServer(serverUrl);
     deps.mirrorIpc?.(IPC_CHANNELS.MIRROR_CLEAR_SERVER, serverUrl);
+    deps.mediaCacheIpc?.(IPC_CHANNELS.MEDIA_CACHE_CLEAR_SERVER, serverUrl);
   });
 
   handle(IPC_CHANNELS.CREDENTIALS_LIST_SERVERS, () => {
@@ -738,25 +742,38 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     deps.snapshotCache?.clearAll();
   });
 
-  const mirrorChannels: ReadonlyArray<[MirrorIpcChannel, unknown]> = [
-    [IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE, null],
-    [IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS, null],
-    [IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES, []],
-    [IPC_CHANNELS.MIRROR_GET_ROOM, null],
-    [IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE, null],
-    [IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE, false],
-    [IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES, false],
-    [IPC_CHANNELS.MIRROR_SEARCH_MESSAGES, []],
-    [IPC_CHANNELS.MIRROR_CLEAR_SERVER, undefined],
-    [IPC_CHANNELS.MIRROR_CLEAR_ALL, undefined],
-  ];
-  for (const [channel, fallback] of mirrorChannels) {
-    handle(channel, (event, rawReq: unknown) => {
-      assertMainRendererSender(event, deps.getWindow);
-      if (!deps.mirrorIpc) return Array.isArray(fallback) ? [] : fallback;
-      return deps.mirrorIpc(channel, rawReq);
-    });
-  }
+  const bindLazy = <C extends string>(channels: ReadonlyArray<[C, unknown]>, dispatch?: (ch: C, req: unknown) => unknown) => {
+    for (const [ch, fb] of channels) {
+      handle(ch, (event, rawReq: unknown) => {
+        assertMainRendererSender(event, deps.getWindow);
+        return dispatch ? dispatch(ch, rawReq) : Array.isArray(fb) ? [] : fb;
+      });
+    }
+  };
+  bindLazy<MirrorIpcChannel>(
+    [
+      [IPC_CHANNELS.MIRROR_HYDRATE_COLD_STATE, null],
+      [IPC_CHANNELS.MIRROR_HYDRATE_TOP_ROOMS, null],
+      [IPC_CHANNELS.MIRROR_LIST_ROOM_MESSAGES, []],
+      [IPC_CHANNELS.MIRROR_GET_ROOM, null],
+      [IPC_CHANNELS.MIRROR_APPLY_SYNC_ENVELOPE, null],
+      [IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE, false],
+      [IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES, false],
+      [IPC_CHANNELS.MIRROR_SEARCH_MESSAGES, []],
+      [IPC_CHANNELS.MIRROR_CLEAR_SERVER, undefined],
+      [IPC_CHANNELS.MIRROR_CLEAR_ALL, undefined],
+    ],
+    deps.mirrorIpc,
+  );
+  bindLazy<MediaCacheIpcChannel>(
+    [
+      [IPC_CHANNELS.MEDIA_CACHE_GET, null],
+      [IPC_CHANNELS.MEDIA_CACHE_PUT, false],
+      [IPC_CHANNELS.MEDIA_CACHE_CLEAR_SERVER, undefined],
+      [IPC_CHANNELS.MEDIA_CACHE_CLEAR_ALL, undefined],
+    ],
+    deps.mediaCacheIpc,
+  );
 
   handle(IPC_CHANNELS.CLAUDE_STATUS, async (_event, rawOptions: unknown) => {
     const parsed = parseClaudeProbeOptions(rawOptions);

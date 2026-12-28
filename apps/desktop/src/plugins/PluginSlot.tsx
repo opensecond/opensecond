@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useSyncExternalStore, type ComponentType, type LazyExoticComponent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, type ComponentType, type LazyExoticComponent } from "react";
 import type { ClientSlotEntry, ClientSlotKind, ClientSlotLoader } from "@opensecond/client-kernel";
 import type { PluginDescriptor, PluginLiveEvent, PluginSlotKind, PluginUiSlot } from "@/api/types.ts";
 import { cn } from "@/design-system/index.ts";
@@ -57,12 +57,21 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
   const pluginEvents = useWorkspace((s) => s.pluginEvents ?? EMPTY_EVENTS);
   const registryVersion = useSyncExternalStore(subscribePluginRegistry, getPluginRegistryVersion, getPluginRegistryVersion);
   const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const kernelKind = DESKTOP_TO_KERNEL_SLOT_KIND[slot];
+  const kernel = useMemo(() => {
+    void kernelVersion;
+    return getDesktopKernel();
+  }, [kernelVersion]);
+
+  useEffect(() => {
+    if (!kernelKind || !kernel || typeof kernel.activateForEvent !== "function") return;
+    kernel.activateForEvent(`onSlot:${kernelKind}`).catch(() => undefined);
+  }, [kernel, kernelKind]);
 
   const entries = useMemo(() => {
     void registryVersion;
     void kernelVersion;
-    const kernelKind = DESKTOP_TO_KERNEL_SLOT_KIND[slot];
-    const kernelSlots = kernelKind ? (getDesktopKernel()?.resolveSlots<ComponentType<PluginSlotComponentProps>>(kernelKind) ?? []) : [];
+    const kernelSlots = kernelKind ? (kernel?.resolveSlots<ComponentType<PluginSlotComponentProps>>(kernelKind) ?? []) : [];
     const kernelSlotByKey = new Map<string, ClientSlotEntry<ComponentType<PluginSlotComponentProps>>>();
     for (const entry of kernelSlots) {
       kernelSlotByKey.set(`${entry.pluginId}:${entry.declaration.slotId}`, entry);
@@ -89,7 +98,7 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
         a.uiSlot.slotId.localeCompare(b.uiSlot.slotId),
     );
     return matched;
-  }, [plugins, slot, registryVersion, kernelVersion]);
+  }, [plugins, slot, registryVersion, kernelVersion, kernel, kernelKind]);
 
   if (entries.length === 0) {
     return null;

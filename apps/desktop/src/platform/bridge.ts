@@ -416,6 +416,12 @@ const browserFallbackBridge: OpenSecondBridge = {
     clearServer: resolveVoid,
     clearAll: resolveVoid,
   },
+  mediaCache: {
+    get: resolveNull,
+    put: resolveFalse,
+    clearServer: resolveVoid,
+    clearAll: resolveVoid,
+  },
   // Desktop CLI probing/launching only exists in Electron; browser mode probes via the connected Hut HTTP API.
   claude: undefined,
 };

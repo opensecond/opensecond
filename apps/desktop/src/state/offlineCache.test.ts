@@ -34,6 +34,7 @@ function makeState(room: number, messages: ChatMsg[] = [makeMsg(1)]): OpenSecond
 function installElectronBridge(overrides: {
   cache?: Partial<OpenSecondBridge["cache"]>;
   mirror?: Partial<OpenSecondBridge["mirror"]>;
+  mediaCache?: Partial<NonNullable<OpenSecondBridge["mediaCache"]>>;
 }): OpenSecondBridge {
   const base = getDesktopBridge();
   const mock: OpenSecondBridge = {
@@ -45,6 +46,13 @@ function installElectronBridge(overrides: {
     mirror: {
       ...base.mirror,
       ...overrides.mirror,
+    },
+    mediaCache: {
+      get: () => Promise.resolve(null),
+      put: () => Promise.resolve(false),
+      clearServer: () => Promise.resolve(),
+      clearAll: () => Promise.resolve(),
+      ...overrides.mediaCache,
     },
   };
   window.opensecond = mock;
@@ -192,5 +200,17 @@ describe("offlineCache mirror-only writes & one-time legacy migration", () => {
     const result = await pending;
     expect(result.source).toBe("legacy");
     expect(ingestLegacyState).not.toHaveBeenCalled();
+  });
+
+  it("clears mediaCache alongside cache and mirror on server and global cache clears", async () => {
+    const clearServer = vi.fn(() => Promise.resolve());
+    const clearAll = vi.fn(() => Promise.resolve());
+    installElectronBridge({ mediaCache: { clearServer, clearAll } });
+
+    await clearServerOfflineCache(`${HUT}/`);
+    expect(clearServer).toHaveBeenCalledWith(HUT);
+
+    await clearAllOfflineCache();
+    expect(clearAll).toHaveBeenCalledTimes(1);
   });
 });

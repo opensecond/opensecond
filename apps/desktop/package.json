@@ -41,6 +41,7 @@
     "@opensecond/client-sync-node": "workspace:*",
     "@opensecond/connect": "workspace:*",
     "@opensecond/content-core": "workspace:*",
+    "@opensecond/design-tokens": "workspace:*",
     "@opensecond/ext-briefings": "workspace:*",
     "@opensecond/ext-dark": "workspace:*",
     "@opensecond/ext-focus": "workspace:*",

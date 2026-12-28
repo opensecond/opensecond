@@ -113,6 +113,7 @@ export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}):
 
       state: initialPreview,
       activeRoom: initialRoomId,
+      enteringRoomUnread: null,
       route: options.initialRoute ?? { kind: "room", roomId: 1 },
       history: [],
       sidebarOpen: readSidebarOpen(),

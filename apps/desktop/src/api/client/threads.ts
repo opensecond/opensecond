@@ -1,10 +1,5 @@
+import { createThreadsClient } from "@opensecond/client-api/endpoints/threads";
 import type {
-  AssignThreadRequest,
-  AssignThreadResponse,
-  CancelDelegationRequest,
-  CancelDelegationResponse,
-  CreateThreadRequest,
-  DelegationGroupListResponse,
   Goal,
   GoalCompass,
   GoalLinkWrite,
@@ -13,10 +8,6 @@ import type {
   Issue,
   NewTaskReply,
   NewTaskRequest,
-  SendNowThreadReply,
-  SendNowThreadRequest,
-  SendThreadMessageReply,
-  SendThreadMessageRequest,
   SnoozeNudge,
   TaskMessageRequest,
   TaskMessageResult,
@@ -25,15 +16,12 @@ import type {
   TasksPage,
   TasksQuery,
   ThreadDetail,
-  ThreadListQuery,
-  ThreadListResponse,
-  UpdateThreadRequest,
-  UpdateThreadWorkRequest,
 } from "../types.ts";
 import { ASSISTANT, TASK_PATH } from "../wire.ts";
 import { ApiError } from "./errors.ts";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
-import { T30, enc, filesFor, type QueryParams } from "./types.ts";
+import { T30, enc, filesFor } from "./types.ts";
 
 function isUnsupportedThreadRoute(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 501);
@@ -84,10 +72,12 @@ function threadDetailToIssue(detail: ThreadDetail, fallbackTaskId: number): Issu
 }
 
 export function createThreadsEndpoints(t: ApiTransport) {
+  const threads = createThreadsClient(toOpenSecondHttp(t));
+
   async function renameViaThread(id: number, title: string, roomId?: number | null): Promise<Issue> {
     const ref = roomId != null ? String(roomId) : `task:${id}`;
     try {
-      const detail = await t.patch<ThreadDetail>(`threads/${enc(ref)}`, { title });
+      const detail = await threads.update(ref, { title });
       return threadDetailToIssue(detail, id);
     } catch (err) {
       if (!isUnsupportedThreadRoute(err)) throw err;
@@ -96,45 +86,16 @@ export function createThreadsEndpoints(t: ApiTransport) {
   }
 
   return {
-    listThreads(query: ThreadListQuery = {}, signal?: AbortSignal): Promise<ThreadListResponse> {
-      return t.get<ThreadListResponse>("threads", query as QueryParams, signal);
-    },
-
-    createThread(request: CreateThreadRequest): Promise<ThreadDetail> {
-      return t.post<ThreadDetail>("threads", request);
-    },
-
-    getThread(id: string | number, signal?: AbortSignal): Promise<ThreadDetail> {
-      return t.get<ThreadDetail>(`threads/${enc(id)}`, undefined, signal);
-    },
-
-    updateThread(id: string | number, patch: UpdateThreadRequest): Promise<ThreadDetail> {
-      return t.patch<ThreadDetail>(`threads/${enc(id)}`, patch);
-    },
-
-    sendThreadMessage(id: string | number, request: SendThreadMessageRequest): Promise<SendThreadMessageReply> {
-      return t.post<SendThreadMessageReply>(`threads/${enc(id)}/messages`, { ...request, files: filesFor(request.files) }, T30);
-    },
-
-    sendNowThread(id: string | number, request: SendNowThreadRequest = {}): Promise<SendNowThreadReply> {
-      return t.post<SendNowThreadReply>(`threads/${enc(id)}/send-now`, request, T30);
-    },
-
-    updateThreadWork(id: string | number, patch: UpdateThreadWorkRequest): Promise<ThreadDetail> {
-      return t.patch<ThreadDetail>(`threads/${enc(id)}/work`, patch);
-    },
-
-    assignThread(id: string | number, request: AssignThreadRequest): Promise<AssignThreadResponse> {
-      return t.post<AssignThreadResponse>(`threads/${enc(id)}/assign`, request);
-    },
-
-    listThreadDelegations(id: string | number, signal?: AbortSignal): Promise<DelegationGroupListResponse> {
-      return t.get<DelegationGroupListResponse>(`threads/${enc(id)}/delegations`, undefined, signal);
-    },
-
-    cancelThreadDelegation(id: string | number, request: CancelDelegationRequest = { mode: "cascade" }): Promise<CancelDelegationResponse> {
-      return t.post<CancelDelegationResponse>(`threads/${enc(id)}/delegation/cancel`, request);
-    },
+    listThreads: threads.list,
+    createThread: threads.create,
+    getThread: threads.get,
+    updateThread: threads.update,
+    sendThreadMessage: threads.sendMessage,
+    sendNowThread: threads.sendNow,
+    updateThreadWork: threads.updateWork,
+    assignThread: threads.assign,
+    listThreadDelegations: threads.listDelegations,
+    cancelThreadDelegation: threads.cancelDelegation,
 
     async listTasks(query: TasksQuery = {}): Promise<Issue[]> {
       const page = await t.get<TasksPage>("tasks", {

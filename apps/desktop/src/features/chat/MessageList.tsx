@@ -23,11 +23,13 @@ import type { TurnOutcome } from "@/state/liveStore.ts";
 import { MessageBubble, isHtmlReportTarget } from "./MessageBubble.tsx";
 import { QuoteExcerpt, QuoteField } from "./QuoteCard.tsx";
 import { readDomMessageSelection, type DomMessageSelection } from "./quoteSelection.ts";
+import { computeUnreadDivider, formatUnreadDividerLabel, getRoomScrollMemory, type RoomUnreadDivider } from "./roomScrollMemory.ts";
 import { openOpensecondHref } from "./sidebar/openThread.ts";
 
 export interface MessageListProps {
   roomId: number;
   roomName: string;
+  unreadCount?: number;
   authorLabel: string;
   /** Which of the cast writes here, and the role written after its name. */
   authorRole?: TeammateRole;
@@ -96,6 +98,7 @@ function rowGap(row: Row): string {
 export function MessageList({
   roomId,
   roomName,
+  unreadCount,
   authorLabel,
   authorRole,
   authorTitle,
@@ -140,8 +143,13 @@ export function MessageList({
   onTrackAsIssue,
 }: MessageListProps) {
   const store = useWorkspaceStoreApi();
+  const scrollMemory = useMemo(() => getRoomScrollMemory(store), [store]);
   const { reducedMotion } = useTheme();
   const issues = useWorkspace((s) => s.state?.issues);
+  const storeUnread = useWorkspace((s) =>
+    s.enteringRoomUnread?.roomId === roomId ? s.enteringRoomUnread.count : (s.state?.rooms?.find((r) => r.id === roomId)?.unread ?? 0),
+  );
+  const effectiveUnreadCount = unreadCount ?? storeUnread;
   const mentionInfo = useMentionNames(roomId);
   const resolveTaskTitle = useCallback((taskId: number) => issues?.find((issue) => issue.id === taskId)?.title, [issues]);
   const openLiveLink = (href: string) => {
@@ -235,9 +243,20 @@ export function MessageList({
   const pinnedRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const snapFrameRef = useRef<number | null>(null);
+  const restoreFrameRef = useRef<number | null>(null);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const unreadCountRef = useRef(effectiveUnreadCount);
+  unreadCountRef.current = effectiveUnreadCount;
+  const pendingUnreadCountRef = useRef(0);
+  const [unreadDivider, setUnreadDivider] = useState<RoomUnreadDivider | null>(null);
   const cancelSnap = useCallback(() => {
     if (snapFrameRef.current !== null) cancelAnimationFrame(snapFrameRef.current);
     snapFrameRef.current = null;
+  }, []);
+  const cancelRestore = useCallback(() => {
+    if (restoreFrameRef.current !== null) cancelAnimationFrame(restoreFrameRef.current);
+    restoreFrameRef.current = null;
   }, []);
   // Track messages present on initial room mount so only newly arriving turns animate with a soft settle.
   const [seenOnMount, setSeenOnMount] = useState<{ room: number; ids: Set<number> }>(() => ({
@@ -270,20 +289,87 @@ export function MessageList({
     [cancelSnap],
   );
   const pinToBottom = useCallback(() => {
+    cancelRestore();
     setPinned(true);
     snapToBottom();
-  }, [setPinned, snapToBottom]);
+    if (scrollRef.current) {
+      scrollMemory.setScroll(roomId, { scrollTop: scrollRef.current.scrollTop, atBottom: true });
+    }
+  }, [cancelRestore, roomId, scrollMemory, setPinned, snapToBottom]);
 
-  // A room switch or the user's own new message re-pins.
+  // Restore saved scroll offset when returning to a scrolled-up room; otherwise pin to bottom.
+  // Also snapshot the entering unread divider boundary and save/clear on room exit.
   const lastMsg = messages[messages.length - 1];
-  const seenTailRef = useRef(lastMsg?.id);
+  const seenTailRef = useRef<{ roomId: number; id: number | undefined }>({ roomId, id: lastMsg?.id });
   useEffect(() => {
-    pinToBottom();
-  }, [roomId, pinToBottom]);
+    const exitEl = scrollRef.current;
+    const savedScroll = scrollMemory.getScroll(roomId);
+    if (savedScroll && !savedScroll.atBottom) {
+      setPinned(false);
+      if (exitEl) {
+        const maxTop = Math.max(0, exitEl.scrollHeight - exitEl.clientHeight);
+        exitEl.scrollTop = Math.min(savedScroll.scrollTop, maxTop);
+        lastScrollTopRef.current = exitEl.scrollTop;
+        restoreFrameRef.current = requestAnimationFrame(() => {
+          restoreFrameRef.current = null;
+          const el = scrollRef.current;
+          if (!el || pinnedRef.current) return;
+          const nextMax = Math.max(0, el.scrollHeight - el.clientHeight);
+          el.scrollTop = Math.min(savedScroll.scrollTop, nextMax);
+          lastScrollTopRef.current = el.scrollTop;
+        });
+      }
+    } else {
+      pinToBottom();
+    }
+
+    const enteringUnread = unreadCountRef.current;
+    const savedUnread = scrollMemory.getUnread(roomId);
+    if (enteringUnread > 0) {
+      if (messagesRef.current.length > 0) {
+        const computed = computeUnreadDivider(messagesRef.current, enteringUnread);
+        scrollMemory.setUnread(roomId, computed);
+        setUnreadDivider(computed);
+        pendingUnreadCountRef.current = 0;
+      } else {
+        pendingUnreadCountRef.current = enteringUnread;
+        setUnreadDivider(savedUnread);
+      }
+    } else if (savedUnread) {
+      pendingUnreadCountRef.current = 0;
+      setUnreadDivider(savedUnread);
+    } else {
+      pendingUnreadCountRef.current = 0;
+      setUnreadDivider(null);
+    }
+
+    return () => {
+      cancelRestore();
+      if (exitEl) {
+        scrollMemory.setScroll(roomId, { scrollTop: lastScrollTopRef.current, atBottom: pinnedRef.current });
+      }
+      scrollMemory.clearUnread(roomId);
+    };
+  }, [roomId, scrollMemory, pinToBottom, setPinned, cancelRestore]);
+
   useEffect(() => {
-    if (lastMsg?.mine && lastMsg.id !== seenTailRef.current) pinToBottom();
-    seenTailRef.current = lastMsg?.id;
-  }, [lastMsg, pinToBottom]);
+    if (pendingUnreadCountRef.current > 0 && messages.length > 0) {
+      const computed = computeUnreadDivider(messages, pendingUnreadCountRef.current);
+      pendingUnreadCountRef.current = 0;
+      scrollMemory.setUnread(roomId, computed);
+      setUnreadDivider(computed);
+    }
+  }, [roomId, messages, scrollMemory]);
+
+  useEffect(() => {
+    if (seenTailRef.current.roomId === roomId && lastMsg?.mine && lastMsg.id !== seenTailRef.current.id) {
+      pinToBottom();
+      scrollMemory.clearUnread(roomId);
+      pendingUnreadCountRef.current = 0;
+      setUnreadDivider(null);
+    }
+    seenTailRef.current = { roomId, id: lastMsg?.id };
+  }, [roomId, lastMsg, pinToBottom, scrollMemory]);
 
   const totalVirtualHeight = virtualizer.getTotalSize();
   const shownLive: readonly AttributedLive[] = liveTurns ?? (liveTurn ? [{ live: liveTurn, agent: null }] : []);
@@ -349,6 +435,7 @@ export function MessageList({
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
+    cancelRestore();
     const top = el.scrollTop;
     const distanceFromBottom = el.scrollHeight - top - el.clientHeight;
     const movedUp = top < lastScrollTopRef.current - 1;
@@ -358,6 +445,7 @@ export function MessageList({
     } else if (distanceFromBottom <= REPIN_PX && !pinnedRef.current) {
       setPinned(true);
     }
+    scrollMemory.setScroll(roomId, { scrollTop: top, atBottom: pinnedRef.current });
     if (top < 48 && hasEarlier && !loadingEarlier) {
       onLoadEarlier().catch(() => undefined);
     }
@@ -382,7 +470,11 @@ export function MessageList({
 
   // A trackpad's smallest upward delta unpins before the next frame can snap back down (pinch zoom aside).
   const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
-    if (e.deltaY < 0 && !e.ctrlKey && e.currentTarget.scrollTop > 0 && pinnedRef.current) setPinned(false);
+    if (e.deltaY < 0 && !e.ctrlKey && e.currentTarget.scrollTop > 0 && pinnedRef.current) {
+      cancelRestore();
+      setPinned(false);
+      scrollMemory.setScroll(roomId, { scrollTop: e.currentTarget.scrollTop, atBottom: false });
+    }
   };
 
   // Empty rooms normally open on Ask Home (ChatRoomView); this is the quiet fallback.
@@ -466,37 +558,63 @@ export function MessageList({
   };
 
   const renderRow = (row: Row) => {
-    if (row.kind === "threadUpdateFold") {
-      const foldHighlighted = highlightedId !== null && row.ids.includes(highlightedId);
-      return (
-        <Suspense fallback={null}>
-          <LazyThreadUpdateFold
-            id={String(row.ids[0] ?? row.key)}
-            msgs={row.msgs}
-            issues={issues}
-            roomId={roomId}
-            isDirectDm={isDirectDm}
-            isHighlighted={foldHighlighted}
-            highlightedMessageId={foldHighlighted ? highlightedId : null}
-            onOpenThread={onOpenThread}
+    const showUnread =
+      unreadDivider !== null &&
+      (row.kind === "message" || row.kind === "groupEvent"
+        ? row.msg.id === unreadDivider.firstUnreadMessageId
+        : row.ids.includes(unreadDivider.firstUnreadMessageId));
+    const label = showUnread && unreadDivider ? formatUnreadDividerLabel(unreadDivider.count) : "";
+    const content = (() => {
+      if (row.kind === "threadUpdateFold") {
+        const foldHighlighted = highlightedId !== null && row.ids.includes(highlightedId);
+        return (
+          <Suspense fallback={null}>
+            <LazyThreadUpdateFold
+              id={String(row.ids[0] ?? row.key)}
+              msgs={row.msgs}
+              issues={issues}
+              roomId={roomId}
+              isDirectDm={isDirectDm}
+              isHighlighted={foldHighlighted}
+              highlightedMessageId={foldHighlighted ? highlightedId : null}
+              onOpenThread={onOpenThread}
+            />
+          </Suspense>
+        );
+      }
+      if (row.kind === "groupEvent") {
+        return (
+          <GroupEventPill block={row.block} fallbackText={row.msg.text} id={row.msg.id} isHighlighted={highlightedId === row.msg.id} />
+        );
+      }
+      if (row.kind === "events") {
+        return (
+          <EventBatch
+            text={row.text}
+            noticer={authorLabel}
+            ids={row.ids}
+            isHighlighted={highlightedId !== null && row.ids.includes(highlightedId)}
           />
-        </Suspense>
-      );
-    }
-    if (row.kind === "groupEvent") {
-      return <GroupEventPill block={row.block} fallbackText={row.msg.text} id={row.msg.id} isHighlighted={highlightedId === row.msg.id} />;
-    }
-    if (row.kind === "events") {
-      return (
-        <EventBatch
-          text={row.text}
-          noticer={authorLabel}
-          ids={row.ids}
-          isHighlighted={highlightedId !== null && row.ids.includes(highlightedId)}
-        />
-      );
-    }
-    return renderBubble(row.msg, row.isLatestAskForThread);
+        );
+      }
+      return renderBubble(row.msg, row.isLatestAskForThread);
+    })();
+    if (!showUnread) return content;
+    return (
+      <>
+        <div
+          data-testid="unread-messages-divider"
+          role="separator"
+          aria-label={label}
+          className="mb-3 flex items-center gap-2 text-micro font-medium text-[var(--eh-text-faint)]"
+        >
+          <span className="h-px flex-1 bg-[var(--eh-border-subtle)]" aria-hidden="true" />
+          <span>{label}</span>
+          <span className="h-px flex-1 bg-[var(--eh-border-subtle)]" aria-hidden="true" />
+        </div>
+        {content}
+      </>
+    );
   };
   // Above the highlight when there is room, else just under it; centred on it, kept inside the window.
   const popoverTop = selectionQuote

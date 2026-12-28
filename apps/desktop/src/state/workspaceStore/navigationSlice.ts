@@ -155,6 +155,7 @@ export function createNavigationSlice(
       const prev = get();
       const switching = prev.activeRoom !== roomId || prev.route.kind !== "room";
       const targetRoom = prev.state?.rooms?.find((r) => r.id === roomId);
+      const enteringCount = switching ? (targetRoom?.unread ?? 0) : 0;
       const roomSpace = targetRoom?.space;
       const syncSpace = roomSpace != null && prev.spaces.some((s) => s.id === roomSpace && s.kind !== "agent") ? roomSpace : undefined;
       set((s) => {
@@ -169,6 +170,7 @@ export function createNavigationSlice(
             : s.state;
         return {
           activeRoom: roomId,
+          ...(switching ? { enteringRoomUnread: enteringCount > 0 ? { roomId, count: enteringCount } : null } : {}),
           route: { kind: "room", roomId },
           liveTurn: liveState.byRoom[roomId] ?? null,
           ...(clearedUnreadState !== s.state ? { state: clearedUnreadState } : {}),
@@ -289,6 +291,7 @@ export function createNavigationSlice(
         session: null,
         state: preview,
         activeRoom: 1,
+        enteringRoomUnread: null,
         route: { kind: "room", roomId: 1 },
         roomMessages: initialMsgs,
         roomHasEarlier: w1 ? emptyEarlier() : { 1: true },

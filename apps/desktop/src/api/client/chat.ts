@@ -1,104 +1,30 @@
-import type {
-  AddGroupMembersRequest,
-  BranchTaskReply,
-  BranchTaskRequest,
-  ChatFile,
-  ChatPage,
-  DropNodeLinkReply,
-  GroupInfoResponse,
-  GroupMemberMutationResponse,
-  MentionCandidatesResponse,
-  MessageTrace,
-  NewChannel,
-  NewExternalConnection,
-  NewThreadGuest,
-  NodeCard,
-  NodeCardResponse,
-  NodeLinksResponse,
-  PinMessageReply,
-  ProposalReply,
-  Reply,
-  RoomPatchRequest,
-  RoomPatchResponse,
-  RosterChange,
-  ScopeView,
-  SetNodeCardRequest,
-  SetNodeLinkReply,
-  SetNodeLinkRequest,
-  TalkRequest,
-  TalkResult,
-  ThreadSteerReply,
-  ThreadSteerRequest,
-  UpdateGroupMemberRequest,
-} from "../types.ts";
+import { createChatClient } from "@opensecond/client-api/endpoints/chat";
+import type { ChatFile } from "../types.ts";
 import { ApiError } from "./errors.ts";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
-import { T30, T60, enc, filesFor } from "./types.ts";
+import { T60 } from "./types.ts";
 
 export function createChatEndpoints(t: ApiTransport) {
+  const chat = createChatClient(toOpenSecondHttp(t), {
+    liteToken: () => t.getLiteToken(),
+  });
   return {
-    history(room: number, page: { before: number } | { after: number }, signal?: AbortSignal): Promise<ChatPage> {
-      return t.get<ChatPage>("history", { room, ...page }, { signal, ...T30 });
-    },
-
-    postTalk(body: TalkRequest): Promise<TalkResult> {
-      const liteToken = t.getLiteToken();
-      return t.jsonRequest<TalkResult>("talk", {
-        method: "POST",
-        ...T30,
-        body: JSON.stringify({ ...body, files: filesFor(body.files) }),
-        ...(liteToken ? { headers: { "X-Ember-Lite-Token": liteToken } } : {}),
-      });
-    },
-
-    steerThread(roomId: number, request: ThreadSteerRequest): Promise<ThreadSteerReply> {
-      return t.post<ThreadSteerReply>(`rooms/${roomId}/steer`, { ...request, files: filesFor(request.files) }, T30);
-    },
-
-    branchMessage(messageId: number, request: BranchTaskRequest): Promise<BranchTaskReply> {
-      return t.post<BranchTaskReply>(`messages/${messageId}/branch`, request, T30);
-    },
-
+    history: chat.history,
+    postTalk: chat.talk,
+    steerThread: chat.steerThread,
+    branchMessage: chat.branchMessage,
     /** Starts (`start`) or sets aside (`dismiss`) a task the assistant proposed in a room. */
-    settleProposal(roomId: number, proposalId: number, action: "start" | "dismiss"): Promise<ProposalReply> {
-      return t.post<ProposalReply>(`rooms/${roomId}/proposals/${proposalId}/${action}`, {}, T30);
-    },
-
-    pinMessage(messageId: number): Promise<PinMessageReply> {
-      return t.post<PinMessageReply>(`messages/${messageId}/pin`, {});
-    },
-
-    unpinMessage(messageId: number): Promise<PinMessageReply> {
-      return t.del<PinMessageReply>(`messages/${messageId}/pin`);
-    },
-
-    markSeen(room: number): Promise<Reply> {
-      return t.post<Reply>("seen", { room });
-    },
-
-    messageTrace(messageId: number, signal?: AbortSignal): Promise<MessageTrace> {
-      return t.get<MessageTrace>(`messages/${messageId}/trace`, undefined, { signal });
-    },
-
-    roomCard(room: number): Promise<NodeCardResponse> {
-      return t.get<NodeCardResponse>(`rooms/${room}/card`);
-    },
-
-    setRoomCard(room: number, request: SetNodeCardRequest): Promise<NodeCard> {
-      return t.put<NodeCard>(`rooms/${room}/card`, request);
-    },
-
-    roomLinks(room: number): Promise<NodeLinksResponse> {
-      return t.get<NodeLinksResponse>(`rooms/${room}/links`);
-    },
-
-    setRoomLink(room: number, request: SetNodeLinkRequest): Promise<SetNodeLinkReply> {
-      return t.post<SetNodeLinkReply>(`rooms/${room}/links`, request);
-    },
-
-    dropRoomLink(room: number, linkId: number): Promise<DropNodeLinkReply> {
-      return t.del<DropNodeLinkReply>(`rooms/${room}/links/${linkId}`);
-    },
+    settleProposal: chat.settleProposal,
+    pinMessage: chat.pinMessage,
+    unpinMessage: chat.unpinMessage,
+    markSeen: chat.seen,
+    messageTrace: chat.messageTrace,
+    roomCard: chat.roomCard,
+    setRoomCard: chat.setRoomCard,
+    roomLinks: chat.roomLinks,
+    setRoomLink: chat.setRoomLink,
+    dropRoomLink: chat.dropRoomLink,
 
     // ---------------------------------------------------------------------------
     // Channels, rosters, stars and external connections (ADR 0045). A server a phase behind answers 404 here:
@@ -106,80 +32,35 @@ export function createChatEndpoints(t: ApiTransport) {
     // ---------------------------------------------------------------------------
 
     /** Makes a `#` public or `🔒` private Channel with its first Agents and their modes. */
-    createChannel(request: NewChannel): Promise<ScopeView> {
-      return t.post<ScopeView>("channels", request);
-    },
-
+    createChannel: chat.createChannel,
     /** A room as a Scope: its visibility, roster, star and external connections. */
-    roomScope(room: number, signal?: AbortSignal): Promise<ScopeView> {
-      return t.get<ScopeView>(`rooms/${room}/scope`, undefined, { signal });
-    },
-
+    roomScope: chat.roomScope,
     /** Replaces a Scope's whole roster of Agents and their modes (and, with `visibility`, makes it `#` or `🔒`). */
-    setRoomAgents(room: number, change: RosterChange): Promise<ScopeView> {
-      return t.put<ScopeView>(`rooms/${room}/agents`, change);
-    },
-
+    setRoomAgents: chat.setRoomAgents,
     /** Replaces a Scope's roster with strict Space and principal isolation (`PUT /api/rooms/{id}/roster`). */
-    setRoomRoster(room: number, change: RosterChange): Promise<ScopeView> {
-      return t.put<ScopeView>(`rooms/${room}/roster`, change);
-    },
-
+    setRoomRoster: chat.setRoomRoster,
     /** Invites an Agent into a bounded Thread or Task as an isolated `thread_guest` (`POST /api/rooms/{id}/guests`). */
-    inviteRoomGuest(room: number, request: NewThreadGuest): Promise<ScopeView> {
-      return t.post<ScopeView>(`rooms/${room}/guests`, request);
-    },
-
+    inviteRoomGuest: chat.inviteRoomGuest,
     /** Stars (or unstars) a Scope for the person. */
-    starRoom(room: number, starred: boolean): Promise<ScopeView> {
-      return starred ? t.put<ScopeView>(`rooms/${room}/star`, {}) : t.del<ScopeView>(`rooms/${room}/star`);
-    },
-
+    starRoom: chat.starRoom,
     /** Lets someone from outside the Space into a Scope: a guest in a Thread or a Task, or a member of a Channel. */
-    addExternalConnection(room: number, request: NewExternalConnection): Promise<ScopeView> {
-      return t.post<ScopeView>(`rooms/${room}/external`, request);
-    },
-
+    addExternalConnection: chat.addExternalConnection,
     /** Takes an external connection back. */
-    removeExternalConnection(id: number): Promise<Reply> {
-      return t.del<Reply>(`external/${id}`);
-    },
-
+    removeExternalConnection: chat.removeExternalConnection,
     /** Permanently deletes a channel and its bounded child task threads (`DELETE /api/rooms/{id}`). */
-    deleteRoom(room: number): Promise<Reply> {
-      return t.del<Reply>(`rooms/${room}`);
-    },
-
+    deleteRoom: chat.deleteRoom,
     /** Updates a room's metadata including editable `groupBrief` and `leadAgentId` (`PATCH /api/rooms/{id}`). */
-    patchRoom(room: number, patch: RoomPatchRequest): Promise<RoomPatchResponse> {
-      return t.patch<RoomPatchResponse>(`rooms/${room}`, patch);
-    },
-
+    patchRoom: chat.patchRoom,
     /** Complete Group Info payload for a channel (`GET /api/rooms/{id}/info`). */
-    getGroupInfo(room: number, signal?: AbortSignal): Promise<GroupInfoResponse> {
-      return t.get<GroupInfoResponse>(`rooms/${room}/info`, undefined, { signal });
-    },
-
+    getGroupInfo: chat.getGroupInfo,
     /** Adds one or more agents (same-Space or isolated cross-Space Guests) to a group (`POST /api/rooms/{id}/members`). */
-    addGroupMembers(room: number, request: AddGroupMembersRequest): Promise<GroupMemberMutationResponse> {
-      return t.post<GroupMemberMutationResponse>(`rooms/${room}/members`, request);
-    },
-
+    addGroupMembers: chat.addGroupMembers,
     /** Updates a group member's canonical mode, Lead flag, and/or history sharing (`PATCH /api/rooms/{id}/members/{agent_id}`). */
-    updateGroupMember(room: number, agentId: string, request: UpdateGroupMemberRequest): Promise<GroupMemberMutationResponse> {
-      return t.patch<GroupMemberMutationResponse>(`rooms/${room}/members/${enc(agentId)}`, request);
-    },
-
+    updateGroupMember: chat.updateGroupMember,
     /** Removes an agent member from a group channel (`DELETE /api/rooms/{id}/members/{agent_id}`). */
-    removeGroupMember(room: number, agentId: string): Promise<GroupMemberMutationResponse> {
-      return t.del<GroupMemberMutationResponse>(`rooms/${room}/members/${enc(agentId)}`);
-    },
-
+    removeGroupMember: chat.removeGroupMember,
     /** Grouped `@mention` candidates for a group channel (`GET /api/rooms/{id}/mention-candidates`). */
-    getMentionCandidates(room: number, q?: string, signal?: AbortSignal): Promise<MentionCandidatesResponse> {
-      const trimmed = q?.trim();
-      return t.get<MentionCandidatesResponse>(`rooms/${room}/mention-candidates`, trimmed ? { q: trimmed } : undefined, { signal });
-    },
+    getMentionCandidates: chat.getMentionCandidates,
 
     async uploadFile(data: Blob | Uint8Array | ArrayBuffer, name: string, contentType = "application/octet-stream"): Promise<ChatFile> {
       const body = data instanceof Uint8Array ? new Uint8Array(data).buffer : data;

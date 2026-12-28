@@ -1,83 +1,38 @@
 import { createApprovalsClient } from "@opensecond/client-api/endpoints/approvals";
+import { createSessionsClient } from "@opensecond/client-api/endpoints/sessions";
 import type {
-  Branches,
-  ChatFile,
   FolderListing,
   FolderRoots,
   JobAction,
   JobsPage,
   MachinesPage,
-  NewSessionRequest,
-  NewSessionResult,
   Reply,
   RunnerCode,
   RunnerMachine,
-  RunnerSession,
   RunnersPage,
-  SessionHead,
-  SessionMoved,
-  SessionSendResult,
-  SessionSettings,
-  SessionTranscript,
-  TrackSessionReply,
-  TrackSessionRequest,
 } from "../types.ts";
-import { SESSION_TASK_ROUTE } from "../wire.ts";
 import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
-import { T30, T60, enc, filesFor } from "./types.ts";
+import { T30 } from "./types.ts";
 
 export function createSessionsEndpoints(t: ApiTransport) {
-  const approvals = createApprovalsClient(toOpenSecondHttp(t));
+  const http = toOpenSecondHttp(t);
+  const sessions = createSessionsClient(http);
+  const approvals = createApprovalsClient(http);
   return {
-    async listSessions(filter: { task?: number; room?: number; direct?: boolean } = {}): Promise<RunnerSession[]> {
-      const page = await t.get<{ sessions: RunnerSession[] }>("runner/sessions", {
-        task: filter.task,
-        room: filter.room,
-        direct: filter.direct ? 1 : undefined,
-      });
-      return page.sessions;
-    },
-
-    startSession(request: NewSessionRequest): Promise<NewSessionResult> {
-      return t.post<NewSessionResult>("runner/sessions", { ...request, files: filesFor(request.files) }, T60);
-    },
-
-    sessionTranscript(id: string, page: { after: number; limit?: number; agent?: string }): Promise<SessionTranscript> {
-      return t.get<SessionTranscript>(`runner/sessions/${enc(id)}/transcript`, page, T30);
-    },
-
-    sendToSession(id: string, text: string, files: ChatFile[] = []): Promise<SessionSendResult> {
-      return t.post<SessionSendResult>(`runner/sessions/${enc(id)}/send`, { text, files: filesFor(files) }, T30);
-    },
-
-    interruptSession(id: string): Promise<Reply & { running?: boolean }> {
-      return t.post(`runner/sessions/${enc(id)}/interrupt`, {});
-    },
-
-    stopSession(id: string): Promise<Reply & { running?: boolean }> {
-      return t.post(`runner/sessions/${enc(id)}/stop`, {});
-    },
-
-    sessionSettings(id: string, settings: SessionSettings): Promise<Reply & { session: SessionHead }> {
-      return t.post(`runner/sessions/${enc(id)}/settings`, settings);
-    },
-
-    moveSessionToTask(id: string, task: number): Promise<SessionMoved> {
-      return t.post<SessionMoved>(`runner/sessions/${enc(id)}/${SESSION_TASK_ROUTE}`, { task });
-    },
-
-    trackSession(id: string, request: TrackSessionRequest): Promise<TrackSessionReply> {
-      return t.post<TrackSessionReply>(`runner/sessions/${enc(id)}/track`, request, T30);
-    },
-
+    listSessions: sessions.list,
+    startSession: sessions.start,
+    sessionTranscript: sessions.transcript,
+    sendToSession: sessions.send,
+    interruptSession: sessions.interrupt,
+    stopSession: sessions.stop,
+    sessionSettings: sessions.settings,
+    moveSessionToTask: sessions.moveToTask,
+    trackSession: sessions.track,
     listFolders<P extends string | undefined>(machine: RunnerMachine, path?: P): Promise<P extends string ? FolderListing : FolderRoots> {
-      return t.get("runner/folders", { machine, path }, T30);
+      return sessions.folders(machine, path);
     },
-
-    listBranches(machine: RunnerMachine, cwd: string): Promise<Branches> {
-      return t.get<Branches>("runner/branches", { machine, cwd }, T30);
-    },
+    listBranches: sessions.branches,
 
     listApprovals: approvals.list,
     getApproval: approvals.get,

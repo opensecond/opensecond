@@ -123,6 +123,7 @@ export interface WorkspaceState {
 
   state: OpenSecondState | null;
   activeRoom: number;
+  enteringRoomUnread: { roomId: number; count: number } | null;
   route: DesktopRoute;
   history: DesktopRoute[];
   sidebarOpen: boolean;

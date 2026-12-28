@@ -376,6 +376,30 @@ export interface DesktopMirrorBridge {
   clearAll: () => Promise<void>;
 }
 
+export interface MediaCacheEntry {
+  bytes: Uint8Array;
+  mimeType?: string;
+}
+
+export interface MediaCacheGetRequest {
+  serverUrl: string;
+  urlPath: string;
+}
+
+export interface MediaCachePutRequest {
+  serverUrl: string;
+  urlPath: string;
+  bytes: Uint8Array;
+  mimeType?: string;
+}
+
+export interface DesktopMediaCacheBridge {
+  get: (serverUrl: string, urlPath: string) => Promise<MediaCacheEntry | null>;
+  put: (serverUrl: string, urlPath: string, bytes: Uint8Array, mimeType?: string) => Promise<boolean>;
+  clearServer: (serverUrl: string) => Promise<void>;
+  clearAll: () => Promise<void>;
+}
+
 export type MenuAction =
   | { kind: "about" }
   | { kind: "checkUpdates" }
@@ -482,6 +506,10 @@ export const IPC_CHANNELS = {
   MIRROR_SEARCH_MESSAGES: "opensecond:mirror:searchMessages",
   MIRROR_CLEAR_SERVER: "opensecond:mirror:clearServer",
   MIRROR_CLEAR_ALL: "opensecond:mirror:clearAll",
+  MEDIA_CACHE_GET: "opensecond:mediaCache:get",
+  MEDIA_CACHE_PUT: "opensecond:mediaCache:put",
+  MEDIA_CACHE_CLEAR_SERVER: "opensecond:mediaCache:clearServer",
+  MEDIA_CACHE_CLEAR_ALL: "opensecond:mediaCache:clearAll",
   CLAUDE_STATUS: "opensecond:claude:status",
   CLAUDE_SIGN_IN: "opensecond:claude:signIn",
   CLAUDE_INSTALL: "opensecond:claude:install",
@@ -620,6 +648,7 @@ export interface OpenSecondBridge {
     clearAll: () => Promise<void>;
   };
   mirror: DesktopMirrorBridge;
+  mediaCache?: DesktopMediaCacheBridge;
   claude?: {
     getStatus: (options?: ClaudeProbeOptions) => Promise<ClaudeCliStatusSnapshot>;
     signIn: (options?: ClaudeProbeOptions) => Promise<ClaudeActionResult>;

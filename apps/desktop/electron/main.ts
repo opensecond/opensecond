@@ -191,6 +191,7 @@ function loadMirrorHost(): { module: typeof import("./mirrorCache.ts"); host: im
   mirrorHost ??= new mirrorHostModule.DesktopMirrorHost(path.join(app.getPath("userData"), "mirror"));
   return { module: mirrorHostModule, host: mirrorHost };
 }
+let mediaCacheDispatch: ((channel: import("./mediaCache.ts").MediaCacheIpcChannel, rawReq: unknown) => unknown) | null = null;
 const serverBinary = findServerBinary({
   platform: process.platform,
   exePath: process.execPath,
@@ -880,6 +881,14 @@ if (!gotSingleInstance) {
         mirrorIpc: (channel, rawReq) => {
           const { module, host } = loadMirrorHost();
           return module.handleMirrorIpc(host, channel, rawReq);
+        },
+        mediaCacheIpc: (channel, rawReq) => {
+          if (!mediaCacheDispatch) {
+            const mod = createRequire(__filename)(path.join(__dirname, "media-cache.cjs")) as typeof import("./mediaCache.ts");
+            const host = new mod.DesktopMediaCacheHost(path.join(app.getPath("userData"), "media-cache"));
+            mediaCacheDispatch = (ch, req) => mod.handleMediaCacheIpc(host, ch, req);
+          }
+          return mediaCacheDispatch(channel, rawReq);
         },
         htmlPreview: htmlPreviewStore,
         sealedHomes: () => loadSealedHomes().homes,
