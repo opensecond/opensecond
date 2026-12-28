@@ -1,7 +1,7 @@
-import { ApiError, reasonOf } from "../errors";
+import { createStateClient } from "@opensecond/client-api/endpoints/state";
+import { ApiError } from "../errors";
 import type { OpenSecondHttp } from "../http";
 import type { OpenSecondState } from "../types";
-import { LOOKING_HEADER } from "../wire";
 
 export interface StateRequest {
   room: number;
@@ -15,6 +15,7 @@ export interface StateRequest {
  * object as before is returned, so nothing re-renders. Tags are kept per room: one room's says nothing about another's.
  */
 export function stateEndpoints(http: OpenSecondHttp) {
+  const client = createStateClient(http);
   const held = new Map<number, { etag: string; state: OpenSecondState }>();
   const latestSeq = new Map<number, number>();
   return {
@@ -22,19 +23,19 @@ export function stateEndpoints(http: OpenSecondHttp) {
       const seq = (latestSeq.get(room) ?? 0) + 1;
       latestSeq.set(room, seq);
       const last = held.get(room);
-      const headers: Record<string, string> = {};
-      if (last) headers["If-None-Match"] = last.etag;
-      if (looking) headers[LOOKING_HEADER] = String(room);
       // The phone's shape: without what it reads elsewhere or words itself. An older server sends the whole state.
-      const response = await http.send("/api/state", { query: { room, slim: 1 }, headers, timeoutMs: 30_000, signal });
-      if (response.status === 304 && last) return last.state;
-      const body = await http.readBody(response);
-      if (!response.ok || body === undefined) throw new ApiError(response.status, reasonOf(body) ?? `HTTP ${response.status}`, body);
-      const state = body as OpenSecondState;
-      const etag = response.headers.get("ETag");
+      const result = await client.getState({ room, looking, slim: true, etag: last?.etag, signal });
+      if (result.status === 304) {
+        if (last) return last.state;
+        throw new ApiError(304, "HTTP 304");
+      }
+      if (!("data" in result) || result.data === undefined) {
+        throw new ApiError(result.status, `HTTP ${result.status}`);
+      }
+      const state = result.data;
       // Ignore late responses from superseded requests so an older ETag/state never overwrites a newer one.
       if (latestSeq.get(room) === seq) {
-        if (etag) held.set(room, { etag, state });
+        if (result.etag) held.set(room, { etag: result.etag, state });
         else held.delete(room);
       }
       return state;

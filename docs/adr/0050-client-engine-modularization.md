@@ -1,7 +1,7 @@
 # 0050. Client Engine Modularization: 4-Layer DAG, Port Interfaces, Lazy Chunking, and Preloading
 
 - Status: Accepted
-- Date: 2026-12-27
+- Date: 2026-12-28
 - Builds on: [ADR 0040](0040-electron-desktop-and-design-system.md) (Electron desktop and design
   system), [ADR 0048](0048-local-first-mirror-and-5g-transport.md) (local-first SQLite mirror,
   cursor delta sync, and low-bandwidth cellular transport),
@@ -43,8 +43,11 @@ Refine the TypeScript client workspace into four strict dependency layers plus t
   encoder subpath `@opensecond/content-core/thumbHash` in `packages/content-core/src/thumbHash.ts`:
   `decodeThumbHashBase64`, `thumbHashToApproximateAspectRatio`, `thumbHashToRGBA`,
   `rgbaToPngDataUri`, `thumbHashToDataUri`, `clearThumbHashCache`, `resolveImageAspectRatio`, with a
-  bounded 128-entry LRU cache), and `@opensecond/tool-lines` (plus reserved
-  `@opensecond/design-tokens`). Never imports Layer 1, Layer 2, or platform adapters.
+  bounded 128-entry LRU cache, plus shared headless view-model subpaths
+  `@opensecond/content-core/mentions` in `packages/content-core/src/mentions.ts` and
+  `@opensecond/content-core/composer` in `packages/content-core/src/composer.ts`),
+  `@opensecond/design-tokens` (`.`, `./colors`, `./spacing`, `./typography`, `./motion`), and
+  `@opensecond/tool-lines`. Never imports Layer 1, Layer 2, or platform adapters.
 - **Layer 1 — Transport, Connectivity, and Microkernel:** `@opensecond/connect` (including the pure
   primary/fallback connection health state machine subpath `@opensecond/connect/failover` in
   `packages/connect/src/failoverMachine.ts`: `createFailoverMachine`, `isTransportFailure`,
@@ -59,21 +62,12 @@ Refine the TypeScript client workspace into four strict dependency layers plus t
     `createWorkItemsClient` over `WorkItemsHttp` for `/api/issues/board`,
     `/api/threads/{id}/work/*`, and `/api/builds/provenance`).
   - `@opensecond/client-api/endpoints` (`packages/client-api/src/endpoints/index.ts`, also
-    re-exported from `@opensecond/client-api`) and its five per-domain subpath exports:
-    - `@opensecond/client-api/endpoints/ops` (`packages/client-api/src/endpoints/ops.ts`:
-      `createOpsClient`, `OpsHttp`, `OPS_CONFIG_PATH`, `OPS_REPORTS_PATH`, `opsPreviewPath`,
-      `opsReportPath`).
-    - `@opensecond/client-api/endpoints/issues` (`packages/client-api/src/endpoints/issues.ts`:
-      `createIssuesClient`, `IssuesHttp`, `ISSUES_CHANNEL_PATH`, `ISSUES_CHECK_DUPLICATE_PATH`,
-      `ISSUES_TRACK_PATH`, `ISSUES_RESOLVE_DUPLICATE_PATH`, `ISSUES_TRACK_TIMEOUT_MS = 30_000`).
-    - `@opensecond/client-api/endpoints/approvals`
-      (`packages/client-api/src/endpoints/approvals.ts`: `createApprovalsClient`, `ApprovalsHttp`,
-      `APPROVALS_PATH`, `approvalPath`, `approvalDecisionPath`, `approvalWithdrawPath`).
-    - `@opensecond/client-api/endpoints/spaces` (`packages/client-api/src/endpoints/spaces.ts`:
-      `createSpacesClient`, `SpacesHttp`, `SPACES_PATH`, `spacePath`, `spaceComputePath`).
-    - `@opensecond/client-api/endpoints/roomNotifications`
-      (`packages/client-api/src/endpoints/roomNotifications.ts`: `createRoomNotificationsClient`,
-      `RoomNotificationsHttp`, `roomNotificationsPath`).
+    re-exported from `@opensecond/client-api`) and all **19** per-domain subpath exports (**20**
+    `./endpoints*` subpaths total):
+    - `agents`, `approvals`, `auth`, `chat`, `devices`, `files`, `issues`, `notes`, `ops`,
+      `plugins`, `providers`, `roomNotifications`, `scopes`, `sessions`, `settings`, `spaces`,
+      `state`, `tasks`, and `threads` (`packages/client-api/src/endpoints/<domain>.ts`, each
+      exposing `create<Domain>Client` and `<Domain>Http`).
   - `@opensecond/client-api/liveFocus` (`packages/client-api/src/liveFocus.ts`: `LIVE_FOCUS_PATH`,
     `setLiveFocus`, `LiveFocusHttp`).
   And `@opensecond/client-kernel` (including the passive zero-dependency ring buffer subpath
@@ -83,8 +77,10 @@ Refine the TypeScript client workspace into four strict dependency layers plus t
 - **Layer 2 — Acyclic Stateful Engines:**
   - `@opensecond/client-live` — `liveStore`, `workingTurns`, and `homeLive` (`followHomeLive`).
   - `@opensecond/client-sync` — modular SQLite mirror stores, FTS5 search, 2-phase bootstrap
-    planning, `prefetchPolicy`, `sseGapTracker`, durable FIFO outbox, `createIdlePrefetcher`, and
-    `createSyncEngine`.
+    planning, `prefetchPolicy`, `sseGapTracker`, durable FIFO outbox, `createIdlePrefetcher`,
+    `createSyncEngine`, and shared headless view-model subpaths
+    `@opensecond/client-sync/needsViewModel` (`packages/client-sync/src/needsViewModel.ts`) and
+    `@opensecond/client-sync/threadViewModel` (`packages/client-sync/src/threadViewModel.ts`).
   - Dependency direction is strictly one-way: `client-sync -> client-live`.
     `@opensecond/client-live` never imports `@opensecond/client-sync` or
     `@opensecond/client-sync-node`.
@@ -104,17 +100,26 @@ acyclic Layer 2, framework neutrality, explicit `package.json` `exports` maps, N
 isolation (including blocking Mobile production imports of the `nodeSqliteAdapter` shim), and
 sibling-plugin boundaries. It also verifies the `package.json` `exports` entries and Layer 0/1
 purity (zero `node:*`, DOM, React, Electron, or Layer-2 imports) for
-`@opensecond/content-core/thumbHash`, `@opensecond/connect/failover`, and
-`@opensecond/client-kernel/perf`, and verifies that SSE `v=5` entity event constants live solely in
-`packages/client-api/src/wire.ts` without literal re-declarations in `homeLive.ts` or
-`syncTypes.ts`. It also verifies that all six `@opensecond/client-api/endpoints*` subpath exports
-(`./endpoints`, `./endpoints/ops`, `./endpoints/issues`, `./endpoints/approvals`,
-`./endpoints/spaces`, `./endpoints/roomNotifications`) exist in `packages/client-api/package.json`,
-match their source files, and obey Layer 1 purity (zero Layer 2, `node:*`, React, DOM, or Electron
-imports), and that `apps/desktop/src/plugins/kernel.ts` imports `@opensecond/client-kernel` so
-Desktop cannot silently regress to a kernel-less architecture. The CI `js` job runs
-`pnpm -r --if-present run check` on every `packages/**` change, covering `@opensecond/client-kernel`,
-`@opensecond/client-sync`, `@opensecond/client-sync-node`, and `@opensecond/client-live`.
+`@opensecond/content-core/{thumbHash,mentions,composer}`, `@opensecond/design-tokens` (`.`,
+`./colors`, `./spacing`, `./typography`, `./motion`), `@opensecond/connect/failover`, and
+`@opensecond/client-kernel/{perf,host,ui}`, verifies Layer 2 purity (zero `node:*`, bare Node
+built-ins, platform/Electron, React/DOM, `@opensecond/client-sync-node`, or DOM globals across
+transitive local module graphs) for `@opensecond/client-sync/{needsViewModel,threadViewModel}`, and
+verifies that SSE `v=5` entity event constants live solely in `packages/client-api/src/wire.ts`
+without literal re-declarations in `homeLive.ts` or `syncTypes.ts`. It also verifies that all 20
+`@opensecond/client-api/endpoints*` subpath exports (`./endpoints`, `agents`, `approvals`, `auth`,
+`chat`, `devices`, `files`, `issues`, `notes`, `ops`, `plugins`, `providers`, `roomNotifications`,
+`scopes`, `sessions`, `settings`, `spaces`, `state`, `tasks`, `threads`) exist in
+`packages/client-api/package.json` with no unguarded `./endpoints/*` exports, resolve to
+`./src/endpoints/*.ts`, are reachable from `./endpoints`, and obey Layer 1 purity (zero Layer 2,
+`node:*`, React, DOM, or Electron imports); enforces the SDK prebuilt `publishConfig` /
+`check:build` / gitignored `dist/` / extensionless `src/` import contract across
+`@opensecond/api-types`, `@opensecond/design-tokens`, and `@opensecond/client-kernel`; and checks
+that `apps/desktop/src/plugins/kernel.ts` imports `@opensecond/client-kernel` so Desktop cannot
+silently regress to a kernel-less architecture. The CI `js` job runs
+`pnpm -r --if-present run check` on every `packages/**` change, covering `@opensecond/api-types`,
+`@opensecond/design-tokens`, `@opensecond/client-kernel`, `@opensecond/client-sync`,
+`@opensecond/client-sync-node`, and `@opensecond/client-live`.
 
 ### 2. Exact Port Interfaces and Electron DOM-Free Subpath Invariant
 
@@ -133,12 +138,15 @@ Platform-neutral engines depend solely on narrow injected ports:
 - **`DesktopMirrorBridge`** (`apps/desktop/src/shared/ipc.ts`, exposed on
   `OpenSecondBridge.mirror`): async `contextBridge` IPC surface (`hydrateColdState`,
   `hydrateTopRooms`, `listRoomMessages`, `getRoom`, `applySyncEnvelope`, `ingestLegacyState`,
-  `upsertRoomMessages`, `searchMessages`, `clearServer`, `clearAll`) backed by `DesktopMirrorHost`
+  `upsertRoomMessages`, `searchMessages`, `clearServer`, `clearAll`, plus durable outbox
+  `MIRROR_OUTBOX_*` operations) backed by `DesktopMirrorHost`
   (`apps/desktop/electron/mirrorCache.ts`).
-- **Narrow structural HTTP endpoint ports** (`WorkItemsHttp`, `OpsHttp`, `IssuesHttp`,
-  `ApprovalsHttp`, `SpacesHttp`, `RoomNotificationsHttp`, and `LiveFocusHttp`) in
-  `@opensecond/client-api`: allow both Mobile and Desktop transports to bind shared REST facades
-  without coupling to a single concrete HTTP class.
+- **Narrow structural HTTP endpoint ports** (`AgentsHttp`, `ApprovalsHttp`, `AuthHttp`, `ChatHttp`,
+  `DevicesHttp`, `FilesHttp`, `IssuesHttp`, `NotesHttp`, `OpsHttp`, `PluginsHttp`, `ProvidersHttp`,
+  `RoomNotificationsHttp`, `ScopesHttp`, `SessionsHttp`, `SettingsHttp`, `SpacesHttp`, `StateHttp`,
+  `TasksHttp`, `ThreadsHttp`, `WorkItemsHttp`, and `LiveFocusHttp`) in `@opensecond/client-api`:
+  allow both Mobile and Desktop transports to bind shared REST facades without coupling to a single
+  concrete HTTP class.
 
 Isolating `node:sqlite` in `@opensecond/client-sync-node` keeps `@opensecond/client-sync` pure for
 Hermes, browsers, and Node. Because Electron's main process compiles under
@@ -296,9 +304,9 @@ Desktop enforces three Wave 3 runtime invariants over `@opensecond/client-kernel
   reconnection), `sync.retryPendingFailedSends()` drains `retryable: true` entries serially via
   `retryFailedSend` (preserving `clientId` for idempotency), guarded by `rt.autoRetryInFlight`.
 
-### 7. Core Client Convergence: Design Tokens, Shared Core REST, Unified Durable Mutation Queue, Media Cache, and Scroll/Unread Memory
+### 7. Core Client Convergence: Design Tokens, Shared REST Facades, Headless View-Models, Durable Outbox, Diagnostics, Offline FTS5, and SDK Build Pipelines
 
-Four cross-client convergence pillars tighten runtime consistency without altering backend wire
+Cross-client convergence pillars tighten runtime consistency without altering backend wire
 contracts:
 
 - **Layer 0 `@opensecond/design-tokens`:** Exposes `.`, `./colors` (36-key Morning light and Evening
@@ -306,14 +314,24 @@ contracts:
   (`TYPOGRAPHY`), and `./motion` (`MOTION_DURATION_MS`, `MOTION_EASING`) with zero runtime
   dependencies, DOM globals, React, or Node built-ins. Desktop consumes it as a Vite-bundled
   `devDependency`, and Mobile consumes it as a workspace `dependency`.
-- **All 11 shared `@opensecond/client-api/endpoints/*` REST facades:** Alongside `ops`, `issues`,
-  `approvals`, `spaces`, and `roomNotifications`, the five core domains (`chat`, `threads`,
-  `agents`, `providers`, `sessions`) are consolidated in Layer 1 behind narrow
-  `Pick<OpenSecondHttp, ...>` ports. Both Desktop (via `toOpenSecondHttp`) and Mobile delegate
-  matching wire methods to these facades while preserving platform-only helpers and error/fallback
-  semantics.
-- **Unified durable SQLite mutation queue (`@opensecond/client-sync/outbox`):** Extends
-  `OutboxKind` with `create_note`, `create_task`, `diary_save`, `pin_message`, and
+- **All 20 shared `@opensecond/client-api/endpoints*` REST facades:** `./endpoints` plus all 19
+  per-domain subpaths (`agents`, `approvals`, `auth`, `chat`, `devices`, `files`, `issues`, `notes`,
+  `ops`, `plugins`, `providers`, `roomNotifications`, `scopes`, `sessions`, `settings`, `spaces`,
+  `state`, `tasks`, `threads`) are consolidated in Layer 1 behind narrow
+  `Pick<OpenSecondHttp, ...>` ports. Both Desktop and Mobile delegate matching wire methods to
+  these facades while preserving platform-only helpers and error/fallback semantics.
+- **Shared headless view-models:** Layer 0 `@opensecond/content-core/mentions`
+  (`packages/content-core/src/mentions.ts`: mention formatting, masking, span matching, RTL
+  detection, active-query extraction, and candidate filtering) and
+  `@opensecond/content-core/composer` (`packages/content-core/src/composer.ts`: send/stop/wait
+  actions, busy-send hints, slash shortcut matching, and draft normalization), plus Layer 2
+  `@opensecond/client-sync/needsViewModel` (`packages/client-sync/src/needsViewModel.ts`: decision
+  gates, risk tiers, horizon ranking, weight filters, failure messages, and pending counts) and
+  `@opensecond/client-sync/threadViewModel` (`packages/client-sync/src/threadViewModel.ts`: thread
+  group classification, ordering, status labels, reply counts, and summaries) keep presentation
+  logic pure and platform-neutral.
+- **Unified durable SQLite mutation queue & Desktop durable outbox (`@opensecond/client-sync/outbox`):**
+  Extends `OutboxKind` with `create_note`, `create_task`, `diary_save`, `pin_message`, and
   `decide_approval`, adds overloaded `enqueueMutation`, `listPendingMutations`,
   `countPendingMutations`, `removeMutation`, and `retryFailedMutations`, and expands
   `isRetryableError` (`0 | 401 | 404 | 408 | 429 | >= 500`). Mobile backs `syncQueue.ts` onto a
@@ -321,7 +339,18 @@ contracts:
   a `"mobile-queue:"` partition prefix and `"__local_unpaired__"` fallback for pre-pairing Ember
   Lite captures) with idempotent one-time AsyncStorage-to-SQLite migration, mirrors `diary/store.ts`
   unsent edits as `diary_save` rows, and adds optional `enqueueOfflineRetry` hooks on retryable
-  pin/approval failures in `optimisticMutations.ts`.
+  pin/approval failures in `optimisticMutations.ts`. On Desktop, `MIRROR_OUTBOX_*` IPC channels
+  served through the lazy `mirror-cache.cjs` main-process chunk back `failedSends` durably across
+  reloads without adding SQLite code to `dist/main/index.cjs`.
+- **Passive `ClientPerfBuffer` Diagnostics surfaces on Desktop and Mobile:** Both clients instantiate
+  passive ring buffers over `@opensecond/client-kernel/perf` (`desktopPerf` /
+  `getDesktopPerfSnapshot` in `apps/desktop/src/state/clientPerf.ts`, and `mobilePerf` /
+  `getMobilePerfSnapshot` in `apps/mobile/src/state/clientPerf.ts`), collecting spans, counters,
+  and nearest-rank `p50`/`p95` summaries for Diagnostics surfaces with zero network overhead.
+- **Mobile offline FTS5 search (`searchHomeCachedMessages`):**
+  `apps/mobile/src/features/team/HomeScreen.tsx` exposes `searchHomeCachedMessages`, querying
+  `syncEngine.searchCachedMessages` over the local SQLite FTS5 mirror and recording search timing on
+  `mobilePerf`.
 - **Desktop lazy persistent media disk cache and per-room scroll/unread memory:**
   `apps/desktop/electron/mediaCache.ts` builds as a standalone lazy main-process chunk
   (`dist/main/media-cache.cjs`, loaded on first IPC call via `createRequire` alongside
@@ -332,6 +361,14 @@ contracts:
   maintains a bounded 100-room LRU of `{ scrollTop, atBottom }` offsets and inline unread-divider
   boundaries (`data-testid="unread-messages-divider"`) captured on room entry before unread counts
   clear.
+- **SDK prebuilt ESM + `.d.ts` `publishConfig` / `check:build` pipelines:**
+  `@opensecond/api-types`, `@opensecond/design-tokens`, and `@opensecond/client-kernel` declare
+  `"files": ["dist"]`, `publishConfig.main` (`./dist/index.js`), `publishConfig.types`
+  (`./dist/index.d.ts`), and `publishConfig.exports` covering every subpath in live `exports` with
+  `{ types: "./dist/*.d.ts", import: "./dist/*.js" }`. Their `src/` trees keep extensionless
+  relative imports so React Native Metro stays compatible, while `build` emits into gitignored
+  `dist/` via `tsconfig.build.json` and rewrites relative specifiers in emitted `.js`/`.d.ts` files
+  to `.js`, verified in CI by `check:build` (which also dynamically imports every emitted module).
 
 ### 8. Extraction Readiness Criteria (`opensecond/client-core`)
 
@@ -349,8 +386,14 @@ once all of the following hold:
    imports and re-exports them from `@opensecond/client-api` (aliasing `parseHomeLiveSeq` and
    `extractHomeLiveRoomId`), and `packages/client-sync/src/syncTypes.ts` re-exports them from
    `@opensecond/client-api/wire`, mechanically enforced by `boundaries.test.ts`.
-3. Workspace packages emit versioned `.d.ts` declarations and ESM build artifacts alongside their
-   `exports` maps, and `@opensecond/api-types` is versioned against OpenAPI releases.
+3. **[In progress — SDK layer complete]** Workspace packages emit versioned `.d.ts` declarations
+   and ESM build artifacts alongside their `exports` maps, and `@opensecond/api-types` is versioned
+   against OpenAPI releases. `@opensecond/api-types`, `@opensecond/design-tokens`, and
+   `@opensecond/client-kernel` now ship `publishConfig` (`main`, `types`, and full `exports`),
+   gitignored `dist/`, and `check:build` verification while keeping extensionless relative imports
+   in `src/` for React Native Metro and rewriting `.js` specifiers in emitted `dist/` files,
+   mechanically enforced by `boundaries.test.ts`; remaining Layer 1/2 packages and OpenAPI release
+   versioning follow the same pattern.
 4. All contract, sync, live, and boundary test suites execute hermetically without monorepo app
    paths.
 
@@ -364,13 +407,24 @@ once all of the following hold:
   (`@opensecond/client-api/wire`) while preserving acyclic Layer 2 (`client-live` and
   `client-sync` both import and re-export from `@opensecond/client-api` without importing each
   other).
-- Shared REST endpoint facades under `@opensecond/client-api/endpoints/*` (all 11 subpaths:
-  `./endpoints`, `agents`, `approvals`, `chat`, `issues`, `ops`, `providers`, `roomNotifications`,
-  `sessions`, `spaces`, `threads`) alongside `workItems` deduplicate wire paths and request shapes
-  across Mobile and Desktop behind narrow `Pick<OpenSecondHttp, ...>` ports, while Desktop's
-  lazy-chunked `desktop-kernel-lazy`, `home-live-lazy` (with `PUT /api/live/focus` and
-  `startRoomStream` fallback), `media-cache.cjs`, `roomScrollMemory.ts`, and 0ms optimistic
-  send/reconcile/auto-retry path keep the entry bundle lean and resilient to disconnects.
+- Shared REST endpoint facades under `@opensecond/client-api/endpoints*` (all 20 subpaths:
+  `./endpoints`, `agents`, `approvals`, `auth`, `chat`, `devices`, `files`, `issues`, `notes`,
+  `ops`, `plugins`, `providers`, `roomNotifications`, `scopes`, `sessions`, `settings`, `spaces`,
+  `state`, `tasks`, `threads`) alongside `workItems` deduplicate wire paths and request shapes
+  across Mobile and Desktop behind narrow `Pick<OpenSecondHttp, ...>` ports. Shared headless
+  view-models (`@opensecond/content-core/{mentions,composer}` and
+  `@opensecond/client-sync/{needsViewModel,threadViewModel}`) keep interaction and status logic
+  pure across platforms, while Desktop's lazy-chunked `desktop-kernel-lazy`, `home-live-lazy` (with
+  `PUT /api/live/focus` and `startRoomStream` fallback), `media-cache.cjs`, `MIRROR_OUTBOX_*`
+  durable outbox in `mirror-cache.cjs`, `roomScrollMemory.ts`, and 0ms optimistic
+  send/reconcile/auto-retry path, paired with Mobile's `searchHomeCachedMessages` offline FTS5
+  search and passive `ClientPerfBuffer` Diagnostics surfaces on both clients, keep entry bundles
+  lean and resilient to disconnects.
+- Prebuilt ESM + `.d.ts` `publishConfig` and `check:build` pipelines for `@opensecond/api-types`,
+  `@opensecond/design-tokens`, and `@opensecond/client-kernel` advance Extraction Readiness Gate #3
+  without breaking React Native Metro compatibility (extensionless `src/` imports, `.js`-rewritten
+  gitignored `dist/`).
 - Keeping `packages/client-*` inside the monorepo until the remaining extraction readiness gates
-  (port interface stabilization, versioned `.d.ts`/ESM build outputs, and hermetic test suites) are
-  satisfied avoids cross-repo version skew while preserving an explicit exit bar.
+  (port interface stabilization, remaining package `.d.ts`/ESM build outputs plus OpenAPI release
+  versioning, and hermetic test suites) are satisfied avoids cross-repo version skew while
+  preserving an explicit exit bar.

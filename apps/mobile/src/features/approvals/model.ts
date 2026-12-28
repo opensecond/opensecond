@@ -1,12 +1,5 @@
-import {
-  ApiError,
-  type ActionKind,
-  type AgentRow,
-  type Approval,
-  type ApprovalFile,
-  type ApprovalState,
-  type OpenSecondState,
-} from "@/api";
+import { formatDecisionFailureReason, isPendingApprovalState } from "@opensecond/client-sync/needsViewModel";
+import type { ActionKind, AgentRow, Approval, ApprovalFile, ApprovalState, OpenSecondState } from "@/api";
 import { fileSize } from "@/format/size";
 
 // Approvals as the app reads them: what waits on you (Approve or Reject on the exact payload), what waits on an
@@ -145,7 +138,7 @@ export function approverRole(approval: Approval): string {
 
 /** A pending request that waits on you: you can approve or reject it. */
 export function waitsOnYou(approval: Approval): boolean {
-  return approval.state === "pending" && approval.waitsOnOwner === true;
+  return isPendingApprovalState(approval.state) && approval.waitsOnOwner === true;
 }
 
 export interface ApprovalGroups {
@@ -157,7 +150,7 @@ export interface ApprovalGroups {
 
 /** The pending requests split by who decides them, each group in the server's order (newest first). */
 export function approvalGroups(approvals: readonly Approval[]): ApprovalGroups {
-  const pending = approvals.filter((a) => a.state === "pending");
+  const pending = approvals.filter((a) => isPendingApprovalState(a.state));
   return { yours: pending.filter(waitsOnYou), others: pending.filter((a) => !waitsOnYou(a)) };
 }
 
@@ -243,14 +236,5 @@ export function approveQuestion(
 
 /** Why a decision or a withdrawal didn't go through, said plainly; `refresh` when the request should be fetched again. */
 export function decisionFailure(error: unknown): { message: string; refresh: boolean } {
-  if (error instanceof ApiError) {
-    if (error.status === 409)
-      return { message: "This request changed or was already decided, so nothing was done. Here it is as it is now.", refresh: true };
-    if (error.status === 404) return { message: "This request is gone.", refresh: true };
-    // The request may have gone out and its answer been lost: say so, and read it again.
-    if (error.unreachable)
-      return { message: "Couldn't reach OpenSecond: it may or may not have gone through. Here it is as the server has it.", refresh: true };
-    return { message: `Not done: ${error.message}`, refresh: true };
-  }
-  return { message: `Not done: ${error instanceof Error ? error.message : String(error)}`, refresh: false };
+  return formatDecisionFailureReason(error);
 }

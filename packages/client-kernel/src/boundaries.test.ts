@@ -1,7 +1,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { builtinModules } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { HOST_UI_TOKEN as HOST_UI_TOKEN_FROM_HOST, createNoopHostUi as createNoopHostUiFromHost } from "./host";
+import { HOST_UI_TOKEN as HOST_UI_TOKEN_FROM_INDEX, createNoopHostUi as createNoopHostUiFromIndex } from "./index";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -49,11 +52,26 @@ const FORBIDDEN_PURE_NODE_IMPORTS = new Set([
 
 const FORBIDDEN_EXTRA_NODE_IMPORTS = new Set(["buffer", "crypto", "os", "stream", "tls", "url", "util", "zlib"]);
 
+const BARE_NODE_BUILTINS = new Set(builtinModules.map((mod) => (mod.startsWith("node:") ? mod.slice(5) : mod)));
+
+function isBareNodeBuiltinImport(spec: string): boolean {
+  if (spec.startsWith(".") || spec.startsWith("@")) return false;
+  const root = spec.split("/")[0] ?? spec;
+  return (
+    FORBIDDEN_PURE_NODE_IMPORTS.has(spec) ||
+    FORBIDDEN_EXTRA_NODE_IMPORTS.has(spec) ||
+    BARE_NODE_BUILTINS.has(spec) ||
+    BARE_NODE_BUILTINS.has(root)
+  );
+}
+
 const DOM_GLOBAL_RE =
   /(?<![.\w$])(?:window|document|HTMLElement|HTMLCanvasElement|CanvasRenderingContext2D|ImageData|OffscreenCanvas|DOMParser|localStorage|sessionStorage|navigator)\b/g;
 
 const WAVE_SHARED_SUBPATHS = [
   { pkg: "content-core", subpath: "./thumbHash", expectedTarget: "./src/thumbHash.ts", layer: 0 },
+  { pkg: "content-core", subpath: "./mentions", expectedTarget: "./src/mentions.ts", layer: 0 },
+  { pkg: "content-core", subpath: "./composer", expectedTarget: "./src/composer.ts", layer: 0 },
   { pkg: "design-tokens", subpath: ".", expectedTarget: "./src/index.ts", layer: 0 },
   { pkg: "design-tokens", subpath: "./colors", expectedTarget: "./src/colors.ts", layer: 0 },
   { pkg: "design-tokens", subpath: "./spacing", expectedTarget: "./src/spacing.ts", layer: 0 },
@@ -73,15 +91,31 @@ const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints", expectedTarget: "./src/endpoints/index.ts" },
   { subpath: "./endpoints/agents", expectedTarget: "./src/endpoints/agents.ts" },
   { subpath: "./endpoints/approvals", expectedTarget: "./src/endpoints/approvals.ts" },
+  { subpath: "./endpoints/auth", expectedTarget: "./src/endpoints/auth.ts" },
   { subpath: "./endpoints/chat", expectedTarget: "./src/endpoints/chat.ts" },
+  { subpath: "./endpoints/devices", expectedTarget: "./src/endpoints/devices.ts" },
+  { subpath: "./endpoints/files", expectedTarget: "./src/endpoints/files.ts" },
   { subpath: "./endpoints/issues", expectedTarget: "./src/endpoints/issues.ts" },
+  { subpath: "./endpoints/notes", expectedTarget: "./src/endpoints/notes.ts" },
   { subpath: "./endpoints/ops", expectedTarget: "./src/endpoints/ops.ts" },
+  { subpath: "./endpoints/plugins", expectedTarget: "./src/endpoints/plugins.ts" },
   { subpath: "./endpoints/providers", expectedTarget: "./src/endpoints/providers.ts" },
   { subpath: "./endpoints/roomNotifications", expectedTarget: "./src/endpoints/roomNotifications.ts" },
+  { subpath: "./endpoints/scopes", expectedTarget: "./src/endpoints/scopes.ts" },
   { subpath: "./endpoints/sessions", expectedTarget: "./src/endpoints/sessions.ts" },
+  { subpath: "./endpoints/settings", expectedTarget: "./src/endpoints/settings.ts" },
   { subpath: "./endpoints/spaces", expectedTarget: "./src/endpoints/spaces.ts" },
+  { subpath: "./endpoints/state", expectedTarget: "./src/endpoints/state.ts" },
+  { subpath: "./endpoints/tasks", expectedTarget: "./src/endpoints/tasks.ts" },
   { subpath: "./endpoints/threads", expectedTarget: "./src/endpoints/threads.ts" },
 ] as const;
+
+const CLIENT_SYNC_VIEW_MODEL_SUBPATHS = [
+  { subpath: "./needsViewModel", expectedTarget: "./src/needsViewModel.ts" },
+  { subpath: "./threadViewModel", expectedTarget: "./src/threadViewModel.ts" },
+] as const;
+
+const SDK_PREBUILT_PACKAGES = ["api-types", "design-tokens", "client-kernel"] as const;
 
 const SSE_V5_ENTITY_EVENT_LITERALS = [
   { name: "AGENT_UPDATED_EVENT", literal: "agent_updated" },
@@ -477,7 +511,7 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("exposes @opensecond/content-core/thumbHash, @opensecond/connect/failover, and @opensecond/client-kernel/perf in package.json exports and enforces Layer 0/1 purity", () => {
+  it("exposes content-core/{thumbHash,mentions,composer}, design-tokens, connect/failover, and client-kernel/{perf,host,ui} in package.json exports and enforces Layer 0/1 purity", () => {
     const violations: string[] = [];
     for (const entry of WAVE_SHARED_SUBPATHS) {
       if (entry.layer === 0) {
@@ -570,8 +604,9 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("exposes all 11 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
+  it("exposes all 20 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
     expect((LAYER1_PACKAGES as readonly string[]).includes("client-api")).toBe(true);
+    expect(CLIENT_API_ENDPOINT_SUBPATHS).toHaveLength(20);
 
     const pkgDir = path.join(REPO_ROOT, "packages", "client-api");
     const srcRoot = path.join(pkgDir, "src");
@@ -579,6 +614,10 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     const exportsField = pkgJson.exports;
     expect(typeof exportsField === "object" && exportsField !== null && !Array.isArray(exportsField)).toBe(true);
     const exportsObj = exportsField as Record<string, unknown>;
+    const exportedEndpointKeys = Object.keys(exportsObj)
+      .filter((key) => key === "./endpoints" || key.startsWith("./endpoints/"))
+      .sort();
+    expect(exportedEndpointKeys).toEqual(CLIENT_API_ENDPOINT_SUBPATHS.map((entry) => entry.subpath).sort());
 
     const forbiddenLayerImports = [...LAYER2_IMPORTS, ...ADAPTER_IMPORTS];
     const checkedFiles = new Set<string>();
@@ -618,6 +657,56 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
             isPlatformImport(spec) ||
             isDomOrReactImport(spec) ||
             forbiddenLayerImports.some((forbidden) => matchesPackage(spec, forbidden))
+          ) {
+            violations.push(`${rel} -> ${spec}`);
+          }
+        }
+        const stripped = stripComments(content);
+        for (const match of stripped.matchAll(DOM_GLOBAL_RE)) {
+          violations.push(`${rel} -> DOM global "${match[0]}"`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("exposes Layer 2 headless view-model subpaths in @opensecond/client-sync and enforces platform/DOM/Node purity", () => {
+    expect((LAYER2_PACKAGES as readonly string[]).includes("client-sync")).toBe(true);
+
+    const pkgDir = path.join(REPO_ROOT, "packages", "client-sync");
+    const srcRoot = path.join(pkgDir, "src");
+    const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { exports?: unknown };
+    const exportsField = pkgJson.exports;
+    expect(typeof exportsField === "object" && exportsField !== null && !Array.isArray(exportsField)).toBe(true);
+    const exportsObj = exportsField as Record<string, unknown>;
+
+    const checkedFiles = new Set<string>();
+    const violations: string[] = [];
+
+    for (const entry of CLIENT_SYNC_VIEW_MODEL_SUBPATHS) {
+      expect(entry.subpath in exportsObj).toBe(true);
+      const target = resolveExportEntryTarget(exportsObj[entry.subpath]);
+      expect(target).toBe(entry.expectedTarget);
+
+      const entryPath = path.resolve(pkgDir, entry.expectedTarget);
+      expect(existsSync(entryPath)).toBe(true);
+
+      const { files, escapingImports } = collectLocalModuleGraph(entryPath, srcRoot);
+      expect(files.length).toBeGreaterThan(0);
+      violations.push(...escapingImports);
+
+      for (const file of files) {
+        if (checkedFiles.has(file)) continue;
+        checkedFiles.add(file);
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (
+            spec.startsWith("node:") ||
+            isBareNodeBuiltinImport(spec) ||
+            isPlatformImport(spec) ||
+            isDomOrReactImport(spec) ||
+            ADAPTER_IMPORTS.some((forbidden) => matchesPackage(spec, forbidden))
           ) {
             violations.push(`${rel} -> ${spec}`);
           }
@@ -785,6 +874,134 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
         spec.startsWith("@/features/browser")
       ) {
         violations.push(`apps/mobile/src/navigation/RootStack.tsx -> ${spec}`);
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("enforces HOST_UI_TOKEN exports and prebuilt ESM/d.ts publishConfig build pipelines across SDK packages", () => {
+    expect(HOST_UI_TOKEN_FROM_HOST.id).toBe("host.ui");
+    expect(typeof createNoopHostUiFromHost).toBe("function");
+    expect(HOST_UI_TOKEN_FROM_INDEX).toBe(HOST_UI_TOKEN_FROM_HOST);
+    expect(createNoopHostUiFromIndex).toBe(createNoopHostUiFromHost);
+
+    const hostStripped = stripComments(readFileSync(path.join(REPO_ROOT, "packages", "client-kernel", "src", "host.ts"), "utf8"));
+    expect(hostStripped).toMatch(/\bexport\s+const\s+HOST_UI_TOKEN\b/);
+    expect(hostStripped).toMatch(/\bexport\s+function\s+createNoopHostUi\b/);
+
+    const indexStripped = stripComments(readFileSync(path.join(REPO_ROOT, "packages", "client-kernel", "src", "index.ts"), "utf8"));
+    const hostReexportMatch = /\bexport\s*\{([\s\S]*?)\}\s*from\s*["']\.\/host["']/.exec(indexStripped);
+    expect(hostReexportMatch).not.toBeNull();
+    const hostReexports = hostReexportMatch?.[1] ?? "";
+    expect(hostReexports).toMatch(/\bHOST_UI_TOKEN\b/);
+    expect(hostReexports).toMatch(/\bcreateNoopHostUi\b/);
+
+    interface SdkPackageJson {
+      files?: unknown;
+      exports?: unknown;
+      publishConfig?: {
+        main?: unknown;
+        types?: unknown;
+        exports?: unknown;
+      };
+      scripts?: Record<string, unknown>;
+    }
+
+    const violations: string[] = [];
+
+    for (const pkg of SDK_PREBUILT_PACKAGES) {
+      const pkgDir = path.join(REPO_ROOT, "packages", pkg);
+      const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as SdkPackageJson;
+
+      if (!Array.isArray(pkgJson.files) || pkgJson.files.length !== 1 || pkgJson.files[0] !== "dist") {
+        violations.push(`packages/${pkg}/package.json: files must equal ["dist"]`);
+      }
+
+      const pc = pkgJson.publishConfig;
+      if (pc?.main !== "./dist/index.js") {
+        violations.push(`packages/${pkg}/package.json: publishConfig.main must be "./dist/index.js"`);
+      }
+      if (pc?.types !== "./dist/index.d.ts") {
+        violations.push(`packages/${pkg}/package.json: publishConfig.types must be "./dist/index.d.ts"`);
+      }
+
+      if (typeof pkgJson.exports !== "object" || pkgJson.exports === null || Array.isArray(pkgJson.exports)) {
+        violations.push(`packages/${pkg}/package.json: exports must be an object`);
+        continue;
+      }
+      if (typeof pc?.exports !== "object" || pc.exports === null || Array.isArray(pc.exports)) {
+        violations.push(`packages/${pkg}/package.json: publishConfig.exports must be an object`);
+        continue;
+      }
+
+      const liveExports = pkgJson.exports as Record<string, unknown>;
+      const publishExports = pc.exports as Record<string, unknown>;
+      const liveKeys = Object.keys(liveExports).sort();
+      const publishKeys = Object.keys(publishExports).sort();
+      if (liveKeys.join("\0") !== publishKeys.join("\0")) {
+        violations.push(
+          `packages/${pkg}/package.json: publishConfig.exports keys [${publishKeys.join(", ")}] must match exports [${liveKeys.join(", ")}]`,
+        );
+      }
+
+      for (const [subpath, liveEntry] of Object.entries(liveExports)) {
+        const liveTarget = resolveExportEntryTarget(liveEntry);
+        if (!liveTarget || !liveTarget.startsWith("./src/") || !liveTarget.endsWith(".ts")) {
+          violations.push(`packages/${pkg}/package.json: export "${subpath}" must target ./src/*.ts (got ${String(liveTarget)})`);
+          continue;
+        }
+        const stem = liveTarget.slice("./src/".length, -".ts".length);
+        const expectedTypes = `./dist/${stem}.d.ts`;
+        const expectedImport = `./dist/${stem}.js`;
+        const pcEntry = publishExports[subpath];
+        if (typeof pcEntry !== "object" || pcEntry === null || Array.isArray(pcEntry)) {
+          violations.push(`packages/${pkg}/package.json: publishConfig.exports["${subpath}"] must be an object`);
+          continue;
+        }
+        const pcRecord = pcEntry as Record<string, unknown>;
+        if (pcRecord.types !== expectedTypes || pcRecord.import !== expectedImport) {
+          violations.push(
+            `packages/${pkg}/package.json: publishConfig.exports["${subpath}"] must equal { types: "${expectedTypes}", import: "${expectedImport}" }`,
+          );
+        }
+      }
+
+      if (typeof pkgJson.scripts?.build !== "string" || pkgJson.scripts.build.trim().length === 0) {
+        violations.push(`packages/${pkg}/package.json: missing non-empty "build" script`);
+      }
+      if (typeof pkgJson.scripts?.["check:build"] !== "string" || pkgJson.scripts["check:build"].trim().length === 0) {
+        violations.push(`packages/${pkg}/package.json: missing non-empty "check:build" script`);
+      }
+      if (typeof pkgJson.scripts?.check !== "string" || !pkgJson.scripts.check.includes("check:build")) {
+        violations.push(`packages/${pkg}/package.json: "check" script must invoke "check:build"`);
+      }
+
+      const gitignorePath = path.join(pkgDir, ".gitignore");
+      if (!existsSync(gitignorePath)) {
+        violations.push(`packages/${pkg}/.gitignore missing`);
+      } else {
+        const ignoresDist = readFileSync(gitignorePath, "utf8")
+          .split(/\r?\n/)
+          .some((line) => {
+            const trimmed = line.trim();
+            return trimmed === "dist/" || trimmed === "/dist/" || trimmed === "dist";
+          });
+        if (!ignoresDist) {
+          violations.push(`packages/${pkg}/.gitignore must ignore dist/`);
+        }
+      }
+
+      const srcFiles = walkSourceFiles(path.join(pkgDir, "src"));
+      expect(srcFiles.length).toBeGreaterThan(0);
+      for (const file of srcFiles) {
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if ((spec.startsWith("./") || spec.startsWith("../")) && /\.[cm]?js$/.test(spec)) {
+            violations.push(`${rel} -> ${spec} (use extensionless relative import for Metro compatibility)`);
+          }
+        }
       }
     }
 

@@ -1,4 +1,5 @@
 import { BOT_CAST, BOT_CAST_ROLES, type BotCastRole } from "@opensecond/bot-icons";
+import { DARK_COLORS, LIGHT_COLORS } from "@opensecond/design-tokens/colors";
 import type { Appearance } from "@/api";
 import type { QuietTones } from "./quiet";
 import type { TypeScale } from "./tokens";
@@ -34,9 +35,9 @@ export function toggledLight(showing: "light" | "dark"): LightPreference {
 }
 
 /** The sun: Yes, a primary approval and a warm waiting dot, nothing else. `sunInk` reads on it in both lights. */
-export const SUN = "#FFB84D";
-export const SUN_PRESSED = "#FFA92B";
-export const SUN_INK = "#1B1712";
+export const SUN = LIGHT_COLORS.sun;
+export const SUN_PRESSED = LIGHT_COLORS.sunHover;
+export const SUN_INK = LIGHT_COLORS.sunInk;
 
 /** The five members of the cast, matching the official OpenSecond character set and palette. */
 export type CastRole = BotCastRole;
@@ -63,47 +64,47 @@ export const CAST_COLORS: Readonly<Record<"light" | "dark", Readonly<Record<Cast
 /** Morning: white cards on warm paper (#F8F6F2), warm ink, hairlines of the ink at a tenth (the mobile frames' wash). */
 export const MORNING: QuietTones = {
   background: "#F8F6F2",
-  surface: "#FFFFFF",
-  text: "#1B1712",
+  surface: LIGHT_COLORS.bgPrimary,
+  text: LIGHT_COLORS.textPrimary,
   textSecondary: "#645B50",
   textTertiary: "#706659",
-  surfaceL1: "#FFFFFF",
-  surfaceL2: "#FFFFFF",
+  surfaceL1: LIGHT_COLORS.surfaceL1,
+  surfaceL2: LIGHT_COLORS.surfaceL2,
   surfaceL3: "#F4F0E9",
   surfaceL4: "#EFE7D9",
   borderLight: "#F0EBE3",
   borderDefault: "#E7E1D7",
   borderHeavy: "#D6CEC1",
-  brand: "#1B1712",
+  brand: LIGHT_COLORS.cta,
   brandHover: "#3A332A",
-  brandFg: "#FFFFFF",
+  brandFg: LIGHT_COLORS.ctaFg,
   brandAccentBg: "#F3EEE5",
-  focal: "#1B1712",
+  focal: LIGHT_COLORS.cta,
   focalSoft: "#F3EEE5",
-  focalText: "#1B1712",
-  onFocal: "#FFFFFF",
-  cta: "#1B1712",
+  focalText: LIGHT_COLORS.cta,
+  onFocal: LIGHT_COLORS.ctaFg,
+  cta: LIGHT_COLORS.cta,
   ctaPressed: "#3A332A",
-  ctaFg: "#FFFFFF",
+  ctaFg: LIGHT_COLORS.ctaFg,
   controlFill: "#F3EEE5",
-  controlActive: "#FFFFFF",
+  controlActive: LIGHT_COLORS.surfaceL1,
   controlEdge: "#E2DBCF",
   controlOff: "#8F877C",
   insetBg: "#F3EEE5",
   selectedBg: "#F5EEE1",
   selectedBorder: "#D9C8AC",
-  statusSuccess: "#1F7A4D",
-  statusWarning: "#B86A0A",
-  statusError: "#C4382A",
-  statusInfo: "#2F72C4",
-  statusSuccessBg: "#E3F2E9",
-  statusWarningBg: "#FBEFDC",
-  statusErrorBg: "#FBE7E3",
-  statusInfoBg: "#E6EFFA",
-  statusSuccessText: "#15603C",
-  statusWarningText: "#8B4C04",
-  statusErrorText: "#9E2A1F",
-  statusInfoText: "#1E5296",
+  statusSuccess: LIGHT_COLORS.statusSuccess,
+  statusWarning: LIGHT_COLORS.statusWarning,
+  statusError: LIGHT_COLORS.statusError,
+  statusInfo: LIGHT_COLORS.statusInfo,
+  statusSuccessBg: LIGHT_COLORS.statusSuccessBg,
+  statusWarningBg: LIGHT_COLORS.statusWarningBg,
+  statusErrorBg: LIGHT_COLORS.statusErrorBg,
+  statusInfoBg: LIGHT_COLORS.statusInfoBg,
+  statusSuccessText: LIGHT_COLORS.statusSuccessText,
+  statusWarningText: LIGHT_COLORS.statusWarningText,
+  statusErrorText: LIGHT_COLORS.statusErrorText,
+  statusInfoText: LIGHT_COLORS.statusInfoText,
   agentHues: ["#E9A13B", "#3F8FDB", "#7F69DE", "#DD5A4C", "#1F9A6A", "#B98A5E"],
 };
 
@@ -111,7 +112,7 @@ export const MORNING: QuietTones = {
 export const EVENING: QuietTones = {
   background: "#0D0D0D",
   surface: "#141414",
-  text: "#F5F2EC",
+  text: DARK_COLORS.textPrimary,
   textSecondary: "#B0ACA6",
   textTertiary: "#94908A",
   surfaceL1: "#141414",
@@ -121,16 +122,16 @@ export const EVENING: QuietTones = {
   borderLight: "#1F1F1F",
   borderDefault: "#2A2A2A",
   borderHeavy: "#3C3C3C",
-  brand: "#F5F2EC",
-  brandHover: "#E2DDD5",
+  brand: DARK_COLORS.cta,
+  brandHover: DARK_COLORS.ctaHover,
   brandFg: "#0D0D0D",
   brandAccentBg: "#212121",
-  focal: "#F5F2EC",
+  focal: DARK_COLORS.cta,
   focalSoft: "#212121",
-  focalText: "#F5F2EC",
+  focalText: DARK_COLORS.cta,
   onFocal: "#0D0D0D",
-  cta: "#F5F2EC",
-  ctaPressed: "#E2DDD5",
+  cta: DARK_COLORS.cta,
+  ctaPressed: DARK_COLORS.ctaHover,
   ctaFg: "#0D0D0D",
   controlFill: "#191919",
   controlActive: "#292929",
@@ -139,18 +140,18 @@ export const EVENING: QuietTones = {
   insetBg: "#080808",
   selectedBg: "#262626",
   selectedBorder: "#525252",
-  statusSuccess: "#7FD3A3",
-  statusWarning: "#E4B558",
-  statusError: "#F47F6E",
-  statusInfo: "#7DB2F0",
-  statusSuccessBg: "#142A1E",
-  statusWarningBg: "#2C2111",
-  statusErrorBg: "#2D1512",
-  statusInfoBg: "#132236",
-  statusSuccessText: "#A3E2BE",
-  statusWarningText: "#F4C87B",
-  statusErrorText: "#FAAFA3",
-  statusInfoText: "#A9CBF6",
+  statusSuccess: DARK_COLORS.statusSuccess,
+  statusWarning: DARK_COLORS.statusWarning,
+  statusError: DARK_COLORS.statusError,
+  statusInfo: DARK_COLORS.statusInfo,
+  statusSuccessBg: DARK_COLORS.statusSuccessBg,
+  statusWarningBg: DARK_COLORS.statusWarningBg,
+  statusErrorBg: DARK_COLORS.statusErrorBg,
+  statusInfoBg: DARK_COLORS.statusInfoBg,
+  statusSuccessText: DARK_COLORS.statusSuccessText,
+  statusWarningText: DARK_COLORS.statusWarningText,
+  statusErrorText: DARK_COLORS.statusErrorText,
+  statusInfoText: DARK_COLORS.statusInfoText,
   agentHues: ["#F2B44E", "#4A9FE8", "#8F78EE", "#F0705F", "#4CC38A", "#C9A27A"],
 };
 

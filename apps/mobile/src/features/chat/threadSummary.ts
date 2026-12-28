@@ -1,3 +1,4 @@
+import { classifyThreadGroup, formatThreadReplyCount } from "@opensecond/client-sync/threadViewModel";
 import type { AnchorThread } from "@/api";
 
 /** Formats an anchored task thread summary (`↳ <Title> · <state> · <done>/<total> · <N replies>`). */
@@ -7,8 +8,7 @@ export function formatAnchorSummary(thread: AnchorThread): string {
   if (thread.planDone != null && thread.planTotal != null && thread.planTotal > 0) {
     parts.push(`${thread.planDone}/${thread.planTotal}`);
   }
-  const replies = thread.replies === 1 ? "1 reply" : `${thread.replies} replies`;
-  parts.push(replies);
+  parts.push(formatThreadReplyCount(thread.replies));
   return `↳ ${parts.join(" · ")}`;
 }
 
@@ -29,8 +29,8 @@ export function branchTitleFromText(text: string): string {
  * then its title with its ticks when it has a plan.
  */
 export function anchorWhisper(thread: AnchorThread): { lead: string; title: string } {
-  const running = thread.live === "running" || thread.live === "queued";
-  const lead = running ? "Working on" : thread.status === "done" ? "Finished" : "Thread";
+  const group = classifyThreadGroup({ status: thread.status, live: thread.live ?? null });
+  const lead = group === "working" ? "Working on" : group === "resolved" ? "Finished" : "Thread";
   const ticks =
     thread.planDone != null && thread.planTotal != null && thread.planTotal > 0 ? ` (${thread.planDone}/${thread.planTotal})` : "";
   return { lead, title: `${thread.title}${ticks}` };
