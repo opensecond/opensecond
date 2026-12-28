@@ -1,4 +1,9 @@
+import { createDevicesClient } from "@opensecond/client-api/endpoints/devices";
+import { createNotesClient } from "@opensecond/client-api/endpoints/notes";
 import { createRoomNotificationsClient } from "@opensecond/client-api/endpoints/roomNotifications";
+import { createSettingsClient } from "@opensecond/client-api/endpoints/settings";
+import { createStateClient } from "@opensecond/client-api/endpoints/state";
+import { createTasksClient } from "@opensecond/client-api/endpoints/tasks";
 import { parseSse } from "../sse.ts";
 import type {
   BrowserInfo,
@@ -9,28 +14,8 @@ import type {
   ChromeReply,
   DarkEvent,
   DarkRoom,
-  EmberName,
-  EmberNameReply,
   EnvironmentsPage,
-  LoopReport,
-  MacStatus,
-  NoteSave,
-  NoteSaved,
-  NotesPage,
-  OnboardingOpenStepResponse,
-  OnboardingSeedResponse,
-  OnboardingStateResponse,
-  OnboardingStepAction,
-  OnboardingStepId,
-  OpenSecondState,
   Reply,
-  RoomTargetChange,
-  RoomTargetPage,
-  ScheduledPage,
-  SettingsChange,
-  SwitchAction,
-  SwitchPage,
-  WaitlistEntry,
   WhatsAppLink,
   WhatsAppRequest,
   WhatsAppState,
@@ -38,61 +23,40 @@ import type {
 } from "../types.ts";
 import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
-import { T30, T60, enc } from "./types.ts";
+import { T30 } from "./types.ts";
 
 export function createSettingsEndpoints(t: ApiTransport) {
-  const roomNotifications = createRoomNotificationsClient(toOpenSecondHttp(t));
+  const http = toOpenSecondHttp(t);
+  const roomNotifications = createRoomNotificationsClient(http);
+  const settings = createSettingsClient(http);
+  const state = createStateClient(http);
+  const devices = createDevicesClient(http);
+  const notes = createNotesClient(http);
+  const tasks = createTasksClient(http);
   return {
-    applySettings(change: SettingsChange): Promise<Reply & OpenSecondState> {
-      return t.post<Reply & OpenSecondState>("settings", change, T30);
-    },
-
-    getEmberName(signal?: AbortSignal): Promise<EmberName> {
-      return t.get<EmberName>("ember/name", undefined, { signal });
-    },
-
-    renameEmber(name: string | null): Promise<EmberNameReply> {
-      return t.post<EmberNameReply>("ember/name", { name });
-    },
-
-    getRoomTarget(room: number, signal?: AbortSignal): Promise<RoomTargetPage> {
-      return t.get<RoomTargetPage>(`rooms/${room}/target`, undefined, { signal });
-    },
-
-    setRoomTarget(room: number, change: RoomTargetChange): Promise<RoomTargetPage> {
-      return t.post<RoomTargetPage>(`rooms/${room}/target`, change);
-    },
+    applySettings: settings.apply,
+    getEmberName: settings.getEmberName,
+    renameEmber: settings.renameEmber,
+    getRoomTarget: settings.getRoomTarget,
+    setRoomTarget: settings.setRoomTarget,
 
     getRoomNotifications: roomNotifications.get,
     patchRoomNotifications: roomNotifications.patch,
 
-    getSwitches(signal?: AbortSignal): Promise<SwitchPage> {
-      return t.get<SwitchPage>("switches", undefined, { signal });
-    },
-
-    setSwitch(action: SwitchAction): Promise<SwitchPage> {
-      return t.post<SwitchPage>("switches", action, T30);
-    },
-
-    getEnvironments(signal?: AbortSignal): Promise<EnvironmentsPage> {
-      return t.get<EnvironmentsPage>("environments", undefined, { signal, ...T30 });
-    },
+    getSwitches: settings.getSwitches,
+    setSwitch: settings.setSwitch,
+    getEnvironments: settings.getEnvironments,
 
     checkEnvironment(id: string, kind: string): Promise<EnvironmentsPage> {
-      return t.post<EnvironmentsPage>("environments/check", { id, kind }, T60);
+      return settings.checkEnvironment({ id, kind });
     },
 
     chromeAction(action: ChromeAction): Promise<ChromeReply> {
       return t.post<ChromeReply>("chrome", action);
     },
 
-    getMacStatus(signal?: AbortSignal): Promise<MacStatus> {
-      return t.get<MacStatus>("mac", undefined, { signal, timeoutMs: 10_000 });
-    },
-
-    lockMac(): Promise<Reply> {
-      return t.post<Reply>("mac/lock", {}, { timeoutMs: 15_000 });
-    },
+    getMacStatus: devices.getMacStatus,
+    lockMac: devices.lockMac,
 
     getWhatsApp(signal?: AbortSignal): Promise<WhatsAppState> {
       return t.get<WhatsAppState>("whatsapp", undefined, { signal });
@@ -102,29 +66,16 @@ export function createSettingsEndpoints(t: ApiTransport) {
       return t.post<WhatsAppLink | WhatsAppSwitched | WhatsAppState>("whatsapp", request, T30);
     },
 
-    joinWaitlist(list: string): Promise<WaitlistEntry> {
-      return t.put<WaitlistEntry>(`waitlist/${enc(list)}`, undefined);
-    },
-
-    getLoopReport(signal?: AbortSignal): Promise<LoopReport> {
-      return t.get<LoopReport>("loop", undefined, { signal });
-    },
-
-    listScheduled(signal?: AbortSignal): Promise<ScheduledPage> {
-      return t.get<ScheduledPage>("scheduled", undefined, { signal });
-    },
+    joinWaitlist: settings.joinWaitlist,
+    getLoopReport: state.loopReport,
+    listScheduled: tasks.listScheduled,
 
     getCalendar(from: string, to: string, signal?: AbortSignal): Promise<CalendarPage> {
       return t.get<CalendarPage>("calendar", { from, to }, { signal, ...T30 });
     },
 
-    listNotes(signal?: AbortSignal): Promise<NotesPage> {
-      return t.get<NotesPage>("notes", undefined, { signal });
-    },
-
-    saveNote(note: NoteSave): Promise<NoteSaved> {
-      return t.post<NoteSaved>("notes", note);
-    },
+    listNotes: notes.list,
+    saveNote: notes.save,
 
     getDarkRoom(signal?: AbortSignal): Promise<DarkRoom> {
       return t.get<DarkRoom>("dark", undefined, { signal });
@@ -188,25 +139,11 @@ export function createSettingsEndpoints(t: ApiTransport) {
       return res.blob();
     },
 
-    getOnboarding(signal?: AbortSignal): Promise<OnboardingStateResponse> {
-      return t.get<OnboardingStateResponse>("onboarding", undefined, signal);
-    },
-
-    seedOnboarding(): Promise<OnboardingSeedResponse> {
-      return t.post<OnboardingSeedResponse>("onboarding/seed");
-    },
-
-    openOnboardingStep(stepId: OnboardingStepId): Promise<OnboardingOpenStepResponse> {
-      return t.post<OnboardingOpenStepResponse>(`onboarding/steps/${enc(stepId)}/open`);
-    },
-
-    applyOnboardingStepAction(stepId: OnboardingStepId, action: OnboardingStepAction): Promise<OnboardingStateResponse> {
-      return t.post<OnboardingStateResponse>(`onboarding/steps/${enc(stepId)}`, { action });
-    },
-
-    dismissOnboarding(): Promise<OnboardingStateResponse> {
-      return t.post<OnboardingStateResponse>("onboarding/dismiss");
-    },
+    getOnboarding: settings.getOnboarding,
+    seedOnboarding: settings.seedOnboarding,
+    openOnboardingStep: settings.openOnboardingStep,
+    applyOnboardingStepAction: settings.applyOnboardingStep,
+    dismissOnboarding: settings.dismissOnboarding,
   };
 }
 

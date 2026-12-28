@@ -1968,4 +1968,205 @@ describe("OpenSecondApiClient shared endpoint delegation (Wave 3C)", () => {
     ]);
     expect(calls[12]?.body).toEqual({ text: "ping", files: [{ name: "a.txt", url: "/u/a.txt", kind: "file", path: "" }] });
   });
+
+  it("delegates auth and theme endpoints with exact paths, bodies, and AbortSignal forwarding", async () => {
+    const calls: Array<{ method: string; url: string; body: unknown; signal?: AbortSignal | null }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      accessToken: "tok-auth",
+      fetchImpl: (input, init) => {
+        calls.push({
+          method: init?.method ?? "GET",
+          url: urlString(input),
+          body: parseJsonBody(init?.body),
+          signal: init?.signal,
+        });
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      },
+    });
+    const ctrl = new AbortController();
+
+    await client.health(ctrl.signal);
+    await client.linkStatement({ account: "acct-1", relayDomain: "relay.example" });
+    await client.authStatus();
+    await client.pair({ code: "ABCD-EFGH" });
+    await client.mintPairingCode();
+    await client.getSetup(ctrl.signal);
+    await client.getTheme(ctrl.signal);
+    await client.postTheme({ appearance: "dark" }, ctrl.signal);
+
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://127.0.0.1:18990", "")}`)).toEqual([
+      "GET /health",
+      "POST /api/connect/link-statement",
+      "GET /api/auth/status",
+      "POST /api/auth/pair",
+      "POST /api/auth/pair/new",
+      "GET /api/setup",
+      "GET /api/theme",
+      "POST /api/theme",
+    ]);
+    expect(calls[1]?.body).toEqual({ account: "acct-1", relayDomain: "relay.example" });
+    expect(calls[3]?.body).toEqual({ code: "ABCD-EFGH" });
+    expect(calls[4]?.body).toEqual({});
+    expect(calls[7]?.body).toEqual({ appearance: "dark" });
+
+    const abortErr = new Error("caller aborted");
+    const abortCtrl = new AbortController();
+    const abortingClient = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      fetchImpl: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal?.reason instanceof Error ? init.signal.reason : new Error("aborted")),
+            { once: true },
+          );
+          abortCtrl.abort(abortErr);
+        }),
+    });
+    await expect(abortingClient.health(abortCtrl.signal)).rejects.toBe(abortErr);
+  });
+
+  it("delegates settings, notes, tasks, devices, memory, plugins, sessions, and providers endpoints cleanly", async () => {
+    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    const client = new OpenSecondApiClient({
+      baseUrl: "http://127.0.0.1:18990",
+      accessToken: "tok-rest",
+      fetchImpl: (input, init) => {
+        const url = urlString(input);
+        const method = init?.method ?? "GET";
+        calls.push({ method, url, body: parseJsonBody(init?.body) });
+        const reply = url.includes("/api/machines")
+          ? { machines: [{ name: "mac-1" }] }
+          : url.includes("/api/tasks?")
+            ? { tasks: [] }
+            : { ok: true };
+        return Promise.resolve(jsonResponse(200, reply));
+      },
+    });
+    const ctrl = new AbortController();
+
+    await client.applySettings({ busySendMode: "queue" });
+    await client.getEmberName(ctrl.signal);
+    await client.renameEmber("Ember");
+    await client.getRoomTarget(3, ctrl.signal);
+    await client.setRoomTarget(3, { target: "auto" });
+    await client.getSwitches(ctrl.signal);
+    await client.setSwitch({ kind: "mcp", name: "linear", on: true });
+    await client.getEnvironments(ctrl.signal);
+    await client.checkEnvironment("claude", "check");
+    await client.getMacStatus(ctrl.signal);
+    await client.lockMac();
+    await client.joinWaitlist("sharing");
+    await client.getLoopReport(ctrl.signal);
+    await client.listScheduled(ctrl.signal);
+    await client.listNotes(ctrl.signal);
+    await client.saveNote({ uid: "n-1", text: "Hello" });
+    await client.getOnboarding(ctrl.signal);
+    await client.seedOnboarding();
+    await client.openOnboardingStep("connect_apps");
+    await client.applyOnboardingStepAction("memory", "ack");
+    await client.dismissOnboarding();
+    await client.getFacts(ctrl.signal);
+    await client.getFacts({ spaceId: 2 }, ctrl.signal);
+    await client.getFactForgetPreview("f-1", ctrl.signal);
+    await client.getPlugins(ctrl.signal);
+    await client.getExternalPlugins(ctrl.signal);
+    await client.installExternalPlugin({ endpointUrl: "http://127.0.0.1:4100" });
+    await client.approveExternalPlugin("ext-1", { enable: true });
+    await client.updateExternalPlugin("ext-1", { enabled: false });
+    await client.probeExternalPlugin("ext-1");
+    await client.deleteExternalPlugin("ext-1");
+    await client.proxyExternalPlugin("ext-1", { path: "/status" });
+    await client.getIntakePrivacy(ctrl.signal);
+    await client.setIntakePrivacy({ localOnlyChats: ["chat-1"] });
+    await client.getBuiltinAi();
+    await client.setBuiltinAi({ mode: "local" });
+    await client.testBuiltinAi({ mode: "local" });
+    await client.putLiteToken("lite-1");
+    await client.startEngineSetup("laptop", { engine: "codex" });
+    await client.getEngineSetup("laptop", "job-9", ctrl.signal);
+    const machines = await client.listMachines(ctrl.signal, { history: false });
+    await client.listJobs(ctrl.signal, { fresh: true });
+    await client.stopJob({ id: "j-1" });
+    await client.listRunners(ctrl.signal);
+    await client.createRunnerCode("https://hut.example");
+    await client.createRunnerCode(null);
+    await client.getTask(77, ctrl.signal);
+    await client.messageTask(77, { text: "go", files: [{ name: "a.txt", url: "/u/a.txt", kind: "file" }] });
+    await client.resetRoomSession(3);
+    await client.getAgentBrain("main", ctrl.signal);
+    await client.putAgentBrain("main", { policyId: "default" });
+
+    expect(machines.machines[0]?.history).toEqual([]);
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://127.0.0.1:18990", "")}`)).toEqual([
+      "POST /api/settings",
+      "GET /api/ember/name",
+      "POST /api/ember/name",
+      "GET /api/rooms/3/target",
+      "POST /api/rooms/3/target",
+      "GET /api/switches",
+      "POST /api/switches",
+      "GET /api/environments",
+      "POST /api/environments/check",
+      "GET /api/mac",
+      "POST /api/mac/lock",
+      "PUT /api/waitlist/sharing",
+      "GET /api/loop",
+      "GET /api/scheduled",
+      "GET /api/notes",
+      "POST /api/notes",
+      "GET /api/onboarding",
+      "POST /api/onboarding/seed",
+      "POST /api/onboarding/steps/connect_apps/open",
+      "POST /api/onboarding/steps/memory",
+      "POST /api/onboarding/dismiss",
+      "GET /api/facts",
+      "GET /api/facts?spaceId=2",
+      "GET /api/facts/forget?id=f-1",
+      "GET /api/plugins",
+      "GET /api/plugins/external",
+      "POST /api/plugins/external/install",
+      "POST /api/plugins/external/ext-1/approve",
+      "PATCH /api/plugins/external/ext-1",
+      "POST /api/plugins/external/ext-1/probe",
+      "DELETE /api/plugins/external/ext-1",
+      "POST /api/plugins/external/ext-1/proxy",
+      "GET /api/privacy/intake",
+      "PUT /api/privacy/intake",
+      "GET /api/settings/builtin-ai",
+      "PUT /api/settings/builtin-ai",
+      "POST /api/settings/builtin-ai/test",
+      "PUT /api/account/lite-token",
+      "POST /api/runners/laptop/setup-engine",
+      "GET /api/runners/laptop/setup-engine/job-9",
+      "GET /api/machines?history=0",
+      "GET /api/jobs?fresh=1",
+      "POST /api/jobs/stop",
+      "GET /api/runners",
+      "POST /api/runners/codes",
+      "POST /api/runners/codes",
+      "GET /api/tasks/77",
+      "POST /api/tasks/77/message",
+      "POST /api/rooms/3/session/reset",
+      "GET /api/agents/main/brain",
+      "PUT /api/agents/main/brain",
+    ]);
+    expect(calls[8]?.body).toEqual({ id: "claude", kind: "check" });
+    expect(calls[10]?.body).toEqual({});
+    expect(calls[11]?.body).toEqual({});
+    expect(calls[15]?.body).toEqual({ uid: "n-1", text: "Hello" });
+    expect(calls[17]?.body).toEqual({});
+    expect(calls[18]?.body).toEqual({});
+    expect(calls[19]?.body).toEqual({ action: "ack" });
+    expect(calls[20]?.body).toEqual({});
+    expect(calls[29]?.body).toEqual({});
+    expect(calls[31]?.body).toEqual({ path: "/status" });
+    expect(calls[42]?.body).toEqual({ id: "j-1" });
+    expect(calls[44]?.body).toEqual({ server: "https://hut.example" });
+    expect(calls[45]?.body).toEqual({});
+    expect(calls[47]?.body).toEqual({ text: "go", files: [{ name: "a.txt", url: "/u/a.txt", kind: "file", path: "" }] });
+    expect(calls[48]?.body).toEqual({});
+    expect(calls[50]?.body).toEqual({ policyId: "default" });
+  });
 });

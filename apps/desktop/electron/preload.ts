@@ -126,6 +126,10 @@ const bridge: OpenSecondBridge = {
     upsertRoomMessages: (serverUrl, roomId, messages, options) =>
       ipcRenderer.invoke(IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES, { serverUrl, roomId, messages, ...options }),
     searchMessages: (serverUrl, query, roomIds) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_SEARCH_MESSAGES, { serverUrl, query, roomIds }),
+    enqueueOutbox: (req) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_OUTBOX_ENQUEUE, req),
+    listOutbox: (serverUrl, statuses) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_OUTBOX_LIST, { serverUrl, statuses }),
+    markOutboxRetry: (req) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_OUTBOX_MARK_RETRY, req),
+    removeOutbox: (serverUrl, clientId) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_OUTBOX_REMOVE, { serverUrl, clientId }),
     clearServer: (serverUrl) => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_CLEAR_SERVER, serverUrl),
     clearAll: () => ipcRenderer.invoke(IPC_CHANNELS.MIRROR_CLEAR_ALL),
   },

@@ -1,27 +1,11 @@
+import { createScopesClient } from "@opensecond/client-api/endpoints/scopes";
+import { createTasksClient } from "@opensecond/client-api/endpoints/tasks";
 import { createThreadsClient } from "@opensecond/client-api/endpoints/threads";
-import type {
-  Goal,
-  GoalCompass,
-  GoalLinkWrite,
-  GoalLinks,
-  GoalPatch,
-  Issue,
-  NewTaskReply,
-  NewTaskRequest,
-  SnoozeNudge,
-  TaskMessageRequest,
-  TaskMessageResult,
-  TaskPage,
-  TaskPatch,
-  TasksPage,
-  TasksQuery,
-  ThreadDetail,
-} from "../types.ts";
-import { ASSISTANT, TASK_PATH } from "../wire.ts";
+import type { Issue, TaskPatch, TasksQuery, ThreadDetail } from "../types.ts";
+import { ASSISTANT } from "../wire.ts";
 import { ApiError } from "./errors.ts";
 import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
-import { T30, enc, filesFor } from "./types.ts";
 
 function isUnsupportedThreadRoute(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 501);
@@ -72,7 +56,10 @@ function threadDetailToIssue(detail: ThreadDetail, fallbackTaskId: number): Issu
 }
 
 export function createThreadsEndpoints(t: ApiTransport) {
-  const threads = createThreadsClient(toOpenSecondHttp(t));
+  const http = toOpenSecondHttp(t);
+  const threads = createThreadsClient(http);
+  const tasks = createTasksClient(http);
+  const scopes = createScopesClient(http);
 
   async function renameViaThread(id: number, title: string, roomId?: number | null): Promise<Issue> {
     const ref = roomId != null ? String(roomId) : `task:${id}`;
@@ -81,7 +68,7 @@ export function createThreadsEndpoints(t: ApiTransport) {
       return threadDetailToIssue(detail, id);
     } catch (err) {
       if (!isUnsupportedThreadRoute(err)) throw err;
-      return t.patch<Issue>(`${TASK_PATH}${id}`, { title });
+      return tasks.patch(id, { title });
     }
   }
 
@@ -97,75 +84,33 @@ export function createThreadsEndpoints(t: ApiTransport) {
     listThreadDelegations: threads.listDelegations,
     cancelThreadDelegation: threads.cancelDelegation,
 
-    async listTasks(query: TasksQuery = {}): Promise<Issue[]> {
-      const page = await t.get<TasksPage>("tasks", {
-        q: query.q ?? "",
-        limit: query.limit,
-        project: query.project,
-        closed: query.closed ? 1 : undefined,
-        archived: query.archived ? 1 : undefined,
-        area: query.area,
-        status: query.status?.join(","),
-        owner: query.owner,
-        spaceId: query.spaceId,
-        channelId: query.channelId,
-      });
-      return page.tasks;
+    listTasks(query: TasksQuery = {}, signal?: AbortSignal): Promise<Issue[]> {
+      return tasks.list({ ...query, q: query.q ?? "" }, signal);
     },
 
-    createTask(request: NewTaskRequest): Promise<NewTaskReply> {
-      return t.post<NewTaskReply>("tasks", request);
-    },
+    createTask: tasks.create,
 
     patchTask(id: number, patch: TaskPatch): Promise<Issue> {
       if (typeof patch.title === "string" && patch.spaceId === undefined && patch.channelId === undefined) {
         return renameViaThread(id, patch.title);
       }
-      return t.patch<Issue>(`${TASK_PATH}${id}`, patch);
+      return tasks.patch(id, patch);
     },
 
-    getTask(id: number, signal?: AbortSignal): Promise<TaskPage> {
-      return t.get<TaskPage>(`tasks/${id}`, undefined, { signal });
-    },
+    getTask: tasks.get,
 
     renameTask(id: number, title: string, roomId?: number | null): Promise<Issue> {
       return renameViaThread(id, title, roomId);
     },
 
-    messageTask(id: number, request: TaskMessageRequest): Promise<TaskMessageResult> {
-      return t.post<TaskMessageResult>(`tasks/${id}/message`, { text: request.text, files: filesFor(request.files) }, T30);
-    },
-
-    getGoalsCompass(signal?: AbortSignal): Promise<GoalCompass> {
-      return t.get<GoalCompass>("goals/compass", undefined, signal);
-    },
-
-    patchGoal(id: number, patch: GoalPatch): Promise<Goal> {
-      return t.patch<Goal>(`goals/${enc(id)}`, patch);
-    },
-
-    getGoalLinks(id: number, signal?: AbortSignal): Promise<GoalLinks> {
-      return t.get<GoalLinks>(`goals/${enc(id)}/links`, undefined, signal);
-    },
-
-    putGoalLinks(id: number, links: GoalLinkWrite[]): Promise<GoalLinks> {
-      return t.put<GoalLinks>(`goals/${enc(id)}/links`, { links });
-    },
-
-    addGoalLink(id: number, link: GoalLinkWrite): Promise<GoalLinks> {
-      return t.post<GoalLinks>(`goals/${enc(id)}/links`, link);
-    },
-
-    deleteGoalLink(id: number, link: GoalLinkWrite): Promise<GoalLinks> {
-      return t.del<GoalLinks>(`goals/${enc(id)}/links`, {
-        targetKind: link.targetKind,
-        targetId: link.targetId,
-      });
-    },
-
-    snoozeGoalNudge(id: number, body?: SnoozeNudge): Promise<Goal> {
-      return t.post<Goal>(`goals/${enc(id)}/nudge/snooze`, body ?? {});
-    },
+    messageTask: tasks.sendMessage,
+    getGoalsCompass: scopes.getGoalsCompass,
+    patchGoal: scopes.patchGoal,
+    getGoalLinks: scopes.getGoalLinks,
+    putGoalLinks: scopes.putGoalLinks,
+    addGoalLink: scopes.addGoalLink,
+    deleteGoalLink: scopes.deleteGoalLink,
+    snoozeGoalNudge: scopes.snoozeGoalNudge,
   };
 }
 

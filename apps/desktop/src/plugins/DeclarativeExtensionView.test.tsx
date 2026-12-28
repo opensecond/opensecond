@@ -3,7 +3,12 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HealthConfigUpdateRequest, HealthPluginSummaryResponse } from "@opensecond/api-types";
 import { createClientKernel, type HostHttpClient } from "@opensecond/client-kernel";
-import type { DeclarativeViewProvider, ExtensionViewActionEvent, ExtensionViewDocument } from "@opensecond/client-kernel/ui";
+import type {
+  DeclarativeViewProvider,
+  ExtensionViewActionEvent,
+  ExtensionViewDocument,
+  ExtensionViewNode,
+} from "@opensecond/client-kernel/ui";
 import { HEALTH_PLUGIN_ID, createHealthDeclarativeViewProvider, createHealthSummaryStore } from "@opensecond/ext-health";
 import type { PluginDescriptor } from "@/api/types.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -319,5 +324,143 @@ describe("DeclarativeExtensionView", () => {
     await waitFor(() => {
       expect(onUpdateConfig).toHaveBeenCalledWith({ turnContextEnabled: false });
     });
+  });
+
+  it("supports custom testId, bare single-section rendering, and node/action data-testid propagation", () => {
+    const { container, rerender } = render(
+      <DeclarativeExtensionView
+        testId="custom-root-panel"
+        document={fullDocument}
+        nodeTestIdMap={{ "metric-latency": "mapped-latency", "row-alpha": "mapped-alpha" }}
+        actionTestIdMap={{ run: "mapped-run-btn", reconnect: "mapped-reconnect-btn" }}
+      />,
+    );
+
+    expect(screen.getByTestId("custom-root-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("declarative-view-demo-view")).not.toBeInTheDocument();
+    expect(screen.getByTestId("kpis")).toBeInTheDocument();
+    expect(screen.getByTestId("k1")).toBeInTheDocument();
+    expect(screen.getByTestId("mapped-latency")).toBeInTheDocument();
+    expect(screen.getByTestId("toggle-sync")).toBeInTheDocument();
+    expect(screen.getByTestId("mapped-alpha")).toBeInTheDocument();
+    expect(screen.getByTestId("actions")).toBeInTheDocument();
+    expect(screen.getByTestId("mapped-run-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("notice-1")).toBeInTheDocument();
+    expect(screen.getByTestId("mapped-reconnect-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("collapsible-sec")).toBeInTheDocument();
+
+    const sidebarDoc: ExtensionViewDocument = {
+      id: "sidebar-doc",
+      title: "Sidebar Title",
+      nodes: [
+        {
+          kind: "section",
+          id: "sidebar-section",
+          title: "Sidebar",
+          collapsible: true,
+          defaultExpanded: true,
+          children: [
+            {
+              kind: "notice",
+              id: "sidebar-empty",
+              tone: "neutral",
+              title: "Nothing yet",
+              action: { id: "open_settings", label: "Configure" },
+            },
+            {
+              kind: "list_row",
+              id: "prep-1",
+              title: "Prep item",
+            },
+          ],
+        },
+      ],
+    };
+
+    rerender(
+      <DeclarativeExtensionView bare document={sidebarDoc} nodeTestIdMap={(id) => (id.startsWith("prep-") ? `mapped-${id}` : undefined)} />,
+    );
+
+    expect(container.firstElementChild?.tagName).toBe("SECTION");
+    expect(screen.getByTestId("sidebar-section")).toBeInTheDocument();
+    expect(screen.queryByText("Sidebar Title")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-empty-action")).toBeInTheDocument();
+    expect(screen.getByTestId("mapped-prep-1")).toBeInTheDocument();
+  });
+
+  it("renders select fields in segmentedFieldIds as a radiogroup and updates collapsible sections dynamically", () => {
+    const events: ExtensionViewActionEvent[] = [];
+    let currentDoc: ExtensionViewDocument = {
+      id: "dyn-doc",
+      nodes: [
+        {
+          kind: "field",
+          id: "mode-select",
+          label: "Mode",
+          fieldKind: "select",
+          value: "active",
+          options: [
+            { value: "active", label: "Active" },
+            { value: "shadow", label: "Shadow" },
+          ],
+          actionId: "mode.set",
+        },
+        {
+          kind: "section",
+          id: "dyn-sec",
+          title: "Dynamic Section",
+          collapsible: true,
+          defaultExpanded: true,
+          children: [{ kind: "metric_row", id: "dyn-child", label: "Inside", value: "OK" }],
+        },
+      ],
+    };
+    const listeners = new Set<() => void>();
+    const provider: DeclarativeViewProvider = {
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      getDocument: () => currentDoc,
+      onAction: (evt) => {
+        events.push(evt);
+      },
+    };
+
+    const emitDoc = (next: ExtensionViewDocument) => {
+      act(() => {
+        currentDoc = next;
+        for (const listener of listeners) listener();
+      });
+    };
+
+    render(
+      <DeclarativeExtensionView provider={provider} segmentedFieldIds={["mode-select"]} nodeTestIdMap={{ "mode-select": "mode-ctrl" }} />,
+    );
+
+    expect(screen.getByTestId("mode-ctrl")).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Mode" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Shadow" }));
+    expect(events).toEqual([{ actionId: "mode.set", value: "shadow" }]);
+
+    // Starts expanded; defaultExpanded flips to false -> collapses; user click expands again.
+    expect(screen.getByTestId("dyn-child")).toBeInTheDocument();
+    emitDoc({
+      ...currentDoc,
+      nodes: [
+        currentDoc.nodes[0]!,
+        { ...(currentDoc.nodes[1] as Extract<ExtensionViewNode, { kind: "section" }>), defaultExpanded: false },
+      ],
+    });
+    expect(screen.queryByTestId("dyn-child")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Dynamic Section/ }));
+    expect(screen.getByTestId("dyn-child")).toBeInTheDocument();
+
+    // Flipping back false then true auto-expands.
+    emitDoc({
+      ...currentDoc,
+      nodes: [currentDoc.nodes[0]!, { ...(currentDoc.nodes[1] as Extract<ExtensionViewNode, { kind: "section" }>), defaultExpanded: true }],
+    });
+    expect(screen.getByTestId("dyn-child")).toBeInTheDocument();
   });
 });

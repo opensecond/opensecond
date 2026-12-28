@@ -1,5 +1,12 @@
 import type { OpenSecondState } from "@opensecond/api-types";
-import type { HydratedMirrorState, MirrorChatMsg, MirrorRoomRecord, MirrorSyncMeta } from "@opensecond/client-sync/mappers";
+import type {
+  HydratedMirrorState,
+  MirrorChatMsg,
+  MirrorOutboxRecord,
+  MirrorRoomRecord,
+  MirrorSyncMeta,
+  OutboxStatus,
+} from "@opensecond/client-sync/mappers";
 import type { ApplySyncEnvelopeOptions, MirrorMessageSearchHit, SyncEnvelopeInput } from "@opensecond/client-sync/mirrorDb";
 
 export type DesktopPlatform = "darwin" | "win32" | "linux" | (string & {});
@@ -349,6 +356,34 @@ export interface MirrorSearchMessagesRequest {
   roomIds?: readonly number[];
 }
 
+export interface MirrorOutboxEnqueueRequest {
+  serverUrl: string;
+  clientId: string;
+  kind?: string;
+  roomId?: number | null;
+  payload: unknown;
+  status?: "pending" | "failed";
+  lastError?: string | null;
+}
+
+export interface MirrorOutboxListRequest {
+  serverUrl: string;
+  statuses?: readonly OutboxStatus[];
+}
+
+export interface MirrorOutboxMarkRetryRequest {
+  serverUrl: string;
+  clientId: string;
+  lastError: string;
+  nextAttemptAt?: string | null;
+  status?: "pending" | "failed";
+}
+
+export interface MirrorOutboxRemoveRequest {
+  serverUrl: string;
+  clientId: string;
+}
+
 export interface DesktopMirrorBridge {
   hydrateColdState: (serverUrl: string, activeRoomId: number, messageLimit?: number) => Promise<HydratedMirrorState | null>;
   hydrateTopRooms: (
@@ -372,6 +407,10 @@ export interface DesktopMirrorBridge {
     options?: { hasEarlier?: boolean; replaceAllForRoom?: boolean },
   ) => Promise<boolean>;
   searchMessages: (serverUrl: string, query: string, roomIds?: readonly number[]) => Promise<MirrorMessageSearchHit[]>;
+  enqueueOutbox?: (req: MirrorOutboxEnqueueRequest) => Promise<MirrorOutboxRecord | null>;
+  listOutbox?: (serverUrl: string, statuses?: readonly OutboxStatus[]) => Promise<MirrorOutboxRecord[]>;
+  markOutboxRetry?: (req: MirrorOutboxMarkRetryRequest) => Promise<boolean>;
+  removeOutbox?: (serverUrl: string, clientId: string) => Promise<boolean>;
   clearServer: (serverUrl: string) => Promise<void>;
   clearAll: () => Promise<void>;
 }
@@ -504,6 +543,10 @@ export const IPC_CHANNELS = {
   MIRROR_INGEST_LEGACY_STATE: "opensecond:mirror:ingestLegacyState",
   MIRROR_UPSERT_ROOM_MESSAGES: "opensecond:mirror:upsertRoomMessages",
   MIRROR_SEARCH_MESSAGES: "opensecond:mirror:searchMessages",
+  MIRROR_OUTBOX_ENQUEUE: "opensecond:mirror:outboxEnqueue",
+  MIRROR_OUTBOX_LIST: "opensecond:mirror:outboxList",
+  MIRROR_OUTBOX_MARK_RETRY: "opensecond:mirror:outboxMarkRetry",
+  MIRROR_OUTBOX_REMOVE: "opensecond:mirror:outboxRemove",
   MIRROR_CLEAR_SERVER: "opensecond:mirror:clearServer",
   MIRROR_CLEAR_ALL: "opensecond:mirror:clearAll",
   MEDIA_CACHE_GET: "opensecond:mediaCache:get",

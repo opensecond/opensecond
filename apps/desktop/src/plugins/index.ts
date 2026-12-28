@@ -24,6 +24,7 @@ export {
   getDesktopKernelVersion,
   isDesktopKernelBoundToStore,
   markDesktopKernelBoundStore,
+  notifyDesktopKernelChange,
   setDesktopKernel,
   subscribeDesktopKernel,
 } from "./kernelRef.ts";

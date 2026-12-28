@@ -1,14 +1,12 @@
-import { Suspense, lazy, useState } from "react";
+import { useState } from "react";
 import { formatMemoryActiveCuesKpi, formatMemoryFactsKpi, formatMemoryLearningKpi } from "@opensecond/ext-memory/model";
 import type { MemoryConfigUpdateRequest, MemoryProfileResponse } from "@/api/types.ts";
 import { Badge, Button, Icon, SegmentedControl, Select } from "@/design-system/index.ts";
 import { PluginSettingsCard } from "@/plugins/PluginSettingsKit.tsx";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
-import type { MemoryCognitionTab } from "./MemoryCognitionPanel.tsx";
+import MemoryCognitionPanel, { type MemoryCognitionTab } from "./MemoryCognitionPanel.tsx";
 import { refreshMemorySummary, setMemoryConfigInCache, useMemorySummary } from "./memorySummaryCache.ts";
-
-const LazyMemoryCognitionPanel = lazy(() => import("./MemoryCognitionPanel.tsx"));
 
 /** Lazy `settings.panel` card inside Settings -> Connections displaying Memory & Cognition controls. */
 export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps) {
@@ -192,16 +190,14 @@ export function MemorySettingsPanel({ plugin, events }: PluginSlotComponentProps
             />
           </div>
           {activeTab && (
-            <Suspense fallback={null}>
-              <LazyMemoryCognitionPanel
-                tab={activeTab}
-                spaceId={numericSpaceId}
-                spaces={spaces}
-                onMutated={() => {
-                  refreshMemorySummary(client).catch(() => undefined);
-                }}
-              />
-            </Suspense>
+            <MemoryCognitionPanel
+              tab={activeTab}
+              spaceId={numericSpaceId}
+              spaces={spaces}
+              onMutated={() => {
+                refreshMemorySummary(client).catch(() => undefined);
+              }}
+            />
           )}
         </div>
       )}

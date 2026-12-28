@@ -1,40 +1,19 @@
-import type {
-  AuthReply,
-  AuthStatus,
-  HealthResponse,
-  LinkStatementRequest,
-  PairRequest,
-  PairingCode,
-  SetupPage,
-  SignedLink,
-} from "../types.ts";
+import { createAuthClient } from "@opensecond/client-api/endpoints/auth";
+import { createStateClient } from "@opensecond/client-api/endpoints/state";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
 
 export function createAuthEndpoints(t: ApiTransport) {
+  const http = toOpenSecondHttp(t);
+  const auth = createAuthClient(http);
+  const state = createStateClient(http);
   return {
-    health(signal?: AbortSignal): Promise<HealthResponse> {
-      return t.get<HealthResponse>("/health", undefined, { signal, timeoutMs: 12_000 });
-    },
-
-    linkStatement(req: LinkStatementRequest): Promise<SignedLink> {
-      return t.post<SignedLink>("connect/link-statement", req);
-    },
-
-    authStatus(): Promise<AuthStatus> {
-      return t.get<AuthStatus>("auth/status");
-    },
-
-    pair(req: PairRequest): Promise<AuthReply> {
-      return t.post<AuthReply>("auth/pair", req);
-    },
-
-    mintPairingCode(): Promise<PairingCode> {
-      return t.post<PairingCode>("auth/pair/new", {});
-    },
-
-    getSetup(signal?: AbortSignal): Promise<SetupPage> {
-      return t.get<SetupPage>("setup", undefined, { signal });
-    },
+    health: state.health,
+    linkStatement: auth.linkStatement,
+    authStatus: auth.status,
+    pair: auth.pair,
+    mintPairingCode: auth.mintPairingCode,
+    getSetup: auth.getSetup,
   };
 }
 

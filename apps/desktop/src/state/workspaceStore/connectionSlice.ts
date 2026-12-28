@@ -1,3 +1,4 @@
+import type { MirrorOutboxRecord } from "@opensecond/client-sync/mappers";
 import {
   buildReachabilityProbeTargets,
   classifyServerFailure,
@@ -7,6 +8,7 @@ import {
 import { ApiError } from "@/api/client.ts";
 import { FailoverController, isTransportFailure, NO_INTERNET_ERROR, SLOW_CONNECTION_ERROR } from "@/api/failover.ts";
 import { SessionKeeper } from "@/api/sessionKeeper.ts";
+import type { BusySendMode } from "@/api/types.ts";
 import { clearHeicPreviewCache } from "@/features/fileViewer/heicClient.ts";
 import { clearDesktopOpsOutbox, loadDesktopOpsOutbox } from "@/features/chat/opsOutbox.ts";
 import { clearRoomIconCaches } from "@/features/notifications/roomIconRenderer.ts";
@@ -18,7 +20,67 @@ import { clearServerOfflineCache, hydrateWorkspaceFromMirrorOrCache } from "../o
 import { extractRoomNotificationsMap, revokeAllAttachments } from "./helpers.ts";
 import { rememberLastServer } from "./preferences.ts";
 import { pruneStoreRooms } from "./roomMemoryLru.ts";
-import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
+import type { FailedOutgoing, WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
+
+function decodePersistedOutbox(rows: readonly MirrorOutboxRecord[]): Record<number, FailedOutgoing[]> {
+  const result: Record<number, FailedOutgoing[]> = {};
+  for (const row of rows) {
+    if (row.kind !== "send_message") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.payloadJson) as unknown;
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const payload = parsed as Partial<FailedOutgoing>;
+    const room =
+      typeof payload.room === "number" && Number.isInteger(payload.room) && payload.room > 0
+        ? payload.room
+        : typeof row.roomId === "number" && Number.isInteger(row.roomId) && row.roomId > 0
+          ? row.roomId
+          : null;
+    if (room === null) continue;
+    const text = typeof payload.text === "string" ? payload.text : "";
+    const files = Array.isArray(payload.files) ? payload.files : [];
+    const quotes = Array.isArray(payload.quotes) ? payload.quotes : undefined;
+    const replyTargets = Array.isArray(payload.replyTargets) ? payload.replyTargets : undefined;
+    if (!text && files.length === 0 && (!quotes || quotes.length === 0) && (!replyTargets || replyTargets.length === 0)) {
+      continue;
+    }
+    const clientId = typeof payload.clientId === "string" && payload.clientId.trim() ? payload.clientId : row.clientId;
+    const localId = typeof payload.localId === "string" && payload.localId.trim() ? payload.localId : `outbox-${row.clientId}`;
+    const retryable = row.status === "failed" ? false : typeof payload.retryable === "boolean" ? payload.retryable : true;
+    const error =
+      typeof row.lastError === "string" && row.lastError.trim()
+        ? row.lastError
+        : typeof payload.error === "string" && payload.error.trim()
+          ? payload.error
+          : "Waiting to resend…";
+    const at =
+      typeof payload.at === "string" && payload.at.trim() ? payload.at : row.createdAt?.trim() ? row.createdAt : new Date().toISOString();
+    const mode: BusySendMode | undefined = payload.mode === "queue" || payload.mode === "interrupt" ? payload.mode : undefined;
+    const item: FailedOutgoing = {
+      localId,
+      clientId,
+      retryable,
+      room,
+      text,
+      files,
+      ...(typeof payload.replyTo === "number" ? { replyTo: payload.replyTo } : {}),
+      ...(typeof payload.replyQuote === "string" ? { replyQuote: payload.replyQuote } : {}),
+      ...(quotes && quotes.length > 0 ? { quotes } : {}),
+      ...(replyTargets && replyTargets.length > 0 ? { replyTargets } : {}),
+      ...(mode ? { mode } : {}),
+      error,
+      at,
+    };
+    const bucket = result[room] ?? [];
+    bucket.push(item);
+    result[room] = bucket;
+  }
+  return result;
+}
 
 type ConnectionSlice = Pick<
   WorkspaceState,
@@ -147,6 +209,7 @@ export function createConnectionSlice(
               set({
                 connectionMode: "signed_out",
                 sseConnected: false,
+                failedSends: {},
                 opsOutboxByMessage: {},
                 lastError: "This device was signed out of the hut. Pair it again to reconnect.",
               });
@@ -282,6 +345,43 @@ export function createConnectionSlice(
 
       const room = get().activeRoom;
       const normalizedCacheUrl = ctrl.getPrimaryClient().getBaseUrl();
+      const listOutbox = getDesktopBridge().mirror?.listOutbox;
+      if (listOutbox) {
+        listOutbox(normalizedCacheUrl, ["pending", "sending", "failed"])
+          .then((rows) => {
+            if (myConnectGen !== rt.connectGeneration || keeper?.isSignedOut() || get().connectionMode === "signed_out") return;
+            if (!Array.isArray(rows) || rows.length === 0) return;
+            const decoded = decodePersistedOutbox(rows);
+            const roomEntries = Object.entries(decoded);
+            if (roomEntries.length === 0) return;
+            let hasRetryable = false;
+            set((prev) => {
+              if (myConnectGen !== rt.connectGeneration || keeper?.isSignedOut() || prev.connectionMode === "signed_out") return prev;
+              const nextFailedSends = { ...prev.failedSends };
+              for (const [rawRoomId, incoming] of roomEntries) {
+                const rid = Number(rawRoomId);
+                const existing = nextFailedSends[rid] ?? [];
+                const seen = new Set(existing.map((f) => f.clientId ?? f.localId));
+                const toAdd = incoming.filter((f) => {
+                  const key = f.clientId ?? f.localId;
+                  if (seen.has(key)) return false;
+                  seen.add(key);
+                  if (f.retryable) hasRetryable = true;
+                  return true;
+                });
+                if (toAdd.length > 0) {
+                  nextFailedSends[rid] = [...toAdd, ...existing];
+                }
+              }
+              return { failedSends: nextFailedSends };
+            });
+            const curMode = get().connectionMode;
+            if (hasRetryable && rt.liveStateArrived && (curMode === "live" || curMode === "fallback")) {
+              sync.retryPendingFailedSends().catch(() => undefined);
+            }
+          })
+          .catch(() => undefined);
+      }
       const endColdBoot = desktopPerf.startSpan("cold_boot", { roomId: room });
       hydrateWorkspaceFromMirrorOrCache(normalizedCacheUrl, room)
         .then((hydrated) => {
@@ -341,6 +441,9 @@ export function createConnectionSlice(
       }
       if (stateResult.status === "fulfilled") {
         sync.applyServerState(stateResult.value);
+        if (get().connectionMode === "live" || get().connectionMode === "fallback") {
+          sync.retryPendingFailedSends().catch(() => undefined);
+        }
       } else {
         if (stateResult.reason instanceof ApiError && stateResult.reason.status === 401) {
           clearServerOfflineCache(normalizedCacheUrl).catch(() => undefined);
@@ -444,7 +547,11 @@ export function createConnectionSlice(
       try {
         const fresh = await rt.client.getStateCached(room, true);
         if (rt.roomRefreshSeq.get(room) !== seq) return;
+        const hadLive = rt.liveStateArrived;
         sync.applyServerState(fresh);
+        if (!hadLive && (get().connectionMode === "live" || get().connectionMode === "fallback")) {
+          sync.retryPendingFailedSends().catch(() => undefined);
+        }
         if (get().connectionMode === "no_internet" && rt.failoverCtrl) {
           rt.failoverCtrl.checkOnce().catch(() => undefined);
         }

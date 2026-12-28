@@ -16,6 +16,8 @@ const MAX_STR = 2000;
 const TONES = new Set<ExternalSlotTone>(["neutral", "accent", "success", "warning", "danger"]);
 const METHODS = new Set<ExternalProxyMethod>(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const BOX_CLS = "rounded-[var(--eh-radius-md)] border";
+const TRUNC_CAP = "truncate text-caption";
+const errMsg = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = MAX_STR): string | null => (typeof v === "string" && v.length <= max ? v : null);
@@ -24,9 +26,8 @@ const tone = (v: unknown): ExternalSlotTone | undefined =>
   typeof v === "string" && TONES.has(v as ExternalSlotTone) ? (v as ExternalSlotTone) : undefined;
 
 function parseBadge(v: unknown): ExternalSlotBadge | null {
-  if (!isObj(v)) return null;
-  const label = str(v.label);
-  return label === null ? null : { label, tone: tone(v.tone) };
+  const label = isObj(v) ? str(v.label) : null;
+  return label === null ? null : { label, tone: tone((v as Record<string, unknown>).tone) };
 }
 
 function parseList<T>(raw: unknown, fn: (item: unknown) => T | null): T[] | null {
@@ -41,20 +42,21 @@ function parseList<T>(raw: unknown, fn: (item: unknown) => T | null): T[] | null
 }
 
 function isRelPath(v: unknown): v is string {
-  if (typeof v !== "string" || v.length === 0 || v.length > 512) return false;
-  if (!v.startsWith("/") || v.startsWith("//") || /[\\?#@]/.test(v) || [...v].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
-    return false;
-  if (/%2e|%2f|%5c/i.test(v)) return false;
+  if (typeof v !== "string" || !v || v.length > 512 || !v.startsWith("/") || v.startsWith("//") || /[\\?#@]/.test(v)) return false;
+  if ([...v].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) || /%2e|%2f|%5c/i.test(v)) return false;
   return v.split("/").every((s) => s !== "." && s !== "..");
 }
 
 function parseBlock(raw: unknown): ExternalSlotBlock | null {
   if (!isObj(raw) || typeof raw.kind !== "string") return null;
+  if (raw.kind === "text" || raw.kind === "notice") {
+    const text = str(raw.text);
+    if (text === null) return null;
+    return raw.kind === "text"
+      ? { kind: "text", text, muted: typeof raw.muted === "boolean" ? raw.muted : undefined }
+      : { kind: "notice", tone: tone(raw.tone) ?? "neutral", text };
+  }
   switch (raw.kind) {
-    case "text": {
-      const text = str(raw.text);
-      return text === null ? null : { kind: "text", text, muted: typeof raw.muted === "boolean" ? raw.muted : undefined };
-    }
     case "metrics": {
       const items = parseList<ExternalSlotMetric>(raw.items, (x) => {
         if (!isObj(x)) return null;
@@ -80,10 +82,6 @@ function parseBlock(raw: unknown): ExternalSlotBlock | null {
       const items = parseList(raw.items, parseBadge);
       return items ? { kind: "badges", items } : null;
     }
-    case "notice": {
-      const text = str(raw.text);
-      return text === null ? null : { kind: "notice", tone: tone(raw.tone) ?? "neutral", text };
-    }
     case "action": {
       const label = str(raw.label, 120);
       if (!label?.trim() || !isRelPath(raw.path)) return null;
@@ -93,15 +91,15 @@ function parseBlock(raw: unknown): ExternalSlotBlock | null {
           : typeof raw.method === "string" && METHODS.has(raw.method as ExternalProxyMethod)
             ? (raw.method as ExternalProxyMethod)
             : null;
-      if (!method) return null;
       const capability =
         raw.capability === undefined || raw.capability === null
           ? null
           : typeof raw.capability === "string" && raw.capability.trim()
             ? raw.capability
             : undefined;
-      if (capability === undefined) return null;
-      return { kind: "action", label, path: raw.path, method, capability, payload: raw.payload };
+      return method && capability !== undefined
+        ? { kind: "action", label, path: raw.path, method, capability, payload: raw.payload }
+        : null;
     }
     default:
       return null;
@@ -113,9 +111,8 @@ export function parseExternalSlotPayload(raw: unknown): ExternalSlotPayload | nu
   if (!isObj(raw) || raw.version !== 1 || !Array.isArray(raw.blocks) || raw.blocks.length > 32) return null;
   const title = optStr(raw.title);
   const subtitle = optStr(raw.subtitle);
-  if (title === undefined || subtitle === undefined) return null;
   const badge = raw.badge === undefined || raw.badge === null ? null : parseBadge(raw.badge);
-  if (raw.badge !== undefined && raw.badge !== null && !badge) return null;
+  if (title === undefined || subtitle === undefined || (raw.badge != null && !badge)) return null;
   const blocks: ExternalSlotBlock[] = [];
   for (const b of raw.blocks) {
     const parsed = parseBlock(b);
@@ -189,8 +186,8 @@ export function ExternalSlotPayloadRenderer({
                   {block.items.map((item, idx) => (
                     <li key={`${item.label}-${idx}`} className="flex items-center justify-between gap-2 px-2.5 py-1.5">
                       <div className="min-w-0">
-                        <div className="truncate text-caption text-[var(--eh-text)]">{item.label}</div>
-                        {item.detail && <div className="truncate text-caption text-[var(--eh-text-muted)]">{item.detail}</div>}
+                        <div className={`${TRUNC_CAP} text-[var(--eh-text)]`}>{item.label}</div>
+                        {item.detail && <div className={`${TRUNC_CAP} text-[var(--eh-text-muted)]`}>{item.detail}</div>}
                       </div>
                       {item.badge && <Badge tone={badgeTone(item.tone)}>{item.badge}</Badge>}
                     </li>
@@ -254,16 +251,11 @@ export default function ExternalSlotView({ plugin, uiSlot, events }: PluginSlotC
     fetchSlot()
       .then((parsed) => {
         if (!active || !client || !uiSlot.route) return;
-        if (parsed) {
-          setError(null);
-          setPayload(parsed);
-        } else {
-          setPayload(null);
-          setError("External slot returned an invalid declarative payload.");
-        }
+        setError(parsed ? null : "External slot returned an invalid declarative payload.");
+        setPayload(parsed);
       })
       .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : "Failed to load external slot.");
+        if (active) setError(errMsg(err, "Failed to load external slot."));
       });
     return () => {
       active = false;
@@ -285,7 +277,7 @@ export default function ExternalSlotView({ plugin, uiSlot, events }: PluginSlotC
         const next = res.slotPayload ?? parseExternalSlotPayload(res.body) ?? (await fetchSlot());
         if (next) setPayload(next);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "External slot action failed.");
+        setError(errMsg(err, "External slot action failed."));
       } finally {
         setBusyPath(null);
       }

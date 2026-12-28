@@ -6,8 +6,10 @@ import {
   scopeAgentToGroupMember,
   type HydratedMirrorState,
   type MirrorChatMsg,
+  type MirrorOutboxRecord,
   type MirrorRoomRecord,
   type MirrorSyncMeta,
+  type OutboxStatus,
 } from "@opensecond/client-sync/mappers";
 import {
   createMirrorDb,
@@ -16,6 +18,7 @@ import {
   type MirrorMessageSearchHit,
   type SyncEnvelopeInput,
 } from "@opensecond/client-sync/mirrorDb";
+import { safeMirrorJson } from "@opensecond/client-sync/serverId";
 import type { SqliteAdapter } from "@opensecond/client-sync/sqlite";
 import { createNodeSqliteAdapter } from "@opensecond/client-sync-node";
 import {
@@ -28,6 +31,10 @@ import {
   type MirrorHydrateTopRoomsRequest,
   type MirrorIngestLegacyStateRequest,
   type MirrorListRoomMessagesRequest,
+  type MirrorOutboxEnqueueRequest,
+  type MirrorOutboxListRequest,
+  type MirrorOutboxMarkRetryRequest,
+  type MirrorOutboxRemoveRequest,
   type MirrorSearchMessagesRequest,
   type MirrorUpsertRoomMessagesRequest,
 } from "../src/shared/ipc.ts";
@@ -91,8 +98,37 @@ export type MirrorIpcChannel =
   | typeof IPC_CHANNELS.MIRROR_INGEST_LEGACY_STATE
   | typeof IPC_CHANNELS.MIRROR_UPSERT_ROOM_MESSAGES
   | typeof IPC_CHANNELS.MIRROR_SEARCH_MESSAGES
+  | typeof IPC_CHANNELS.MIRROR_OUTBOX_ENQUEUE
+  | typeof IPC_CHANNELS.MIRROR_OUTBOX_LIST
+  | typeof IPC_CHANNELS.MIRROR_OUTBOX_MARK_RETRY
+  | typeof IPC_CHANNELS.MIRROR_OUTBOX_REMOVE
   | typeof IPC_CHANNELS.MIRROR_CLEAR_SERVER
   | typeof IPC_CHANNELS.MIRROR_CLEAR_ALL;
+
+const OUTBOX_STATUSES = new Set<OutboxStatus>(["pending", "sending", "failed", "review"]);
+
+function isValidOutboxStatus(value: unknown): value is OutboxStatus {
+  return typeof value === "string" && OUTBOX_STATUSES.has(value as OutboxStatus);
+}
+
+function isWritableOutboxStatus(value: unknown): value is "pending" | "failed" {
+  return value === "pending" || value === "failed";
+}
+
+function assertNonEmptyString(value: unknown, label: string): string {
+  if (typeof value !== "string") {
+    throw new Error(`${label} must be a non-empty string`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`${label} must be a non-empty string`);
+  }
+  return trimmed;
+}
+
+function assertValidClientId(clientId: unknown): string {
+  return assertNonEmptyString(clientId, "clientId");
+}
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
@@ -221,6 +257,81 @@ export function handleMirrorIpc(host: DesktopMirrorHost, channel: MirrorIpcChann
         return [];
       }
       return host.searchMessages(candidate.serverUrl, candidate.query, candidate.roomIds);
+    }
+    case IPC_CHANNELS.MIRROR_OUTBOX_ENQUEUE: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
+        throw new Error("Invalid mirror outbox enqueue payload");
+      }
+      const candidate = rawReq as Partial<MirrorOutboxEnqueueRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl)) {
+        throw new Error("Invalid mirror serverUrl");
+      }
+      const clientId = assertValidClientId(candidate.clientId);
+      const kind = candidate.kind !== undefined ? assertNonEmptyString(candidate.kind, "kind") : undefined;
+      if (candidate.roomId !== undefined && candidate.roomId !== null && !isPositiveInteger(candidate.roomId)) {
+        throw new Error("Invalid mirror outbox roomId");
+      }
+      if (candidate.payload === undefined) {
+        throw new Error("Invalid mirror outbox payload");
+      }
+      if (candidate.status !== undefined && !isWritableOutboxStatus(candidate.status)) {
+        throw new Error("Invalid mirror outbox status");
+      }
+      if (candidate.lastError !== undefined && candidate.lastError !== null && typeof candidate.lastError !== "string") {
+        throw new Error("Invalid mirror outbox lastError");
+      }
+      return host.enqueueOutbox(candidate.serverUrl, {
+        clientId,
+        kind,
+        roomId: candidate.roomId,
+        payload: candidate.payload,
+        status: candidate.status,
+        lastError: candidate.lastError,
+      });
+    }
+    case IPC_CHANNELS.MIRROR_OUTBOX_LIST: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) return [];
+      const candidate = rawReq as Partial<MirrorOutboxListRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl)) return [];
+      if (candidate.statuses !== undefined && (!Array.isArray(candidate.statuses) || !candidate.statuses.every(isValidOutboxStatus))) {
+        return [];
+      }
+      return host.listOutbox(candidate.serverUrl, candidate.statuses);
+    }
+    case IPC_CHANNELS.MIRROR_OUTBOX_MARK_RETRY: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
+        throw new Error("Invalid mirror outbox markRetry payload");
+      }
+      const candidate = rawReq as Partial<MirrorOutboxMarkRetryRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl)) {
+        throw new Error("Invalid mirror serverUrl");
+      }
+      const clientId = assertValidClientId(candidate.clientId);
+      if (typeof candidate.lastError !== "string") {
+        throw new Error("Invalid mirror outbox lastError");
+      }
+      if (candidate.nextAttemptAt !== undefined && candidate.nextAttemptAt !== null && typeof candidate.nextAttemptAt !== "string") {
+        throw new Error("Invalid mirror outbox nextAttemptAt");
+      }
+      if (candidate.status !== undefined && !isWritableOutboxStatus(candidate.status)) {
+        throw new Error("Invalid mirror outbox status");
+      }
+      return host.markOutboxRetry(candidate.serverUrl, clientId, {
+        lastError: candidate.lastError,
+        nextAttemptAt: candidate.nextAttemptAt,
+        status: candidate.status,
+      });
+    }
+    case IPC_CHANNELS.MIRROR_OUTBOX_REMOVE: {
+      if (!rawReq || typeof rawReq !== "object" || Array.isArray(rawReq)) {
+        throw new Error("Invalid mirror outbox remove payload");
+      }
+      const candidate = rawReq as Partial<MirrorOutboxRemoveRequest>;
+      if (!isValidMirrorServerUrl(candidate.serverUrl)) {
+        throw new Error("Invalid mirror serverUrl");
+      }
+      const clientId = assertValidClientId(candidate.clientId);
+      return host.removeOutbox(candidate.serverUrl, clientId);
     }
     case IPC_CHANNELS.MIRROR_CLEAR_SERVER: {
       if (!isValidMirrorServerUrl(rawReq)) return undefined;
@@ -639,6 +750,113 @@ export class DesktopMirrorHost {
       return false;
     }
     entry.db.upsertMessages(serverId, safeRoomId, messages, opts);
+    hardenDbFilePermissions(entry.dbPath);
+    return true;
+  }
+
+  enqueueOutbox(
+    serverUrl: string,
+    item: Omit<MirrorOutboxEnqueueRequest, "serverUrl">,
+    opts?: { expectedGeneration?: number },
+  ): MirrorOutboxRecord | null {
+    const { serverId, serverFolder } = this.resolveServer(serverUrl);
+    const safeClientId = assertValidClientId(item.clientId);
+    const safeKind = item.kind !== undefined ? assertNonEmptyString(item.kind, "kind") : "send_message";
+    const safeRoomId = item.roomId !== undefined && item.roomId !== null ? assertValidRoomId(item.roomId) : null;
+    if (item.payload === undefined) {
+      throw new Error("payload is required");
+    }
+    if (item.status !== undefined && !isWritableOutboxStatus(item.status)) {
+      throw new Error("status must be 'pending' or 'failed'");
+    }
+    if (item.lastError !== undefined && item.lastError !== null && typeof item.lastError !== "string") {
+      throw new Error("lastError must be a string or null");
+    }
+    const expectedGen = opts?.expectedGeneration ?? this.getClearGen(serverFolder);
+    if (this.getClearGen(serverFolder) !== expectedGen) {
+      return null;
+    }
+    const entry = this.openServerDb(serverId, serverFolder, true);
+    if (!entry || this.getClearGen(serverFolder) !== expectedGen) {
+      return null;
+    }
+
+    // `outbox.ts` skips secret stripping when payload is already a JSON string.
+    let safePayload: unknown = item.payload;
+    if (typeof item.payload === "string") {
+      try {
+        safePayload = safeMirrorJson(JSON.parse(item.payload) as unknown);
+      } catch {
+        safePayload = safeMirrorJson(item.payload);
+      }
+    }
+
+    const record = entry.db.adapter.withTransactionSync(() => {
+      const enqueued = entry.db.enqueueOutbox(serverId, {
+        clientId: safeClientId,
+        kind: safeKind,
+        roomId: safeRoomId,
+        payload: safePayload,
+        status: item.status === "failed" ? "failed" : "pending",
+      });
+      if (item.status === "failed" || (typeof item.lastError === "string" && item.lastError.length > 0)) {
+        return (
+          entry.db.markOutboxRetry(serverId, safeClientId, {
+            error: item.lastError ?? "",
+            nextRetryAt: null,
+            failed: item.status === "failed",
+          }) ?? enqueued
+        );
+      }
+      return enqueued;
+    });
+    hardenDbFilePermissions(entry.dbPath);
+    return record;
+  }
+
+  listOutbox(serverUrl: string, statuses?: readonly OutboxStatus[]): MirrorOutboxRecord[] {
+    const { serverId, serverFolder } = this.resolveServer(serverUrl);
+    if (statuses !== undefined && (!Array.isArray(statuses) || !statuses.every(isValidOutboxStatus))) {
+      throw new Error("statuses must contain valid outbox statuses");
+    }
+    const entry = this.openServerDb(serverId, serverFolder, false);
+    if (!entry) return [];
+    return entry.db.listOutbox(serverId, statuses);
+  }
+
+  markOutboxRetry(
+    serverUrl: string,
+    clientId: string,
+    update: { lastError: string; nextAttemptAt?: string | null; status?: "pending" | "failed" },
+  ): boolean {
+    const { serverId, serverFolder } = this.resolveServer(serverUrl);
+    const safeClientId = assertValidClientId(clientId);
+    if (typeof update.lastError !== "string") {
+      throw new Error("lastError must be a string");
+    }
+    if (update.nextAttemptAt !== undefined && update.nextAttemptAt !== null && typeof update.nextAttemptAt !== "string") {
+      throw new Error("nextAttemptAt must be a string or null");
+    }
+    if (update.status !== undefined && !isWritableOutboxStatus(update.status)) {
+      throw new Error("status must be 'pending' or 'failed'");
+    }
+    const entry = this.openServerDb(serverId, serverFolder, false);
+    if (!entry) return false;
+    const updated = entry.db.markOutboxRetry(serverId, safeClientId, {
+      error: update.lastError,
+      nextRetryAt: update.nextAttemptAt ?? null,
+      failed: update.status === "failed",
+    });
+    hardenDbFilePermissions(entry.dbPath);
+    return updated !== null;
+  }
+
+  removeOutbox(serverUrl: string, clientId: string): boolean {
+    const { serverId, serverFolder } = this.resolveServer(serverUrl);
+    const safeClientId = assertValidClientId(clientId);
+    const entry = this.openServerDb(serverId, serverFolder, false);
+    if (!entry) return false;
+    entry.db.removeOutbox(serverId, safeClientId);
     hardenDbFilePermissions(entry.dbPath);
     return true;
   }

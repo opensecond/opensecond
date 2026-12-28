@@ -1,3 +1,9 @@
+import {
+  classifyThreadGroup,
+  formatThreadReplyCount,
+  isThreadActiveGroup,
+  type ThreadGroupKey,
+} from "@opensecond/client-sync/threadViewModel";
 import type {
   AgentRow,
   AnchorThread,
@@ -27,7 +33,7 @@ import { hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
 import { resolveTaskThreadRoomId } from "./openThread.ts";
 import type { RoomPreviewEdits, ThreadFilterMode } from "./roomSidebarStore.ts";
 
-export type ThreadGroupKey = "waiting" | "working" | "paused" | "idle" | "resolved";
+export type { ThreadGroupKey };
 
 export interface ThreadPlanStepView {
   id: string | number;
@@ -162,7 +168,7 @@ export function threadSummaryToChannelItem(summary: ThreadSummary, nowMs = Date.
   const work = summary.work ?? null;
   const exec = summary.execution ?? null;
   const kind: ChannelThreadItem["kind"] = work ? "task" : exec?.sessionId ? "session" : "discussion";
-  const group = canonicalGroup(summary.threadGroup) ?? statusToGroup(summary.status);
+  const group = classifyThreadGroup({ threadGroup: summary.threadGroup, status: summary.status });
   const planDone = work?.plan?.done ?? work?.progress ?? null;
   const planTotal = work?.plan?.total ?? work?.total ?? null;
   const id = work ? `task:${work.taskId}` : `room:${summary.id}`;
@@ -289,22 +295,6 @@ function taskGroup(issue: Issue, exec?: Execution, preferIssueLive = false): Thr
   if (ts.state === "running" || (issue.live == null && issue.section === "running")) {
     return "working";
   }
-  return "idle";
-}
-
-function sessionGroup(session: RunnerSession): ThreadGroupKey {
-  const s = (session.status ?? "").toLowerCase();
-  if (s === "waiting" || s === "asking") return "waiting";
-  if (s === "running" || s === "working" || s === "active" || s === "queued") return "working";
-  if (s === "done" || s === "completed" || s === "stopped" || s === "failed" || s === "error") return "resolved";
-  return "idle";
-}
-
-function anchorGroup(anchor: Pick<AnchorThread, "status" | "live">): ThreadGroupKey {
-  if (anchor.status === "waiting") return "waiting";
-  if (anchor.status === "done" || anchor.status === "canceled") return "resolved";
-  if (anchor.live === "running" || anchor.live === "queued") return "working";
-  if (anchor.status === "working") return "paused";
   return "idle";
 }
 
@@ -437,7 +427,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
     if (t.task <= 0 && coveredRoomIds.has(t.room)) continue;
     const id = t.task > 0 ? `task:${t.task}` : `room:${t.room}`;
     if (byId.has(id)) continue;
-    const group = canonicalGroup(t.threadGroup) ?? anchorGroup(t);
+    const group = classifyThreadGroup({ threadGroup: t.threadGroup, status: t.status, live: t.live || null });
     const prNumber = extractPrNumber(t.title, t.live ?? null);
     const subtitle =
       t.statusSummary?.trim() ||
@@ -445,7 +435,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
       (t.planTotal && t.planTotal > 0
         ? `Step ${Math.min((t.planDone ?? 0) + 1, t.planTotal)} of ${t.planTotal}`
         : t.replies > 0
-          ? `${t.replies} ${t.replies === 1 ? "reply" : "replies"}`
+          ? formatThreadReplyCount(t.replies)
           : "Open thread");
     if (t.task > 0) coveredTaskIds.add(t.task);
     coveredRoomIds.add(t.room);
@@ -479,7 +469,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
     byId.set(`room:${room.id}`, {
       id: `room:${room.id}`,
       kind: "discussion",
-      group: room.needs > 0 ? "waiting" : room.busy ? "working" : "idle",
+      group: classifyThreadGroup({ needs: room.needs, busy: room.busy }),
       title: room.name,
       subtitle: room.doing?.trim() || "Discussion thread",
       roomId: room.id,
@@ -502,7 +492,7 @@ export function collectChannelThreads(input: CollectThreadsInput): ChannelThread
     const id = `session:${s.id}`;
     if (byId.has(id)) continue;
     const exec = execBySessionId.get(s.id);
-    const group = canonicalGroup(exec?.threadGroup) ?? sessionGroup(s);
+    const group = classifyThreadGroup({ threadGroup: exec?.threadGroup, status: s.status });
     const prNumber = extractPrNumber(s.title, s.branch ?? null);
     const updated = s.updatedAt ?? s.since ?? null;
     byId.set(id, {
@@ -581,7 +571,7 @@ export function filterAndGroupThreads(items: readonly ChannelThreadItem[], query
     else if (item.group === "resolved") resolved.push(item);
     else idle.push(item);
   }
-  const totalActive = items.filter((i) => i.group === "waiting" || i.group === "working").length;
+  const totalActive = items.filter((i) => isThreadActiveGroup(i.group)).length;
   return {
     waiting,
     working,
@@ -702,14 +692,6 @@ export function collectChannelOutputs(
   });
 }
 
-function statusToGroup(raw: string | null | undefined): ThreadGroupKey {
-  const s = (raw ?? "").toLowerCase();
-  if (s === "waiting" || s === "asking") return "waiting";
-  if (s === "working" || s === "running" || s === "queued") return "working";
-  if (s === "done" || s === "completed" || s === "canceled" || s === "stopped" || s === "failed") return "resolved";
-  return "idle";
-}
-
 /** Synthesizes a minimal `ChannelThreadItem` stub so cross-room or archived threads mount and hydrate in `ThreadPane`. */
 export function synthesizeActiveThread(
   threadId: string,
@@ -724,7 +706,7 @@ export function synthesizeActiveThread(
     return {
       ...base,
       kind: "task",
-      group: statusToGroup(issue?.status),
+      group: classifyThreadGroup(issue?.status),
       title: issue?.title ?? `Thread #${taskId}`,
       subtitle: issue?.action ?? issue?.last ?? "",
       taskId,
@@ -742,7 +724,7 @@ export function synthesizeActiveThread(
     return {
       ...base,
       kind: "session",
-      group: statusToGroup(session?.status),
+      group: classifyThreadGroup(session?.status),
       title: session?.title?.trim() || session?.branch?.trim() || `Session ${sessionId}`,
       subtitle: session?.doing ?? session?.last ?? "",
       sessionId,
@@ -760,7 +742,7 @@ export function synthesizeActiveThread(
     return {
       ...base,
       kind: "discussion",
-      group: room?.needs ? "waiting" : room?.busy ? "working" : "idle",
+      group: classifyThreadGroup({ needs: room?.needs, busy: room?.busy }),
       title: room?.name ?? `Thread #${roomId}`,
       subtitle: room?.doing ?? "",
       roomId,

@@ -496,4 +496,137 @@ describe("DesktopMirrorHost (Electron node:sqlite mirror)", () => {
     expect(viaIpc?.roomMessagesByRoom[5]).toBeUndefined();
     expect(viaIpc?.roomMessagesByRoom[2]).toHaveLength(5);
   });
+
+  it("persists SQLite outbox entries across closeAll/reopen, strips secrets, handles retry/remove/clearServer, and validates IPC", () => {
+    const { root, host } = makeHost(() => "2026-12-27T12:00:00.000Z");
+    const serverUrl = "https://outbox.example.com";
+
+    // Missing DB reads/updates return empty/false without creating files on disk.
+    expect(host.listOutbox(serverUrl)).toEqual([]);
+    expect(host.markOutboxRetry(serverUrl, "missing", { lastError: "nope" })).toBe(false);
+    expect(host.removeOutbox(serverUrl, "missing")).toBe(false);
+    expect(fs.existsSync(path.join(root, folderForServer(serverUrl)))).toBe(false);
+
+    const pendingRecord = host.enqueueOutbox(serverUrl, {
+      clientId: "cid-pending",
+      roomId: 3,
+      payload: {
+        localId: "fail-1",
+        clientId: "cid-pending",
+        room: 3,
+        text: "offline hello",
+        accessToken: "must-be-stripped",
+      },
+      status: "pending",
+      lastError: "Waiting for internet…",
+    });
+    expect(pendingRecord?.status).toBe("pending");
+    expect(pendingRecord?.kind).toBe("send_message");
+    expect(pendingRecord?.roomId).toBe(3);
+    expect(pendingRecord?.lastError).toBe("Waiting for internet…");
+    expect(pendingRecord?.payloadJson).not.toContain("must-be-stripped");
+
+    const failedRecord = host.enqueueOutbox(serverUrl, {
+      clientId: "cid-failed",
+      roomId: 4,
+      payload: JSON.stringify({
+        localId: "fail-2",
+        clientId: "cid-failed",
+        room: 4,
+        text: "bad request",
+        refreshToken: "also-stripped",
+      }),
+      status: "failed",
+      lastError: "Invalid message",
+    });
+    expect(failedRecord?.status).toBe("failed");
+    expect(failedRecord?.lastError).toBe("Invalid message");
+    expect(failedRecord?.payloadJson).not.toContain("also-stripped");
+
+    const dbPath = host.dbPathForServer(serverUrl);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
+    }
+
+    expect(host.listOutbox(serverUrl).map((r) => r.clientId)).toEqual(["cid-pending", "cid-failed"]);
+    expect(host.listOutbox(serverUrl, ["pending"]).map((r) => r.clientId)).toEqual(["cid-pending"]);
+    expect(host.listOutbox(serverUrl, ["failed"]).map((r) => r.clientId)).toEqual(["cid-failed"]);
+
+    // Close and reopen from disk.
+    host.closeAll();
+    const reopened = new DesktopMirrorHost(root, { now: () => "2026-12-27T12:05:00.000Z" });
+    activeHosts.push(reopened);
+
+    const restored = reopened.listOutbox(`${serverUrl}/`, ["pending", "sending", "failed"]);
+    expect(restored.map((r) => r.clientId)).toEqual(["cid-pending", "cid-failed"]);
+    expect(restored[0]?.lastError).toBe("Waiting for internet…");
+    expect(restored[1]?.status).toBe("failed");
+    expect(JSON.parse(restored[0]!.payloadJson)).toMatchObject({ text: "offline hello", room: 3 });
+
+    // markOutboxRetry updates status/error/nextRetryAt and increments attempts.
+    expect(
+      reopened.markOutboxRetry(serverUrl, "cid-pending", {
+        lastError: "Timeout",
+        nextAttemptAt: "2026-12-27T12:06:00.000Z",
+        status: "failed",
+      }),
+    ).toBe(true);
+    expect(reopened.markOutboxRetry(serverUrl, "does-not-exist", { lastError: "nope" })).toBe(false);
+    const afterRetry = reopened.listOutbox(serverUrl, ["failed"]).find((r) => r.clientId === "cid-pending");
+    expect(afterRetry?.lastError).toBe("Timeout");
+    expect(afterRetry?.nextRetryAt).toBe("2026-12-27T12:06:00.000Z");
+    expect(afterRetry?.attempts).toBe(2);
+
+    // removeOutbox deletes row.
+    expect(reopened.removeOutbox(serverUrl, "cid-pending")).toBe(true);
+    expect(reopened.listOutbox(serverUrl).map((r) => r.clientId)).toEqual(["cid-failed"]);
+
+    // IPC validation & dispatch.
+    expect(handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_LIST, null)).toEqual([]);
+    expect(handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_LIST, { serverUrl: "file:///bad" })).toEqual([]);
+    expect(handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_LIST, { serverUrl, statuses: ["bogus"] })).toEqual([]);
+    expect(() => handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_ENQUEUE, null)).toThrow();
+    expect(() => handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_ENQUEUE, { serverUrl, clientId: " ", payload: {} })).toThrow(
+      /clientId/,
+    );
+    expect(() =>
+      handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_ENQUEUE, { serverUrl, clientId: "x", status: "sending", payload: {} }),
+    ).toThrow(/status/);
+    expect(() =>
+      handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_MARK_RETRY, { serverUrl, clientId: "cid-failed", lastError: 42 }),
+    ).toThrow(/lastError/);
+    expect(() => handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_REMOVE, { serverUrl, clientId: "" })).toThrow(/clientId/);
+
+    const viaEnqueue = handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_ENQUEUE, {
+      serverUrl,
+      clientId: "cid-ipc",
+      roomId: 9,
+      payload: { room: 9, text: "via ipc" },
+      status: "pending",
+    }) as ReturnType<DesktopMirrorHost["enqueueOutbox"]>;
+    expect(viaEnqueue?.clientId).toBe("cid-ipc");
+    const viaList = handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_LIST, {
+      serverUrl,
+      statuses: ["pending", "failed"],
+    }) as ReturnType<DesktopMirrorHost["listOutbox"]>;
+    expect(viaList.map((r) => r.clientId)).toEqual(["cid-failed", "cid-ipc"]);
+    expect(
+      handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_MARK_RETRY, {
+        serverUrl,
+        clientId: "cid-ipc",
+        lastError: "Retry later",
+        status: "pending",
+      }),
+    ).toBe(true);
+    expect(handleMirrorIpc(reopened, IPC_CHANNELS.MIRROR_OUTBOX_REMOVE, { serverUrl, clientId: "cid-ipc" })).toBe(true);
+
+    // clearServer wipes outbox and drops stale generation writes.
+    const staleGen = reopened.getGeneration(serverUrl);
+    reopened.clearServer(serverUrl);
+    expect(reopened.listOutbox(serverUrl)).toEqual([]);
+    expect(
+      reopened.enqueueOutbox(serverUrl, { clientId: "cid-stale", payload: { text: "stale" } }, { expectedGeneration: staleGen }),
+    ).toBeNull();
+    expect(fs.existsSync(path.join(root, folderForServer(serverUrl)))).toBe(false);
+  });
 });

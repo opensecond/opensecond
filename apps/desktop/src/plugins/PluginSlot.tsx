@@ -3,7 +3,7 @@ import type { ClientSlotEntry, ClientSlotKind, ClientSlotLoader } from "@opensec
 import type { PluginDescriptor, PluginLiveEvent, PluginSlotKind, PluginUiSlot } from "@/api/types.ts";
 import { cn } from "@/design-system/index.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
-import { getDesktopKernel, getDesktopKernelVersion, subscribeDesktopKernel } from "./kernelRef.ts";
+import { getDesktopKernel, getDesktopKernelVersion, notifyDesktopKernelChange, subscribeDesktopKernel } from "./kernelRef.ts";
 import { PluginErrorBoundary } from "./PluginErrorBoundary.tsx";
 import { getPluginRegistryVersion, getPluginSlotComponent, subscribePluginRegistry, type PluginSlotComponentProps } from "./registry.ts";
 
@@ -19,7 +19,7 @@ type LazyPluginSlotComponent = LazyExoticComponent<ComponentType<PluginSlotCompo
 
 const EMPTY_PLUGINS: readonly PluginDescriptor[] = [];
 const EMPTY_EVENTS: readonly PluginLiveEvent[] = [];
-const LazyExternalSlotView = lazy(() => import("./external/ExternalSlotView.tsx"));
+const LazyExternalSlotView = lazy(() => import("./builtInSlotsLazy.ts").then((m) => ({ default: m.ExternalSlotView })));
 const lazyKernelSlotCache = new WeakMap<KernelSlotLoader, LazyPluginSlotComponent>();
 
 const DESKTOP_TO_KERNEL_SLOT_KIND: Record<string, ClientSlotKind> = {
@@ -65,8 +65,19 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
 
   useEffect(() => {
     if (!kernelKind || !kernel || typeof kernel.activateForEvent !== "function") return;
-    kernel.activateForEvent(`onSlot:${kernelKind}`).catch(() => undefined);
-  }, [kernel, kernelKind]);
+    let cancelled = false;
+    kernel
+      .activateForEvent(`onSlot:${kernelKind}`)
+      .then((activated) => {
+        if (!cancelled && activated.length > 0) {
+          notifyDesktopKernelChange();
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [kernel, kernelKind, plugins]);
 
   const entries = useMemo(() => {
     void registryVersion;

@@ -1,6 +1,6 @@
+import { createSettingsClient } from "@opensecond/client-api/endpoints/settings";
 import type {
   FactsPage,
-  ForgetPreview,
   MemoryConceptLinkView,
   MemoryConfigUpdateRequest,
   MemoryConfigView,
@@ -26,10 +26,12 @@ import type {
   MemoryRevisionsResponse,
   MemorySummaryResponse,
 } from "../types.ts";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
 import { enc } from "./types.ts";
 
 export function createMemoryEndpoints(t: ApiTransport) {
+  const settings = createSettingsClient(toOpenSecondHttp(t));
   return {
     getMemorySummary(signal?: AbortSignal): Promise<MemorySummaryResponse> {
       return t.get<MemorySummaryResponse>("plugins/memory/summary", undefined, signal);
@@ -86,12 +88,10 @@ export function createMemoryEndpoints(t: ApiTransport) {
     getFacts(queryOrSignal?: { spaceId?: number } | AbortSignal, maybeSignal?: AbortSignal): Promise<FactsPage> {
       const signal = queryOrSignal && "aborted" in queryOrSignal ? queryOrSignal : maybeSignal;
       const query = queryOrSignal && !("aborted" in queryOrSignal) ? queryOrSignal : undefined;
-      return t.get<FactsPage>("facts", query?.spaceId !== undefined ? { spaceId: query.spaceId } : undefined, signal);
+      return settings.getFacts(query, signal);
     },
 
-    getFactForgetPreview(id: string, signal?: AbortSignal): Promise<ForgetPreview> {
-      return t.get<ForgetPreview>("facts/forget", { id }, { signal });
-    },
+    getFactForgetPreview: settings.getFactForgetPreview,
 
     async exportMemory(signal?: AbortSignal): Promise<ArrayBuffer> {
       return t.fetchBytes("/api/memory/export", signal);
