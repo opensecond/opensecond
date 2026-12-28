@@ -1,11 +1,18 @@
+import {
+  HORIZON_RANK,
+  classifyNeedsRiskTier,
+  inferDecisionGate,
+  matchesDecisionWeightFilter,
+  type DecisionGate,
+  type DecisionWeightFilter,
+  type NeedsHorizon,
+  type RiskTier,
+} from "@opensecond/client-sync/needsViewModel";
 import type { Approval, ConnectionAlert, ConnectionView, Decision, Issue, NeedKind, Project, WorkRow } from "@/api/types.ts";
 import { formatCurrency, todayIsoDay } from "@/features/phase3Data.ts";
 import { dayDiffFromToday } from "./needsGrouping.ts";
 
-export type DecisionGate = "approve" | "choose" | "handoff" | "verify";
-export type RiskTier = 1 | 2 | 3;
-export type DecisionWeightFilter = "all" | "quick" | "choices" | "only-you";
-export type NeedsHorizon = "blocking" | "today" | "week" | "month" | "later";
+export type { DecisionGate, DecisionWeightFilter, NeedsHorizon, RiskTier };
 
 export interface NeedsItem {
   id: string;
@@ -79,22 +86,6 @@ export interface SessionHandledDecision {
   gate: DecisionGate;
 }
 
-const DESTRUCTIVE_RE =
-  /\b(delete\s+(?:prod|production|database|db|table|bucket|cluster|account|repo)|drop\s+(?:table|database|schema)|purge|wipe|revoke\s+(?:key|access|token)|terminate\s+cluster|irreversible)\b/i;
-const PAYMENT_TEXT_RE =
-  /\b(payment|purchase|billing|invoice|charge|provision\s+.*\b(?:server|gpu|cluster)|spend|subscribe|subscription|\$\d+(?:\.\d{2})?|€\d+(?:\.\d{2})?)\b/i;
-const SECURITY_TEXT_RE =
-  /\b(password|passkey|2fa|mfa|totp|secret\s*(?:key|token|rotation)|api\s*key|ssh\s*key|credential|account\s+security|oauth\s+secret)\b/i;
-const VERIFY_TEXT_RE = /\b(review|verify|audit|release\s+notes|changelog|publish\s+release|public-safe|checklist)\b/i;
-
-const HORIZON_RANK: Record<NeedsHorizon, number> = {
-  blocking: 0,
-  today: 1,
-  week: 2,
-  month: 3,
-  later: 4,
-};
-
 export function gateMetadata(gate: DecisionGate): {
   short: string;
   full: string;
@@ -119,25 +110,7 @@ export function classifyDecisionGate(input: {
   approval?: Approval | null;
   title?: string;
 }): DecisionGate {
-  if (input.source === "approval" && input.approval) {
-    const kind = input.approval.kind;
-    if (kind === "deploy" || kind === "merge") return "verify";
-    if (kind === "other" && VERIFY_TEXT_RE.test(`${input.approval.summary} ${input.approval.target}`)) return "verify";
-    return "approve";
-  }
-
-  const hasDraft = typeof input.decision?.draft === "string" && input.decision.draft.trim().length > 0;
-  const hasChoices = (input.decision?.choices?.length ?? 0) > 0;
-  if (hasChoices) return "choose";
-  if (hasDraft && !input.needKind && !input.decision?.kind) return "approve";
-
-  const kind = input.decision?.kind ?? input.needKind ?? "choose";
-  if (kind === "choose") return "choose";
-  if (kind === "do") return "handoff";
-
-  const hay = `${input.title ?? ""} ${input.decision?.question ?? ""}`;
-  if (!hasDraft && VERIFY_TEXT_RE.test(hay)) return "verify";
-  return "approve";
+  return inferDecisionGate(input);
 }
 
 export function classifyRiskTier(input: {
@@ -147,33 +120,16 @@ export function classifyRiskTier(input: {
   title?: string;
   decision?: Decision | null;
 }): { tier: RiskTier; reason: string | null } {
-  if (input.source === "approval" && input.approval) {
-    const appr = input.approval;
-    if (appr.kind === "payment" || (typeof appr.amountCents === "number" && appr.amountCents > 0)) {
-      const formatted = formatCurrency(appr.amountCents, appr.amountCurrency);
-      return { tier: 3, reason: formatted ? `Payment authorization (${formatted})` : "Payment authorization" };
-    }
-    if (appr.kind === "credential" || appr.kind === "secret" || appr.kind === "account_security") {
-      return { tier: 3, reason: "Credentials & account security" };
-    }
-    const hay = `${appr.summary} ${appr.target} ${appr.text ?? ""}`;
-    if (DESTRUCTIVE_RE.test(hay)) return { tier: 3, reason: "Destructive or irreversible action" };
-    if (PAYMENT_TEXT_RE.test(hay)) return { tier: 3, reason: "Financial spend commitment" };
-    if (SECURITY_TEXT_RE.test(hay)) return { tier: 3, reason: "Security & credential change" };
-    return { tier: 2, reason: null };
+  const result = classifyNeedsRiskTier(input);
+  if (
+    input.source === "approval" &&
+    input.approval &&
+    (input.approval.kind === "payment" || (typeof input.approval.amountCents === "number" && input.approval.amountCents > 0))
+  ) {
+    const formatted = formatCurrency(input.approval.amountCents, input.approval.amountCurrency);
+    return { tier: result.tier, reason: formatted ? `Payment authorization (${formatted})` : "Payment authorization" };
   }
-
-  const hay = `${input.title ?? ""} ${input.decision?.question ?? ""} ${input.decision?.context ?? ""} ${input.decision?.draft ?? ""}`;
-  if (DESTRUCTIVE_RE.test(hay)) {
-    return { tier: 3, reason: "Destructive or irreversible action" };
-  }
-  if (PAYMENT_TEXT_RE.test(hay) && input.gate !== "choose") {
-    return { tier: 3, reason: "Financial spend commitment" };
-  }
-  if (input.gate !== "handoff" && SECURITY_TEXT_RE.test(hay)) {
-    return { tier: 3, reason: "Credentials & account security" };
-  }
-  return { tier: 2, reason: null };
+  return result;
 }
 
 export function deriveDecisionWeight(item: Pick<NeedsItem, "tier" | "gate">): Exclude<DecisionWeightFilter, "all"> {
@@ -183,8 +139,7 @@ export function deriveDecisionWeight(item: Pick<NeedsItem, "tier" | "gate">): Ex
 }
 
 export function matchesDecisionWeight(item: Pick<NeedsItem, "tier" | "gate">, filter: DecisionWeightFilter): boolean {
-  if (filter === "all") return true;
-  return deriveDecisionWeight(item) === filter;
+  return matchesDecisionWeightFilter(item, filter);
 }
 
 export function classifyNeedsHorizon(

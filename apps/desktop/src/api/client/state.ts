@@ -1,3 +1,4 @@
+import { createSettingsClient } from "@opensecond/client-api/endpoints/settings";
 import type { SetLiveFocusResult } from "@opensecond/client-api/liveFocus";
 import type { ThemeChange, ThemePage } from "@/design-system/theme/types.ts";
 import {
@@ -16,10 +17,12 @@ import { LIVE_STREAM_V5, type ApprovalsEvent, type Live, type LiveFocusRequest, 
 import { LIVE_DELIVERY_BUFFERED, LOOKING_HEADER, SSE_EVENTS } from "../wire.ts";
 import { ApiError } from "./errors.ts";
 import type { DesktopFollowHomeLiveOptions } from "./homeLiveLazy.ts";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T30, type FollowRoomLiveOptions } from "./types.ts";
 
 export function createStateEndpoints(t: ApiTransport) {
+  const settings = createSettingsClient(toOpenSecondHttp(t));
   const stateCache = new Map<number, { etag: string; state: OpenSecondState }>();
 
   const getState = async (options?: {
@@ -68,12 +71,12 @@ export function createStateEndpoints(t: ApiTransport) {
       stateCache.clear();
     },
 
-    getTheme(): Promise<ThemePage> {
-      return t.get<ThemePage>("theme");
+    getTheme(signal?: AbortSignal): Promise<ThemePage> {
+      return settings.getTheme(signal) as Promise<ThemePage>;
     },
 
-    postTheme(change: ThemeChange): Promise<ThemePage> {
-      return t.post<ThemePage>("theme", change);
+    postTheme(change: ThemeChange, signal?: AbortSignal): Promise<ThemePage> {
+      return settings.setTheme(change, signal) as Promise<ThemePage>;
     },
 
     async setLiveFocus(request: LiveFocusRequest, signal?: AbortSignal): Promise<SetLiveFocusResult> {

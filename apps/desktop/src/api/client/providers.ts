@@ -1,13 +1,14 @@
-import { agentBrainPath } from "@opensecond/client-api/endpoints/agents";
-import { roomSessionResetPath } from "@opensecond/client-api/endpoints/chat";
+import { createAgentsClient } from "@opensecond/client-api/endpoints/agents";
+import { createChatClient } from "@opensecond/client-api/endpoints/chat";
 import { createProvidersClient } from "@opensecond/client-api/endpoints/providers";
 import { createSpacesClient } from "@opensecond/client-api/endpoints/spaces";
-import type { AgentBrainView, AgentBrainWrite } from "../types.ts";
 import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
 
 export function createProvidersEndpoints(t: ApiTransport) {
   const http = toOpenSecondHttp(t);
+  const agents = createAgentsClient(http);
+  const chat = createChatClient(http);
   const providers = createProvidersClient(http);
   const spaces = createSpacesClient(http);
   return {
@@ -28,9 +29,7 @@ export function createProvidersEndpoints(t: ApiTransport) {
     updateRegistryProvider: providers.updateRegistry,
 
     /** Clears a room's kept session and context window so the next turn starts afresh. */
-    resetRoomSession(room: number): Promise<void> {
-      return t.post<void>(roomSessionResetPath(room));
-    },
+    resetRoomSession: chat.resetRoomSession,
 
     getPools: providers.listPools,
     getPool: providers.getPool,
@@ -55,13 +54,8 @@ export function createProvidersEndpoints(t: ApiTransport) {
     getSpaceCompute: spaces.getCompute,
     putSpaceCompute: spaces.setCompute,
 
-    getAgentBrain(agentId: string, signal?: AbortSignal): Promise<AgentBrainView> {
-      return t.get<AgentBrainView>(agentBrainPath(agentId), undefined, signal);
-    },
-
-    putAgentBrain(agentId: string, body: AgentBrainWrite): Promise<AgentBrainView> {
-      return t.put<AgentBrainView>(agentBrainPath(agentId), body);
-    },
+    getAgentBrain: agents.getBrain,
+    putAgentBrain: agents.setBrain,
   };
 }
 

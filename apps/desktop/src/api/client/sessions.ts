@@ -1,16 +1,7 @@
 import { createApprovalsClient } from "@opensecond/client-api/endpoints/approvals";
+import { createDevicesClient } from "@opensecond/client-api/endpoints/devices";
 import { createSessionsClient } from "@opensecond/client-api/endpoints/sessions";
-import type {
-  FolderListing,
-  FolderRoots,
-  JobAction,
-  JobsPage,
-  MachinesPage,
-  Reply,
-  RunnerCode,
-  RunnerMachine,
-  RunnersPage,
-} from "../types.ts";
+import type { FolderListing, FolderRoots, JobAction, JobsPage, MachinesPage, Reply, RunnerCode, RunnerMachine } from "../types.ts";
 import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T30 } from "./types.ts";
@@ -19,6 +10,7 @@ export function createSessionsEndpoints(t: ApiTransport) {
   const http = toOpenSecondHttp(t);
   const sessions = createSessionsClient(http);
   const approvals = createApprovalsClient(http);
+  const devices = createDevicesClient(http);
   return {
     listSessions: sessions.list,
     startSession: sessions.start,
@@ -40,27 +32,25 @@ export function createSessionsEndpoints(t: ApiTransport) {
     withdrawApproval: approvals.withdraw,
 
     listMachines(signal?: AbortSignal, options: { history?: boolean } = {}): Promise<MachinesPage> {
-      return t.get<MachinesPage>("machines", options.history === false ? { history: 0 } : undefined, { signal });
+      return devices.listMachines(options, signal);
     },
 
     listJobs(signal?: AbortSignal, options: { fresh?: boolean } = {}): Promise<JobsPage> {
-      return t.get<JobsPage>("jobs", options.fresh ? { fresh: 1 } : undefined, { signal });
+      return devices.listJobs(options, signal);
     },
 
     stopJob(action: JobAction | { id: string }): Promise<JobsPage | Reply> {
-      return t.post<JobsPage | Reply>("jobs/stop", { id: action.id }, T30);
+      return devices.stopJob(action.id);
     },
 
     clearJob(id: string): Promise<JobsPage | Reply> {
       return t.post<JobsPage | Reply>("jobs/clear", { id }, T30);
     },
 
-    listRunners(signal?: AbortSignal): Promise<RunnersPage> {
-      return t.get<RunnersPage>("runners", undefined, { signal });
-    },
+    listRunners: devices.listRunners,
 
     createRunnerCode(server?: string | null): Promise<RunnerCode> {
-      return t.post<RunnerCode>("runners/codes", server ? { server } : {});
+      return devices.createRunnerCode(server ? { server } : {});
     },
   };
 }

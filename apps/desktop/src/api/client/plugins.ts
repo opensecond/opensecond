@@ -1,23 +1,15 @@
+import { createDevicesClient } from "@opensecond/client-api/endpoints/devices";
+import { createPluginsClient } from "@opensecond/client-api/endpoints/plugins";
+import { createSettingsClient } from "@opensecond/client-api/endpoints/settings";
 import type {
-  ApproveExternalPluginRequest,
   BriefingsConfigUpdateRequest,
   BriefingsConfigView,
   BriefingsDigestGenerateRequest,
   BriefingsDigestResponse,
   BriefingsSummaryResponse,
-  BuiltinAiTestResult,
-  BuiltinAiUpdate,
-  BuiltinAiView,
   DarkConfigUpdateRequest,
   DarkConfigView,
   DarkSummaryResponse,
-  DeleteExternalPluginResponse,
-  EngineSetupJob,
-  EngineSetupRequest,
-  ExternalPluginProxyRequest,
-  ExternalPluginProxyResponse,
-  ExternalPluginRecord,
-  ExternalPluginsPage,
   FocusConfigUpdate,
   FocusConfigView,
   FocusFrameActionRequest,
@@ -27,10 +19,6 @@ import type {
   HealthConfigUpdateRequest,
   HealthConfigView,
   HealthPluginSummaryResponse,
-  InstallExternalPluginRequest,
-  InstallExternalPluginResponse,
-  IntakePrivacyConfig,
-  IntakePrivacyUpdate,
   JisrConfigUpdateRequest,
   JisrConfigView,
   JisrStatusResponse,
@@ -54,10 +42,6 @@ import type {
   PerceiveGrammarResponse,
   PerceiveProbeResponse,
   PerceiveSummaryResponse,
-  PluginsPage,
-  ProbeExternalPluginResponse,
-  SetupEngine,
-  UpdateExternalPluginRequest,
   WakeConfigUpdate,
   WakeConfigView,
   WakeFitApplyRequest,
@@ -67,14 +51,16 @@ import type {
   WakeSummaryResponse,
   WakeWindowQuery,
 } from "../types.ts";
+import { toOpenSecondHttp } from "./httpAdapter.ts";
 import type { ApiTransport } from "./transport.ts";
-import { enc } from "./types.ts";
 
 export function createPluginsEndpoints(t: ApiTransport) {
+  const http = toOpenSecondHttp(t);
+  const plugins = createPluginsClient(http);
+  const settings = createSettingsClient(http);
+  const devices = createDevicesClient(http);
   return {
-    getPlugins(signal?: AbortSignal): Promise<PluginsPage> {
-      return t.get<PluginsPage>("plugins", undefined, signal);
-    },
+    getPlugins: plugins.list,
 
     getFocusState(room = 1, signal?: AbortSignal): Promise<FocusRoomStateResponse> {
       return t.get<FocusRoomStateResponse>("plugins/focus/state", { room }, signal);
@@ -98,42 +84,24 @@ export function createPluginsEndpoints(t: ApiTransport) {
     },
 
     /** What stays on this computer: local-only chats, sources and rooms. A server a release behind answers 404. */
-    getIntakePrivacy(signal?: AbortSignal): Promise<IntakePrivacyConfig> {
-      return t.get<IntakePrivacyConfig>("privacy/intake", undefined, signal);
-    },
+    getIntakePrivacy: settings.getIntakePrivacy,
 
     /** Replaces the fields given (the rest stay as saved) and answers with the whole list. */
-    setIntakePrivacy(update: IntakePrivacyUpdate): Promise<IntakePrivacyConfig> {
-      return t.put<IntakePrivacyConfig>("privacy/intake", update);
-    },
+    setIntakePrivacy: settings.setIntakePrivacy,
 
     /** How the built-in services (Focus, Memory, Guided Setup) run. */
-    getBuiltinAi(): Promise<BuiltinAiView> {
-      return t.get<BuiltinAiView>("settings/builtin-ai");
-    },
+    getBuiltinAi: settings.getBuiltinAi,
 
-    setBuiltinAi(update: BuiltinAiUpdate): Promise<BuiltinAiView> {
-      return t.put<BuiltinAiView>("settings/builtin-ai", update);
-    },
+    setBuiltinAi: settings.setBuiltinAi,
 
     /** Tests `update` when given (unsaved values), else the saved setting. */
-    testBuiltinAi(update?: BuiltinAiUpdate): Promise<BuiltinAiTestResult> {
-      return t.post<BuiltinAiTestResult>("settings/builtin-ai/test", update, { timeoutMs: 45_000 });
-    },
+    testBuiltinAi: settings.testBuiltinAi,
 
     /** Hands the hut the account sign-in token for Ember Lite (`null` on sign-out); the hut keeps it in memory. */
-    putLiteToken(token: string | null): Promise<{ signedIn: boolean }> {
-      return t.put<{ signedIn: boolean }>("account/lite-token", { token });
-    },
+    putLiteToken: settings.putLiteToken,
 
-    startEngineSetup(machine: string, input: SetupEngine | EngineSetupRequest): Promise<EngineSetupJob> {
-      const body = typeof input === "string" ? { engine: input } : input;
-      return t.post<EngineSetupJob>(`runners/${enc(machine)}/setup-engine`, body);
-    },
-
-    getEngineSetup(machine: string, jobId: string, signal?: AbortSignal): Promise<EngineSetupJob> {
-      return t.get<EngineSetupJob>(`runners/${enc(machine)}/setup-engine/${enc(jobId)}`, undefined, signal);
-    },
+    startEngineSetup: devices.startEngineSetup,
+    getEngineSetup: devices.getEngineSetup,
 
     getBriefingsSummary(signal?: AbortSignal): Promise<BriefingsSummaryResponse> {
       return t.get<BriefingsSummaryResponse>("plugins/briefings/summary", undefined, signal);
@@ -241,33 +209,13 @@ export function createPluginsEndpoints(t: ApiTransport) {
       return t.post<JisrConfigView>("plugins/jisr/config", request);
     },
 
-    getExternalPlugins(signal?: AbortSignal): Promise<ExternalPluginsPage> {
-      return t.get<ExternalPluginsPage>("plugins/external", undefined, signal && { signal });
-    },
-
-    installExternalPlugin(request: InstallExternalPluginRequest): Promise<InstallExternalPluginResponse> {
-      return t.post<InstallExternalPluginResponse>("plugins/external/install", request);
-    },
-
-    approveExternalPlugin(id: string, request: ApproveExternalPluginRequest = {}): Promise<ExternalPluginRecord> {
-      return t.post<ExternalPluginRecord>(`plugins/external/${enc(id)}/approve`, request);
-    },
-
-    updateExternalPlugin(id: string, request: UpdateExternalPluginRequest): Promise<ExternalPluginRecord> {
-      return t.patch<ExternalPluginRecord>(`plugins/external/${enc(id)}`, request);
-    },
-
-    probeExternalPlugin(id: string): Promise<ProbeExternalPluginResponse> {
-      return t.post<ProbeExternalPluginResponse>(`plugins/external/${enc(id)}/probe`);
-    },
-
-    deleteExternalPlugin(id: string): Promise<DeleteExternalPluginResponse> {
-      return t.del<DeleteExternalPluginResponse>(`plugins/external/${enc(id)}`);
-    },
-
-    proxyExternalPlugin(id: string, request: ExternalPluginProxyRequest): Promise<ExternalPluginProxyResponse> {
-      return t.post<ExternalPluginProxyResponse>(`plugins/external/${enc(id)}/proxy`, request);
-    },
+    getExternalPlugins: plugins.listExternal,
+    installExternalPlugin: plugins.installExternal,
+    approveExternalPlugin: plugins.approveExternal,
+    updateExternalPlugin: plugins.updateExternal,
+    probeExternalPlugin: plugins.probeExternal,
+    deleteExternalPlugin: plugins.deleteExternal,
+    proxyExternalPlugin: plugins.proxyExternal,
   };
 }
 
