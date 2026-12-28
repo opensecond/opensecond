@@ -296,7 +296,44 @@ Desktop enforces three Wave 3 runtime invariants over `@opensecond/client-kernel
   reconnection), `sync.retryPendingFailedSends()` drains `retryable: true` entries serially via
   `retryFailedSend` (preserving `clientId` for idempotency), guarded by `rt.autoRetryInFlight`.
 
-### 7. Extraction Readiness Criteria (`opensecond/client-core`)
+### 7. Core Client Convergence: Design Tokens, Shared Core REST, Unified Durable Mutation Queue, Media Cache, and Scroll/Unread Memory
+
+Four cross-client convergence pillars tighten runtime consistency without altering backend wire
+contracts:
+
+- **Layer 0 `@opensecond/design-tokens`:** Exposes `.`, `./colors` (36-key Morning light and Evening
+  dark semantic palettes plus `getSemanticColors`), `./spacing` (`SPACING`, `RADII`), `./typography`
+  (`TYPOGRAPHY`), and `./motion` (`MOTION_DURATION_MS`, `MOTION_EASING`) with zero runtime
+  dependencies, DOM globals, React, or Node built-ins. Desktop consumes it as a Vite-bundled
+  `devDependency`, and Mobile consumes it as a workspace `dependency`.
+- **All 11 shared `@opensecond/client-api/endpoints/*` REST facades:** Alongside `ops`, `issues`,
+  `approvals`, `spaces`, and `roomNotifications`, the five core domains (`chat`, `threads`,
+  `agents`, `providers`, `sessions`) are consolidated in Layer 1 behind narrow
+  `Pick<OpenSecondHttp, ...>` ports. Both Desktop (via `toOpenSecondHttp`) and Mobile delegate
+  matching wire methods to these facades while preserving platform-only helpers and error/fallback
+  semantics.
+- **Unified durable SQLite mutation queue (`@opensecond/client-sync/outbox`):** Extends
+  `OutboxKind` with `create_note`, `create_task`, `diary_save`, `pin_message`, and
+  `decide_approval`, adds overloaded `enqueueMutation`, `listPendingMutations`,
+  `countPendingMutations`, `removeMutation`, and `retryFailedMutations`, and expands
+  `isRetryableError` (`0 | 401 | 404 | 408 | 429 | >= 500`). Mobile backs `syncQueue.ts` onto a
+  dedicated passive SQLite outbox processor (isolated from `syncEngine.outbox` FIFO chat sends via
+  a `"mobile-queue:"` partition prefix and `"__local_unpaired__"` fallback for pre-pairing Ember
+  Lite captures) with idempotent one-time AsyncStorage-to-SQLite migration, mirrors `diary/store.ts`
+  unsent edits as `diary_save` rows, and adds optional `enqueueOfflineRetry` hooks on retryable
+  pin/approval failures in `optimisticMutations.ts`.
+- **Desktop lazy persistent media disk cache and per-room scroll/unread memory:**
+  `apps/desktop/electron/mediaCache.ts` builds as a standalone lazy main-process chunk
+  (`dist/main/media-cache.cjs`, loaded on first IPC call via `createRequire` alongside
+  `mirror-cache.cjs` to keep `dist/main/index.cjs` under `140_000` bytes). It caches fetched media
+  under `<userData>/media-cache/` keyed by SHA-256 of normalized `(serverUrl, urlPath)` with POSIX
+  `0700`/`0600` modes, bounded LRU eviction (`256 MiB` total / `32 MiB` single item), and cache
+  clearing alongside server sign-out/wipe. `apps/desktop/src/features/chat/roomScrollMemory.ts`
+  maintains a bounded 100-room LRU of `{ scrollTop, atBottom }` offsets and inline unread-divider
+  boundaries (`data-testid="unread-messages-divider"`) captured on room entry before unread counts
+  clear.
+
+### 8. Extraction Readiness Criteria (`opensecond/client-core`)
 
 Splitting `packages/client-*` into a standalone `opensecond/client-core` repository becomes ready
 once all of the following hold:
@@ -327,12 +364,13 @@ once all of the following hold:
   (`@opensecond/client-api/wire`) while preserving acyclic Layer 2 (`client-live` and
   `client-sync` both import and re-export from `@opensecond/client-api` without importing each
   other).
-- Shared REST endpoint facades under `@opensecond/client-api/endpoints/*` (`ops`, `issues`,
-  `approvals`, `spaces`, `roomNotifications`) alongside `workItems` deduplicate wire paths and
-  request shapes across Mobile and Desktop behind narrow `Pick<OpenSecondHttp, ...>` ports, while
-  Desktop's lazy-chunked `desktop-kernel-lazy`, `home-live-lazy` (with `PUT /api/live/focus` and
-  `startRoomStream` fallback), and 0ms optimistic send/reconcile/auto-retry path keep the entry
-  bundle lean and resilient to disconnects.
+- Shared REST endpoint facades under `@opensecond/client-api/endpoints/*` (all 11 subpaths:
+  `./endpoints`, `agents`, `approvals`, `chat`, `issues`, `ops`, `providers`, `roomNotifications`,
+  `sessions`, `spaces`, `threads`) alongside `workItems` deduplicate wire paths and request shapes
+  across Mobile and Desktop behind narrow `Pick<OpenSecondHttp, ...>` ports, while Desktop's
+  lazy-chunked `desktop-kernel-lazy`, `home-live-lazy` (with `PUT /api/live/focus` and
+  `startRoomStream` fallback), `media-cache.cjs`, `roomScrollMemory.ts`, and 0ms optimistic
+  send/reconcile/auto-retry path keep the entry bundle lean and resilient to disconnects.
 - Keeping `packages/client-*` inside the monorepo until the remaining extraction readiness gates
   (port interface stabilization, versioned `.d.ts`/ESM build outputs, and hermetic test suites) are
   satisfied avoids cross-repo version skew while preserving an explicit exit bar.

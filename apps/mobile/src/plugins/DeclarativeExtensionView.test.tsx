@@ -1,5 +1,7 @@
-import { createClientKernel, type ClientKernel, type ClientPlugin } from "@opensecond/client-kernel";
+import type { HealthPluginSummaryResponse } from "@opensecond/api-types";
+import { createClientKernel, type ClientKernel, type ClientPlugin, type HostHttpClient } from "@opensecond/client-kernel";
 import type { DeclarativeViewProvider, ExtensionViewActionEvent, ExtensionViewDocument } from "@opensecond/client-kernel/ui";
+import { HEALTH_PLUGIN_ID, createHealthDeclarativeViewProvider, createHealthSummaryStore } from "@opensecond/ext-health";
 import { createRequire } from "node:module";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -460,6 +462,40 @@ describe("DeclarativeExtensionView", () => {
     hookCtx.pressByLabel.get("Increment")?.();
     const html2 = render(<DeclarativeExtensionView provider={provider} />, true);
     expect(html2).toContain(">2<");
+  });
+
+  it("renders real @opensecond/ext-health declarative view provider end-to-end and dispatches toggle and refresh actions", async () => {
+    const summary: HealthPluginSummaryResponse = {
+      pluginId: HEALTH_PLUGIN_ID,
+      config: { turnContextEnabled: true, autoCloseWalkTasks: true, stepsTarget: 8000, minWalkMinutes: 20 },
+      today: { date: "2026-12-28", steps: 6420, exerciseMin: 28, moveMin: 24, stepsTarget: 8000, openWalkTasks: 1 },
+      sync: { healthAt: "2026-12-28T12:00:00Z", screentimeAt: null, timeZone: "UTC", notSentWhy: null, notSentAt: null, loggedWalkDays: 1 },
+      counts: { syncEventsCount: 2, walkClosuresCount: 1, contextFramesServed: 3, taskEventsObserved: 4 },
+      recentSyncEvents: [],
+      recentWalkClosures: [],
+    };
+    const http: HostHttpClient = {
+      get: vi.fn(async () => summary) as HostHttpClient["get"],
+      post: vi.fn() as HostHttpClient["post"],
+      put: vi.fn() as HostHttpClient["put"],
+      patch: vi.fn() as HostHttpClient["patch"],
+      delete: vi.fn() as HostHttpClient["delete"],
+    };
+    const store = createHealthSummaryStore(() => http);
+    await store.refresh();
+
+    const onUpdateConfig = vi.fn(async (patch) => ({ ...summary.config, ...patch }));
+    const onRefresh = vi.fn();
+    const provider = createHealthDeclarativeViewProvider({ store, surface: "settings", onUpdateConfig, onRefresh });
+
+    const html = render(<DeclarativeExtensionView provider={provider} />);
+    expect(html).toContain("6420 / 8000");
+    expect(html).toContain("28 min");
+
+    hookCtx.switchByLabel.get("Turn-context injection")?.(false);
+    hookCtx.pressByLabel.get("Refresh")?.();
+    expect(onUpdateConfig).toHaveBeenCalledWith({ turnContextEnabled: false });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 });
 

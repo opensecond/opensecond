@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClientKernel } from "@opensecond/client-kernel";
+import type { HealthConfigUpdateRequest, HealthPluginSummaryResponse } from "@opensecond/api-types";
+import { createClientKernel, type HostHttpClient } from "@opensecond/client-kernel";
 import type { DeclarativeViewProvider, ExtensionViewActionEvent, ExtensionViewDocument } from "@opensecond/client-kernel/ui";
+import { HEALTH_PLUGIN_ID, createHealthDeclarativeViewProvider, createHealthSummaryStore } from "@opensecond/ext-health";
 import type { PluginDescriptor } from "@/api/types.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
@@ -277,5 +279,45 @@ describe("DeclarativeExtensionView", () => {
       expect(screen.getByTestId("lazy-rail-mounted")).toBeInTheDocument();
     });
     expect(kernel.isPluginActivated("lazy-rail-ext")).toBe(true);
+  });
+
+  it("renders real @opensecond/ext-health declarative view provider end-to-end and dispatches toggle updates", async () => {
+    const summary: HealthPluginSummaryResponse = {
+      pluginId: HEALTH_PLUGIN_ID,
+      config: { turnContextEnabled: true, autoCloseWalkTasks: true, stepsTarget: 8000, minWalkMinutes: 20 },
+      today: { date: "2026-12-28", steps: 6420, exerciseMin: 28, moveMin: 24, stepsTarget: 8000, openWalkTasks: 1 },
+      sync: { healthAt: "2026-12-28T12:00:00Z", screentimeAt: null, timeZone: "UTC", notSentWhy: null, notSentAt: null, loggedWalkDays: 1 },
+      counts: { syncEventsCount: 2, walkClosuresCount: 1, contextFramesServed: 3, taskEventsObserved: 4 },
+      recentSyncEvents: [],
+      recentWalkClosures: [],
+    };
+    const http: HostHttpClient = {
+      get: vi.fn(() => Promise.resolve(summary)) as HostHttpClient["get"],
+      post: vi.fn() as HostHttpClient["post"],
+      put: vi.fn() as HostHttpClient["put"],
+      patch: vi.fn() as HostHttpClient["patch"],
+      delete: vi.fn() as HostHttpClient["delete"],
+    };
+    const store = createHealthSummaryStore(() => http);
+    await store.refresh();
+
+    const onUpdateConfig = vi.fn((patch: HealthConfigUpdateRequest) =>
+      Promise.resolve({
+        turnContextEnabled: patch.turnContextEnabled ?? summary.config.turnContextEnabled,
+        autoCloseWalkTasks: patch.autoCloseWalkTasks ?? summary.config.autoCloseWalkTasks,
+        stepsTarget: patch.stepsTarget ?? summary.config.stepsTarget,
+        minWalkMinutes: patch.minWalkMinutes ?? summary.config.minWalkMinutes,
+      }),
+    );
+    const provider = createHealthDeclarativeViewProvider({ store, surface: "settings", onUpdateConfig });
+
+    render(<DeclarativeExtensionView provider={provider} />);
+    expect(screen.getByText("6420 / 8000")).toBeInTheDocument();
+    expect(screen.getByText("28 min")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Turn-context injection" }));
+    await waitFor(() => {
+      expect(onUpdateConfig).toHaveBeenCalledWith({ turnContextEnabled: false });
+    });
   });
 });
