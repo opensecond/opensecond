@@ -20,11 +20,16 @@
     "./liveFocus": "./src/liveFocus.ts",
     "./workItems": "./src/workItems.ts",
     "./endpoints": "./src/endpoints/index.ts",
-    "./endpoints/ops": "./src/endpoints/ops.ts",
-    "./endpoints/issues": "./src/endpoints/issues.ts",
+    "./endpoints/agents": "./src/endpoints/agents.ts",
     "./endpoints/approvals": "./src/endpoints/approvals.ts",
+    "./endpoints/chat": "./src/endpoints/chat.ts",
+    "./endpoints/issues": "./src/endpoints/issues.ts",
+    "./endpoints/ops": "./src/endpoints/ops.ts",
+    "./endpoints/providers": "./src/endpoints/providers.ts",
+    "./endpoints/roomNotifications": "./src/endpoints/roomNotifications.ts",
+    "./endpoints/sessions": "./src/endpoints/sessions.ts",
     "./endpoints/spaces": "./src/endpoints/spaces.ts",
-    "./endpoints/roomNotifications": "./src/endpoints/roomNotifications.ts"
+    "./endpoints/threads": "./src/endpoints/threads.ts"
   },
   "engines": {
     "node": "^22.18.0"
