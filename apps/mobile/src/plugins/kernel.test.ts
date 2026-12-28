@@ -10,6 +10,9 @@ import {
   type ClientPluginManifest,
   type HostNavigation,
 } from "@opensecond/client-kernel";
+import { BROWSER_ROUTE_ID } from "@opensecond/ext-browser";
+import { LIVE_SCREEN_ROUTE_ID } from "@opensecond/ext-cloud-vm";
+import { DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID } from "@opensecond/ext-diary";
 import { FOCUS_ROUTE_ID, FOCUS_WORK_STRIP_CONTRIBUTION_POINT } from "@opensecond/ext-focus";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
@@ -584,6 +587,129 @@ describe("mobile microkernel plugin host", () => {
     for (const event of events) {
       const result = await runtime.dispatchLifecycle(event);
       expect(result.failed).toEqual([]);
+    }
+  });
+
+  it("registers Diary, Ops, Cloud VM, and Browser Host SDK routes, slots, dependencies, and capabilities", () => {
+    expect(mobileKernel.resolveRoute(DIARY_ROUTE_ID)?.pluginId).toBe("diary");
+    expect(mobileKernel.resolveRoute(DIARY_ROUTE_ID)?.declaration).toEqual({
+      routeId: "Diary",
+      title: "Diary",
+      presentation: "screen",
+    });
+    expect(mobileKernel.resolveRoute(QUICK_NOTE_ROUTE_ID)?.pluginId).toBe("diary");
+    expect(mobileKernel.resolveRoute(QUICK_NOTE_ROUTE_ID)?.declaration).toEqual({
+      routeId: "QuickNote",
+      title: "Quick note",
+      presentation: "modal",
+    });
+    expect(mobileKernel.resolveRoute(LIVE_SCREEN_ROUTE_ID)?.pluginId).toBe("cloud-vm");
+    expect(mobileKernel.resolveRoute(LIVE_SCREEN_ROUTE_ID)?.declaration).toEqual({
+      routeId: "LiveScreen",
+      title: "Live screen",
+      presentation: "screen",
+    });
+    expect(mobileKernel.resolveRoute(BROWSER_ROUTE_ID)?.pluginId).toBe("browser");
+    expect(mobileKernel.resolveRoute(BROWSER_ROUTE_ID)?.declaration).toEqual({
+      routeId: "Browser",
+      title: "OpenSecond's browser",
+      presentation: "screen",
+    });
+
+    expect(
+      mobileKernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
+    ).toEqual(["rooms:rooms-list:100", "agents:agents-roster:85", "diary:diary-notes:70"]);
+    expect(
+      mobileKernel.resolveSlots("chat_message_action").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
+    ).toEqual(["ops:ops-report-action:80"]);
+    expect(mobileKernel.resolveSlots("right_rail").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "cloud-vm:cloud-vm-live-screen:70",
+    ]);
+    expect(
+      mobileKernel.resolveSlots("chat_header_action").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
+    ).toEqual(["threads:threads-header:90", "browser:browser-live-view:80"]);
+
+    const records = new Map(mobileKernel.listPlugins().map((r) => [r.manifest.id, r.manifest]));
+    expect(records.get("diary")?.dependsOn).toEqual(["settings"]);
+    expect(records.get("diary")?.capabilities).toEqual(
+      expect.arrayContaining(["ui_slots", "lifecycle", "services", "events", "routes", "storage"]),
+    );
+    expect(records.get("ops")?.dependsOn).toEqual(["chat"]);
+    expect(records.get("ops")?.capabilities).toEqual(expect.arrayContaining(["ui_slots", "lifecycle", "services", "events"]));
+    expect(records.get("cloud-vm")?.dependsOn).toEqual(["settings"]);
+    expect(records.get("cloud-vm")?.capabilities).toEqual(
+      expect.arrayContaining(["ui_slots", "lifecycle", "services", "events", "routes"]),
+    );
+    expect(records.get("browser")?.dependsOn).toEqual(["chat"]);
+    expect(records.get("browser")?.capabilities).toEqual(expect.arrayContaining(["ui_slots", "lifecycle", "services", "events", "routes"]));
+  });
+
+  it("satisfies the Delete-One-Extension invariant for diary, ops, cloud-vm, and browser individually and together", async () => {
+    const events: ClientLifecycleEvent[] = [
+      { type: "boot", serverId: "srv-a" },
+      { type: "foreground" },
+      { type: "background" },
+      { type: "network_change", online: true, link: "wifi" },
+      { type: "server_change", previousServerId: "srv-a", serverId: "srv-b" },
+      { type: "sign_out", previousServerId: "srv-b" },
+    ];
+
+    const targets = [
+      { id: "diary", slot: "sidebar_section", remainingSlotPlugins: ["rooms", "agents"], routes: [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID] },
+      { id: "ops", slot: "chat_message_action", remainingSlotPlugins: [], routes: [] },
+      { id: "cloud-vm", slot: "right_rail", remainingSlotPlugins: [], routes: [LIVE_SCREEN_ROUTE_ID] },
+      { id: "browser", slot: "chat_header_action", remainingSlotPlugins: ["threads"], routes: [BROWSER_ROUTE_ID] },
+    ] as const;
+
+    const allRoutes = [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID, LIVE_SCREEN_ROUTE_ID, BROWSER_ROUTE_ID] as const;
+
+    for (const target of targets) {
+      const omitted = createMobileKernel({
+        plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== target.id),
+      });
+      const runtime = createMobileKernel();
+      expect(runtime.unregisterPlugin(target.id)).toBe(true);
+
+      for (const kernel of [omitted, runtime]) {
+        expect(kernel.listPlugins()).toHaveLength(11);
+        expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
+        for (const routeId of allRoutes) {
+          if ((target.routes as readonly string[]).includes(routeId)) {
+            expect(kernel.resolveRoute(routeId)).toBeUndefined();
+          } else {
+            expect(kernel.resolveRoute(routeId)).toBeDefined();
+          }
+        }
+        expect(kernel.emitEvent({ topic: `${target.id}.updated`, pluginId: target.id })).toBe(0);
+        for (const event of events) {
+          const result = await kernel.dispatchLifecycle(event);
+          expect(result.failed).toEqual([]);
+        }
+      }
+    }
+
+    const removedIds = new Set<string>(targets.map((t) => t.id));
+    const omittedAll = createMobileKernel({
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => !removedIds.has(p.manifest.id)),
+    });
+    const runtimeAll = createMobileKernel();
+    for (const target of targets) {
+      expect(runtimeAll.unregisterPlugin(target.id)).toBe(true);
+    }
+
+    for (const kernel of [omittedAll, runtimeAll]) {
+      expect(kernel.listPlugins()).toHaveLength(8);
+      for (const target of targets) {
+        expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
+        expect(kernel.emitEvent({ topic: `${target.id}.updated`, pluginId: target.id })).toBe(0);
+      }
+      for (const routeId of allRoutes) {
+        expect(kernel.resolveRoute(routeId)).toBeUndefined();
+      }
+      for (const event of events) {
+        const result = await kernel.dispatchLifecycle(event);
+        expect(result.failed).toEqual([]);
+      }
     }
   });
 });

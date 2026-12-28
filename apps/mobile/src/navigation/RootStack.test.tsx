@@ -20,17 +20,40 @@ interface Options {
 }
 interface ScreenProps {
   name: string;
-  component: { screen: string };
+  component: { screen: string } | ((props: { navigation: unknown; route: unknown }) => ReactElement | null);
   options?: Options | ((args: { route: { params: Record<string, unknown> } }) => Options);
 }
 
+interface CapturedPluginRouteProps {
+  routeId: string;
+  fallbackTitle?: string;
+  params?: Readonly<Record<string, unknown>>;
+  navigation?: unknown;
+  route?: unknown;
+}
+
 const screens = new Map<string, ScreenProps>();
+const registeredRoutes = new Map<string, { routeId: string; title: string }>([
+  ["Focus", { routeId: "Focus", title: "Focus" }],
+  ["Browser", { routeId: "Browser", title: "OpenSecond's browser" }],
+  ["LiveScreen", { routeId: "LiveScreen", title: "Live screen" }],
+  ["Diary", { routeId: "Diary", title: "Diary" }],
+  ["QuickNote", { routeId: "QuickNote", title: "Quick note" }],
+]);
+const renderedPluginRoutes: CapturedPluginRouteProps[] = [];
 let navigatorScreenOptions: Options | undefined;
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 // Every screen RootStack imports is stood in for by its name: the stack's own options are what is tested here. Its source
-// file is kept, to tell the screens that float their own chrome.
+// file is kept, to tell the screens that float their own chrome. Dynamically hosted extension screens keep their source
+// file paths below so modal chrome checks still cover them.
 const files = new Map<string, string>();
+const dynamicScreenFiles = new Map<string, string>([
+  ["Browser", "../features/browser/BrowserScreen.tsx"],
+  ["LiveScreen", "../features/cloudVm/LiveScreenScreen.tsx"],
+  ["Diary", "../features/diary/DiaryScreen.tsx"],
+  ["QuickNote", "../features/diary/QuickNoteScreen.tsx"],
+]);
 for (const [, names, path] of source("./RootStack.tsx").matchAll(/import \{ ([^}]*Screen[^}]*) \} from "@\/(features\/[^"]+)";/g)) {
   const module: Record<string, { screen: string }> = {};
   for (const name of names!.split(",").map((n) => n.trim())) {
@@ -59,9 +82,22 @@ vi.doMock("@/features/aboutYou/facts", () => ({ aboutYouTitle: "About you" }));
 vi.doMock("@/features/settings/entries", () => ({ groupName: {} }));
 vi.doMock("@/features/account/onboardingGate", () => ({ shouldShowSignIn: () => false }));
 vi.doMock("@/plugins", () => ({
-  PluginRouteScreen: () => null,
+  PluginRouteScreen: (props: CapturedPluginRouteProps) => {
+    renderedPluginRoutes.push(props);
+    if (!registeredRoutes.has(props.routeId)) {
+      return (
+        <div data-testid={`plugin-route-unavailable-${props.routeId}`} role="summary">
+          {props.fallbackTitle ?? `${props.routeId} is unavailable`}
+        </div>
+      );
+    }
+    return <div data-testid={`plugin-route-${props.routeId}`}>{props.routeId}</div>;
+  },
   mobileKernel: {
-    resolveRoute: (routeId: string) => (routeId === "Focus" ? { declaration: { routeId: "Focus", title: "Focus" } } : undefined),
+    resolveRoute: (routeId: string) => {
+      const declaration = registeredRoutes.get(routeId);
+      return declaration ? { declaration } : undefined;
+    },
   },
 }));
 vi.doMock("@/push/native", () => ({ notificationLinking: {}, createNotificationLinking: () => ({}) }));
@@ -100,7 +136,9 @@ renderToStaticMarkup(<RootStack />);
 const optionsOf = (screen: ScreenProps, params: Record<string, unknown> = { role: "server", name: "a.pdf" }): Options =>
   typeof screen.options === "function" ? screen.options({ route: { params } }) : (screen.options ?? {});
 const modals = [...screens.values()].filter((s) => ["modal", "fullScreenModal"].includes(optionsOf(s).presentation ?? ""));
-const floats = (s: ScreenProps) => source(files.get(s.component.screen)!).includes("<FloatingTopBar");
+const screenFile = (s: ScreenProps): string =>
+  typeof s.component === "function" ? dynamicScreenFiles.get(s.name)! : files.get(s.component.screen)!;
+const floats = (s: ScreenProps) => source(screenFile(s)).includes("<FloatingTopBar");
 
 describe("the stack's modals", () => {
   it("never presents full-screen pages as fullScreenModal", () => {
@@ -119,7 +157,7 @@ describe("the stack's modals", () => {
   });
 
   it("never leaves hiding it to setOptions, which iOS ignores on a modal", () => {
-    for (const s of modals) expect(source(files.get(s.component.screen)!), s.name).not.toMatch(/useFloatingChrome\(|headerShown/);
+    for (const s of modals) expect(source(screenFile(s)), s.name).not.toMatch(/useFloatingChrome\(|headerShown/);
   });
 });
 
@@ -243,6 +281,7 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
       ["browser", "Browser"],
       ["apps", "Apps"],
       ["diary", "Diary"],
+      ["note", "QuickNote"],
       ["approvals", "Approvals"],
       ["more", "More"],
     ] as const) {
@@ -266,5 +305,102 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     expect(optionsOf(extensionRoute!, { routeId: "Focus" })).toEqual({ title: "Focus" });
     expect(optionsOf(extensionRoute!, { routeId: "Unregistered" })).toEqual({ title: "Unregistered" });
     expect(optionsOf(extensionRoute!, {})).toEqual({ title: "Extension" });
+  });
+
+  it("removes all static imports of optional extension screens from RootStack.tsx", () => {
+    expect(source("./RootStack.tsx")).not.toMatch(/@\/features\/(?:focus|diary|cloudVm|browser)\b/);
+  });
+
+  it("routes Browser, LiveScreen, Diary, and QuickNote through PluginRouteScreen forwarding navigation, route, and params", () => {
+    const cases = [
+      {
+        name: "Browser",
+        fallbackTitle: "Browser is unavailable",
+        expectedOptions: BROWSER_SCREEN_OPTIONS,
+        params: undefined,
+      },
+      {
+        name: "LiveScreen",
+        fallbackTitle: "Live screen is unavailable",
+        expectedOptions: LIVE_SCREEN_OPTIONS,
+        params: { vmId: "vm-42", hostname: "hut-1" },
+      },
+      {
+        name: "Diary",
+        fallbackTitle: "Diary is unavailable",
+        expectedOptions: { title: "Diary" },
+        params: undefined,
+      },
+      {
+        name: "QuickNote",
+        fallbackTitle: "Quick note is unavailable",
+        expectedOptions: { title: "Quick note", presentation: "modal" },
+        params: { uid: "note-7" },
+      },
+    ] as const;
+
+    const renderRoute = (name: string, navigation: unknown, route: unknown): string => {
+      const Screen = screens.get(name)!.component;
+      if (typeof Screen !== "function") {
+        throw new Error(`Expected ${name} to be rendered via a PluginRouteScreen wrapper`);
+      }
+      return renderToStaticMarkup(<Screen navigation={navigation} route={route} />);
+    };
+
+    for (const item of cases) {
+      const screen = screens.get(item.name);
+      expect(screen, item.name).toBeDefined();
+      expect(optionsOf(screen!), item.name).toEqual(item.expectedOptions);
+
+      renderedPluginRoutes.length = 0;
+      const navigation = { navigate: vi.fn(), goBack: vi.fn() };
+      const route = { key: `${item.name}-1`, name: item.name, params: item.params };
+      const html = renderRoute(item.name, navigation, route);
+
+      expect(html, item.name).toContain(`data-testid="plugin-route-${item.name}"`);
+      expect(renderedPluginRoutes).toHaveLength(1);
+      expect(renderedPluginRoutes[0]).toEqual({
+        routeId: item.name,
+        fallbackTitle: item.fallbackTitle,
+        navigation,
+        route,
+        params: item.params,
+      });
+    }
+  });
+
+  it("renders calm fallbacks without crashing when diary, cloud-vm, or browser routes are removed from mobileKernel", () => {
+    const renderRoute = (name: string, params?: Record<string, unknown>): string => {
+      const Screen = screens.get(name)!.component;
+      if (typeof Screen !== "function") {
+        throw new Error(`Expected ${name} to be rendered via a PluginRouteScreen wrapper`);
+      }
+      return renderToStaticMarkup(<Screen navigation={{ goBack: vi.fn() }} route={{ key: `${name}-1`, name, params }} />);
+    };
+
+    const removals = [
+      { routeId: "Diary", fallbackTitle: "Diary is unavailable" },
+      { routeId: "QuickNote", fallbackTitle: "Quick note is unavailable" },
+      { routeId: "LiveScreen", fallbackTitle: "Live screen is unavailable" },
+      { routeId: "Browser", fallbackTitle: "Browser is unavailable" },
+    ] as const;
+
+    const saved = new Map(registeredRoutes);
+    try {
+      for (const { routeId, fallbackTitle } of removals) {
+        registeredRoutes.delete(routeId);
+        const directHtml = renderRoute(routeId, routeId === "LiveScreen" ? { vmId: "vm-1" } : undefined);
+        expect(directHtml, routeId).toContain(`data-testid="plugin-route-unavailable-${routeId}"`);
+        expect(directHtml, routeId).toContain('role="summary"');
+        expect(directHtml, routeId).toContain(fallbackTitle);
+
+        const extHtml = renderRoute("ExtensionRoute", { routeId });
+        expect(extHtml, `ExtensionRoute:${routeId}`).toContain(`data-testid="plugin-route-unavailable-${routeId}"`);
+        expect(optionsOf(screens.get("ExtensionRoute")!, { routeId })).toEqual({ title: routeId });
+      }
+    } finally {
+      registeredRoutes.clear();
+      for (const [k, v] of saved) registeredRoutes.set(k, v);
+    }
   });
 });

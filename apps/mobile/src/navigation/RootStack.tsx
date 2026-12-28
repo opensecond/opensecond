@@ -17,15 +17,12 @@ import { NeedsYouScreen } from "@/features/needsYou/NeedsYouScreen";
 import { FactScreen } from "@/features/aboutYou/FactScreen";
 import { aboutYouTitle } from "@/features/aboutYou/facts";
 import { AddServerScreen, SignInScreen } from "@/features/auth/SignInScreen";
-import { BrowserScreen } from "@/features/browser/BrowserScreen";
 import { ChatScreen } from "@/features/chat/ChatScreen";
 import { GroupInfoScreen } from "@/features/chat/GroupInfoScreen";
 import { RoomsScreen } from "@/features/chat/RoomsScreen";
 import { ThreadsScreen } from "@/features/chat/ThreadsScreen";
 import { IssueDetailScreen } from "@/features/issues/IssueDetailScreen";
 import { OlderIssuesScreen } from "@/features/issues/OlderIssuesScreen";
-import { DiaryScreen } from "@/features/diary/DiaryScreen";
-import { QuickNoteScreen } from "@/features/diary/QuickNoteScreen";
 import { CredentialsScreen } from "@/features/ember/CredentialsScreen";
 import { EmberModelScreen } from "@/features/ember/EmberModelScreen";
 import { AddProviderScreen } from "@/features/providers/AddProviderScreen";
@@ -35,7 +32,6 @@ import { PoolEditorScreen } from "@/features/providers/PoolEditorScreen";
 import { ProviderDetailScreen } from "@/features/providers/ProviderDetailScreen";
 import { ProvidersScreen } from "@/features/providers/ProvidersScreen";
 import { FileScreen } from "@/features/files/FileScreen";
-import { LiveScreenScreen } from "@/features/cloudVm/LiveScreenScreen";
 import { MachinesScreen } from "@/features/machines/MachinesScreen";
 import { MoreScreen } from "@/features/more/MoreScreen";
 import { NotificationsSettingsScreen } from "@/features/notifications/NotificationsSettingsScreen";
@@ -66,6 +62,48 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 
 function FocusRouteScreen({ navigation, route }: RootScreenProps<"Focus">) {
   return <PluginRouteScreen routeId="Focus" fallbackTitle="Focus is unavailable" navigation={navigation} route={route} />;
+}
+
+function BrowserRouteScreen({ navigation, route }: RootScreenProps<"Browser">) {
+  return (
+    <PluginRouteScreen
+      routeId="Browser"
+      fallbackTitle="Browser is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function LiveScreenRouteScreen({ navigation, route }: RootScreenProps<"LiveScreen">) {
+  return (
+    <PluginRouteScreen
+      routeId="LiveScreen"
+      fallbackTitle="Live screen is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function DiaryRouteScreen({ navigation, route }: RootScreenProps<"Diary">) {
+  return (
+    <PluginRouteScreen routeId="Diary" fallbackTitle="Diary is unavailable" navigation={navigation} route={route} params={route.params} />
+  );
+}
+
+function QuickNoteRouteScreen({ navigation, route }: RootScreenProps<"QuickNote">) {
+  return (
+    <PluginRouteScreen
+      routeId="QuickNote"
+      fallbackTitle="Quick note is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
 }
 
 function ExtensionRouteScreen({ navigation, route }: RootScreenProps<"ExtensionRoute">) {
@@ -272,7 +310,7 @@ export function RootStack() {
           />
           <Stack.Screen name="RunOnDevice" component={RunOnDeviceScreen} options={{ title: "Run on device", presentation: "modal" }} />
           <Stack.Screen name="RenameTask" component={RenameTaskScreen} options={{ title: "Rename task", presentation: "modal" }} />
-          <Stack.Screen name="Browser" component={BrowserScreen} options={BROWSER_SCREEN_OPTIONS} />
+          <Stack.Screen name="Browser" component={BrowserRouteScreen} options={BROWSER_SCREEN_OPTIONS} />
           <Stack.Screen
             name="File"
             component={FileScreen}
@@ -358,13 +396,13 @@ export function RootStack() {
             })}
           />
           <Stack.Screen name="Machines" component={MachinesScreen} options={{ title: "Devices" }} />
-          <Stack.Screen name="LiveScreen" component={LiveScreenScreen} options={LIVE_SCREEN_OPTIONS} />
+          <Stack.Screen name="LiveScreen" component={LiveScreenRouteScreen} options={LIVE_SCREEN_OPTIONS} />
           {account}
           <Stack.Screen name="Approvals" component={ApprovalsScreen} options={{ title: "Approvals" }} />
           <Stack.Screen name="Approval" component={ApprovalScreen} options={{ title: "Approval" }} />
-          <Stack.Screen name="Diary" component={DiaryScreen} options={{ title: "Diary" }} />
+          <Stack.Screen name="Diary" component={DiaryRouteScreen} options={{ title: "Diary" }} />
           {/* A page sheet with Cancel and Save: a swipe down closes it, and a quick note closed unsaved keeps its draft. */}
-          <Stack.Screen name="QuickNote" component={QuickNoteScreen} options={{ title: "Quick note", presentation: "modal" }} />
+          <Stack.Screen name="QuickNote" component={QuickNoteRouteScreen} options={{ title: "Quick note", presentation: "modal" }} />
         </>
       )}
     </Stack.Navigator>
