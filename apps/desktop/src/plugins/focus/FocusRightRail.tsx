@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import type { FocusExtractionStatusView, FocusFrameActionRequest, FocusRoomStateResponse, FocusStepView } from "@/api/types.ts";
 import { Badge, Button, Chip, Icon, IconButton, Input, ProgressBar, cn, type IconName } from "@/design-system/index.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
+import { isDesktopKernelBoundToStore } from "@/plugins/kernelRef.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { latestRoomEventKey, previewFocusState, publishRoomFocusState } from "./roomFocusState.ts";
+import { desktopFocusRoomStore, isStepDone, latestRoomEventKey, previewFocusState, publishRoomFocusState } from "./roomFocusState.ts";
 
 const FOCUS_RAIL_OPEN_EVENT = "opensecond:focus-rail-open";
 
@@ -19,10 +20,6 @@ const STEP_LOOK: Partial<Record<FocusStepView["status"], [IconName, string]>> = 
   blocked: ["alert-circle", "text-[var(--eh-warn)]"],
   doing: ["clock", "text-[var(--eh-text)]"],
 };
-
-function isStepDone(step: FocusStepView): boolean {
-  return step.status === "done" || step.status === "skipped";
-}
 
 /**
  * Why Focus isn't reading messages on its own, with one click to fix it: shown while the picked
@@ -53,6 +50,8 @@ function ReadingNotice({ status }: { status: FocusExtractionStatusView }) {
   );
 }
 
+const subscribeDesktopFocusRoom = (listener: () => void): (() => void) => desktopFocusRoomStore.subscribe(listener);
+
 /** Lazy `chat.rightRail` component: the room's active Focus frame with its steps, and the paused frames to resume. */
 export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
   const roomId = typeof context?.roomId === "number" ? context.roomId : 1;
@@ -63,7 +62,11 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
   const preview = useWorkspace((s) => s.connectionMode === "preview");
   const store = useWorkspaceStoreApi();
 
-  const [roomState, setRoomState] = useState<FocusRoomStateResponse | null>(null);
+  const roomState = useSyncExternalStore(
+    subscribeDesktopFocusRoom,
+    () => desktopFocusRoomStore.getRoomState(roomId),
+    () => desktopFocusRoomStore.getRoomState(roomId),
+  );
   const [mutating, setMutating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [collapsedOverride, setCollapsedOverride] = useState<boolean | null>(null);
@@ -80,15 +83,17 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
 
   const loadState = useCallback(async () => {
     if (preview) {
-      setRoomState((prev) => prev ?? previewFocusState(roomId));
+      if (!desktopFocusRoomStore.getRoomState(roomId)) {
+        publishRoomFocusState(roomId, previewFocusState(roomId));
+      }
       return;
     }
     if (!client) {
-      setRoomState(null);
+      publishRoomFocusState(roomId, null);
       return;
     }
     try {
-      setRoomState(await client.getFocusState(roomId));
+      publishRoomFocusState(roomId, await client.getFocusState(roomId));
       setError(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load Focus state");
@@ -96,15 +101,18 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
   }, [client, preview, roomId]);
 
   const eventKey = useMemo(() => latestRoomEventKey(events, roomId), [events, roomId]);
+  const lastEventKeyRef = useRef(eventKey);
 
   useEffect(() => {
     loadState().catch(() => undefined);
-  }, [loadState, eventKey]);
+  }, [loadState]);
 
-  // The room's work strip reads the same state, so a Suspend or Complete & Pop here shows there at once.
   useEffect(() => {
-    if (roomState?.roomId === roomId) publishRoomFocusState(roomId, roomState);
-  }, [roomId, roomState]);
+    if (eventKey === lastEventKeyRef.current) return;
+    lastEventKeyRef.current = eventKey;
+    if (!eventKey || isDesktopKernelBoundToStore(store)) return;
+    loadState().catch(() => undefined);
+  }, [eventKey, loadState, store]);
 
   useEffect(() => {
     const handler = (evt: Event) => {
@@ -123,7 +131,7 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
     setMutating(true);
     run()
       .then((next) => {
-        if (next) setRoomState(next);
+        if (next) publishRoomFocusState(roomId, next);
         setError(null);
         done?.();
       })
@@ -136,8 +144,11 @@ export function FocusRightRail({ context, events }: PluginSlotComponentProps) {
   };
 
   const turnOn = () => {
-    if (preview || !client) setRoomState((prev) => prev && { ...prev, extraction: { ...prev.extraction, enabled: true } });
-    else
+    if (preview || !client) {
+      if (roomState) {
+        publishRoomFocusState(roomId, { ...roomState, extraction: { ...roomState.extraction, enabled: true } });
+      }
+    } else
       act(async () => {
         await client.setFocusConfig({ enabled: true });
         await loadState();

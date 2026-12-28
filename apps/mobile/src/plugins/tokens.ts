@@ -1,7 +1,17 @@
-import { createServiceToken, type ClientKernel, type ClientPluginManifest, type ClientUiSlotDecl } from "@opensecond/client-kernel";
+import {
+  HOST_HTTP_TOKEN,
+  HOST_NAVIGATION_TOKEN,
+  HOST_STORAGE_TOKEN,
+  createServiceToken,
+  type ClientKernel,
+  type ClientPluginManifest,
+  type ClientUiSlotDecl,
+} from "@opensecond/client-kernel";
+import type { ClientRouteDecl, HostHttpClient, HostNavigation, HostStorage } from "@opensecond/client-kernel/host";
 import type { ComponentType } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import type { OpenSecondApi } from "@/api";
+import type { OpenSecondHttp } from "@/api/http";
 import type { HealthState } from "@/health/sharing";
 import type { PushState } from "@/push/registration";
 import type { createLiveActivitySync } from "@/services/liveActivity";
@@ -17,6 +27,10 @@ export type MobileLiveActivitiesService = ReturnType<typeof createLiveActivitySy
 /** Typed map of core services bound onto the mobile client microkernel. */
 export interface MobileServices {
   readonly api: OpenSecondApi;
+  readonly http?: OpenSecondHttp;
+  readonly hostHttp?: HostHttpClient;
+  readonly hostStorage?: HostStorage;
+  readonly hostNavigation?: HostNavigation;
   readonly syncEngine: SyncEngine;
   readonly session: StoreApi<SessionState>;
   readonly connection: StoreApi<ConnectionState>;
@@ -26,6 +40,8 @@ export interface MobileServices {
   readonly health: StoreApi<HealthState>;
   readonly liveActivities: MobileLiveActivitiesService;
 }
+
+export { HOST_HTTP_TOKEN, HOST_NAVIGATION_TOKEN, HOST_STORAGE_TOKEN };
 
 export const MOBILE_API_TOKEN = createServiceToken<OpenSecondApi>("mobile.api");
 export const MOBILE_SYNC_ENGINE_TOKEN = createServiceToken<SyncEngine>("mobile.syncEngine");
@@ -48,3 +64,17 @@ export interface MobilePluginSlotComponentProps {
 
 /** Component signature accepted by mobile UI slots registered on the client kernel. */
 export type MobilePluginSlotComponent = ComponentType<MobilePluginSlotComponentProps>;
+
+/** Props passed to every lazily mounted mobile plugin route component. */
+export interface MobilePluginRouteComponentProps {
+  readonly pluginId: string;
+  readonly manifest: ClientPluginManifest;
+  readonly declaration: ClientRouteDecl;
+  readonly kernel: ClientKernel;
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly navigation?: unknown;
+  readonly route?: unknown;
+}
+
+/** Component signature accepted by mobile dynamic routes registered on the client kernel. */
+export type MobilePluginRouteComponent = ComponentType<MobilePluginRouteComponentProps>;

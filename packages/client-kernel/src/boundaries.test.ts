@@ -56,7 +56,10 @@ const WAVE_SHARED_SUBPATHS = [
   { pkg: "content-core", subpath: "./thumbHash", expectedTarget: "./src/thumbHash.ts", layer: 0 },
   { pkg: "connect", subpath: "./failover", expectedTarget: "./src/failoverMachine.ts", layer: 1 },
   { pkg: "client-kernel", subpath: "./perf", expectedTarget: "./src/perf.ts", layer: 1 },
+  { pkg: "client-kernel", subpath: "./host", expectedTarget: "./src/host.ts", layer: 1 },
 ] as const;
+
+const REQUIRED_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./store", "./plugin"] as const;
 
 const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints", expectedTarget: "./src/endpoints/index.ts" },
@@ -617,5 +620,94 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     const specs = extractImportSpecifiers(content);
     expect(specs).toContain("@opensecond/client-kernel");
     expect(stripComments(content)).toMatch(/\bcreateClientKernel\b/);
+  });
+});
+
+describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 0051)", () => {
+  it("keeps every packages/ext-* vertical slice isolated to @opensecond/client-kernel and @opensecond/api-types", () => {
+    const packagesRoot = path.join(REPO_ROOT, "packages");
+    const extDirs = readdirSync(packagesRoot)
+      .filter((name) => name.startsWith("ext-") && statSync(path.join(packagesRoot, name)).isDirectory())
+      .sort();
+    expect(extDirs).toContain("ext-focus");
+    expect(extDirs).toContain("ext-health");
+
+    const violations: string[] = [];
+
+    for (const extDir of extDirs) {
+      const pkgDir = path.join(packagesRoot, extDir);
+      const srcRoot = path.join(pkgDir, "src");
+      const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { exports?: unknown };
+      const exportsField = pkgJson.exports;
+      expect(typeof exportsField === "object" && exportsField !== null && !Array.isArray(exportsField)).toBe(true);
+      const exportsObj = exportsField as Record<string, unknown>;
+      for (const subpath of REQUIRED_EXT_EXPORTS) {
+        if (!(subpath in exportsObj)) {
+          violations.push(`packages/${extDir}/package.json missing export "${subpath}"`);
+        }
+      }
+
+      const files = walkSourceFiles(srcRoot);
+      expect(files.length).toBeGreaterThan(0);
+
+      for (const file of files) {
+        const rel = path.relative(REPO_ROOT, file);
+        const content = readFileSync(file, "utf8");
+        for (const spec of extractImportSpecifiers(content)) {
+          if (spec.startsWith("./") || spec.startsWith("../")) {
+            const resolved = path.resolve(path.dirname(file), spec);
+            if (!resolved.startsWith(`${srcRoot}${path.sep}`) && resolved !== srcRoot) {
+              violations.push(`${rel} -> escaping relative import ${spec}`);
+            }
+            continue;
+          }
+          const allowed = matchesPackage(spec, "@opensecond/client-kernel") || matchesPackage(spec, "@opensecond/api-types");
+          if (!allowed) {
+            violations.push(`${rel} -> forbidden import ${spec}`);
+          }
+        }
+        const stripped = stripComments(content);
+        for (const match of stripped.matchAll(DOM_GLOBAL_RE)) {
+          violations.push(`${rel} -> DOM global "${match[0]}"`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("enforces Delete-One-Extension core-to-extension inversion guards on Desktop and Mobile", () => {
+    const violations: string[] = [];
+
+    const desktopFeatures = walkSourceFiles(path.join(REPO_ROOT, "apps", "desktop", "src", "features"));
+    expect(desktopFeatures.length).toBeGreaterThan(0);
+    const desktopForbiddenRe = /^(?:@\/|\.\.?\/(?:.*\/)?)plugins\/(?:focus|health)(?:\/|$)/;
+    for (const file of desktopFeatures) {
+      const rel = path.relative(REPO_ROOT, file);
+      const content = readFileSync(file, "utf8");
+      for (const spec of extractImportSpecifiers(content)) {
+        if (desktopForbiddenRe.test(spec)) {
+          violations.push(`${rel} -> ${spec}`);
+        }
+      }
+    }
+
+    const mobileSettingsPath = path.join(REPO_ROOT, "apps", "mobile", "src", "features", "settings", "SettingsGroupScreen.tsx");
+    const mobileSettings = readFileSync(mobileSettingsPath, "utf8");
+    for (const spec of extractImportSpecifiers(mobileSettings)) {
+      if (spec.startsWith("@/features/focus") || spec === "./HealthRow" || spec.startsWith("./HealthRow.")) {
+        violations.push(`apps/mobile/src/features/settings/SettingsGroupScreen.tsx -> ${spec}`);
+      }
+    }
+
+    const mobileRootStackPath = path.join(REPO_ROOT, "apps", "mobile", "src", "navigation", "RootStack.tsx");
+    const mobileRootStack = readFileSync(mobileRootStackPath, "utf8");
+    for (const spec of extractImportSpecifiers(mobileRootStack)) {
+      if (spec.startsWith("@/features/focus")) {
+        violations.push(`apps/mobile/src/navigation/RootStack.tsx -> ${spec}`);
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

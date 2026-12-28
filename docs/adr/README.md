@@ -54,3 +54,4 @@ accepted ADR are allowed; a changed decision still needs a new ADR. Format:
 | [0048](0048-local-first-mirror-and-5g-transport.md) | Local-First Client Mirror, Cursor Delta Sync, and 5G Transport Architecture | Proposed |
 | [0049](0049-client-microkernel-and-modular-packages.md) | Client Microkernel and Modular TypeScript Packages | Proposed |
 | [0050](0050-client-engine-modularization.md) | Client Engine Modularization: 4-Layer DAG, Port Interfaces, Lazy Chunking, and Preloading | Accepted |
+| [0051](0051-client-extension-host-sdk.md) | Client Extension Host SDK and Vertical-Slice Extensions | Accepted |

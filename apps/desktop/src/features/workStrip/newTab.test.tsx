@@ -4,7 +4,7 @@ import type { Issue } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { resetIslands } from "@/features/chat/roomIslandStore.ts";
 import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
-import { resetRoomFocusStates } from "@/plugins/focus/roomFocusState.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider, useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { NewTabPage } from "./NewTabPage.tsx";
@@ -15,7 +15,7 @@ import { openSplit, resetWorkStrip, workStripStore } from "./workStripStore.ts";
 beforeEach(() => {
   localStorage.clear();
   resetWorkStrip();
-  resetRoomFocusStates();
+  resetDesktopKernelForTests();
   resetIslands();
   resetRoomSidebar();
 });

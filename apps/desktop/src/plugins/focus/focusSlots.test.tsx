@@ -14,7 +14,8 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
 import { resetWorkStrip, setFocusOpen } from "@/features/workStrip/workStripStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
-import { clearPluginSlotRegistry, registerBuiltInPluginSlots, registerPluginSlotComponent } from "@/plugins/registry.ts";
+import { bindDesktopKernelLifecycle, desktopKernel, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { clearPluginSlotRegistry, registerBuiltInPluginSlots } from "@/plugins/registry.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { resetFocusSummaryCache } from "./focusSummaryCache.ts";
@@ -230,6 +231,8 @@ function sampleConfig(enabled = true): FocusConfigView {
   };
 }
 
+const unbinders: (() => void)[] = [];
+
 function createConnectedStore(mockClient: Partial<OpenSecondApiClient>) {
   const store = createWorkspaceStore({ demoMode: null });
   store.setState({
@@ -238,6 +241,7 @@ function createConnectedStore(mockClient: Partial<OpenSecondApiClient>) {
     pluginsLoaded: true,
     getClient: () => mockClient as unknown as OpenSecondApiClient,
   });
+  unbinders.push(bindDesktopKernelLifecycle(store, { emitBoot: false }));
   return store;
 }
 
@@ -247,15 +251,20 @@ beforeEach(() => {
   clearPluginSlotRegistry();
   registerBuiltInPluginSlots();
   resetFocusSummaryCache();
+  resetDesktopKernelForTests();
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
+  for (const unbind of unbinders.splice(0)) {
+    unbind();
+  }
   resetRoomSidebar();
   resetWorkStrip();
   clearPluginSlotRegistry();
   resetFocusSummaryCache();
+  resetDesktopKernelForTests();
   localStorage.clear();
   errorSpy?.mockRestore();
   errorSpy = null;
@@ -516,6 +525,7 @@ describe("Focus Desktop plugin UI slots", () => {
   it("shows a demo frame with its steps in Preview Mode", async () => {
     const store = createWorkspaceStore({ demoMode: null });
     store.setState({ connectionMode: "preview", plugins: [makeFocusDescriptor(true)], pluginsLoaded: true });
+    unbinders.push(bindDesktopKernelLifecycle(store, { emitBoot: false }));
 
     render(
       <WorkspaceStoreProvider value={store}>
@@ -626,7 +636,7 @@ describe("Focus Desktop plugin UI slots", () => {
 
   it("isolates a throwing Focus slot inside PluginErrorBoundary without crashing the host shell", async () => {
     clearPluginSlotRegistry();
-    registerPluginSlotComponent("focus", "focus-stack-rail", () =>
+    desktopKernel.registerSlot("focus", "focus-stack-rail", () =>
       Promise.resolve({
         default: () => {
           throw new Error("Simulated Focus panel failure");

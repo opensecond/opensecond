@@ -10,6 +10,7 @@ export interface PluginSlotProps {
   readonly kernel?: ClientKernel;
   readonly context?: Readonly<Record<string, unknown>>;
   readonly inline?: boolean;
+  readonly bare?: boolean;
   readonly fallback?: ReactNode;
   readonly onPluginError?: (pluginId: string, slotId: string, error: Error, info: ErrorInfo) => void;
   readonly style?: StyleProp<ViewStyle>;
@@ -34,6 +35,7 @@ export function PluginSlot({
   kernel = mobileKernel,
   context,
   inline = false,
+  bare = false,
   fallback = null,
   onPluginError,
   style,
@@ -45,32 +47,38 @@ export function PluginSlot({
     return null;
   }
 
+  const content = entries.map((entry) => {
+    const LazyComponent = getLazySlotComponent(entry.loader);
+    const { slotId } = entry.declaration;
+    return (
+      <PluginErrorBoundary
+        key={`${entry.pluginId}:${slotId}`}
+        pluginId={entry.pluginId}
+        pluginName={entry.manifest.name}
+        slotId={slotId}
+        inline={inline}
+        onError={onPluginError ? (error, info) => onPluginError(entry.pluginId, slotId, error, info) : undefined}
+      >
+        <Suspense fallback={fallback}>
+          <LazyComponent
+            pluginId={entry.pluginId}
+            manifest={entry.manifest}
+            declaration={entry.declaration}
+            kernel={kernel}
+            context={context}
+          />
+        </Suspense>
+      </PluginErrorBoundary>
+    );
+  });
+
+  if (bare) {
+    return <>{content}</>;
+  }
+
   return (
     <View testID={`plugin-slot-${slot}`} style={[inline ? styles.inline : styles.stack, style]}>
-      {entries.map((entry) => {
-        const LazyComponent = getLazySlotComponent(entry.loader);
-        const { slotId } = entry.declaration;
-        return (
-          <PluginErrorBoundary
-            key={`${entry.pluginId}:${slotId}`}
-            pluginId={entry.pluginId}
-            pluginName={entry.manifest.name}
-            slotId={slotId}
-            inline={inline}
-            onError={onPluginError ? (error, info) => onPluginError(entry.pluginId, slotId, error, info) : undefined}
-          >
-            <Suspense fallback={fallback}>
-              <LazyComponent
-                pluginId={entry.pluginId}
-                manifest={entry.manifest}
-                declaration={entry.declaration}
-                kernel={kernel}
-                context={context}
-              />
-            </Suspense>
-          </PluginErrorBoundary>
-        );
-      })}
+      {content}
     </View>
   );
 }

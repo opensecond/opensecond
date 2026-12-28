@@ -1,10 +1,15 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import type { RoomFocusStateProvider } from "@opensecond/ext-focus/store";
 import type { FocusRoomStateResponse, Issue, PluginDescriptor } from "@/api/types.ts";
 import type { RingState } from "@/design-system/index.ts";
 import { useRoomAgentThreads, agentTaskRoomId, type RoomAgentThread } from "@/features/shell/liveAgentWork.ts";
-import { useRoomFocusState } from "@/plugins/focus/roomFocusState.ts";
+import { getDesktopKernel, getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { useRoomStrip, useWorkStripState, type StripPin } from "./workStripStore.ts";
+
+const ROOM_FOCUS_CONTRIBUTION_POINT = "work_strip.room_focus";
+const NOOP_SUBSCRIBE = () => () => undefined;
+const NULL_SNAPSHOT = () => null;
 
 const EMPTY_ISSUES: readonly Issue[] = [];
 const EMPTY_PLUGINS: readonly PluginDescriptor[] = [];
@@ -182,6 +187,32 @@ export function buildStripItems({ focus, threads, pins, dismissed, finished, iss
   return items;
 }
 
+/**
+ * Resolves the highest-priority `work_strip.room_focus` kernel contribution without importing any extension directly.
+ * Returns `null` when the kernel has not booted or the contributing extension is disabled/unregistered.
+ */
+export function useKernelRoomFocusState(roomId: number, enabled: boolean): FocusRoomStateResponse | null {
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const connectionMode = useWorkspace((s) => s.connectionMode);
+  const client = useWorkspace((s) => s.getClient());
+
+  const provider = useMemo(() => {
+    void kernelVersion;
+    return getDesktopKernel()?.resolveContributions<RoomFocusStateProvider>(ROOM_FOCUS_CONTRIBUTION_POINT)[0]?.value ?? null;
+  }, [kernelVersion]);
+
+  const subscribe = useCallback((listener: () => void) => (provider ? provider.subscribe(listener) : NOOP_SUBSCRIBE()), [provider]);
+  const getSnapshot = provider ? () => provider.getRoomState(roomId) : NULL_SNAPSHOT;
+  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+  useEffect(() => {
+    if (!enabled || !provider) return;
+    provider.ensureRoomLoaded(roomId);
+  }, [enabled, provider, roomId, connectionMode, client]);
+
+  return enabled && provider ? state : null;
+}
+
 /** Whether Focus can show in rooms: its plugin is on and draws the chat's right rail. */
 export function useFocusAvailable(): boolean {
   const plugins = useWorkspace((s) => s.plugins ?? EMPTY_PLUGINS);
@@ -191,7 +222,7 @@ export function useFocusAvailable(): boolean {
 /** A room's strip items, and whether the page open now is one of this room's tasks (the strip stays over it). */
 export function useWorkStripItems(roomId: number): { items: StripItem[]; routeInRoom: boolean } {
   const focusOn = useFocusAvailable();
-  const focus = useRoomFocusState(roomId, focusOn);
+  const focus = useKernelRoomFocusState(roomId, focusOn);
   const threads = useRoomAgentThreads(roomId);
   const { pins, dismissed } = useRoomStrip(roomId);
   const finished = useWorkStripState((s) => s.finished);

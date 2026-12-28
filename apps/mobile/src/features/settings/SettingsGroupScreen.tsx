@@ -6,13 +6,13 @@ import { emberCalled } from "@/features/ember/name";
 import { LookPicker } from "@/features/ember/LookPicker";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
+import { PluginSlot } from "@/plugins";
 import { sessionStore } from "@/services";
 import { connectionDiagnosis, offlineReason } from "@/state/connection";
 import { useConnection, useSession } from "@/state/hooks";
-import { focusOn, focusStatusLine, toggleUpdate, turnOnFocus } from "@/features/focus/focus";
-import { useOpenSecondState, useFocusConfig, useSetFocusConfig } from "@/state/queries";
+import { useOpenSecondState } from "@/state/queries";
 import { useTheme } from "@/theme";
-import { Button, Chip, ListRow, Screen, Section, Text, usePullRefresh } from "@/ui";
+import { Button, Chip, ListRow, Screen, Section, SectionDynamic, Text, usePullRefresh } from "@/ui";
 import { StageTag } from "@/ui/StageTag";
 import { Appearance, RoomsList, SessionsLook } from "./Appearance";
 import { BuiltinAiSection } from "./BuiltinAiSection";
@@ -23,7 +23,6 @@ import { EmberHero } from "./EmberHero";
 import { calledIn, groupStatus, type GroupId, type Now, type SettingsFocus } from "./entries";
 import { Environments } from "./Environments";
 import { FallbackServer } from "./FallbackServer";
-import { HealthRow } from "./HealthRow";
 import { PushRow } from "./PushRow";
 import { Switches } from "./Switches";
 import { productStage, storeLink, versionLine } from "./updates";
@@ -189,33 +188,10 @@ function ConnectionsRows() {
   }
   return (
     <>
-      <FocusRow />
+      <PluginSlot slot="settings_panel" context={{ group: "connections" }} bare />
       <Environments show="sources" />
       <Switches />
     </>
-  );
-}
-
-/** Focus: how it stands, opening its screen; while it is off, the one action that turns it on. */
-function FocusRow() {
-  const { spacing } = useTheme();
-  const navigation = useNavigation();
-  const config = useFocusConfig();
-  const turnOn = useSetFocusConfig();
-  const off = config.data !== undefined && !focusOn(config.data);
-  return (
-    <View style={{ gap: spacing.sm }}>
-      <Section title="Focus">
-        <ListRow
-          key="focus"
-          icon="layers-outline"
-          title="Focus"
-          subtitle={config.data ? focusStatusLine(config.data.status).text : "Keeps track of what you're working on in each channel"}
-          onPress={() => navigation.navigate("Focus")}
-        />
-      </Section>
-      {off ? <Button label={turnOnFocus} loading={turnOn.isPending} onPress={() => turnOn.mutate(toggleUpdate(true))} /> : null}
-    </View>
   );
 }
 
@@ -239,7 +215,9 @@ function DevicesRows() {
             subtitle="Per-channel mode, urgency, sound, preview, and custom icon"
             onPress={() => navigate("Notifications")}
           />
-          <HealthRow key="health" />
+          <SectionDynamic key="health-slot">
+            <PluginSlot slot="settings_panel" context={{ group: "devices", sectionRow: true }} bare />
+          </SectionDynamic>
         </Section>
       ) : null}
       <Devices auth={state.data?.auth} />

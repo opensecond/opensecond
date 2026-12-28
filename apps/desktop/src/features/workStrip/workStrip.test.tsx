@@ -8,7 +8,7 @@ import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
 import { resetIslands } from "@/features/chat/roomIslandStore.ts";
 import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import type { RoomAgentThread } from "@/features/shell/liveAgentWork.ts";
-import { resetRoomFocusStates } from "@/plugins/focus/roomFocusState.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { WorkStrip, requestCloseTab } from "./WorkStrip.tsx";
@@ -25,7 +25,7 @@ const FOCUS_PLUGIN = {
 beforeEach(() => {
   localStorage.clear();
   resetWorkStrip();
-  resetRoomFocusStates();
+  resetDesktopKernelForTests();
   resetIslands();
   resetRoomSidebar();
 });

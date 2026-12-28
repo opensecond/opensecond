@@ -1,4 +1,5 @@
-import { NavigationContainer } from "@react-navigation/native";
+import { createMemoryHostStorage, type HostNavigation } from "@opensecond/client-kernel/host";
+import { NavigationContainer, createNavigationContainerRef } from "@react-navigation/native";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StatusBar } from "expo-status-bar";
 import { useMemo } from "react";
@@ -9,9 +10,11 @@ import { useStore } from "zustand";
 import { AccountProvider } from "@/account/AccountProvider";
 import { LiteTokenSync } from "@/account/LiteTokenSync";
 import { UndoToast } from "@/features/needsYou/UndoToast";
+import { groups, type GroupId } from "@/features/settings/entries";
 import { inBackground } from "@/log";
 import { RootStack, linking } from "@/navigation/RootStack";
 import { navigationTheme } from "@/navigation/theme";
+import type { RootStackParamList } from "@/navigation/types";
 import { attachMobileLifecycleObservers, dispatchMobileLifecycle, initMobileKernel } from "@/plugins";
 import {
   actionsStore,
@@ -26,6 +29,7 @@ import {
   prefsStore,
   pushStore,
   roomSyncStore,
+  serverHttp,
   sessionStore,
   stateSnapshot,
   syncEngine,
@@ -39,9 +43,35 @@ import { ThemeProvider, useTheme } from "@/theme";
 import { currentTheme, shownTheme } from "@/state/theme";
 import { reduceTransparencyStore } from "@/ui";
 
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
+const SETTINGS_GROUPS = new Set<string>(groups);
+const hostNavigation: HostNavigation = {
+  openRoute(routeId, params) {
+    if (!navigationRef.isReady()) return;
+    navigationRef.navigate("ExtensionRoute", params ? { routeId, params: { ...params } } : { routeId });
+  },
+  openSettings(target) {
+    if (!navigationRef.isReady()) return;
+    const candidate = target.pane ?? target.section;
+    if (candidate && SETTINGS_GROUPS.has(candidate)) {
+      navigationRef.navigate("SettingsGroup", { group: candidate as GroupId });
+      return;
+    }
+    navigationRef.navigate("Settings");
+  },
+  goBack() {
+    if (navigationRef.isReady() && navigationRef.canGoBack()) {
+      navigationRef.goBack();
+    }
+  },
+};
+
 followAppFocus();
 initMobileKernel({
   api,
+  http: serverHttp,
+  hostStorage: createMemoryHostStorage(),
+  hostNavigation,
   syncEngine,
   session: sessionStore,
   connection: connectionStore,
@@ -105,7 +135,7 @@ function Navigation() {
   return (
     <>
       <StatusBar style={theme.scheme === "dark" ? "light" : "dark"} />
-      <NavigationContainer theme={navTheme} linking={linking}>
+      <NavigationContainer ref={navigationRef} theme={navTheme} linking={linking}>
         <RootStack />
       </NavigationContainer>
       <UndoToast />

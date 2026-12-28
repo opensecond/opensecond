@@ -36,6 +36,8 @@
     "@opensecond/client-sync": "workspace:*",
     "@opensecond/connect": "workspace:*",
     "@opensecond/content-core": "workspace:*",
+    "@opensecond/ext-focus": "workspace:*",
+    "@opensecond/ext-health": "workspace:*",
     "@opensecond/tool-lines": "workspace:*",
     "@expo/vector-icons": "^15.0.2",
     "@noble/ciphers": "^1.3.0",

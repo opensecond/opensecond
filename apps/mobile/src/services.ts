@@ -184,6 +184,8 @@ const http = createServerHttp({
   uploadFile: mobileTransport.uploadFile,
   openFileSlice: openFileSliceSource,
 });
+/** Active failover-aware HTTP client bound onto the extension host SDK (`HOST_HTTP_TOKEN`). */
+export const serverHttp = http.inUse;
 // The account's sign-in token for Ember Lite: handed to Home in memory, never kept on the phone (src/account/liteToken.ts).
 export const liteTokenForwarder = createLiteTokenForwarder({
   getToken: getAccountBearerToken,

@@ -43,7 +43,7 @@ export { PickChip, type PickChipProps } from "./PickChip";
 export { ProgressBar } from "./ProgressBar";
 export { QrCode } from "./QrCode";
 export { Screen, type ScreenProps } from "./Screen";
-export { Section, type SectionProps } from "./Section";
+export { Section, SectionDivider, SectionDynamic, type SectionProps } from "./Section";
 export { SectionHeading, type SectionHeadingProps } from "./SectionHeading";
 export { Segmented, type SegmentedProps } from "./Segmented";
 export { Sheet, type SheetButton, type SheetProps } from "./Sheet";

@@ -3,6 +3,7 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { OpenSecondBridge } from "@/shared/ipc.ts";
 import { clearAllOfflineCache } from "./offlineCache.ts";
 import { buildPreviewState } from "./previewFixtures.ts";
+import { saveQuietHours } from "./quietHours.ts";
 import { createWorkspaceStore } from "./workspaceStore.ts";
 
 const HUT = "http://home-live.test:18990";
@@ -63,9 +64,11 @@ function openSseStream(signal?: AbortSignal | null) {
 
 beforeEach(() => {
   originalBridge = window.opensecond;
+  saveQuietHours({ enabled: false, start: "22:30", end: "07:30" });
 });
 
 afterEach(async () => {
+  localStorage.removeItem("opensecond.quietHours.v1");
   await clearAllOfflineCache().catch(() => undefined);
   if (originalBridge) window.opensecond = originalBridge;
   else delete window.opensecond;

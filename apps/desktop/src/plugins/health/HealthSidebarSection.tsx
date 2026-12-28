@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatHealthExerciseLabel, formatHealthStepsLabel, hasTodayHealthActivity } from "@opensecond/ext-health/model";
 import { Badge, Icon, ListRow, Section } from "@/design-system/index.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -10,16 +11,11 @@ export function HealthSidebarSection({ events }: PluginSlotComponentProps) {
   const { summary } = useHealthSummary(events);
   const openWalks = summary?.today.openWalkTasks ?? 0;
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const expanded = userExpanded ?? (summary?.today.steps !== null || openWalks > 0);
+  const hasActivity = summary ? hasTodayHealthActivity(summary.today) : true;
+  const expanded = userExpanded ?? hasActivity;
 
-  const stepsLabel =
-    summary?.today.steps !== null && summary?.today.steps !== undefined
-      ? `${Math.round(summary.today.steps)} / ${Math.round(summary.today.stepsTarget)} steps`
-      : "No steps synced today";
-  const exerciseLabel =
-    summary?.today.exerciseMin !== null && summary?.today.exerciseMin !== undefined
-      ? `${Math.round(summary.today.exerciseMin)}m exercise · ${openWalks} open walk${openWalks === 1 ? "" : "s"}`
-      : `${openWalks} open walk task${openWalks === 1 ? "" : "s"}`;
+  const stepsLabel = summary ? formatHealthStepsLabel(summary.today) : "No steps synced today";
+  const exerciseLabel = summary ? formatHealthExerciseLabel(summary.today) : "0 open walk tasks";
 
   return (
     <Section
@@ -40,7 +36,7 @@ export function HealthSidebarSection({ events }: PluginSlotComponentProps) {
       }
     >
       {summary ? (
-        summary.today.steps === null && openWalks === 0 ? (
+        !hasTodayHealthActivity(summary.today) ? (
           <div className="flex flex-col items-start gap-1.5 px-2.5 py-1.5 text-caption text-[var(--eh-text-faint)]">
             <span>No health metrics synced today.</span>
             <button
