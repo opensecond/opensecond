@@ -229,12 +229,30 @@ importers:
       '@opensecond/content-core':
         specifier: workspace:*
         version: link:../../packages/content-core
+      '@opensecond/ext-briefings':
+        specifier: workspace:*
+        version: link:../../packages/ext-briefings
+      '@opensecond/ext-dark':
+        specifier: workspace:*
+        version: link:../../packages/ext-dark
       '@opensecond/ext-focus':
         specifier: workspace:*
         version: link:../../packages/ext-focus
       '@opensecond/ext-health':
         specifier: workspace:*
         version: link:../../packages/ext-health
+      '@opensecond/ext-jisr':
+        specifier: workspace:*
+        version: link:../../packages/ext-jisr
+      '@opensecond/ext-memory':
+        specifier: workspace:*
+        version: link:../../packages/ext-memory
+      '@opensecond/ext-perceive':
+        specifier: workspace:*
+        version: link:../../packages/ext-perceive
+      '@opensecond/ext-wake':
+        specifier: workspace:*
+        version: link:../../packages/ext-wake
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines
@@ -415,12 +433,24 @@ importers:
       '@opensecond/content-core':
         specifier: workspace:*
         version: link:../../packages/content-core
+      '@opensecond/ext-browser':
+        specifier: workspace:*
+        version: link:../../packages/ext-browser
+      '@opensecond/ext-cloud-vm':
+        specifier: workspace:*
+        version: link:../../packages/ext-cloud-vm
+      '@opensecond/ext-diary':
+        specifier: workspace:*
+        version: link:../../packages/ext-diary
       '@opensecond/ext-focus':
         specifier: workspace:*
         version: link:../../packages/ext-focus
       '@opensecond/ext-health':
         specifier: workspace:*
         version: link:../../packages/ext-health
+      '@opensecond/ext-ops':
+        specifier: workspace:*
+        version: link:../../packages/ext-ops
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines
