@@ -7,7 +7,7 @@ import {
   type ClientLifecycleEvent,
   type ClientPlugin,
   type ClientPluginManifest,
-} from "./index.js";
+} from "./index";
 
 function manifest(overrides: Partial<ClientPluginManifest> = {}): ClientPluginManifest {
   return {

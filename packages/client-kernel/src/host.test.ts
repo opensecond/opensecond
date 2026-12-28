@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { HOST_UI_TOKEN as HOST_UI_TOKEN_DIRECT, createNoopHostUi as createNoopHostUiDirect } from "./host.js";
+import { HOST_UI_TOKEN as HOST_UI_TOKEN_DIRECT, createNoopHostUi as createNoopHostUiDirect } from "./host";
 import {
   CompositeDisposable,
   HOST_STORAGE_TOKEN,
@@ -18,7 +18,7 @@ import {
   type HostUiConfirmOptions,
   type HostUiNotifyOptions,
   type HostUiTone,
-} from "./index.js";
+} from "./index";
 
 function extManifest(overrides: Partial<ClientPluginManifest> = {}): ClientPluginManifest {
   return {

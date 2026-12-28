@@ -1,5 +1,5 @@
-import type { components } from "./generated.js";
-import type { Reply } from "./queries.js";
+import type { components } from "./generated";
+import type { Reply } from "./queries";
 
 /** Friendly aliases onto generated OpenAPI schemas. */
 export type Choice = components["schemas"]["ProviderChoice"];

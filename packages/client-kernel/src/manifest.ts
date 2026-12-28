@@ -1,4 +1,4 @@
-import type { ClientCommandDecl, ClientRouteDecl } from "./host.js";
+import type { ClientCommandDecl, ClientRouteDecl } from "./host";
 
 /** Target client shells supported by a client plugin. */
 export type ClientPlatform = "mobile" | "desktop" | "web";

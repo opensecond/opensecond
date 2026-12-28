@@ -1,4 +1,4 @@
-import type { components } from "./generated.js";
+import type { components } from "./generated";
 
 type AgentPrincipalKind = components["schemas"]["AgentPrincipalKind"];
 type ApprovalState = components["schemas"]["ApprovalState"];

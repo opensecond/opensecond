@@ -33,7 +33,7 @@ import {
   type ThreadPhase,
   type ThreadSummary,
   type UrgencyTier,
-} from "./index.js";
+} from "./index";
 
 describe("@opensecond/api-types", () => {
   it("aliases OpenAPI schemas and resolves the Choice collision for provider fields", () => {

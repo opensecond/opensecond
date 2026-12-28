@@ -1,4 +1,4 @@
-import type { components } from "./generated.js";
+import type { components } from "./generated";
 
 type ApprovalState = components["schemas"]["ApprovalState"];
 type ChatMsg = components["schemas"]["ChatMessage"];

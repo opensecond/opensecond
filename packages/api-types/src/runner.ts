@@ -1,4 +1,4 @@
-import type { components } from "./generated.js";
+import type { components } from "./generated";
 
 type ChatFile = components["schemas"]["ChatFile"];
 type Timestamp = components["schemas"]["Timestamp"];

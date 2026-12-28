@@ -1,5 +1,5 @@
-import { createServiceToken, type ServiceToken } from "./lifecycle.js";
-import type { ClientPluginManifest } from "./manifest.js";
+import { createServiceToken, type ServiceToken } from "./lifecycle";
+import type { ClientPluginManifest } from "./manifest";
 
 /** Minimal disposal contract matching VS Code/editor extension hosts. */
 export interface Disposable {
