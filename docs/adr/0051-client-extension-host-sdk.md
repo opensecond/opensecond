@@ -242,10 +242,9 @@ activation:
 
 ### 6. Extraction Status (`opensecond/extensions`)
 
-All 12 built-in client extensions are extracted to standalone
+All 12 built-in client extensions and 7 built-in Rust server plugins live in standalone
 [`https://github.com/opensecond/extensions`](https://github.com/opensecond/extensions) in VS Code's
-vertical layout (`extensions/<name>/client/`, reserving `extensions/<name>/server/` for future
-server plugins):
+vertical layout (`extensions/<name>/client/` and `extensions/<name>/server/`):
 
 1. **[Completed]** All 12 built-in optional client features are migrated off static slot
    registries and static optional `RootStack` imports onto `@opensecond/client-kernel/host`.
@@ -270,6 +269,14 @@ server plugins):
    (`ext-*-desktop`, `ops-report-dialog`), deletion of
    `apps/desktop/src/features/{cloudVm,diary,browser}` and `apps/mobile/src/features/{focus,cloudVm}`,
    and expanded CI boundary checks in `packages/client-kernel/src/boundaries.test.ts`.
+5. **[Completed — first 7 server plugins]** Seven optional Rust microkernel plugins
+   (`opensecond-plugin-connectors` at `extensions/jisr/server`, `dark`, `focus`, `health`, `ops`,
+   `perceive`, and `wake`) are extracted alongside their `extensions/<name>/client/` siblings and
+   consumed via a single immutable commit SHA in `Cargo.toml` with
+   `[patch."https://github.com/opensecond/opensecond"]` pointing `opensecond-api`,
+   `opensecond-core`, and `opensecond-plugin-sdk` back to local `crates/*`, allow-listed in
+   `deny.toml`, and mechanically verified in
+   `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs`.
 
 ## Consequences
 

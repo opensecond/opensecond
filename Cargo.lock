@@ -3916,6 +3916,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-connectors"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/extensions?rev=d66af659ec3e255afa818b6e7ca3d8b6a4883216#d66af659ec3e255afa818b6e7ca3d8b6a4883216"
 dependencies = [
  "axum",
  "futures-util",
@@ -3932,7 +3933,6 @@ dependencies = [
  "sea-orm",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -3944,6 +3944,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-dark"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/extensions?rev=d66af659ec3e255afa818b6e7ca3d8b6a4883216#d66af659ec3e255afa818b6e7ca3d8b6a4883216"
 dependencies = [
  "axum",
  "futures-util",
@@ -3953,7 +3954,6 @@ dependencies = [
  "opensecond-core",
  "opensecond-plugin-sdk",
  "reqwest",
- "rustls",
  "serde",
  "serde_json",
  "thiserror",
@@ -3988,6 +3988,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-focus"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/extensions?rev=d66af659ec3e255afa818b6e7ca3d8b6a4883216#d66af659ec3e255afa818b6e7ca3d8b6a4883216"
 dependencies = [
  "axum",
  "futures-util",
@@ -3999,7 +4000,6 @@ dependencies = [
  "opensecond-focus",
  "opensecond-plugin-sdk",
  "reqwest",
- "rustls",
  "serde",
  "serde_json",
  "tokio",
@@ -4041,6 +4041,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-health"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/extensions?rev=d66af659ec3e255afa818b6e7ca3d8b6a4883216#d66af659ec3e255afa818b6e7ca3d8b6a4883216"
 dependencies = [
  "axum",
  "futures-util",
@@ -4052,7 +4053,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tokio",
  "tracing",
  "utoipa",
  "utoipa-axum",
@@ -4184,6 +4184,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-ops"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/extensions?rev=d66af659ec3e255afa818b6e7ca3d8b6a4883216#d66af659ec3e255afa818b6e7ca3d8b6a4883216"
 dependencies = [
  "axum",
  "futures-util",
@@ -4195,7 +4196,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tokio",
  "tracing",
  "utoipa",
  "utoipa-axum",
@@ -4204,6 +4204,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-perceive"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/extensions?rev=d66af659ec3e255afa818b6e7ca3d8b6a4883216#d66af659ec3e255afa818b6e7ca3d8b6a4883216"
 dependencies = [
  "axum",
  "futures-util",
@@ -4218,7 +4219,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -4356,6 +4356,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-wake"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/extensions?rev=d66af659ec3e255afa818b6e7ca3d8b6a4883216#d66af659ec3e255afa818b6e7ca3d8b6a4883216"
 dependencies = [
  "axum",
  "futures-util",

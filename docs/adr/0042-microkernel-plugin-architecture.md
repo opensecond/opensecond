@@ -344,9 +344,10 @@ Rather than pausing product delivery for a big-bang rewrite, OpenSecond adopts t
     - Retrieval & profile adapters (`recall.rs`, `profile.rs`, `learning.rs`) -> `opensecond-plugin-memory`
     - Optional verticals (`parties.rs`, `dark.rs`, external `jisr` bridges) -> dedicated plugins
   - Core API routes and existing `opensecond://` deep links stay backwards-compatible via thin kernel shims during extraction.
-- **Phase 3 — Out-of-Process Plugin Host:**
+- **Phase 3 — Out-of-Process Plugin Host & Vertical Extension Extraction:**
   - Introduce `ExternalPluginAdapter` speaking local MCP + loopback HTTP/IPC against the exact `PluginManifest`, hook contracts, and declarative UI slots.
   - Surface third-party install, capability approval, and per-plugin health toggles inside [ADR 0041](0041-three-plane-infrastructure-ux.md)'s `Connections` plane.
+  - **First vertical server extraction (completed):** 7 optional Rust microkernel plugins (`connectors` -> `extensions/jisr/server`, `dark`, `focus`, `health`, `ops`, `perceive`, `wake`) moved out of `plugins/` into standalone [`https://github.com/opensecond/extensions`](https://github.com/opensecond/extensions) alongside their `extensions/<name>/client/` packages, pinned by one immutable 40-hex commit rev in `Cargo.toml` and allow-listed in `deny.toml`. Root `Cargo.toml` patches `https://github.com/opensecond/opensecond` back to `crates/opensecond-{api,core,plugin-sdk}` for single SDK crate identity, and `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs` enforces single-SHA pinning, removal from `plugins/`, and zero direct or transitive dependencies on `opensecond-server`, `opensecond-db`, or sibling plugins across both in-tree and external plugins.
 
 ---
 
