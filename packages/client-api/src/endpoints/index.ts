@@ -79,6 +79,31 @@ export {
   type SendChatFile,
 } from "./chat";
 export {
+  CHROME_DISCOVERED_PATH,
+  CONNECTIONS_CATALOG_PATH,
+  CONNECTIONS_IMAP_PATH,
+  CONNECTIONS_INBOUND_MEMORY_PATH,
+  CONNECTIONS_INBOUND_PATH,
+  CONNECTIONS_MCP_PATH,
+  CONNECTIONS_MCP_PROBE_PATH,
+  CONNECTIONS_OAUTH_START_PATH,
+  CONNECTIONS_PATH,
+  CONNECTIONS_REQUESTS_PATH,
+  CONNECTIONS_REQUEST_TIMEOUT_MS,
+  CONNECTIONS_SUGGESTIONS_PATH,
+  connectionActivityPath,
+  connectionDependenciesPath,
+  connectionFlowPath,
+  connectionPath,
+  connectionReauthPath,
+  connectorRequestPath,
+  connectorRoutingPath,
+  createConnectionsClient,
+  inboundClientPath,
+  type ConnectionsClient,
+  type ConnectionsHttp,
+} from "./connections";
+export {
   DEVICES_ENGINE_SETUP_TIMEOUT_MS,
   DEVICES_JOB_ACTION_TIMEOUT_MS,
   DEVICES_MAC_LOCK_TIMEOUT_MS,
@@ -159,6 +184,9 @@ export {
 } from "./plugins";
 export {
   ACP_REGISTRY_PATH,
+  AGENT_PROVIDER_CHECK_TIMEOUT_MS,
+  AGENT_PROVIDER_PATH,
+  AGENT_PROVIDER_TEST_PATH,
   COMPUTE_POLICIES_PATH,
   COMPUTE_PREVIEW_PATH,
   POOLS_PATH,
@@ -290,3 +318,19 @@ export {
   type ThreadsClient,
   type ThreadsHttp,
 } from "./threads";
+export {
+  PROVISION_DESTROY_TIMEOUT_MS,
+  PROVISION_PROVIDERS_PATH,
+  PROVISION_RENDER_PATH,
+  PROVISION_RUNS_PATH,
+  WORKSPACE_HANDOVER_PATH,
+  WORKSPACE_MIGRATIONS_PATH,
+  WORKSPACE_REQUEST_TIMEOUT_MS,
+  WORKSPACE_TRANSFER_CODE_PATH,
+  createWorkspaceClient,
+  provisionRunDestroyPath,
+  provisionRunPath,
+  workspaceMigrationPath,
+  type WorkspaceClient,
+  type WorkspaceHttp,
+} from "./workspace";

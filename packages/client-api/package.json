@@ -24,6 +24,7 @@
     "./endpoints/approvals": "./src/endpoints/approvals.ts",
     "./endpoints/auth": "./src/endpoints/auth.ts",
     "./endpoints/chat": "./src/endpoints/chat.ts",
+    "./endpoints/connections": "./src/endpoints/connections.ts",
     "./endpoints/devices": "./src/endpoints/devices.ts",
     "./endpoints/files": "./src/endpoints/files.ts",
     "./endpoints/issues": "./src/endpoints/issues.ts",
@@ -38,7 +39,8 @@
     "./endpoints/spaces": "./src/endpoints/spaces.ts",
     "./endpoints/state": "./src/endpoints/state.ts",
     "./endpoints/tasks": "./src/endpoints/tasks.ts",
-    "./endpoints/threads": "./src/endpoints/threads.ts"
+    "./endpoints/threads": "./src/endpoints/threads.ts",
+    "./endpoints/workspace": "./src/endpoints/workspace.ts"
   },
   "engines": {
     "node": "^22.18.0"
