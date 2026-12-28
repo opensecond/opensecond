@@ -263,7 +263,8 @@ export default defineConfig({
             /[\\/]src[\\/]plugins[\\/](?:health|briefings|memory|perceive|jisr|dark)[\\/](?:healthSummaryCache|briefingsSummaryCache|memorySummaryCache|perceiveSummaryCache|jisrSummaryCache|darkSummaryCache)\.ts$/.test(
               id,
             ) ||
-            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host)\.ts$/.test(id) ||
+            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui)\.ts$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-[^\\/]+[\\/]/.test(id) ||
             /[\\/]packages[\\/]ext-[^\\/]+[\\/]src[\\/]/.test(id)
           ) {
             return "desktop-kernel-lazy";

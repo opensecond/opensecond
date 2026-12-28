@@ -637,87 +637,104 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
 });
 
 describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 0051)", () => {
-  it("keeps every packages/ext-* vertical slice isolated to @opensecond/client-kernel and @opensecond/api-types", () => {
+  it("consumes all 12 built-in extensions from SHA-pinned opensecond/extensions with zero in-tree packages/ext-* dirs", () => {
     const packagesRoot = path.join(REPO_ROOT, "packages");
-    const extDirs = readdirSync(packagesRoot)
-      .filter((name) => name.startsWith("ext-") && statSync(path.join(packagesRoot, name)).isDirectory())
-      .sort();
-    const expectedExtDirs = [
-      "ext-briefings",
-      "ext-browser",
-      "ext-cloud-vm",
-      "ext-dark",
-      "ext-diary",
-      "ext-focus",
-      "ext-health",
-      "ext-jisr",
-      "ext-memory",
-      "ext-ops",
-      "ext-perceive",
-      "ext-wake",
-    ] as const;
-    for (const expected of expectedExtDirs) {
-      expect(extDirs).toContain(expected);
-    }
+    const inTreeExtDirs = readdirSync(packagesRoot).filter(
+      (name) => name.startsWith("ext-") && statSync(path.join(packagesRoot, name)).isDirectory(),
+    );
+    expect(inTreeExtDirs).toEqual([]);
 
+    const desktopPkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "apps", "desktop", "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const mobilePkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "apps", "mobile", "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+    };
+
+    const desktopRuntimeExt = Object.keys(desktopPkg.dependencies ?? {}).filter((k) => k.startsWith("@opensecond/ext-"));
+    expect(desktopRuntimeExt).toEqual([]);
+
+    const expectedDesktop = ["briefings", "dark", "focus", "health", "jisr", "memory", "perceive", "wake"] as const;
+    const expectedMobile = ["browser", "cloud-vm", "diary", "focus", "health", "ops"] as const;
+    const pinRe = /^github:opensecond\/extensions#([0-9a-f]{40})&path:extensions\/([a-z0-9-]+)\/client$/;
+    const seenShas = new Set<string>();
     const violations: string[] = [];
 
-    for (const extDir of extDirs) {
-      const pkgDir = path.join(packagesRoot, extDir);
-      const srcRoot = path.join(pkgDir, "src");
-      const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { exports?: unknown };
-      const exportsField = pkgJson.exports;
-      expect(typeof exportsField === "object" && exportsField !== null && !Array.isArray(exportsField)).toBe(true);
-      const exportsObj = exportsField as Record<string, unknown>;
-      for (const subpath of REQUIRED_EXT_EXPORTS) {
-        if (!(subpath in exportsObj)) {
-          violations.push(`packages/${extDir}/package.json missing export "${subpath}"`);
+    const checkAppExt = (appName: "desktop" | "mobile", name: string, deps: Record<string, string> | undefined) => {
+      const pkgName = `@opensecond/ext-${name}`;
+      const spec = deps?.[pkgName];
+      const match = spec ? pinRe.exec(spec) : null;
+      if (!match || match[2] !== name) {
+        violations.push(
+          `apps/${appName}/package.json: ${pkgName} must be pinned to github:opensecond/extensions#<sha>&path:extensions/${name}/client (got ${String(spec)})`,
+        );
+        return;
+      }
+      seenShas.add(match[1]!);
+
+      const installedDir = path.join(REPO_ROOT, "apps", appName, "node_modules", "@opensecond", `ext-${name}`);
+      const installedPkgPath = path.join(installedDir, "package.json");
+      if (!existsSync(installedPkgPath)) {
+        violations.push(`${installedPkgPath} missing`);
+        return;
+      }
+      const installedPkg = JSON.parse(readFileSync(installedPkgPath, "utf8")) as {
+        exports?: Record<string, { types?: string; import?: string }>;
+      };
+      const requiredExports = (DECLARATIVE_VIEW_EXT_PACKAGES as readonly string[]).includes(`ext-${name}`)
+        ? [...REQUIRED_EXT_EXPORTS, "./view"]
+        : [...REQUIRED_EXT_EXPORTS];
+
+      for (const subpath of requiredExports) {
+        const entry = installedPkg.exports?.[subpath];
+        if (!entry?.types || !entry?.import) {
+          violations.push(`${pkgName} (${appName}) missing { types, import } export for "${subpath}"`);
+          continue;
+        }
+        if (!existsSync(path.resolve(installedDir, entry.types))) {
+          violations.push(`${pkgName} (${appName}) missing types target ${entry.types}`);
+        }
+        if (!existsSync(path.resolve(installedDir, entry.import))) {
+          violations.push(`${pkgName} (${appName}) missing import target ${entry.import}`);
         }
       }
 
-      const files = walkSourceFiles(srcRoot);
-      expect(files.length).toBeGreaterThan(0);
-
-      for (const file of files) {
-        const rel = path.relative(REPO_ROOT, file);
-        const content = readFileSync(file, "utf8");
-        for (const spec of extractImportSpecifiers(content)) {
-          if (spec.startsWith("./") || spec.startsWith("../")) {
-            const resolved = path.resolve(path.dirname(file), spec);
-            if (!resolved.startsWith(`${srcRoot}${path.sep}`) && resolved !== srcRoot) {
-              violations.push(`${rel} -> escaping relative import ${spec}`);
+      const distDir = path.join(installedDir, "dist");
+      if (!existsSync(distDir)) {
+        violations.push(`${pkgName} (${appName}) missing dist/`);
+        return;
+      }
+      for (const file of readdirSync(distDir)) {
+        if (!file.endsWith(".js")) continue;
+        const full = path.join(distDir, file);
+        const content = readFileSync(full, "utf8");
+        const rel = `apps/${appName}/node_modules/@opensecond/ext-${name}/dist/${file}`;
+        for (const imp of extractImportSpecifiers(content)) {
+          if (imp.startsWith("./") || imp.startsWith("../")) {
+            const resolved = path.resolve(path.dirname(full), imp);
+            if (!resolved.startsWith(`${distDir}${path.sep}`)) {
+              violations.push(`${rel} -> escaping relative import ${imp}`);
             }
             continue;
           }
-          const allowed = matchesPackage(spec, "@opensecond/client-kernel") || matchesPackage(spec, "@opensecond/api-types");
+          const allowed = matchesPackage(imp, "@opensecond/client-kernel") || matchesPackage(imp, "@opensecond/api-types");
           if (!allowed) {
-            violations.push(`${rel} -> forbidden import ${spec}`);
+            violations.push(`${rel} -> forbidden import ${imp}`);
           }
         }
         const stripped = stripComments(content);
-        for (const match of stripped.matchAll(DOM_GLOBAL_RE)) {
-          violations.push(`${rel} -> DOM global "${match[0]}"`);
+        for (const m of stripped.matchAll(DOM_GLOBAL_RE)) {
+          violations.push(`${rel} -> DOM global "${m[0]}"`);
         }
       }
-    }
+    };
+
+    for (const name of expectedDesktop) checkAppExt("desktop", name, desktopPkg.devDependencies);
+    for (const name of expectedMobile) checkAppExt("mobile", name, mobilePkg.dependencies);
 
     expect(violations).toEqual([]);
-  });
-
-  it("exports declarative ./view builders for the 6 simple extensions", () => {
-    const violations: string[] = [];
-    for (const extDir of DECLARATIVE_VIEW_EXT_PACKAGES) {
-      const pkgDir = path.join(REPO_ROOT, "packages", extDir);
-      const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { exports?: unknown };
-      const exportsObj = pkgJson.exports as Record<string, unknown> | undefined;
-      if (resolveExportEntryTarget(exportsObj?.["./view"]) !== "./src/view.ts") {
-        violations.push(`packages/${extDir}/package.json must export "./view": "./src/view.ts"`);
-      }
-      if (!existsSync(path.join(pkgDir, "src", "view.ts"))) {
-        violations.push(`packages/${extDir}/src/view.ts is missing`);
-      }
-    }
-    expect(violations).toEqual([]);
+    expect(seenShas.size).toBe(1);
   });
 
   it("enforces Delete-One-Extension core-to-extension inversion guards on Desktop and Mobile", () => {

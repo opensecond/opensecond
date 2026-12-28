@@ -13,5 +13,7 @@ export default defineConfig({
     testTimeout: 15_000,
     setupFiles: ["./src/testSetup.ts"],
     include: ["src/**/*.test.{ts,tsx}", "electron/**/*.test.ts"],
+    // Prebuilt ESM @opensecond/ext-* packages import @opensecond/client-kernel (raw .ts source with extensionless imports).
+    server: { deps: { inline: [/@opensecond[+/]ext-/] } },
   },
 });

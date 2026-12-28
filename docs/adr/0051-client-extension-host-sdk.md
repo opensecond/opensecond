@@ -51,22 +51,27 @@ minimal VS Code-inspired extension host contract in `packages/client-kernel/src/
   plugin), and `kernel.syncServerPlugins` (toggling known plugins and disabling absent
   `serverManaged: true` plugins).
 
-### 2. Self-Contained Vertical-Slice Extension Packages (`packages/ext-*`)
+### 2. Self-Contained Vertical-Slice Extension Packages (`opensecond/extensions`)
 
-Model each optional client feature as a standalone workspace package under `packages/ext-*`
-exposing `.`, `./manifest`, `./api`, `./model`, `./store`, and `./plugin`, depending **only** on
-`@opensecond/client-kernel` and `@opensecond/api-types`.
+Model each optional client feature as a standalone package hosted in
+[`https://github.com/opensecond/extensions`](https://github.com/opensecond/extensions) under the
+VS Code-style vertical layout `extensions/<name>/client/` (reserving `extensions/<name>/server/` for
+future server plugins). Each package commits prebuilt ESM (`dist/*.js`) and TypeScript declarations
+(`dist/*.d.ts`) with zero install scripts, declares `@opensecond/client-kernel` and
+`@opensecond/api-types` as `peerDependencies`, and exposes `.`, `./manifest`, `./api`, `./model`,
+`./store`, and `./plugin` (plus `./view` for the 6 declarative extensions).
 
-All 12 built-in optional client features are migrated as isolated vertical-slice packages:
+All 12 built-in optional client features are extracted and consumed via a single 40-hex commit SHA
+pin (`github:opensecond/extensions#<sha>&path:extensions/<name>/client`):
 
 - **Shared / Desktop + Mobile:** `@opensecond/ext-focus` (Focus API client, shared helpers,
   generation-guarded room store, live-event refresh, `"work_strip.room_focus"` contribution
   point) and `@opensecond/ext-health` (Health API client, formatting helpers, summary store,
   live-event refresh, optional Apple Health lifecycle callbacks).
-- **Desktop built-ins:** `@opensecond/ext-briefings`, `@opensecond/ext-memory`,
-  `@opensecond/ext-perceive`, `@opensecond/ext-wake`, `@opensecond/ext-jisr`, and
-  `@opensecond/ext-dark`.
-- **Mobile optional features:** `@opensecond/ext-diary`, `@opensecond/ext-ops`,
+- **Desktop built-ins (`devDependencies`, Vite-bundled into `desktop-kernel-lazy`):**
+  `@opensecond/ext-briefings`, `@opensecond/ext-memory`, `@opensecond/ext-perceive`,
+  `@opensecond/ext-wake`, `@opensecond/ext-jisr`, and `@opensecond/ext-dark`.
+- **Mobile optional features (`dependencies`):** `@opensecond/ext-diary`, `@opensecond/ext-ops`,
   `@opensecond/ext-cloud-vm`, and `@opensecond/ext-browser`.
 
 ### 3. Platform Host Adapters and Zero-Entry-JS-Bloat Integration
@@ -135,24 +140,26 @@ activation:
    purity (zero Node, React, DOM, Electron, or Layer-2 imports).
 2. `@opensecond/design-tokens` (`.`, `./colors`, `./spacing`, `./typography`, `./motion`) obeys
    Layer 0 purity.
-3. All 12 `packages/ext-*` directories (`ext-briefings`, `ext-browser`, `ext-cloud-vm`, `ext-dark`,
-   `ext-diary`, `ext-focus`, `ext-health`, `ext-jisr`, `ext-memory`, `ext-ops`, `ext-perceive`,
-   `ext-wake`) export `.`, `./manifest`, `./api`, `./model`, `./store`, and `./plugin` (and the 6
-   declarative extensions also export `"./view": "./src/view.ts"`), importing only local modules
-   within `src/`, `@opensecond/client-kernel`, or `@opensecond/api-types` (no `apps/*`, sibling
-   `ext-*`, `client-sync*`, `client-live*`, `client-api*`, platform packages, Node built-ins, or
-   DOM globals).
+3. Zero in-tree `packages/ext-*` directories remain; all 12 extensions in Desktop (`devDependencies`,
+   never `dependencies`) and Mobile (`dependencies`) are pinned to the same 40-hex commit SHA of
+   `github:opensecond/extensions#<sha>&path:extensions/<name>/client`. Every installed package under
+   `node_modules/@opensecond/ext-*` resolves `.`, `./manifest`, `./api`, `./model`, `./store`, and
+   `./plugin` (plus `./view` for the 6 declarative extensions) to existing `dist/*.js` and
+   `dist/*.d.ts` files, importing only local `dist/` modules, `@opensecond/client-kernel`, or
+   `@opensecond/api-types` (zero `apps/*`, sibling `ext-*`, `client-sync*`, `client-live*`,
+   `client-api*`, platform packages, Node built-ins, or DOM globals).
 4. Core-to-extension inversion guards: Desktop `src/features/**` never imports
    `@/plugins/focus` or `@/plugins/health`; Desktop `src/plugins/registry.ts` never imports any
    built-in plugin directory; Mobile `SettingsGroupScreen.tsx` never imports `@/features/focus`
    or `./HealthRow`; Mobile `RootStack.tsx` never imports `@/features/focus`, `@/features/diary`,
    `@/features/cloudVm`, or `@/features/browser`.
 
-### 6. Extraction Readiness (`opensecond/extensions`)
+### 6. Extraction Status (`opensecond/extensions`)
 
-Moving extensions into a standalone full-stack vertical `opensecond/extensions` repository
-(`<name>/client/` now, optional `<name>/server/` later, mirroring VS Code and
-`opensecond/connectors`) is ready once:
+All 12 built-in client extensions are extracted to standalone
+[`https://github.com/opensecond/extensions`](https://github.com/opensecond/extensions) in VS Code's
+vertical layout (`extensions/<name>/client/`, reserving `extensions/<name>/server/` for future
+server plugins):
 
 1. **[Completed]** All 12 built-in optional client features are migrated off static slot
    registries and static optional `RootStack` imports onto `@opensecond/client-kernel/host`.
@@ -160,12 +167,13 @@ Moving extensions into a standalone full-stack vertical `opensecond/extensions` 
    `activationEvents`, and Layer 0 `@opensecond/design-tokens` are implemented and verified with
    platform `<DeclarativeExtensionView>` renderers and `./view` builders across the 6 simple
    extensions (`ext-health`, `ext-briefings`, `ext-perceive`, `ext-wake`, `ext-jisr`, `ext-dark`).
-3. `@opensecond/client-kernel`, `@opensecond/design-tokens`, and `@opensecond/api-types` emit
-   stable versioned `.d.ts` + ESM artifacts.
-4. Rich custom extensions (`focus`, `diary`, `cloud-vm`, `browser`, `ops`, `memory` cognition)
-   colocate their platform views inside their extension package so deleting one folder removes 100%
-   of logic and UI, and each extension package executes its unit and contract tests hermetically
-   outside the monorepo.
+3. **[Completed]** All 12 client extensions ship prebuilt ESM (`dist/*.js`) and TypeScript
+   declarations (`dist/*.d.ts`) from `opensecond/extensions` with hermetic CI checks (`build`,
+   `typecheck`, `lint`, `format:check`, `test`, `check:dist`), consumed in `opensecond/opensecond`
+   via a single 40-hex commit SHA pin with zero install scripts.
+4. **Next:** Colocate rich custom UI (`focus`, `diary`, `cloud-vm`, `browser`, `ops`, `memory`
+   cognition) inside `opensecond/extensions` against `@opensecond/design-tokens` + `HOST_UI` so
+   removing one extension folder removes 100% of its logic and UI.
 
 ## Consequences
 
