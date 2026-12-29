@@ -123,7 +123,7 @@ const CLIENT_SYNC_VIEW_MODEL_SUBPATHS = [
   { subpath: "./threadViewModel", expectedTarget: "./src/threadViewModel.ts" },
 ] as const;
 
-const SDK_PREBUILT_PACKAGES = ["api-types", "design-tokens", "client-kernel"] as const;
+const ALL_WORKSPACE_PREBUILT_PACKAGES = [...PURE_PACKAGES, ...ADAPTER_PACKAGES] as const;
 
 const SSE_V5_ENTITY_EVENT_LITERALS = [
   { name: "AGENT_UPDATED_EVENT", literal: "agent_updated" },
@@ -1041,7 +1041,7 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
     expect(violations).toEqual([]);
   });
 
-  it("enforces HOST_UI_TOKEN exports and prebuilt ESM/d.ts publishConfig build pipelines across SDK packages", () => {
+  it("enforces HOST_UI_TOKEN exports and prebuilt ESM/d.ts publishConfig build pipelines across all client workspace packages", () => {
     expect(HOST_UI_TOKEN_FROM_HOST.id).toBe("host.ui");
     expect(typeof createNoopHostUiFromHost).toBe("function");
     expect(HOST_UI_TOKEN_FROM_INDEX).toBe(HOST_UI_TOKEN_FROM_HOST);
@@ -1069,9 +1069,17 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       scripts?: Record<string, unknown>;
     }
 
+    const discoveredWorkspacePackages = readdirSync(path.join(REPO_ROOT, "packages"))
+      .filter((name) => {
+        const dir = path.join(REPO_ROOT, "packages", name);
+        return statSync(dir).isDirectory() && existsSync(path.join(dir, "package.json"));
+      })
+      .sort();
+    expect(discoveredWorkspacePackages).toEqual([...ALL_WORKSPACE_PREBUILT_PACKAGES].sort());
+
     const violations: string[] = [];
 
-    for (const pkg of SDK_PREBUILT_PACKAGES) {
+    for (const pkg of ALL_WORKSPACE_PREBUILT_PACKAGES) {
       const pkgDir = path.join(REPO_ROOT, "packages", pkg);
       const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as SdkPackageJson;
 
@@ -1150,6 +1158,26 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
           });
         if (!ignoresDist) {
           violations.push(`packages/${pkg}/.gitignore must ignore dist/`);
+        }
+      }
+
+      const tsconfigBuildPath = path.join(pkgDir, "tsconfig.build.json");
+      if (!existsSync(tsconfigBuildPath)) {
+        violations.push(`packages/${pkg}/tsconfig.build.json missing`);
+      }
+
+      const prettierignorePath = path.join(pkgDir, ".prettierignore");
+      if (!existsSync(prettierignorePath)) {
+        violations.push(`packages/${pkg}/.prettierignore missing`);
+      } else {
+        const ignoresDist = readFileSync(prettierignorePath, "utf8")
+          .split(/\r?\n/)
+          .some((line) => {
+            const trimmed = line.trim();
+            return trimmed === "dist/" || trimmed === "/dist/" || trimmed === "dist";
+          });
+        if (!ignoresDist) {
+          violations.push(`packages/${pkg}/.prettierignore must ignore dist/`);
         }
       }
 

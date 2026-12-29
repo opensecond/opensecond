@@ -120,9 +120,10 @@ without literal re-declarations in `homeLive.ts` or `syncTypes.ts`. It also veri
 `roomNotifications`, `scopes`, `sessions`, `settings`, `spaces`, `state`, `tasks`, `threads`,
 `workspace`) exist in `packages/client-api/package.json` with no unguarded `./endpoints/*` exports,
 resolve to `./src/endpoints/*.ts`, are reachable from `./endpoints`, and obey Layer 1 purity (zero
-Layer 2, `node:*`, React, DOM, or Electron imports); enforces the SDK prebuilt `publishConfig` /
-`check:build` / gitignored `dist/` / extensionless `src/` import contract across
-`@opensecond/api-types`, `@opensecond/design-tokens`, and `@opensecond/client-kernel`; checks
+Layer 2, `node:*`, React, DOM, or Electron imports); enforces the prebuilt `publishConfig` /
+`tsconfig.build.json` / `check:build` / gitignored & prettierignored `dist/` / extensionless
+`src/` import contract across all 11 client workspace packages (with auto-discovery of every
+`packages/*/package.json` so new packages cannot bypass it); checks
 that `apps/desktop/src/plugins/kernel.ts` imports `@opensecond/client-kernel` so Desktop cannot
 silently regress to a kernel-less architecture; and guards host wiring so
 `apps/desktop/src/state/workspaceStore/deltaSyncLazy.ts` imports
@@ -390,14 +391,23 @@ contracts:
   maintains a bounded 100-room LRU of `{ scrollTop, atBottom }` offsets and inline unread-divider
   boundaries (`data-testid="unread-messages-divider"`) captured on room entry before unread counts
   clear.
-- **SDK prebuilt ESM + `.d.ts` `publishConfig` / `check:build` pipelines:**
-  `@opensecond/api-types`, `@opensecond/design-tokens`, and `@opensecond/client-kernel` declare
-  `"files": ["dist"]`, `publishConfig.main` (`./dist/index.js`), `publishConfig.types`
+- **Prebuilt ESM + `.d.ts` `publishConfig` / `check:build` pipelines across all 11 workspace packages:**
+  All 11 client workspace packages (`@opensecond/api-types`, `@opensecond/bot-icons`,
+  `@opensecond/content-core`, `@opensecond/design-tokens`, `@opensecond/tool-lines`,
+  `@opensecond/connect`, `@opensecond/client-api`, `@opensecond/client-kernel`,
+  `@opensecond/client-live`, `@opensecond/client-sync`, and `@opensecond/client-sync-node`) declare
+  `"files": ["dist", "src"]`, `publishConfig.main` (`./dist/index.js`), `publishConfig.types`
   (`./dist/index.d.ts`), and `publishConfig.exports` covering every subpath in live `exports` with
   `{ types: "./dist/*.d.ts", import: "./dist/*.js" }`. Their `src/` trees keep extensionless
-  relative imports so React Native Metro stays compatible, while `build` emits into gitignored
-  `dist/` via `tsconfig.build.json` and rewrites relative specifiers in emitted `.js`/`.d.ts` files
-  to `.js`, verified in CI by `check:build` (which also dynamically imports every emitted module).
+  relative imports so React Native Metro stays compatible, while `build` emits into gitignored and
+  prettierignored `dist/` via `tsconfig.build.json` and rewrites relative specifiers in emitted
+  `.js`/`.d.ts` files to `.js` (or `/index.js` for directory targets; `@opensecond/connect`'s
+  `build` also copies `src/tr46Bridge.{js,d.ts}` into `dist/`). Each package's `check:build`
+  verifies all emitted artifacts exist and dynamically imports every emitted module, with
+  workspace-dependent packages (`client-api`, `client-live`, `client-sync`, `client-sync-node`)
+  using Node 22 `module.registerHooks` to resolve `@opensecond/*` imports against built upstream
+  `publishConfig.exports[*].import` outputs (building any missing upstream workspace `dist/` on
+  demand during standalone filtered runs so the real published ESM graph is always verified).
 
 ### 8. Extraction Readiness Criteria (`opensecond/client-core`)
 
@@ -415,14 +425,16 @@ once all of the following hold:
    imports and re-exports them from `@opensecond/client-api` (aliasing `parseHomeLiveSeq` and
    `extractHomeLiveRoomId`), and `packages/client-sync/src/syncTypes.ts` re-exports them from
    `@opensecond/client-api/wire`, mechanically enforced by `boundaries.test.ts`.
-3. **[In progress — SDK layer complete]** Workspace packages emit versioned `.d.ts` declarations
-   and ESM build artifacts alongside their `exports` maps, and `@opensecond/api-types` is versioned
-   against OpenAPI releases. `@opensecond/api-types`, `@opensecond/design-tokens`, and
-   `@opensecond/client-kernel` now ship `publishConfig` (`main`, `types`, and full `exports`),
-   gitignored `dist/`, and `check:build` verification while keeping extensionless relative imports
-   in `src/` for React Native Metro and rewriting `.js` specifiers in emitted `dist/` files,
-   mechanically enforced by `boundaries.test.ts`; remaining Layer 1/2 packages and OpenAPI release
-   versioning follow the same pattern.
+3. **[In progress — all 11 workspace packages emit prebuilt ESM/`.d.ts`; OpenAPI release versioning pending]**
+   Workspace packages emit versioned `.d.ts` declarations and ESM build artifacts alongside their
+   `exports` maps, and `@opensecond/api-types` is versioned against OpenAPI releases. All 11 client
+   workspace packages (`api-types`, `bot-icons`, `content-core`, `design-tokens`, `tool-lines`,
+   `connect`, `client-api`, `client-kernel`, `client-live`, `client-sync`, `client-sync-node`) now
+   ship `publishConfig` (`main`, `types`, and full `exports`), `tsconfig.build.json`, gitignored
+   and prettierignored `dist/`, and `check:build` verification while keeping extensionless relative
+   imports in `src/` for React Native Metro and rewriting `.js` (or `/index.js`) specifiers in
+   emitted `dist/` files, mechanically enforced with auto-discovery by `boundaries.test.ts`; only
+   `@opensecond/api-types` OpenAPI release versioning remains for external publication.
 4. All contract, sync, live, and boundary test suites execute hermetically without monorepo app
    paths.
 
@@ -454,10 +466,9 @@ once all of the following hold:
   send/reconcile/auto-retry path, paired with Mobile's `searchHomeCachedMessages` offline FTS5
   search and passive `ClientPerfBuffer` Diagnostics surfaces on both clients, keep entry bundles
   lean and resilient to disconnects.
-- Prebuilt ESM + `.d.ts` `publishConfig` and `check:build` pipelines for `@opensecond/api-types`,
-  `@opensecond/design-tokens`, and `@opensecond/client-kernel` advance Extraction Readiness Gate #3
-  without breaking React Native Metro compatibility (extensionless `src/` imports, `.js`-rewritten
-  gitignored `dist/`).
+- Prebuilt ESM + `.d.ts` `publishConfig` and `check:build` pipelines across all 11 client workspace
+  packages advance Extraction Readiness Gate #3 without breaking React Native Metro compatibility
+  (extensionless `src/` imports, `.js`-rewritten gitignored `dist/`).
 - Keeping `packages/client-*` inside the monorepo until the remaining extraction readiness gates
   (port interface stabilization, remaining package `.d.ts`/ESM build outputs plus OpenAPI release
   versioning, and hermetic test suites) are satisfied avoids cross-repo version skew while
