@@ -498,6 +498,13 @@ impl Tool for PlanRead {
     }
 }
 
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::{AgentTask, Runner};
+    reg.register_room_eager(PlanSet, &[Runner, AgentTask]);
+    reg.register_room_eager(PlanStepTool, &[Runner, AgentTask]);
+    reg.register_room_eager(PlanRead, &[Runner, AgentTask]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

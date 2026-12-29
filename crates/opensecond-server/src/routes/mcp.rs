@@ -500,7 +500,7 @@ pub(super) async fn mcp_hut(
             } else {
                 app.plugins().tools().agent_task_tools()
             };
-            (Some(task_id), set.with_send_file())
+            (Some(task_id), app.plugins().tools().with_send_file(set))
         }
         None => (
             None,

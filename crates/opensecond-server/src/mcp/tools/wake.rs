@@ -299,3 +299,14 @@ impl Tool for StopWatch {
         }))
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::{AgentOptInRoom, Family};
+    reg.register_room_eager(WakeMeAt, &[Family, AgentOptInRoom]);
+    reg.register_room_eager(WatchTool, &[AgentOptInRoom]);
+    reg.register_room_eager(WatchNote, &[AgentOptInRoom]);
+    reg.register_room_eager(ListWatches, &[AgentOptInRoom]);
+    reg.register_room_eager(StopWatch, &[AgentOptInRoom]);
+    reg.register_room_eager(ListCheckins, &[Family, AgentOptInRoom]);
+    reg.register_room_eager(CancelCheckin, &[Family, AgentOptInRoom]);
+}

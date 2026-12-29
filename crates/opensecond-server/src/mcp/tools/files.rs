@@ -68,3 +68,8 @@ impl Tool for SendFile {
         )))
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::AgentOptInRoom;
+    reg.register_room_eager(SendFile, &[AgentOptInRoom]);
+}

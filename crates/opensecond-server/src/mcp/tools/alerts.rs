@@ -74,3 +74,8 @@ fn named(person: &str) -> String {
         first.to_uppercase().chain(chars).collect()
     })
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::Family;
+    reg.register_room_eager(TellOwner, &[Family]);
+}

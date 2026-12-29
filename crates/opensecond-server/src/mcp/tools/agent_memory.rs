@@ -230,3 +230,10 @@ impl Tool for AgentFactDrop {
         Ok(ToolOutput::text("Forgotten."))
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::{AgentBase, AgentTask};
+    reg.register_scoped(&[AgentBase, AgentTask], AgentFacts);
+    reg.register_scoped(&[AgentBase], AgentFactSet);
+    reg.register_scoped(&[AgentBase], AgentFactDrop);
+}

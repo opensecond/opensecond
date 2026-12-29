@@ -336,3 +336,11 @@ fn node_error(error: NodeError) -> Result<ToolOutput, ToolError> {
         NodeError::Database(db) => Err(ToolError::failed(db)),
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::Runner;
+    reg.register_room_eager(CardSet, &[Runner]);
+    reg.register_room_eager(LinkSet, &[Runner]);
+    reg.register_room_eager(LinkDrop, &[Runner]);
+    reg.register_room_eager(NodeRead, &[Runner]);
+}

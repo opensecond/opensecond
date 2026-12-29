@@ -30,3 +30,7 @@ impl Tool for Context {
         ToolOutput::json(&context)
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    reg.register_room_eager(Context, &[]);
+}

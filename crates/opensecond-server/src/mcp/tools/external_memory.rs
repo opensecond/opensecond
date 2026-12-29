@@ -21,20 +21,19 @@ use opensecond_plugin_sdk::PluginError;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{AnyTool, Tool, ToolContext, ToolError, ToolOutput, tool};
+use super::{Tool, ToolContext, ToolError, ToolOutput};
 use crate::services::connections::inbound::InboundCaller;
 use crate::services::facts::{FactError, ProjectChange, SetFact, SpaceChange};
 
-/// Returns the 6 Space-scoped memory tools served on `/mcp/external` (subject to Gates 1–4).
-pub(crate) fn tools() -> Vec<Box<dyn AnyTool>> {
-    vec![
-        tool(ExternalMemoryProfile),
-        tool(ExternalMemoryRecall),
-        tool(ExternalMemoryFacts),
-        tool(ExternalMemoryGraph),
-        tool(ExternalMemoryRemember),
-        tool(ExternalMemoryForget),
-    ]
+/// Registers the 6 Space-scoped memory tools served on `/mcp/external` (subject to Gates 1–4).
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::ExternalMemory;
+    reg.register_scoped(&[ExternalMemory], ExternalMemoryProfile);
+    reg.register_scoped(&[ExternalMemory], ExternalMemoryRecall);
+    reg.register_scoped(&[ExternalMemory], ExternalMemoryFacts);
+    reg.register_scoped(&[ExternalMemory], ExternalMemoryGraph);
+    reg.register_scoped(&[ExternalMemory], ExternalMemoryRemember);
+    reg.register_scoped(&[ExternalMemory], ExternalMemoryForget);
 }
 
 fn require_inbound(ctx: &ToolContext) -> Result<(&InboundCaller, SpaceId), ToolError> {

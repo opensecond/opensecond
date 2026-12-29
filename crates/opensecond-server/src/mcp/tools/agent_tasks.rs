@@ -293,3 +293,12 @@ impl Tool for AgentTaskCancel {
         Ok(ToolOutput::text("Canceled."))
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::AgentOptInTask;
+    reg.register_scoped(&[AgentOptInTask], AgentTasks);
+    reg.register_scoped(&[AgentOptInTask], AgentTaskCreate);
+    reg.register_scoped(&[AgentOptInTask], AgentTaskSend);
+    reg.register_scoped(&[AgentOptInTask], AgentTaskStop);
+    reg.register_scoped(&[AgentOptInTask], AgentTaskCancel);
+}

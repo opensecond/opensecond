@@ -108,3 +108,7 @@ pub(super) fn propose(ctx: &ToolContext, args: ProposeTaskArgs) -> Result<ToolOu
          is made until the user taps Start."
     )))
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    reg.register_room_lazy(ProposeTask, &[]);
+}

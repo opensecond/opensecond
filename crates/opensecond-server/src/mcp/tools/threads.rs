@@ -214,3 +214,9 @@ impl Tool for Follow {
         Ok(ToolOutput::text("Following it."))
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    reg.register_room_eager(Threads, &[]);
+    reg.register_room_eager(ThreadSend, &[]);
+    reg.register_room_eager(Follow, &[]);
+}

@@ -506,3 +506,14 @@ impl Tool for ConcernSet {
         Ok(ToolOutput::text("Saved."))
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    reg.register_room_eager(Plan, &[]);
+    reg.register_room_eager(GoalSet, &[]);
+    reg.register_room_eager(GoalDrop, &[]);
+    reg.register_room_eager(FocusSet, &[]);
+    reg.register_room_eager(FocusDrop, &[]);
+    reg.register_room_eager(LoopSet, &[]);
+    reg.register_room_eager(CloseLoop, &[]);
+    reg.register_room_eager(ConcernSet, &[]);
+}
