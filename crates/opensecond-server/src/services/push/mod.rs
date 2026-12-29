@@ -18,6 +18,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use jiff::Timestamp;
 use opensecond_api::push::PushRegistration;
 use opensecond_core::live_activity::LiveActivityPush;
 use opensecond_core::push::{Alert, ApnsDevice, ApnsEnv, ApnsToken, FcmToken, PushTokenError};
@@ -37,6 +38,53 @@ pub mod fcm;
 mod http;
 pub mod keys;
 pub mod live_activity;
+
+/// Maps an [`opensecond_push::Delivery`] outcome to [`Delivery`].
+pub(super) fn from_push_delivery(delivery: opensecond_push::Delivery) -> Delivery {
+    match delivery {
+        opensecond_push::Delivery::Delivered => Delivery::Delivered,
+        opensecond_push::Delivery::Gone => Delivery::Gone,
+        opensecond_push::Delivery::Failed(reason) => Delivery::Failed(reason),
+    }
+}
+
+/// Maps an [`ApnsEnv`] to [`opensecond_push::ApnsEnv`].
+pub(super) const fn to_push_env(env: ApnsEnv) -> opensecond_push::ApnsEnv {
+    match env {
+        ApnsEnv::Sandbox => opensecond_push::ApnsEnv::Sandbox,
+        ApnsEnv::Production => opensecond_push::ApnsEnv::Production,
+    }
+}
+
+/// Maps a [`NotificationPriority`] to [`opensecond_push::NotificationPriority`].
+pub(super) const fn to_push_priority(
+    priority: NotificationPriority,
+) -> opensecond_push::NotificationPriority {
+    match priority {
+        NotificationPriority::Passive => opensecond_push::NotificationPriority::Passive,
+        NotificationPriority::Normal => opensecond_push::NotificationPriority::Normal,
+        NotificationPriority::TimeSensitive => opensecond_push::NotificationPriority::TimeSensitive,
+    }
+}
+
+/// Converts a core [`Alert`] into an [`opensecond_push::Alert`] with platform-specific `sound`.
+pub(super) fn to_push_alert(alert: &Alert, sound: Option<&str>) -> opensecond_push::Alert {
+    let mut out = opensecond_push::Alert::new(alert.title(), alert.body())
+        .with_thread_id(alert.thread())
+        .with_deep_link(alert.link())
+        .with_priority(to_push_priority(alert.priority()))
+        .with_sound(sound)
+        .with_mutable_content(alert.icon().is_some());
+    if let Some(name) = alert.room_name() {
+        out = out.with_data("room_name", name);
+    }
+    out
+}
+
+/// Converts a [`Timestamp`] to non-negative Unix epoch seconds.
+pub(super) fn unix_secs(at: Timestamp) -> u64 {
+    u64::try_from(at.as_second()).unwrap_or(0)
+}
 
 /// What a push service said about one alert to one phone.
 #[derive(Clone, Debug, PartialEq, Eq)]

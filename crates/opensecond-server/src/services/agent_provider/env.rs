@@ -29,42 +29,21 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use opensecond_model_gateway::{
+    API_KEY_VAR, AUTH_TOKEN_VAR, ApiKey as GatewayApiKey, BridgeEndpoint, BridgeToken,
+    CLAUDE_CONFIG_DIR_VAR, ValidatedProviderConfig, build_provider_env,
+};
+
+pub use opensecond_model_gateway::{MODEL_VARS, OLLAMA_TOKEN};
+
 use super::bridge::BridgeAccess;
 use super::claude_cli::expand_tilde;
 use super::{ApiKey, Current, Provider};
 use crate::services::claude::Launch;
 
-/// The variable the CLI's token is set as.
-const AUTH_TOKEN: &str = "ANTHROPIC_AUTH_TOKEN";
-
-/// The token Ollama is given: it takes any, but the CLI needs one to send.
-pub const OLLAMA_TOKEN: &str = "ollama";
-
-/// The prefix of every variable Claude Code reads for its endpoint, credentials and models.
-const ANTHROPIC_PREFIX: &str = "ANTHROPIC_";
-
-/// Variables outside that prefix that point the CLI elsewhere, or pick its sub-agents' model.
-const ELSEWHERE: [&str; 4] = [
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_SUBAGENT_MODEL",
-];
-
-/// A Claude login's token from the environment: kept for `claude` (it is the owner's own
-/// login), not for another provider.
-const LOGIN_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
-
-/// The variables a saved model is set as, and whether each takes the quick model.
-pub const MODEL_VARS: [(&str, bool); 7] = [
-    ("ANTHROPIC_MODEL", false),
-    ("ANTHROPIC_DEFAULT_FABLE_MODEL", false),
-    ("ANTHROPIC_DEFAULT_OPUS_MODEL", false),
-    ("ANTHROPIC_DEFAULT_SONNET_MODEL", false),
-    ("CLAUDE_CODE_SUBAGENT_MODEL", false),
-    ("ANTHROPIC_DEFAULT_HAIKU_MODEL", true),
-    ("ANTHROPIC_SMALL_FAST_MODEL", true),
-];
+/// Placeholder satisfying `ValidatedProviderConfig` when a key is shorter than the gateway's
+/// save-time minimum (e.g., a hand-placed file or unit-test stub). Never emitted on the wire.
+const KEY_PLACEHOLDER: &str = "placeholder";
 
 /// The environment changes a launch makes for the saved provider. Its `Debug` names the
 /// variables, never their values.
@@ -104,91 +83,78 @@ impl ProviderEnv {
     #[must_use]
     pub fn of(current: &Current, bridge: Option<&BridgeAccess>) -> Option<Self> {
         let provider = current.provider;
-        let mut via = None;
-        let key = || current.key.as_ref().map(ApiKey::as_str);
-        let base = current
-            .base_url
-            .as_deref()
-            .or_else(|| provider.default_url());
-        let mut set: Vec<(&str, String)> = Vec::new();
-        match provider {
-            Provider::Claude => {}
-            Provider::Anthropic => set.push(("ANTHROPIC_API_KEY", key()?.to_owned())),
-            Provider::DeepSeek => {
-                set.push(("ANTHROPIC_BASE_URL", format!("{}/anthropic", base?)));
-                set.push(("ANTHROPIC_AUTH_TOKEN", key()?.to_owned()));
-            }
-            Provider::OpenRouter => {
-                set.push(("ANTHROPIC_BASE_URL", base?.to_owned()));
-                set.push(("ANTHROPIC_AUTH_TOKEN", key()?.to_owned()));
-                // So no Anthropic key of its own is tried alongside.
-                set.push(("ANTHROPIC_API_KEY", String::new()));
-            }
-            Provider::Ollama => {
-                set.push(("ANTHROPIC_BASE_URL", base?.to_owned()));
-                set.push(("ANTHROPIC_AUTH_TOKEN", OLLAMA_TOKEN.to_owned()));
-            }
-            Provider::AnthropicCompatible => {
-                set.push(("ANTHROPIC_BASE_URL", base?.to_owned()));
-                set.push(("ANTHROPIC_AUTH_TOKEN", key()?.to_owned()));
-            }
-            Provider::OpenAi | Provider::OpenAiCompatible => {
-                if provider == Provider::OpenAi {
-                    key()?;
-                }
-                current.model.as_ref()?;
-                let bridge = bridge?;
-                set.push(("ANTHROPIC_BASE_URL", bridge.url().to_owned()));
-                // The launch's token is the only credential: no Anthropic key alongside.
-                set.push(("ANTHROPIC_API_KEY", String::new()));
-                via = Some(bridge.clone());
-            }
-        }
-        let (main, quick) = provider.default_models();
-        let model = current.model.as_deref().or(main);
-        let fast = current.fast_model.as_deref().or(quick).or(model);
-        if let (Some(model), Some(fast)) = (model, fast) {
-            for (name, quick) in MODEL_VARS {
-                set.push((name, if quick { fast } else { model }.to_owned()));
-            }
-        }
-        let mut remove: Vec<String> = ELSEWHERE.map(str::to_owned).to_vec();
-        if provider != Provider::Claude {
-            remove.push(LOGIN_TOKEN.to_owned());
-        }
+        let raw_key = current.key.as_ref().map(ApiKey::as_str);
+        // Preserve keys shorter than the gateway's save-time minimum (e.g. hand-placed files or
+        // unit-test stubs) by handing a valid placeholder to `build_provider_env` and restoring
+        // the exact raw value for direct key-bearing providers afterwards.
+        let (api_key, restore_raw_key) = match raw_key {
+            Some(raw) => match GatewayApiKey::new(raw) {
+                Ok(key) => (Some(key), false),
+                Err(_) => (GatewayApiKey::new(KEY_PLACEHOLDER).ok(), true),
+            },
+            None => (None, false),
+        };
         let home = std::env::var_os("HOME")
             .filter(|v| !v.is_empty())
             .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
             .map(PathBuf::from);
-        let program_override = if provider == Provider::Claude {
-            current
-                .binary_path
-                .as_deref()
+        let expand = |raw: &Option<String>| -> Option<PathBuf> {
+            (provider == Provider::Claude)
+                .then_some(raw.as_deref())
+                .flatten()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(|raw| expand_tilde(raw, home.as_deref()))
-        } else {
-            None
         };
-        let config_dir = if provider == Provider::Claude {
-            current
-                .config_dir
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|raw| expand_tilde(raw, home.as_deref()))
-        } else {
-            None
+        let program_override = expand(&current.binary_path);
+        let config_dir = expand(&current.config_dir);
+        let config = ValidatedProviderConfig {
+            provider: provider.gateway(),
+            api_key,
+            base_url: current.base_url.clone(),
+            model: current.model.clone(),
+            fast_model: current.fast_model.clone(),
+            binary_path: program_override
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            config_dir: config_dir.as_ref().map(|path| path.display().to_string()),
         };
+        let endpoint = bridge.and_then(|access| {
+            BridgeToken::new(KEY_PLACEHOLDER)
+                .ok()
+                .map(|token| BridgeEndpoint::new(access.url(), token))
+        });
+        let synthesized = build_provider_env(&config, endpoint.as_ref())?;
+        let via = synthesized.bridged().then(|| bridge.cloned()).flatten();
+        let set = synthesized
+            .set_vars()
+            .iter()
+            .filter(|(name, _)| {
+                // `apply()` mints a fresh per-launch bridge token and sets `CLAUDE_CONFIG_DIR`
+                // after removing any inherited override.
+                !(synthesized.bridged() && name.as_str() == AUTH_TOKEN_VAR)
+                    && name.as_str() != CLAUDE_CONFIG_DIR_VAR
+            })
+            .map(|(name, value)| {
+                let value = if restore_raw_key
+                    && !synthesized.bridged()
+                    && value == KEY_PLACEHOLDER
+                    && matches!(name.as_str(), API_KEY_VAR | AUTH_TOKEN_VAR)
+                    && let Some(raw) = raw_key
+                {
+                    raw.to_owned()
+                } else {
+                    value.clone()
+                };
+                (name.clone(), value)
+            })
+            .collect();
         Some(Self {
-            set: set
-                .into_iter()
-                .map(|(name, value)| (name.to_owned(), value))
-                .collect(),
-            remove,
-            remove_prefixed: vec![ANTHROPIC_PREFIX.to_owned()],
-            models: model.is_some(),
-            elsewhere: via.is_some() || (base.is_some() && provider != Provider::Anthropic),
+            set,
+            remove: synthesized.remove_vars().to_vec(),
+            remove_prefixed: synthesized.remove_prefixed().to_vec(),
+            models: synthesized.models_overridden(),
+            elsewhere: synthesized.elsewhere(),
             program_override,
             config_dir,
             bridge: via,
@@ -228,19 +194,21 @@ impl ProviderEnv {
             .retain(|(name, _)| !self.set.iter().any(|(set, _)| set == name));
         launch.env.extend(self.set.iter().cloned());
         if let Some(dir) = &self.config_dir {
-            launch.env_remove.retain(|name| name != "CLAUDE_CONFIG_DIR");
-            launch.env.retain(|(name, _)| name != "CLAUDE_CONFIG_DIR");
+            launch
+                .env_remove
+                .retain(|name| name != CLAUDE_CONFIG_DIR_VAR);
+            launch.env.retain(|(name, _)| name != CLAUDE_CONFIG_DIR_VAR);
             launch
                 .env
-                .push(("CLAUDE_CONFIG_DIR".to_owned(), dir.display().to_string()));
+                .push((CLAUDE_CONFIG_DIR_VAR.to_owned(), dir.display().to_string()));
         }
         if let Some(bridge) = &self.bridge {
-            launch.env.retain(|(name, _)| name != AUTH_TOKEN);
+            launch.env.retain(|(name, _)| name != AUTH_TOKEN_VAR);
             match bridge.grant() {
                 Ok((token, grant)) => {
                     launch
                         .env
-                        .push((AUTH_TOKEN.to_owned(), token.as_str().to_owned()));
+                        .push((AUTH_TOKEN_VAR.to_owned(), token.as_str().to_owned()));
                     launch.bridge = Some(grant);
                 }
                 Err(error) => {

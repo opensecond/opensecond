@@ -18,23 +18,23 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use opensecond_api::agent_provider::ProviderModel;
-use serde_json::Value;
+use opensecond_model_gateway::{
+    ApiKey as GatewayApiKey, HttpRequest, HttpResponse, PROBE_BODY_LIMIT, PROBE_TIMEOUT_SECS,
+    ProbeError, ProbeTarget, build_ollama_tags_request, build_openrouter_models_request,
+    build_probe_request, parse_ollama_version, parse_probe_response,
+};
+
+pub use opensecond_model_gateway::{ANTHROPIC_VERSION, OLLAMA_SINCE};
 
 use super::{ApiKey, Provider};
 use crate::error::chain;
 use crate::services::messaging::web::{WebAnswer, WebClient, WebRequest};
 
-/// The version of Anthropic's API a check speaks.
-pub const ANTHROPIC_VERSION: &str = "2023-06-01";
-
-/// The first Ollama that speaks Anthropic's Messages API.
-pub const OLLAMA_SINCE: &str = "0.14";
-
 /// How long a check may take.
-const CHECK_WAIT: Duration = Duration::from_secs(15);
+const CHECK_WAIT: Duration = Duration::from_secs(PROBE_TIMEOUT_SECS);
 
 /// The longest answer a check reads (`OpenRouter`'s list of every model is the largest).
-const CHECK_LIMIT: usize = 16 << 20;
+const CHECK_LIMIT: usize = PROBE_BODY_LIMIT;
 
 /// A provider to check: which, where, and with what key.
 #[derive(Clone, Debug)]
@@ -86,17 +86,6 @@ pub struct HttpProviderApi {
     anthropic: String,
 }
 
-/// How a request carries the key.
-#[derive(Clone, Copy)]
-enum Auth {
-    /// `x-api-key`, with `anthropic-version`.
-    Anthropic,
-    /// `Authorization: Bearer`, with `anthropic-version` (as the CLI sends a token).
-    AnthropicBearer,
-    /// `Authorization: Bearer`.
-    Bearer,
-}
-
 impl HttpProviderApi {
     /// The providers' APIs through `web`, Anthropic's at `anthropic` (without `/v1`).
     #[must_use]
@@ -107,42 +96,115 @@ impl HttpProviderApi {
         }
     }
 
-    /// `GET`s `url`, with `key` as `auth` says when there is one.
-    async fn get(
-        &self,
-        url: String,
-        key: Option<&ApiKey>,
-        auth: Auth,
-    ) -> Result<WebAnswer, String> {
-        let mut request = WebRequest::get(url, CHECK_WAIT).limit(CHECK_LIMIT);
-        if matches!(auth, Auth::Anthropic | Auth::AnthropicBearer) {
-            request = request.header("anthropic-version", ANTHROPIC_VERSION);
+    /// Sends a gateway-built probe [`HttpRequest`] through `self.web`, injecting `key` if it
+    /// could not be pre-validated into the [`ProbeTarget`].
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, String> {
+        let mut web_request = WebRequest::get(request.url, CHECK_WAIT).limit(CHECK_LIMIT);
+        for (name, value) in request.headers {
+            web_request = web_request.header(&name, &value);
         }
+        self.web
+            .send(web_request)
+            .await
+            .map(|answer| answer_to_response(&answer))
+            .map_err(|error| chain(&error))
+    }
+
+    /// Builds a [`ProbeTarget`] for `target`, routing Anthropic probes to `self.anthropic`.
+    fn probe_target(&self, target: &Target) -> (ProbeTarget, Option<ApiKey>) {
+        let base_url = match target.provider {
+            Provider::Anthropic => Some(self.anthropic.clone()),
+            _ => target.base_url.clone(),
+        };
+        let (api_key, fallback_key) = match target.key.as_ref() {
+            Some(key) => match GatewayApiKey::new(key.as_str()) {
+                Ok(validated) => (Some(validated), None),
+                Err(_) => (None, Some(key.clone())),
+            },
+            None => (None, None),
+        };
+        (
+            ProbeTarget::new(target.provider.gateway(), base_url, api_key),
+            fallback_key,
+        )
+    }
+
+    /// Attaches auth headers when the key was shorter than the gateway's save-time minimum.
+    fn attach_fallback_key(
+        mut request: HttpRequest,
+        provider: Provider,
+        key: Option<&ApiKey>,
+    ) -> HttpRequest {
         if let Some(key) = key {
-            request = match auth {
-                Auth::Anthropic => request.header("x-api-key", key.as_str()),
-                Auth::AnthropicBearer | Auth::Bearer => request.bearer(key.as_str()),
+            request = match provider {
+                Provider::Anthropic => request.with_header("x-api-key", key.as_str()),
+                Provider::Claude | Provider::Ollama => request,
+                Provider::AnthropicCompatible
+                | Provider::OpenRouter
+                | Provider::DeepSeek
+                | Provider::OpenAi
+                | Provider::OpenAiCompatible => request.with_bearer(key.as_str()),
             };
         }
-        self.web.send(request).await.map_err(|error| chain(&error))
+        request
+    }
+
+    /// Builds a request via the gateway, falling back only for non-loopback plain `http://` URLs
+    /// (which OpenSecond allows for local-network endpoints).
+    fn build_request(
+        provider: Provider,
+        key: Option<&ApiKey>,
+        base: &str,
+        fallback_path: &str,
+        built: Result<HttpRequest, opensecond_model_gateway::ValidationError>,
+    ) -> HttpRequest {
+        let request = built.unwrap_or_else(|_| {
+            let mut req = HttpRequest::get(format!("{base}{fallback_path}"));
+            if matches!(
+                provider,
+                Provider::Anthropic | Provider::AnthropicCompatible
+            ) {
+                req = req.with_header("anthropic-version", ANTHROPIC_VERSION);
+            }
+            req
+        });
+        Self::attach_fallback_key(request, provider, key)
+    }
+
+    fn initial_request(
+        target: &ProbeTarget,
+        provider: Provider,
+        key: Option<&ApiKey>,
+        base: &str,
+        fallback_path: &str,
+    ) -> HttpRequest {
+        let built = build_probe_request(target).and_then(|opt| {
+            opt.ok_or(opensecond_model_gateway::ValidationError::MissingBaseUrl {
+                provider: provider.name(),
+            })
+        });
+        Self::build_request(provider, key, base, fallback_path, built)
     }
 
     /// Ollama at `base`: its version first, then its models.
-    async fn ollama(&self, base: &str) -> ProviderCheck {
-        let asked = self
-            .get(format!("{base}/api/version"), None, Auth::Bearer)
-            .await;
-        let version = match judged(Provider::Ollama, asked) {
-            Ok(body) => body["version"].as_str().unwrap_or_default().to_owned(),
-            Err(check) => return check,
+    async fn ollama(&self, probe_target: &ProbeTarget, base: &str) -> ProviderCheck {
+        let version_req =
+            Self::initial_request(probe_target, Provider::Ollama, None, base, "/api/version");
+        let version_resp = match self.send(version_req).await {
+            Ok(resp) => resp,
+            Err(why) => return ProviderCheck::Unreachable(why),
         };
-        if !at_least(&version, OLLAMA_SINCE) {
-            return ProviderCheck::TooOld(version);
+        if let Err(err) = parse_ollama_version(&version_resp) {
+            return check_from_probe_error(Provider::Ollama, err);
         }
-        let tags = self
-            .get(format!("{base}/api/tags"), None, Auth::Bearer)
-            .await;
-        listed(Provider::Ollama, tags)
+        let tags_req = Self::build_request(
+            Provider::Ollama,
+            None,
+            base,
+            "/api/tags",
+            build_ollama_tags_request(probe_target),
+        );
+        listed(Provider::Ollama, self.send(tags_req).await)
     }
 }
 
@@ -150,125 +212,142 @@ impl ProviderApi for HttpProviderApi {
     fn check<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, ProviderCheck> {
         Box::pin(async move {
             let provider = target.provider;
-            let key = target.key.as_ref();
-            let base = target
+            if provider == Provider::Claude {
+                // Only the CLI can check its own login: nothing to ask.
+                return ProviderCheck::Accepted(Vec::new());
+            }
+            let (probe_target, fallback_key) = self.probe_target(target);
+            let fallback_key = fallback_key.as_ref();
+            let base = probe_target
                 .base_url
                 .as_deref()
                 .or_else(|| provider.default_url())
                 .unwrap_or_default();
             match provider {
-                // Only the CLI can check its own login: nothing to ask.
                 Provider::Claude => ProviderCheck::Accepted(Vec::new()),
-                Provider::Anthropic => {
-                    let url = format!("{}/v1/models?limit=1000", self.anthropic);
-                    listed(provider, self.get(url, key, Auth::Anthropic).await)
-                }
-                Provider::AnthropicCompatible => {
-                    let url = format!("{base}/v1/models?limit=1000");
-                    match self.get(url, key, Auth::AnthropicBearer).await {
-                        // It let the server in and has no list to give.
-                        Ok(answer) if answer.status.as_u16() == 404 => {
-                            ProviderCheck::Accepted(Vec::new())
-                        }
-                        other => listed(provider, other),
-                    }
-                }
+                Provider::Ollama => self.ollama(&probe_target, base).await,
                 Provider::OpenRouter => {
-                    let asked = self.get(format!("{base}/v1/key"), key, Auth::Bearer).await;
-                    match judged(provider, asked) {
+                    let key_req = Self::initial_request(
+                        &probe_target,
+                        provider,
+                        fallback_key,
+                        base,
+                        "/v1/key",
+                    );
+                    match self.send(key_req).await {
+                        Ok(resp) if matches!(resp.status, 401 | 403) => ProviderCheck::Refused,
+                        Ok(resp) if !resp.is_success() => ProviderCheck::Unreachable(format!(
+                            "{} answered {}",
+                            provider.name(),
+                            http_status(resp.status)
+                        )),
                         Ok(_) => {
-                            let models = self.get(format!("{base}/v1/models"), key, Auth::Bearer);
-                            listed(provider, models.await)
+                            let models_req = Self::build_request(
+                                provider,
+                                fallback_key,
+                                base,
+                                "/v1/models",
+                                build_openrouter_models_request(&probe_target),
+                            );
+                            listed(provider, self.send(models_req).await)
                         }
-                        Err(check) => check,
+                        Err(why) => ProviderCheck::Unreachable(why),
                     }
                 }
-                Provider::Ollama => self.ollama(base).await,
-                Provider::DeepSeek | Provider::OpenAi | Provider::OpenAiCompatible => listed(
-                    provider,
-                    self.get(format!("{base}/models"), key, Auth::Bearer).await,
-                ),
+                Provider::Anthropic | Provider::AnthropicCompatible => {
+                    let req = Self::initial_request(
+                        &probe_target,
+                        provider,
+                        fallback_key,
+                        base,
+                        "/v1/models?limit=1000",
+                    );
+                    listed(provider, self.send(req).await)
+                }
+                Provider::DeepSeek | Provider::OpenAi | Provider::OpenAiCompatible => {
+                    let req = Self::initial_request(
+                        &probe_target,
+                        provider,
+                        fallback_key,
+                        base,
+                        "/models",
+                    );
+                    listed(provider, self.send(req).await)
+                }
             }
         })
     }
 }
 
-/// What `answer` says: its body when it let the server in, the check's end otherwise.
-fn judged(provider: Provider, answer: Result<WebAnswer, String>) -> Result<Value, ProviderCheck> {
-    match answer {
-        Ok(answer) if answer.ok() => Ok(answer.json()),
-        Ok(answer) if matches!(answer.status.as_u16(), 401 | 403) => Err(ProviderCheck::Refused),
-        Ok(answer) => Err(ProviderCheck::Unreachable(format!(
+fn answer_to_response(answer: &WebAnswer) -> HttpResponse {
+    HttpResponse {
+        status: answer.status.as_u16(),
+        headers: Vec::new(),
+        body: answer.body.to_vec(),
+    }
+}
+
+fn http_status(code: u16) -> reqwest::StatusCode {
+    reqwest::StatusCode::from_u16(code).unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+fn check_from_probe_error(provider: Provider, error: ProbeError) -> ProviderCheck {
+    match error {
+        ProbeError::Refused { .. } => ProviderCheck::Refused,
+        ProbeError::TooOld { version, .. } => ProviderCheck::TooOld(version),
+        ProbeError::UnexpectedStatus { status, .. } => ProviderCheck::Unreachable(format!(
             "{} answered {}",
             provider.name(),
-            answer.status
-        ))),
-        Err(why) => Err(ProviderCheck::Unreachable(why)),
+            http_status(status)
+        )),
+        ProbeError::InvalidResponse { .. } => ProviderCheck::Unreachable(format!(
+            "{} answered, but not with a list of models",
+            provider.name()
+        )),
+        other => ProviderCheck::Unreachable(other.to_string()),
     }
 }
 
 /// The models `answer` lists, as `provider` lists them.
-fn listed(provider: Provider, answer: Result<WebAnswer, String>) -> ProviderCheck {
-    match judged(provider, answer) {
-        Ok(body) => models(provider, &body).map_or_else(
-            || {
-                ProviderCheck::Unreachable(format!(
-                    "{} answered, but not with a list of models",
-                    provider.name()
-                ))
-            },
-            ProviderCheck::Accepted,
-        ),
-        Err(check) => check,
-    }
-}
-
-/// The models in `body`, as `provider` lists them; none when it isn't such a list.
-fn models(provider: Provider, body: &Value) -> Option<Vec<ProviderModel>> {
-    let text = |model: &Value, field: &str| model[field].as_str().map(str::to_owned);
-    let (list, id, name) = match provider {
-        Provider::Ollama => ("models", "name", None),
-        Provider::Anthropic | Provider::AnthropicCompatible => ("data", "id", Some("display_name")),
-        Provider::OpenRouter => ("data", "id", Some("name")),
-        Provider::Claude | Provider::DeepSeek | Provider::OpenAi | Provider::OpenAiCompatible => {
-            ("data", "id", None)
-        }
-    };
-    let models = body[list].as_array()?;
-    Some(
-        models
-            .iter()
-            .filter_map(|model| {
-                Some(ProviderModel {
-                    id: text(model, id)?,
-                    name: name.and_then(|field| text(model, field)),
-                })
-            })
-            .collect(),
-    )
-}
-
-/// Whether `version` (`0.14.2`, `0.15.0-rc1`) is `since` (`0.14`) or later; an unreadable one
-/// isn't.
-fn at_least(version: &str, since: &str) -> bool {
-    let parts = |text: &str| -> Option<Vec<u64>> {
-        text.split(['-', '+'])
-            .next()?
-            .split('.')
-            .map(|part| part.parse().ok())
-            .collect()
-    };
-    match (parts(version), parts(since)) {
-        (Some(version), Some(since)) => version >= since,
-        _ => false,
+fn listed(provider: Provider, answer: Result<HttpResponse, String>) -> ProviderCheck {
+    match answer {
+        Ok(response) => match parse_probe_response(provider.gateway(), &response) {
+            Ok(models) => ProviderCheck::Accepted(
+                models
+                    .into_iter()
+                    .map(|model| ProviderModel {
+                        id: model.id,
+                        name: model.display_name,
+                    })
+                    .collect(),
+            ),
+            Err(error) => check_from_probe_error(provider, error),
+        },
+        Err(why) => ProviderCheck::Unreachable(why),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use opensecond_model_gateway::version_at_least;
     use serde_json::json;
 
     use super::*;
+
+    fn models(provider: Provider, body: &serde_json::Value) -> Option<Vec<ProviderModel>> {
+        let response = HttpResponse::new(200, body.to_string());
+        parse_probe_response(provider.gateway(), &response)
+            .ok()
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|item| ProviderModel {
+                        id: item.id,
+                        name: item.display_name,
+                    })
+                    .collect()
+            })
+    }
 
     #[test]
     fn models_are_read_as_each_provider_lists_them() {
@@ -309,7 +388,7 @@ mod tests {
             ("", false),
             ("dev", false),
         ] {
-            assert_eq!(at_least(version, OLLAMA_SINCE), ok, "{version}");
+            assert_eq!(version_at_least(version, OLLAMA_SINCE), ok, "{version}");
         }
     }
 }

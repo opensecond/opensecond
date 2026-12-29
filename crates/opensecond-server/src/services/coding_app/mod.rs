@@ -9,9 +9,8 @@
 //! lines read at every call (so a new token works without a restart). It is three parts, each
 //! hiding one decision:
 //!
-//! - `transport`: the MCP client (the session, the protocol header, JSON or event-stream
-//!   answers), on the server's one HTTP client;
-//! - `tokens`: the tokens file;
+//! - `transport`: the MCP client (`opensecond_mcp_client::McpSessionClient` over `reqwest`);
+//! - `tokens`: the tokens file (parsed via `opensecond_mcp_client`);
 //! - `answers`: the app's answers, read into typed values, so a field it renames is an error
 //!   rather than an empty value.
 //!
@@ -227,11 +226,12 @@ impl McpCodingApp {
         machines: Vec<CodingAppMachine>,
         tokens: Option<PathBuf>,
     ) -> Result<Self, CodingAppSetupError> {
+        let transport = Transport::new(&machines).map_err(CodingAppSetupError)?;
         Ok(Self {
             inner: Arc::new(McpInner {
                 machines,
                 tokens,
-                transport: Transport::new().map_err(CodingAppSetupError)?,
+                transport,
             }),
         })
     }
@@ -243,23 +243,16 @@ impl McpCodingApp {
         name: &'static str,
         arguments: Value,
     ) -> Result<T, CodingAppError> {
-        let url = self
-            .inner
-            .machines
-            .iter()
-            .find(|m| m.name == machine)
-            .map(|m| m.url.as_str())
-            .ok_or(CodingAppError::UnknownMachine)?;
+        let client = self.inner.transport.client(machine)?;
         let token = match &self.inner.tokens {
             Some(path) => tokens::read(path, machine).await?,
             None => None,
         };
-        let body = self
-            .inner
-            .transport
-            .call(machine, url, token.as_deref(), name, &arguments)
-            .await?;
-        answers::tool_result(machine, &body)
+        client.set_bearer_token(token);
+        client
+            .call_tool_typed(name, arguments)
+            .await
+            .map_err(|error| transport::map_error(machine, error))
     }
 }
 
