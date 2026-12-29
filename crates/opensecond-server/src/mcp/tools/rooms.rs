@@ -726,3 +726,12 @@ impl Tool for RoomArchive {
         }
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::{AgentBase, Family};
+    reg.register_room_eager(RoomSend, &[Family, AgentBase]);
+    reg.register_room_eager(Rooms, &[]);
+    reg.register_room_eager(RoomCreate, &[]);
+    reg.register_room_eager(RoomUpdate, &[]);
+    reg.register_room_eager(RoomArchive, &[]);
+}

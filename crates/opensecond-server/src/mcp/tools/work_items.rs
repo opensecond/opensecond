@@ -415,3 +415,11 @@ impl Tool for ThreadAssignHelper {
         ToolOutput::json(&reply.assignment)
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::{AgentBase, Runner};
+    reg.register_room_eager(ThreadLinkPr, &[Runner, AgentBase]);
+    reg.register_room_eager(ThreadAddCheck, &[AgentBase]);
+    reg.register_room_eager(ThreadLinkRelation, &[AgentBase]);
+    reg.register_room_eager(ThreadAssignHelper, &[AgentBase]);
+}

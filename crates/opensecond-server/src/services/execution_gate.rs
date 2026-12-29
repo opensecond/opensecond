@@ -18,7 +18,6 @@ use opensecond_core::execution_gate::{
 use opensecond_db::{AgentStore, BudgetLedgerStore, DbError, TaskStore};
 
 use crate::mcp::execution_tokens::{ExecutionTokenRegistry, RegisteredGrant};
-use crate::mcp::tools::AGENT_TOOLS;
 
 /// Hook notified when active execution leases must be terminated or slept (for example, Cloud VMs)
 /// because an Agent was disabled or a Thread's fence token advanced.
@@ -149,7 +148,10 @@ impl ExecutionGateService {
             }
             set
         } else {
-            let mut set: BTreeSet<String> = AGENT_TOOLS.iter().map(|s| (*s).to_owned()).collect();
+            let mut set: BTreeSet<String> = crate::plugins::ToolRegistry::core_agent_base_names()
+                .iter()
+                .cloned()
+                .collect();
             for baseline in policy_tools(identity.policy, identity.runtime_kind) {
                 set.insert(baseline);
             }

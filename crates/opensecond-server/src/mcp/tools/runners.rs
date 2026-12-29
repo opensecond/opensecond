@@ -1004,3 +1004,14 @@ fn truthy(value: Option<&Value>) -> bool {
         Some(_) => true,
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    reg.register_room_eager(ThreadStart, &[]);
+    reg.register_room_eager(Machines, &[]);
+    reg.register_room_eager(AssistantAccount, &[]);
+    reg.register_room_lazy(SessionRead, &[]);
+    reg.register_room_lazy(SessionSend, &[]);
+    reg.register_room_lazy(SessionSendFile, &[]);
+    reg.register_room_lazy(SessionStop, &[]);
+    reg.register_room_lazy(SessionMove, &[]);
+}

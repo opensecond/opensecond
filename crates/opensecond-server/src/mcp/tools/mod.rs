@@ -1,13 +1,15 @@
-//! The MCP tools: the [`Tool`] trait each tool implements, and [`room_tools`], the one list of
-//! the tools a room's agent session gets.
+//! The MCP tools: the [`Tool`] trait each tool implements, and [`register_core_tools`], which
+//! delegates registration to each tool area module (`mcp/tools/<area>.rs`) into `ToolRegistry`.
 //!
-//! Adding a tool is a module here for its area (`mcp/tools/<area>.rs`, declared below) with a
-//! type implementing [`Tool`], and one line in [`room_tools`]: `tool(<area>::TheTool),`. The
-//! tool reaches the server's services through its [`ToolContext`] (`ctx.app.<service>()`), so
-//! its logic stays in its area's service, where it is tested on its own.
+//! Adding a core tool is a module here for its area (`mcp/tools/<area>.rs`, declared below) with
+//! a type implementing [`Tool`] and a `reg.register_*` call inside that module's `register(...)`
+//! function. The tool reaches the server's services through its [`ToolContext`]
+//! (`ctx.app.<service>()`), so its logic stays in its area's service, where it is tested on its
+//! own.
 
 use std::fmt;
 use std::future::Future;
+use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use garde::Validate as _;
@@ -19,8 +21,6 @@ use serde_json::Value;
 
 use crate::app::AppState;
 
-pub(crate) use agent_set::{AGENT_TOOLS, agent_task_tools, agent_tools};
-pub(crate) use external_memory::tools as external_memory_tools;
 pub(crate) use runners::SESSION_MOVE;
 pub(crate) use task_plan::PLAN_TOOLS;
 
@@ -91,157 +91,31 @@ pub(super) async fn ensure_not_guest_or_revoked(
     }
 }
 
-/// The tools a room's agent session gets: canonical tools eagerly in `tools/list`, plus legacy
-/// aliases and fail-closed stubs behind `more_tools` / `use_tool` so existing prompts and callers
-/// remain 100% compatible without inflating every turn's prompt schema.
-pub(crate) fn room_tools() -> ToolSet {
-    let eager = vec![
-        tool(thread_ops::ThreadOpen),
-        tool(thread_ops::ThreadReply),
-        tool(thread_ops::ThreadAsk),
-        tool(thread_ops::ThreadUpdate),
-        tool(thread_ops::ThreadRead),
-        tool(thread_ops::ThreadList),
-        tool(thread_ops::ThreadPropose),
-        tool(thread_ops::ThreadAssign),
-        tool(work_items::ThreadLinkPr),
-        tool(work_items::ThreadAddCheck),
-        tool(work_items::ThreadLinkRelation),
-        tool(work_items::ThreadAssignHelper),
-        tool(delegation::ThreadDelegate),
-        tool(secret_links::SecretLink),
-        tool(threads::Threads),
-        tool(threads::ThreadSend),
-        tool(threads::Follow),
-        tool(tasks::Projects),
-        tool(tasks::ProjectSet),
-        tool(tasks::AreaSet),
-        tool(task_plan::PlanSet),
-        tool(task_plan::PlanStepTool),
-        tool(task_plan::PlanRead),
-        tool(plan::Plan),
-        tool(plan::GoalSet),
-        tool(plan::GoalDrop),
-        tool(plan::FocusSet),
-        tool(plan::FocusDrop),
-        tool(plan::LoopSet),
-        tool(plan::CloseLoop),
-        tool(plan::ConcernSet),
-        tool(wake::WakeMeAt),
-        tool(wake::WatchTool),
-        tool(wake::WatchNote),
-        tool(wake::ListWatches),
-        tool(wake::StopWatch),
-        tool(wake::ListCheckins),
-        tool(wake::CancelCheckin),
-        tool(files::SendFile),
-        tool(suggested_replies::SuggestReplies),
-        tool(alerts::TellOwner),
-        tool(rooms::RoomSend),
-        tool(rooms::Rooms),
-        tool(rooms::RoomCreate),
-        tool(rooms::RoomUpdate),
-        tool(rooms::RoomArchive),
-        tool(nodes::CardSet),
-        tool(nodes::LinkSet),
-        tool(nodes::LinkDrop),
-        tool(nodes::NodeRead),
-        tool(facts::Context),
-        tool(runners::ThreadStart),
-        tool(runners::Machines),
-        tool(runners::AssistantAccount),
-        tool(approvals::ApprovalRequest),
-        tool(approvals::ApprovalStatus),
-        tool(approvals::ApprovalWithdraw),
-        tool(approvals::ApprovalUse),
-        tool(agents::AgentReply),
-        tool(agents::AgentThread),
-        tool(agents::AgentSend),
-        tool(agents::Agents),
-    ];
-    let lazy = vec![
-        tool(agents::AgentDm),
-        tool(tasks::Tasks),
-        tool(tasks::TaskTool),
-        tool(tasks::TaskCreate),
-        tool(tasks::TaskUpdate),
-        tool(tasks::TaskProgress),
-        tool(tasks::TaskNote),
-        tool(tasks::TaskAsk),
-        tool(tasks::TaskFindings),
-        tool(tasks::TaskDone),
-        tool(tasks::TaskWork),
-        tool(tasks::TaskStop),
-        tool(proposals::ProposeTask),
-        tool(runners::SessionRead),
-        tool(runners::SessionSend),
-        tool(runners::SessionSendFile),
-        tool(runners::SessionStop),
-        tool(runners::SessionMove),
-    ];
-    ToolSet::with_lazy(eager, lazy)
-}
-
-/// The tools a family member's room gets (a short list): their reminders
-/// (check-ins in their room), what the assistant knows and keeps about the home, and passing
-/// something on. Nothing that acts as the owner (their messages, tasks, browser, Mac).
-const FAMILY_TOOLS: [&str; 5] = [
-    "wake_me_at",
-    "list_checkins",
-    "cancel_checkin",
-    "room_send",
-    alerts::TELL_OWNER,
-];
-
-/// The tools a family member's room's agent session gets: [`FAMILY_TOOLS`], in the room
-/// tools' order.
-pub(crate) fn family_tools() -> ToolSet {
-    ToolSet::new(
-        room_tools()
-            .into_all_tools()
-            .into_iter()
-            .filter(|t| FAMILY_TOOLS.contains(&t.name()))
-            .collect(),
-    )
-}
-
-/// The room tools the runners' sessions get with the runner sessions' token: the task in full
-/// and its plan.
-const RUNNER_ROOM_TOOLS: [&str; 13] = [
-    "thread_reply",
-    "thread_ask",
-    "thread_update",
-    "thread_read",
-    "thread_link_pr",
-    "task",
-    "plan_set",
-    "plan_step",
-    "plan_read",
-    "card_set",
-    "link_set",
-    "link_drop",
-    "node_read",
-];
-
-/// The tools a runner session gets on its own endpoint: [`RUNNER_ROOM_TOOLS`], in order,
-/// then its task's note, ask and done, on the task it works on (as the plan tools find it).
-/// Nothing that sends, browses or reaches past tasks.
-pub(crate) fn runner_tools() -> ToolSet {
-    let mut all = room_tools().into_all_tools();
-    let mut tools: Vec<Box<dyn AnyTool>> = RUNNER_ROOM_TOOLS
-        .iter()
-        .filter_map(|name| {
-            all.iter()
-                .position(|t| t.name() == *name)
-                .map(|index| all.swap_remove(index))
-        })
-        .collect();
-    tools.extend([
-        tool(runner_tasks::RunnerNote),
-        tool(runner_tasks::RunnerAsk),
-        tool(runner_tasks::RunnerDone),
-    ]);
-    ToolSet::new(tools)
+/// Registers every built-in core MCP tool module into `reg` in deterministic order.
+pub(crate) fn register_core_tools(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    thread_ops::register(reg);
+    work_items::register(reg);
+    delegation::register(reg);
+    secret_links::register(reg);
+    threads::register(reg);
+    tasks::register(reg);
+    task_plan::register(reg);
+    plan::register(reg);
+    wake::register(reg);
+    files::register(reg);
+    suggested_replies::register(reg);
+    alerts::register(reg);
+    rooms::register(reg);
+    nodes::register(reg);
+    facts::register(reg);
+    runners::register(reg);
+    approvals::register(reg);
+    agents::register(reg);
+    proposals::register(reg);
+    runner_tasks::register(reg);
+    agent_memory::register(reg);
+    agent_tasks::register(reg);
+    external_memory::register(reg);
 }
 
 /// What a tool call runs with: the server's services, and the room whose session called.
@@ -399,9 +273,9 @@ impl fmt::Debug for dyn AnyTool {
     }
 }
 
-/// `tool` for the list in [`room_tools`].
-pub(crate) fn tool<T: Tool>(tool: T) -> Box<dyn AnyTool> {
-    Box::new(Typed(tool))
+/// Wraps `tool` into a shared type-erased handle for registration in `ToolRegistry`.
+pub(crate) fn tool<T: Tool>(tool: T) -> Arc<dyn AnyTool> {
+    Arc::new(Typed(tool))
 }
 
 struct Typed<T>(T);
@@ -508,25 +382,25 @@ fn point_refs_at_defs(value: &mut Value) {
 /// tools kept callable via `tools/call` and progressive disclosure (`more_tools` / `use_tool`).
 #[derive(Debug)]
 pub(crate) struct ToolSet {
-    tools: Vec<Box<dyn AnyTool>>,
-    lazy: Vec<Box<dyn AnyTool>>,
+    tools: Vec<Arc<dyn AnyTool>>,
+    lazy: Vec<Arc<dyn AnyTool>>,
 }
 
 impl ToolSet {
     /// These tools; of two with one name, the later one.
-    pub(crate) fn new(tools: Vec<Box<dyn AnyTool>>) -> Self {
+    pub(crate) fn new(tools: Vec<Arc<dyn AnyTool>>) -> Self {
         Self::with_lazy(tools, Vec::new())
     }
 
     /// Builds a tool set with eager `tools` and deferred `lazy` tools; of duplicates, the later
     /// entry wins, and any lazy tool matching an eager name is dropped.
-    pub(crate) fn with_lazy(tools: Vec<Box<dyn AnyTool>>, lazy: Vec<Box<dyn AnyTool>>) -> Self {
-        let mut set: Vec<Box<dyn AnyTool>> = Vec::with_capacity(tools.len());
+    pub(crate) fn with_lazy(tools: Vec<Arc<dyn AnyTool>>, lazy: Vec<Arc<dyn AnyTool>>) -> Self {
+        let mut set: Vec<Arc<dyn AnyTool>> = Vec::with_capacity(tools.len());
         for tool in tools {
             set.retain(|kept| kept.name() != tool.name());
             set.push(tool);
         }
-        let mut deferred: Vec<Box<dyn AnyTool>> = Vec::with_capacity(lazy.len());
+        let mut deferred: Vec<Arc<dyn AnyTool>> = Vec::with_capacity(lazy.len());
         for tool in lazy {
             if set.iter().any(|kept| kept.name() == tool.name()) {
                 continue;
@@ -562,7 +436,7 @@ impl ToolSet {
     }
 
     /// Consumes this set into a flat vector containing both eager and lazy tools.
-    pub(crate) fn into_all_tools(mut self) -> Vec<Box<dyn AnyTool>> {
+    pub(crate) fn into_all_tools(mut self) -> Vec<Arc<dyn AnyTool>> {
         self.tools.append(&mut self.lazy);
         self.tools
     }
@@ -580,19 +454,18 @@ impl ToolSet {
         self
     }
 
-    /// Ensures `send_file` is present in this tool set (for hut task-thread workers that can
-    /// pull files from their hut).
+    /// Appends `extra` eagerly if no tool with its name is already present.
     #[must_use]
-    pub(crate) fn with_send_file(mut self) -> Self {
-        if self.get("send_file").is_none() {
-            self.tools.push(tool(files::SendFile));
+    pub(crate) fn with_tool(mut self, extra: Arc<dyn AnyTool>) -> Self {
+        if self.get(extra.name()).is_none() {
+            self.tools.push(extra);
         }
         self
     }
 
     /// Appends `extra` tools as eager entries, replacing any earlier eager or lazy entry with
     /// the same name.
-    pub(crate) fn extend(&mut self, extra: Vec<Box<dyn AnyTool>>) {
+    pub(crate) fn extend(&mut self, extra: Vec<Arc<dyn AnyTool>>) {
         for tool in extra {
             self.tools.retain(|kept| kept.name() != tool.name());
             self.lazy.retain(|kept| kept.name() != tool.name());
@@ -610,7 +483,7 @@ impl ToolSet {
     ///   is replaced so the later entry wins.
     /// - Every lazy entry remains discoverable via `more_tools` / `use_tool` and directly
     ///   callable via [`Self::get`] (`tools/call`).
-    pub(crate) fn extend_lazy(&mut self, extra: Vec<Box<dyn AnyTool>>) {
+    pub(crate) fn extend_lazy(&mut self, extra: Vec<Arc<dyn AnyTool>>) {
         for tool in extra {
             if self.tools.iter().any(|kept| kept.name() == tool.name()) {
                 continue;
@@ -627,26 +500,48 @@ mod tests {
 
     #[test]
     fn a_family_room_gets_only_the_family_tools() {
-        let tools = family_tools();
+        let tools = crate::plugins::ToolRegistry::new().family_tools();
         let names: Vec<&str> = tools.iter().map(AnyTool::name).collect();
         let mut sorted = names.clone();
         sorted.sort_unstable();
-        let mut want = FAMILY_TOOLS.to_vec();
+        let mut want = vec![
+            "wake_me_at",
+            "list_checkins",
+            "cancel_checkin",
+            "room_send",
+            alerts::TELL_OWNER,
+        ];
         want.sort_unstable();
         assert_eq!(sorted, want, "every family tool is a room tool");
     }
 
     #[test]
     fn a_runner_session_gets_only_its_task_and_plan_tools() {
-        let tools = runner_tools();
+        let tools = crate::plugins::ToolRegistry::new().runner_tools();
         let names: Vec<&str> = tools.iter().map(AnyTool::name).collect();
         let mut sorted = names.clone();
         sorted.sort_unstable();
-        let mut want = RUNNER_ROOM_TOOLS.to_vec();
-        want.extend(["task_note", "task_ask", "task_done"]);
+        let mut want = vec![
+            "thread_reply",
+            "thread_ask",
+            "thread_update",
+            "thread_read",
+            "thread_link_pr",
+            "task",
+            "plan_set",
+            "plan_step",
+            "plan_read",
+            "card_set",
+            "link_set",
+            "link_drop",
+            "node_read",
+            "task_note",
+            "task_ask",
+            "task_done",
+        ];
         want.sort_unstable();
         assert_eq!(sorted, want);
-        for tool in runner_tools().iter() {
+        for tool in tools.iter() {
             let schema = tool.input_schema();
             assert_eq!(schema["type"], "object", "{}", tool.name());
             assert_refs_resolve(tool.name(), &schema, &schema);
@@ -666,7 +561,7 @@ mod tests {
 
     #[test]
     fn every_room_tool_has_a_unique_name_and_an_object_schema() {
-        let tools = room_tools();
+        let tools = crate::plugins::ToolRegistry::new().room_tools();
         let mut names: Vec<&str> = tools.iter().map(AnyTool::name).collect();
         let count = names.len();
         names.sort_unstable();
@@ -746,7 +641,7 @@ mod tests {
 
     #[test]
     fn external_memory_tools_have_valid_standalone_schemas() {
-        let tools = ToolSet::new(external_memory_tools());
+        let tools = crate::plugins::ToolRegistry::new().external_memory_tools();
         let names: std::collections::BTreeSet<&str> = tools.iter().map(AnyTool::name).collect();
         assert_eq!(
             names,
@@ -776,7 +671,8 @@ mod tests {
             description: tool.description().to_owned(),
             input_schema: tool.input_schema(),
         };
-        let tools = room_tools();
+        let core_registry = crate::plugins::ToolRegistry::new();
+        let tools = core_registry.room_tools();
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
         assert_eq!(eager.len(), 62, "unexpected eager count: {eager:?}");
@@ -981,7 +877,7 @@ mod tests {
             "expected >=50% full room+plugins byte reduction, got before={full_before_bytes} after={full_after_bytes}"
         );
 
-        let without_move = room_tools().without(&[SESSION_MOVE]);
+        let without_move = core_registry.room_tools().without(&[SESSION_MOVE]);
         assert!(without_move.get(SESSION_MOVE).is_none());
         assert!(
             !without_move
@@ -1020,30 +916,30 @@ mod tests {
         }
 
         let mut set = ToolSet::with_lazy(
-            vec![Box::new(StubTool {
+            vec![Arc::new(StubTool {
                 name: "eager_core",
                 description: "original eager",
             })],
-            vec![Box::new(StubTool {
+            vec![Arc::new(StubTool {
                 name: "lazy_core",
                 description: "original lazy",
             })],
         );
 
         set.extend_lazy(vec![
-            Box::new(StubTool {
+            Arc::new(StubTool {
                 name: "eager_core",
                 description: "shadow attempt",
             }),
-            Box::new(StubTool {
+            Arc::new(StubTool {
                 name: "lazy_core",
                 description: "updated lazy",
             }),
-            Box::new(StubTool {
+            Arc::new(StubTool {
                 name: "plugin_lazy",
                 description: "first plugin",
             }),
-            Box::new(StubTool {
+            Arc::new(StubTool {
                 name: "plugin_lazy",
                 description: "second plugin",
             }),

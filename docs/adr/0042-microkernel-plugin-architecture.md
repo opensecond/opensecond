@@ -178,9 +178,10 @@ No plugin may execute raw SQL against core tables or mutate core entities outsid
 
 #### 4. Dynamic Tool & Route Registration
 
-- **`ToolRegistry` (replaces manual 128-entry `room_tools()`):**
+- **`ToolRegistry` (replaces manual hardcoded tool lists):**
   - Preserves the existing `Tool` trait (`crates/opensecond-server/src/mcp/tools/mod.rs`), `utoipa::ToSchema` JSON Schema generation, and `garde::Validate` argument checks from [ADR 0009](0009-mcp-settings-and-state-groundwork.md).
-  - Plugins register tools alongside scope tags (`Room`, `Runner`, `Family`, `Agent`, `Worker`). `ToolRegistry` fails startup deterministically on duplicate tool names and projects scope-filtered `ToolSet` lists at request time.
+  - All core MCP tool modules under `crates/opensecond-server/src/mcp/tools/*.rs` now self-register per domain via `register_core_tools` into `ToolRegistry` as shared `Arc<dyn AnyTool>` across all scopes (`Room` eager/lazy, `Family`, `Runner`, `AgentBase`/`AgentOptInRoom`/`AgentOptInTask`, `AgentTask`, and `ExternalMemory`), replacing the legacy monolithic `room_tools()`, `family_tools()`, `runner_tools()`, `agent_set.rs` lists, and `external_memory_tools()`.
+  - Plugins register tools alongside scope tags (`Room`, `Runner`, `Family`, `Agent`, `Worker`). `ToolRegistry` fails startup deterministically on duplicate tool names within a scope, stores pre-wrapped `Arc<dyn AnyTool>` adapters, and projects scope-filtered `ToolSet` lists at request time (enforced by `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs`).
 - **Plugin-scoped Axum sub-routers (`/api/plugins/<id>/*`):**
   - Each plugin receives a `PluginRouter` wrapping `utoipa_axum::router::OpenApiRouter`, preserving the repository rule that bans bare `Router::route` in `clippy.toml` and ensuring every plugin endpoint appears in `openapi.json` and generated TypeScript clients (`packages/api-client`).
   - The kernel mounts each sub-router under `/api/plugins/<id>/*` inside `crates/opensecond-server/src/app.rs`, automatically applying `SignedIn` / `acting` device auth, request ID propagation, `SetSensitiveRequestHeadersLayer`, `TraceLayer`, `CatchPanicLayer`, gzip compression, request timeouts, and `LoopMonitor` lag tracking.

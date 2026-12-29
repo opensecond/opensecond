@@ -1725,6 +1725,24 @@ impl Tool for AreaSet {
     }
 }
 
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::Runner;
+    reg.register_room_eager(Projects, &[]);
+    reg.register_room_eager(ProjectSet, &[]);
+    reg.register_room_eager(AreaSet, &[]);
+    reg.register_room_lazy(Tasks, &[]);
+    reg.register_room_lazy(TaskTool, &[Runner]);
+    reg.register_room_lazy(TaskCreate, &[]);
+    reg.register_room_lazy(TaskUpdate, &[]);
+    reg.register_room_lazy(TaskProgress, &[]);
+    reg.register_room_lazy(TaskNote, &[]);
+    reg.register_room_lazy(TaskAsk, &[]);
+    reg.register_room_lazy(TaskFindings, &[]);
+    reg.register_room_lazy(TaskDone, &[]);
+    reg.register_room_lazy(TaskWork, &[]);
+    reg.register_room_lazy(TaskStop, &[]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

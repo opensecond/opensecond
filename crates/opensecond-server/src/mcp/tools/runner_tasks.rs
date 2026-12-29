@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::task_plan::{TaskArg, task_of};
-use super::{AnyTool, Tool, ToolContext, ToolError, ToolOutput, room_tools};
+use super::{Tool, ToolContext, ToolError, ToolOutput};
 use crate::services::agents::scope::TaskOwner;
 use crate::services::guard::ask_guard::TaskAsk as GuardAsk;
 
@@ -103,11 +103,9 @@ async fn room_call(
         map.remove("task_id");
         map.insert(field.to_owned(), Value::from(task.get()));
     }
-    let tools = room_tools();
-    let Some(tool) = tools.get(name) else {
+    let Some(tool) = ctx.app.plugins().tools().core_room_tool(name) else {
         return Err(ToolError::refused(format!("no tool {name}")));
     };
-    let tool: &dyn AnyTool = tool;
     tool.call(ctx, value).await
 }
 
@@ -345,4 +343,11 @@ impl Tool for RunnerDone {
         )
         .await
     }
+}
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::Runner;
+    reg.register_scoped(&[Runner], RunnerNote);
+    reg.register_scoped(&[Runner], RunnerAsk);
+    reg.register_scoped(&[Runner], RunnerDone);
 }

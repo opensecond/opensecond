@@ -192,3 +192,8 @@ impl Tool for ThreadDelegate {
         ToolOutput::json(&reply)
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::AgentBase;
+    reg.register_room_eager(ThreadDelegate, &[AgentBase]);
+}

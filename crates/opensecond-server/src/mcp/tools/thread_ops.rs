@@ -37,7 +37,7 @@ use super::runners::{
 use super::tasks::{
     NoteKindArg, OwnerArg, SizeArg, StateArg, StatusArg, days, patch, valid_runner, whole,
 };
-use super::{AnyTool, Tool, ToolContext, ToolError, ToolOutput, room_tools};
+use super::{Tool, ToolContext, ToolError, ToolOutput};
 use crate::services::runner_api::by;
 use crate::services::runners::{SessionId, WorkSession};
 use crate::services::tasks::TaskError;
@@ -265,11 +265,9 @@ async fn delegate_room_tool(
     ctx: &ToolContext,
     args: Value,
 ) -> Result<ToolOutput, ToolError> {
-    let tools = room_tools();
-    let Some(tool) = tools.get(name) else {
+    let Some(tool) = ctx.app.plugins().tools().core_room_tool(name) else {
         return Err(ToolError::refused(format!("no tool {name}")));
     };
-    let tool: &dyn AnyTool = tool;
     tool.call(ctx, args).await
 }
 
@@ -1915,6 +1913,18 @@ impl Tool for ThreadAssign {
         .map_err(|e| ToolError::refused(e.to_string()))?;
         ToolOutput::json(&reply)
     }
+}
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::{AgentBase, AgentTask, Runner};
+    reg.register_room_eager(ThreadOpen, &[]);
+    reg.register_room_eager(ThreadReply, &[Runner, AgentTask]);
+    reg.register_room_eager(ThreadAsk, &[Runner, AgentBase, AgentTask]);
+    reg.register_room_eager(ThreadUpdate, &[Runner, AgentTask]);
+    reg.register_room_eager(ThreadRead, &[Runner, AgentTask]);
+    reg.register_room_eager(ThreadList, &[]);
+    reg.register_room_eager(ThreadPropose, &[]);
+    reg.register_room_eager(ThreadAssign, &[AgentBase]);
 }
 
 #[cfg(test)]

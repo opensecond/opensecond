@@ -379,3 +379,11 @@ impl Tool for ApprovalUse {
         }
     }
 }
+
+pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
+    use crate::plugins::tool_registry::CoreToolScope::{AgentBase, AgentTask};
+    reg.register_room_eager(ApprovalRequest, &[AgentBase, AgentTask]);
+    reg.register_room_eager(ApprovalStatus, &[AgentBase, AgentTask]);
+    reg.register_room_eager(ApprovalWithdraw, &[AgentBase, AgentTask]);
+    reg.register_room_eager(ApprovalUse, &[AgentBase, AgentTask]);
+}

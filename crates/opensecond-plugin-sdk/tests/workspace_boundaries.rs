@@ -912,4 +912,73 @@ mod synthetic_checks {
             "plugin_accessors.rs must not reference concrete opensecond_plugin_* crates"
         );
     }
+
+    #[test]
+    fn mcp_tools_mod_uses_dynamic_tool_registry() {
+        fn strip_tests(src: &str) -> &str {
+            src.split("#[cfg(test)]").next().unwrap_or(src)
+        }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("workspace root");
+
+        let tools_mod_src =
+            std::fs::read_to_string(root.join("crates/opensecond-server/src/mcp/tools/mod.rs"))
+                .expect("read mcp/tools/mod.rs");
+        let tools_mod = strip_tests(&tools_mod_src);
+        for forbidden in [
+            "fn room_tools(",
+            "fn family_tools(",
+            "fn runner_tools(",
+            "FAMILY_TOOLS",
+            "RUNNER_ROOM_TOOLS",
+            "files::SendFile",
+        ] {
+            assert!(
+                !tools_mod.contains(forbidden),
+                "mcp/tools/mod.rs must not contain `{forbidden}`"
+            );
+        }
+        assert!(
+            tools_mod.contains("fn register_core_tools("),
+            "mcp/tools/mod.rs must delegate registration via register_core_tools"
+        );
+
+        let agent_set_src = std::fs::read_to_string(
+            root.join("crates/opensecond-server/src/mcp/tools/agent_set.rs"),
+        )
+        .expect("read mcp/tools/agent_set.rs");
+        let agent_set = strip_tests(&agent_set_src);
+        for forbidden in [
+            "AGENT_TOOLS",
+            "IN_ITS_ROOM",
+            "ITS_TASKS",
+            "fn agent_tools(",
+            "fn agent_task_tools(",
+        ] {
+            assert!(
+                !agent_set.contains(forbidden),
+                "mcp/tools/agent_set.rs must not contain `{forbidden}`"
+            );
+        }
+
+        let inbound =
+            std::fs::read_to_string(root.join("crates/opensecond-server/src/routes/inbound.rs"))
+                .expect("read routes/inbound.rs");
+        assert!(
+            !inbound.contains("external_memory_tools("),
+            "routes/inbound.rs must project tools through ToolRegistry::external_tools"
+        );
+
+        let gate = std::fs::read_to_string(
+            root.join("crates/opensecond-server/src/services/execution_gate.rs"),
+        )
+        .expect("read services/execution_gate.rs");
+        assert!(
+            !gate.contains("AGENT_TOOLS"),
+            "services/execution_gate.rs must read ToolRegistry::core_agent_base_names()"
+        );
+    }
 }

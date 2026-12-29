@@ -1689,7 +1689,7 @@ mod tests {
     #[test]
     fn every_gated_tool_is_a_tool_the_sessions_get() {
         let mut names = BTreeSet::new();
-        for tool in crate::mcp::tools::room_tools().iter() {
+        for tool in crate::plugins::ToolRegistry::new().room_tools().iter() {
             names.insert(tool.name().to_owned());
         }
         for plugin in crate::plugins::builtin_plugins() {
