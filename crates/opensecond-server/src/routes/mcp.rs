@@ -22,8 +22,12 @@ use crate::app::AppState;
 use crate::mcp::tools::{PLAN_TOOLS, SESSION_MOVE, ToolContext, ToolSet};
 use crate::mcp::{self, Answer};
 use crate::services::execution_gate::ExecutionGateError;
-use crate::services::family::{FAMILY_ROOMS, NOT_AVAILABLE};
 use crate::services::runners::SessionId;
+
+/// Whether family members' rooms are enabled for MCP tool routing (matches the plugin gate).
+const FAMILY_ROOMS_ENABLED: bool = false;
+/// Refusal message emitted while [`FAMILY_ROOMS_ENABLED`] is `false`.
+const FAMILY_ROOMS_NOT_AVAILABLE: &str = "family rooms are not available yet";
 
 /// Maps an [`ExecutionGateError`] into its canonical HTTP response.
 pub(super) fn gate_error_response(error: &ExecutionGateError) -> Response {
@@ -137,14 +141,14 @@ pub(super) async fn mcp_room(
         },
         None => false,
     };
-    let tools = match (family, FAMILY_ROOMS) {
+    let tools = match (family, FAMILY_ROOMS_ENABLED) {
         (false, _) => tools_of_agent(&app, &identity.actor_agent_id, is_guest).await,
         (true, true) => app.plugins().tools().family_tools(),
         // Their tools reach the whole installation: none until they are scoped to the room.
         (true, false) => {
             return (
                 StatusCode::NOT_IMPLEMENTED,
-                Json(ErrorBody::new(NOT_AVAILABLE)),
+                Json(ErrorBody::new(FAMILY_ROOMS_NOT_AVAILABLE)),
             )
                 .into_response();
         }

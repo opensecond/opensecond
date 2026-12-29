@@ -1079,12 +1079,10 @@ impl WorkItemService {
         number: u64,
         thread_id: RoomId,
     ) -> bool {
-        let Some(jisr) = self
+        let Some(bridge) = self
             .app
             .plugins()
-            .plugin_as::<opensecond_plugin_connectors::JisrPlugin>(
-                opensecond_plugin_connectors::JISR_PLUGIN_ID,
-            )
+            .service::<crate::plugins::ConnectorBridgeHandle>()
         else {
             return false;
         };
@@ -1093,7 +1091,10 @@ impl WorkItemService {
                 opensecond_core::work_item::parse_pr_target_ref(raw).map(|(repo, _)| repo)
             })
             .unwrap_or_default();
-        match jisr.reconcile_pr_for_thread(&repo, number, thread_id).await {
+        match bridge
+            .reconcile_pr_for_thread(&repo, number, thread_id)
+            .await
+        {
             Ok(ran) => ran,
             Err(err) => {
                 tracing::debug!(

@@ -444,31 +444,15 @@ pub(crate) struct Hut {
 }
 
 pub(crate) async fn hut(limit_first: bool) -> Hut {
-    Box::pin(hut_with_inner(limit_first, None)).await
+    Box::pin(hut_inner(limit_first)).await
 }
 
-/// A real server's address and a pairing code it made.
-pub(crate) struct Pairing {
-    pub(crate) server: String,
-    pub(crate) code: String,
-}
-
-/// A runner that reports to the stand-in server with its token already written, or, with
-/// `pairing`, one that pairs with a real server first (as `laptop`, with no address of its own)
-/// and reports there.
-pub(crate) async fn hut_with(limit_first: bool, pairing: Option<Pairing>) -> Hut {
-    Box::pin(hut_with_inner(limit_first, pairing)).await
-}
-
-async fn hut_with_inner(limit_first: bool, pairing: Option<Pairing>) -> Hut {
+async fn hut_inner(limit_first: bool) -> Hut {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let work = dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let (stand_in, heard, dialed, sockets) = server().await;
-    let server = pairing
-        .as_ref()
-        .map_or(stand_in, |pairing| pairing.server.clone());
+    let (server, heard, dialed, sockets) = server().await;
     let accounts: Vec<Value> = ["a", "b"]
         .iter()
         .enumerate()
@@ -485,9 +469,7 @@ async fn hut_with_inner(limit_first: bool, pairing: Option<Pairing>) -> Hut {
         serde_json::to_string(&accounts).unwrap(),
     )
     .unwrap();
-    if pairing.is_none() {
-        std::fs::write(home.join("token"), TOKEN).unwrap();
-    }
+    std::fs::write(home.join("token"), TOKEN).unwrap();
     std::fs::write(
         home.join("config.json"),
         json!({ "name": "build", "server": server, "port": 0, "listen": ["127.0.0.1"], "machineEvery": 1000,
@@ -502,25 +484,7 @@ async fn hut_with_inner(limit_first: bool, pairing: Option<Pairing>) -> Hut {
         "HOME" => Some(user.clone()),
         _ => None,
     };
-    let mut config = Config::load(&env, "build").unwrap();
-    if let Some(pairing) = pairing {
-        let ask = opensecond_runner::pair::PairAsk {
-            server: pairing.server,
-            code: pairing.code,
-            name: Some("laptop".to_owned()),
-            place: Some("Laptop".to_owned()),
-            advertise: None,
-        };
-        let paired = opensecond_runner::pair::pair(
-            &config,
-            &ask,
-            &opensecond_runner::client::client().unwrap(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(paired.url, None, "no address of its own: it dials out");
-        config = Config::load(&env, "build").unwrap();
-    }
+    let config = Config::load(&env, "build").unwrap();
     let engine = Arc::new(Scripted {
         limited: limit_first.then(|| dir.path().join("agent-a")),
         ..Scripted::default()

@@ -10,7 +10,10 @@ use tokio_util::sync::CancellationToken;
 use super::build::{Foundation, TalkAndMemory, UiServices};
 use super::deps::Dependencies;
 use super::wiring::{MessagingAndCompute, StateAndBackups, WiredRunners};
-use crate::plugins::{PluginRegistry, PluginServiceMap};
+use crate::plugins::{
+    ConnectorBridgeHandle, MemoryGraphHandle, OnboardingNotifierHandle, PluginRegistry,
+    PluginServiceMap,
+};
 use crate::services::accounts::AccountService;
 use crate::services::activity::ActivityLog;
 use crate::services::approvals::ApprovalService;
@@ -19,12 +22,12 @@ use crate::services::browser::desk::{CardGate, NoDesk, StepGate, TaskDesk};
 use crate::services::browser::engine::BrowserEngine;
 use crate::services::browser::files::Places;
 use crate::services::browser::surface::Kit;
+use crate::services::browser::{GuardDesk, GuardGate};
 use crate::services::chrome::{ChromeProfileDiscoverer, LocalChromeDiscoverer};
 use crate::services::dark::{DarkModels, DarkService};
 use crate::services::environments::EnvironmentService;
 use crate::services::family::{FamilyDirectory, FamilyService, RoomReminders};
 use crate::services::guard::Guard;
-use crate::services::guard::desk::{GuardDesk, GuardGate};
 use crate::services::jobs::JobService;
 use crate::services::live::LiveHub;
 use crate::services::mac::MacHelper;
@@ -107,10 +110,29 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) -> ReportLog {
     let mut services = PluginServiceMap::default();
     bind_personal_and_side_plugins(ctx, &mut services);
     bind_ops_and_host_plugins(ctx, &mut services);
-    if ctx.ui.memory_plugin.is_some() {
+    if let Some(memory_plugin) = ctx.ui.memory_plugin.as_ref() {
         services.insert(ctx.talk_mem.facts.clone());
         services.insert(ctx.ui.learning.clone());
         services.insert(ctx.talk_mem.recall.clone());
+        services.insert(MemoryGraphHandle::new(Arc::new(memory_plugin.clone())));
+    }
+    if let Some(plugin) = ctx
+        .foundation
+        .plugins
+        .plugin_as::<opensecond_plugin_onboarding::OnboardingPlugin>(
+            opensecond_plugin_onboarding::ONBOARDING_PLUGIN_ID,
+        )
+    {
+        services.insert(OnboardingNotifierHandle::new(Arc::new(plugin.clone())));
+    }
+    if let Some(plugin) = ctx
+        .foundation
+        .plugins
+        .plugin_as::<opensecond_plugin_connectors::JisrPlugin>(
+            opensecond_plugin_connectors::JISR_PLUGIN_ID,
+        )
+    {
+        services.insert(ConnectorBridgeHandle::new(Arc::new(plugin.clone())));
     }
     if ctx
         .foundation

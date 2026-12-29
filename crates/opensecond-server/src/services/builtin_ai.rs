@@ -15,23 +15,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use futures_util::future::BoxFuture;
 use opensecond_api::builtin_ai::{
     BuiltinAiMode, BuiltinAiTestResult, BuiltinAiUpdate, BuiltinAiView,
 };
 use opensecond_db::{SettingKey, SettingStore};
-use opensecond_plugin_focus::semantic::{
-    ExtractionError, ExtractionInput, FocusReadingMode, ReadingState, ReadingSwitch,
-    StructuredTurnExtractor, TurnExtraction,
-};
-use opensecond_plugin_perceive::PerceiveFocusFeed;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::{FOCUS_EXTRACTOR_KEY, FocusExtractorConfig};
+use crate::services::agent_turns::FocusSignalFeed;
 use crate::services::ember_lite::{EmberLite, LiteError, content_of};
-use crate::services::focus_extraction::reading_messages;
 use crate::services::messaging::secrets::Secrets;
+
+/// Readiness probe and optional focus signal feed for an on-device model.
+pub trait LocalAiReadiness: fmt::Debug + Send + Sync {
+    /// Whether the on-device model is ready to read turns.
+    fn is_ready(&self) -> bool;
+
+    /// Optional focus signal feed for the `listen` relevance gate.
+    fn signal_feed(&self) -> Option<Arc<dyn FocusSignalFeed>> {
+        None
+    }
+}
 
 /// Where the choice is kept.
 const SAVED: SettingKey<SavedAi> = SettingKey::new("builtinAi");
@@ -84,7 +89,7 @@ struct Inner {
     saved: RwLock<SavedAi>,
     focus_on: AtomicBool,
     settings: OnceLock<SettingStore>,
-    local: OnceLock<PerceiveFocusFeed>,
+    local: OnceLock<Arc<dyn LocalAiReadiness>>,
 }
 
 /// The built-in AI setting, and the model calls it allows. Cheap to clone; clones share it.
@@ -102,15 +107,7 @@ impl fmt::Debug for BuiltinAi {
     }
 }
 
-/// The plugin's word for `mode`.
-const fn reading_mode(mode: BuiltinAiMode) -> FocusReadingMode {
-    match mode {
-        BuiltinAiMode::EmberLite => FocusReadingMode::AutoLite,
-        BuiltinAiMode::Local => FocusReadingMode::PerceiveLocal,
-        BuiltinAiMode::Custom => FocusReadingMode::CustomEndpoint,
-        BuiltinAiMode::Off => FocusReadingMode::ManualAndTasksOnly,
-    }
-}
+// The Focus plugin's word for `mode` is defined in `crate::services::focus_extraction`.
 
 impl BuiltinAi {
     /// The setting `config` starts with, keys in `secrets_dir`, reaching models with `client`
@@ -152,16 +149,16 @@ impl BuiltinAi {
         drop(self.inner.settings.set(settings));
     }
 
-    /// Says whether the on-device model is ready by asking `feed`.
-    pub fn use_local(&self, feed: PerceiveFocusFeed) {
-        drop(self.inner.local.set(feed));
+    /// Says whether the on-device model is ready by asking `local`.
+    pub fn use_local(&self, local: Arc<dyn LocalAiReadiness>) {
+        drop(self.inner.local.set(local));
     }
 
-    /// Perceive's feed, when the built-in plugins gave it: the `listen` Agents' relevance gate
+    /// The on-device model's focus signal feed, when provided: the `listen` Agents' relevance gate
     /// reads it too (ADR 0045).
     #[must_use]
-    pub fn local_feed(&self) -> Option<PerceiveFocusFeed> {
-        self.inner.local.get().cloned()
+    pub fn local_feed(&self) -> Option<Arc<dyn FocusSignalFeed>> {
+        self.inner.local.get().and_then(|local| local.signal_feed())
     }
 
     /// Ember Lite, as this setting reaches it.
@@ -179,10 +176,38 @@ impl BuiltinAi {
     }
 
     fn local_ready(&self) -> bool {
-        self.inner
-            .local
-            .get()
-            .is_some_and(PerceiveFocusFeed::is_ready)
+        self.inner.local.get().is_some_and(|local| local.is_ready())
+    }
+
+    pub(crate) fn configured_mode(&self) -> BuiltinAiMode {
+        self.saved().mode
+    }
+
+    pub(crate) fn has_custom_url(&self) -> bool {
+        self.saved().custom_url.is_some()
+    }
+
+    pub(crate) fn is_signed_in(&self) -> bool {
+        self.inner.lite.signed_in()
+    }
+
+    pub(crate) fn is_focus_enabled(&self) -> bool {
+        self.inner.focus_on.load(Ordering::Relaxed)
+    }
+
+    pub(crate) async fn set_focus_enabled(&self, enabled: bool) -> Result<(), String> {
+        if let Some(settings) = self.inner.settings.get() {
+            settings
+                .set(&FOCUS_ON, &enabled)
+                .await
+                .map_err(|_| "Focus couldn't be turned on or off".to_owned())?;
+        }
+        self.inner.focus_on.store(enabled, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub(crate) fn timeout(&self) -> Duration {
+        self.inner.timeout
     }
 
     fn key_saved(&self) -> bool {
@@ -369,27 +394,23 @@ impl BuiltinAi {
             BuiltinAiMode::EmberLite => "Ember Lite",
             BuiltinAiMode::Custom => "Your model",
         };
-        let input = ExtractionInput {
-            turn_text: SAMPLE.to_owned(),
-            ..ExtractionInput::default()
-        };
         let started = Instant::now();
-        let reading = match reading_messages(&input) {
+        let reading = match crate::services::focus_extraction::sample_reading_messages(SAMPLE) {
             Ok(messages) => self
                 .complete_with(&saved, "focus", messages, 700, true, self.inner.timeout)
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|raw| {
-                    TurnExtraction::parse_strict(&raw, &input).map_err(|e| e.to_string())
+                    crate::services::focus_extraction::validate_sample_reading(SAMPLE, &raw)
                 }),
-            Err(err) => Err(err.to_string()),
+            Err(err) => Err(err),
         };
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         BuiltinAiTestResult {
             ok: reading.is_ok(),
             mode,
             message: match reading {
-                Ok(_) => format!("{who} read a sample message in {latency_ms} ms."),
+                Ok(()) => format!("{who} read a sample message in {latency_ms} ms."),
                 Err(err) => format!("{who} couldn't read a sample message: {err}"),
             },
             latency_ms: Some(latency_ms),
@@ -518,74 +539,6 @@ impl BuiltinAi {
     }
 }
 
-impl ReadingSwitch for BuiltinAi {
-    fn load(&self) -> BoxFuture<'_, ()> {
-        Box::pin(Self::load(self))
-    }
-
-    fn state(&self) -> ReadingState {
-        let saved = self.saved();
-        let signed_in = self.inner.lite.signed_in();
-        let (structured_ready, hint) = match saved.mode {
-            BuiltinAiMode::EmberLite => (signed_in, (!signed_in).then(|| SIGN_IN_HINT.to_owned())),
-            BuiltinAiMode::Custom => {
-                let ready = saved.custom_url.is_some();
-                (
-                    ready,
-                    (!ready)
-                        .then(|| "Add your model's address in Built-in AI & Privacy".to_owned()),
-                )
-            }
-            BuiltinAiMode::Local => (
-                false,
-                Some("The on-device model isn't ready yet".to_owned()),
-            ),
-            BuiltinAiMode::Off => (false, None),
-        };
-        ReadingState {
-            enabled: self.inner.focus_on.load(Ordering::Relaxed),
-            configured: reading_mode(saved.mode),
-            structured_ready,
-            hint,
-        }
-    }
-
-    fn set_enabled(&self, enabled: bool) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            if let Some(settings) = self.inner.settings.get() {
-                settings
-                    .set(&FOCUS_ON, &enabled)
-                    .await
-                    .map_err(|_| "Focus couldn't be turned on or off".to_owned())?;
-            }
-            self.inner.focus_on.store(enabled, Ordering::Relaxed);
-            Ok(())
-        })
-    }
-}
-
-impl StructuredTurnExtractor for BuiltinAi {
-    fn extract<'a>(
-        &'a self,
-        input: &'a ExtractionInput,
-    ) -> BoxFuture<'a, Result<String, ExtractionError>> {
-        Box::pin(async move {
-            self.complete(
-                "focus",
-                reading_messages(input)?,
-                700,
-                true,
-                self.inner.timeout,
-            )
-            .await
-            .map_err(|err| match err {
-                AiError::Malformed(why) => ExtractionError::Malformed(why),
-                other => ExtractionError::Unavailable(other.to_string()),
-            })
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use axum::Json;
@@ -631,11 +584,6 @@ mod tests {
         assert_eq!(view.mode, BuiltinAiMode::EmberLite);
         assert_eq!(view.in_effect, BuiltinAiMode::Off);
         assert_eq!(view.hint.as_deref(), Some("Sign in to use Ember Lite"));
-        let state = ai.state();
-        assert!(state.enabled);
-        assert_eq!(state.configured, FocusReadingMode::AutoLite);
-        assert!(!state.structured_ready);
-        assert_eq!(state.hint.as_deref(), Some(SIGN_IN_HINT));
         assert!(!ai.test(None).await.ok);
         assert!(matches!(
             ai.complete("setup", json!([]), 10, true, Duration::from_secs(1))
@@ -700,7 +648,7 @@ mod tests {
             ));
         }
         assert!(!ai.test(None).await.ok, "local isn't ready here");
-        ai.set_enabled(false).await.unwrap();
-        assert!(!ai.state().enabled);
+        ai.set_focus_enabled(false).await.unwrap();
+        assert!(!ai.is_focus_enabled());
     }
 }

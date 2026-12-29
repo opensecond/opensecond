@@ -333,8 +333,8 @@ async fn guard_desk_wake_routes_task_events_to_project_room_and_falls_back_to_ma
     use opensecond_core::task::Owner;
     use opensecond_core::task::board::ProjectChange;
     use opensecond_db::NewTask;
+    use opensecond_server::services::browser::GuardDesk;
     use opensecond_server::services::browser::desk::TaskDesk as _;
-    use opensecond_server::services::guard::desk::GuardDesk;
 
     let app = guard_app(
         Arc::new(NoJudge),

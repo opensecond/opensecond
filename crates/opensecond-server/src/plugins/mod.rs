@@ -18,6 +18,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use opensecond_api::plugins::{
     PluginDescriptor, PluginHealthInfo, PluginHealthStatus as ApiHealthStatus, PluginMigrationInfo,
@@ -98,7 +99,9 @@ pub fn builtin_plugins_reading_with_perceive(
     } else {
         opensecond_plugin_perceive::PerceivePlugin::with_bootstrap(perceive_bootstrap)
     };
-    ai.use_local(perceive.focus_feed());
+    ai.use_local(Arc::new(
+        crate::services::focus_extraction::PerceiveFocusBridge::new(perceive.focus_feed()),
+    ));
     let extraction =
         crate::services::focus_extraction::switched_focus_extraction(perceive.focus_feed(), ai);
     builtin_plugins_around(extraction, perceive)
@@ -207,6 +210,233 @@ impl PluginServiceMap {
         self.entries
             .get(&std::any::TypeId::of::<T>())?
             .downcast_ref::<T>()
+    }
+}
+
+/// Narrow bridge for notifying the onboarding plugin when workspace readiness changes.
+pub trait OnboardingNotifier: Send + Sync {
+    /// Re-evaluates readiness and emits `onboarding_changed` when a step or stage transitioned.
+    fn notify_readiness_changed(&self) -> BoxFuture<'_, Result<(), PluginError>>;
+}
+
+/// Cloneable service handle registered in [`PluginServiceMap`] for onboarding notifications.
+#[derive(Clone)]
+pub struct OnboardingNotifierHandle(Arc<dyn OnboardingNotifier>);
+
+impl std::fmt::Debug for OnboardingNotifierHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("OnboardingNotifierHandle")
+            .finish_non_exhaustive()
+    }
+}
+
+impl OnboardingNotifierHandle {
+    /// Wraps an [`OnboardingNotifier`] implementation for registration in [`PluginServiceMap`].
+    #[must_use]
+    pub fn new(notifier: Arc<dyn OnboardingNotifier>) -> Self {
+        Self(notifier)
+    }
+
+    /// Re-evaluates readiness and emits `onboarding_changed` when a step or stage transitioned.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError`] when the plugin is not initialized or reading workspace state fails.
+    pub async fn notify_readiness_changed(&self) -> Result<(), PluginError> {
+        self.0.notify_readiness_changed().await
+    }
+}
+
+impl OnboardingNotifier for opensecond_plugin_onboarding::OnboardingPlugin {
+    fn notify_readiness_changed(&self) -> BoxFuture<'_, Result<(), PluginError>> {
+        Box::pin(self.notify_readiness_changed())
+    }
+}
+
+/// Narrow bridge for the connector-plugin operations consumed by kernel services.
+pub trait ConnectorBridge: Send + Sync {
+    /// Lists every configured connector connection with lifecycle and health state.
+    fn connections(
+        &self,
+    ) -> BoxFuture<'_, Vec<opensecond_plugin_connectors::dto::ConnectorConnection>>;
+
+    /// Applies `update` to `connection_id`'s lifecycle metadata and persists the change.
+    fn update_connection<'a>(
+        &'a self,
+        connection_id: &'a str,
+        update: &'a (dyn Fn(&mut opensecond_plugin_connections::ConnectionMeta) + Send + Sync),
+    ) -> BoxFuture<
+        'a,
+        Result<Option<opensecond_plugin_connectors::dto::ConnectorConnection>, PluginError>,
+    >;
+
+    /// Removes `connection_id` and its ephemeral secrets; returns whether it existed.
+    fn remove_connection<'a>(
+        &'a self,
+        connection_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, PluginError>>;
+
+    /// Reconciles one pull request bound to `thread_id` against a matching connector.
+    fn reconcile_pr_for_thread<'a>(
+        &'a self,
+        repo: &'a str,
+        pr_number: u64,
+        thread_id: opensecond_core::RoomId,
+    ) -> BoxFuture<'a, Result<bool, PluginError>>;
+}
+
+/// Cloneable service handle registered in [`PluginServiceMap`] for connector-plugin operations.
+#[derive(Clone)]
+pub struct ConnectorBridgeHandle(Arc<dyn ConnectorBridge>);
+
+impl std::fmt::Debug for ConnectorBridgeHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ConnectorBridgeHandle")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ConnectorBridgeHandle {
+    /// Wraps a [`ConnectorBridge`] implementation for registration in [`PluginServiceMap`].
+    #[must_use]
+    pub fn new(bridge: Arc<dyn ConnectorBridge>) -> Self {
+        Self(bridge)
+    }
+
+    /// Lists every configured connector connection with lifecycle and health state.
+    pub async fn connections(&self) -> Vec<opensecond_plugin_connectors::dto::ConnectorConnection> {
+        self.0.connections().await
+    }
+
+    /// Applies `update` to `connection_id`'s lifecycle metadata and persists the change.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError`] when the connector rejects the change or persistence fails.
+    pub async fn update_connection(
+        &self,
+        connection_id: &str,
+        update: &(dyn Fn(&mut opensecond_plugin_connections::ConnectionMeta) + Send + Sync),
+    ) -> Result<Option<opensecond_plugin_connectors::dto::ConnectorConnection>, PluginError> {
+        self.0.update_connection(connection_id, update).await
+    }
+
+    /// Removes `connection_id` and its ephemeral secrets; returns whether it existed.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError`] when persistence fails.
+    pub async fn remove_connection(&self, connection_id: &str) -> Result<bool, PluginError> {
+        self.0.remove_connection(connection_id).await
+    }
+
+    /// Reconciles one pull request bound to `thread_id` against a matching connector.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError`] when the evidence sink lookup fails.
+    pub async fn reconcile_pr_for_thread(
+        &self,
+        repo: &str,
+        pr_number: u64,
+        thread_id: opensecond_core::RoomId,
+    ) -> Result<bool, PluginError> {
+        self.0
+            .reconcile_pr_for_thread(repo, pr_number, thread_id)
+            .await
+    }
+}
+
+impl ConnectorBridge for opensecond_plugin_connectors::JisrPlugin {
+    fn connections(
+        &self,
+    ) -> BoxFuture<'_, Vec<opensecond_plugin_connectors::dto::ConnectorConnection>> {
+        Box::pin(self.connections())
+    }
+
+    fn update_connection<'a>(
+        &'a self,
+        connection_id: &'a str,
+        update: &'a (dyn Fn(&mut opensecond_plugin_connections::ConnectionMeta) + Send + Sync),
+    ) -> BoxFuture<
+        'a,
+        Result<Option<opensecond_plugin_connectors::dto::ConnectorConnection>, PluginError>,
+    > {
+        Box::pin(self.update_connection(connection_id, update))
+    }
+
+    fn remove_connection<'a>(
+        &'a self,
+        connection_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, PluginError>> {
+        Box::pin(self.remove_connection(connection_id))
+    }
+
+    fn reconcile_pr_for_thread<'a>(
+        &'a self,
+        repo: &'a str,
+        pr_number: u64,
+        thread_id: opensecond_core::RoomId,
+    ) -> BoxFuture<'a, Result<bool, PluginError>> {
+        Box::pin(self.reconcile_pr_for_thread(repo, pr_number, thread_id))
+    }
+}
+
+/// Narrow bridge for reading the Space-partitioned concept graph from the memory plugin.
+pub trait MemoryGraphReader: Send + Sync {
+    /// Reads the concept graph, optionally excluding sensitive nodes and `excluded_fact_ids`.
+    fn concept_graph_filtered<'a>(
+        &'a self,
+        query: opensecond_plugin_memory::dto::MemoryGraphQuery,
+        exclude_sensitive: bool,
+        excluded_fact_ids: &'a HashSet<String>,
+    ) -> BoxFuture<'a, Result<opensecond_plugin_memory::dto::MemoryGraphResponse, PluginError>>;
+}
+
+/// Cloneable service handle registered in [`PluginServiceMap`] for filtered concept-graph reads.
+#[derive(Clone)]
+pub struct MemoryGraphHandle(Arc<dyn MemoryGraphReader>);
+
+impl std::fmt::Debug for MemoryGraphHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MemoryGraphHandle").finish_non_exhaustive()
+    }
+}
+
+impl MemoryGraphHandle {
+    /// Wraps a [`MemoryGraphReader`] implementation for registration in [`PluginServiceMap`].
+    #[must_use]
+    pub fn new(reader: Arc<dyn MemoryGraphReader>) -> Self {
+        Self(reader)
+    }
+
+    /// Reads the concept graph, optionally excluding sensitive nodes and `excluded_fact_ids`.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::ToolRefused`] when the requested concept is missing or invalid; internal
+    /// plugin errors otherwise.
+    pub async fn concept_graph_filtered(
+        &self,
+        query: opensecond_plugin_memory::dto::MemoryGraphQuery,
+        exclude_sensitive: bool,
+        excluded_fact_ids: &HashSet<String>,
+    ) -> Result<opensecond_plugin_memory::dto::MemoryGraphResponse, PluginError> {
+        self.0
+            .concept_graph_filtered(query, exclude_sensitive, excluded_fact_ids)
+            .await
+    }
+}
+
+impl MemoryGraphReader for opensecond_plugin_memory::MemoryPlugin {
+    fn concept_graph_filtered<'a>(
+        &'a self,
+        query: opensecond_plugin_memory::dto::MemoryGraphQuery,
+        exclude_sensitive: bool,
+        excluded_fact_ids: &'a HashSet<String>,
+    ) -> BoxFuture<'a, Result<opensecond_plugin_memory::dto::MemoryGraphResponse, PluginError>>
+    {
+        Box::pin(self.concept_graph_filtered(query, exclude_sensitive, excluded_fact_ids))
     }
 }
 

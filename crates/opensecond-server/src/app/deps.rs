@@ -117,10 +117,10 @@ pub struct Dependencies {
     /// The browser's live view address, for the app.
     pub browser_view: Option<String>,
     /// The tasks, as the browser and the Mac tools reach them; none (the default): the
-    /// server's own tasks ([`crate::services::guard::desk::GuardDesk`]).
+    /// server's own tasks ([`crate::services::browser::GuardDesk`]).
     pub desk: Option<Arc<dyn TaskDesk>>,
     /// The owner's OK on final steps; none: the guard rails' Go ahead cards
-    /// ([`crate::services::guard::desk::GuardGate`]), or, over a desk given here, Go ahead cards
+    /// ([`crate::services::browser::GuardGate`]), or, over a desk given here, Go ahead cards
     /// on the step's task ([`crate::services::browser::desk::CardGate`]).
     pub gate: Option<Arc<dyn StepGate>>,
     /// The owner's home folder: where browser uploads may come from and downloads go; none:

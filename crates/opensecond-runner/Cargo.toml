@@ -68,10 +68,6 @@ windows-service = { workspace = true }
 # The stand-in server takes the runner's own connection, a WebSocket.
 axum = { workspace = true, features = ["ws"] }
 form_urlencoded = { workspace = true }
-# The end-to-end test: the real server, its database and a signed-in device, with this runner.
-opensecond-core = { workspace = true }
-opensecond-db = { workspace = true }
-opensecond-server = { workspace = true }
 rcgen = { workspace = true, features = ["crypto", "ring"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

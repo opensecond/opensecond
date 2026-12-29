@@ -30,8 +30,12 @@ use opensecond_db::{
     DbError, FamilyStore, PushStore, RoomNotificationStore, RoomStore, SettingStore,
 };
 
-use crate::services::family::{FAMILY_ROOMS, NOT_AVAILABLE};
 use crate::services::presence::Presence;
+
+/// Whether family members' rooms are enabled for push delivery (matches the plugin gate).
+const FAMILY_ROOMS_ENABLED: bool = false;
+/// Refusal message emitted while [`FAMILY_ROOMS_ENABLED`] is `false`.
+const FAMILY_ROOMS_NOT_AVAILABLE: &str = "family rooms are not available yet";
 
 pub mod apns;
 pub mod fcm;
@@ -48,12 +52,9 @@ pub(super) fn from_push_delivery(delivery: opensecond_push::Delivery) -> Deliver
     }
 }
 
-/// Maps an [`ApnsEnv`] to [`opensecond_push::ApnsEnv`].
-pub(super) const fn to_push_env(env: ApnsEnv) -> opensecond_push::ApnsEnv {
-    match env {
-        ApnsEnv::Sandbox => opensecond_push::ApnsEnv::Sandbox,
-        ApnsEnv::Production => opensecond_push::ApnsEnv::Production,
-    }
+/// Returns `env` for `opensecond-push` (`ApnsEnv` is re-exported directly).
+pub(super) const fn to_push_env(env: ApnsEnv) -> ApnsEnv {
+    env
 }
 
 /// Maps a [`NotificationPriority`] to [`opensecond_push::NotificationPriority`].
@@ -333,8 +334,8 @@ impl PushService {
         };
         if let Some(family) = &self.family {
             match family.person_of(room).await {
-                Ok(Some(_)) if !FAMILY_ROOMS => {
-                    tracing::warn!(%room, "no push: {NOT_AVAILABLE}");
+                Ok(Some(_)) if !FAMILY_ROOMS_ENABLED => {
+                    tracing::warn!(%room, "no push: {FAMILY_ROOMS_NOT_AVAILABLE}");
                     return PushReport::default();
                 }
                 // A family member's own rooms keep "OpenSecond": the name is the owner's.

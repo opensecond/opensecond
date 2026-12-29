@@ -178,22 +178,7 @@ pub async fn fill(store: &MessageProposalStore, lines: &mut [ChatMessage]) -> Re
 }
 
 /// Applies pre-fetched message proposals onto `lines`.
-pub(crate) fn apply(
-    mut kept: std::collections::BTreeMap<MessageId, Vec<StoredProposal>>,
-    lines: &mut [ChatMessage],
-) {
-    if kept.is_empty() {
-        return;
-    }
-    for line in lines {
-        if let Some(found) = kept.remove(&message_from_api(line.id)) {
-            line.proposals = found
-                .iter()
-                .filter_map(|stored| Kept::read(stored).map(|k| k.to_api(stored.id)))
-                .collect();
-        }
-    }
-}
+pub(crate) use crate::services::message_blocks::apply_proposals as apply;
 
 /// Starts and sets aside proposals, one change at a time, so a second tap never starts a
 /// second task.

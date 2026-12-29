@@ -7,7 +7,8 @@
 //! - [`chat_ok`]: the owner's go in the chat on an exact text, and their yes about a task.
 //! - [`outward`]: a push, merge or deploy held until the owner's words cover it.
 //! - [`go_ahead`]: the Go ahead cards of a job's final steps (the browser's and the Mac's).
-//! - [`desk`]: the browser's and the Mac's tasks desk and final-step gate on these rails.
+//! - [`desk`]: [`desk::GuardHeard`], handing each of the owner's messages to these rails
+//!   (the browser and Mac tools' `GuardDesk` / `GuardGate` live in `crate::services::browser`).
 //! - [`ask_guard`]: an ask the owner's words already cover comes back "do it".
 //! - [`agents`]: a task made in a configured agent's room, decided by the agent's policies.
 //! - [`send_tap`]: the owner's Send it on a message's card sends it there and then, and the
@@ -192,7 +193,15 @@ impl Guard {
         }
     }
 
-    fn now(&self) -> Timestamp {
+    pub(crate) fn tasks(&self) -> &TaskService {
+        &self.inner.tasks
+    }
+
+    pub(crate) fn events(&self) -> &EventStore {
+        &self.inner.events
+    }
+
+    pub(crate) fn now(&self) -> Timestamp {
         self.inner.clock.now()
     }
 
@@ -222,7 +231,7 @@ impl Guard {
             .map_or_else(|| "/".to_owned(), |home| home.display().to_string())
     }
 
-    async fn task(&self, id: TaskId) -> Result<Option<Task>, DbError> {
+    pub(crate) async fn task(&self, id: TaskId) -> Result<Option<Task>, DbError> {
         self.inner.store.get(id).await
     }
 

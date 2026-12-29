@@ -251,7 +251,7 @@ impl Guard {
     }
 
     /// Whether the card asking `question` is the task's open one.
-    pub(super) async fn card_open(
+    pub(crate) async fn card_open(
         &self,
         task: TaskId,
         question: Option<&str>,

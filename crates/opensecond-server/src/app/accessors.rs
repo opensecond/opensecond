@@ -88,15 +88,13 @@ impl AppState {
     /// Re-evaluates onboarding readiness and broadcasts `onboarding_changed` when a step or
     /// stage transitioned. Safe no-op when the onboarding plugin is disabled or unbooted.
     pub async fn notify_onboarding_changed(&self) {
-        let Some(plugin) = self
+        let Some(notifier) = self
             .plugins()
-            .plugin_as::<opensecond_plugin_onboarding::OnboardingPlugin>(
-                opensecond_plugin_onboarding::ONBOARDING_PLUGIN_ID,
-            )
+            .service::<crate::plugins::OnboardingNotifierHandle>()
         else {
             return;
         };
-        if let Err(error) = plugin.notify_readiness_changed().await {
+        if let Err(error) = notifier.notify_readiness_changed().await {
             tracing::debug!(%error, "onboarding readiness notification skipped");
         }
     }

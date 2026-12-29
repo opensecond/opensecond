@@ -196,7 +196,7 @@ impl HistoryService {
         )?;
         crate::services::refs::apply(&refs_map, &mut chat);
         crate::services::traces::apply(&traces_map, &mut chat);
-        crate::services::proposals::apply(proposals_map, &mut chat);
+        crate::services::message_blocks::apply_proposals(proposals_map, &mut chat);
         crate::services::suggested_replies::apply(replies_map, &mut chat);
         crate::services::message_blocks::apply(blocks_map, &mut chat);
         if let Some(tasks) = &self.tasks {

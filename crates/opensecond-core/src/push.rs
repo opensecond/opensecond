@@ -16,7 +16,10 @@ use crate::room_notifications::{
 };
 
 /// The longest alert body, in UTF-16 units.
-pub const BODY_LIMIT: usize = 240;
+pub const BODY_LIMIT: usize = opensecond_push::ALERT_BODY_LIMIT_UTF16;
+
+/// Which of Apple's push services an iPhone's token belongs to.
+pub use opensecond_push::ApnsEnv;
 
 /// The scheme of the links an alert opens: the app's own.
 const LINK_SCHEME: &str = "opensecond://";
@@ -51,6 +54,9 @@ impl ApnsToken {
     ///
     /// [`PushTokenError::NotApns`].
     pub fn parse(token: &str) -> Result<Self, PushTokenError> {
+        if let Ok(strict) = opensecond_push::ApnsToken::parse(token) {
+            return Ok(Self(strict.as_str().to_owned()));
+        }
         let fits =
             (64..=200).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_hexdigit());
         fits.then(|| Self(token.to_owned()))
@@ -90,12 +96,9 @@ impl FcmToken {
     ///
     /// [`PushTokenError::NotFcm`].
     pub fn parse(token: &str) -> Result<Self, PushTokenError> {
-        let fits = (32..=4096).contains(&token.len())
-            && token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'-'));
-        fits.then(|| Self(token.to_owned()))
-            .ok_or(PushTokenError::NotFcm)
+        opensecond_push::FcmToken::parse(token)
+            .map(|parsed| Self(parsed.as_str().to_owned()))
+            .map_err(|_| PushTokenError::NotFcm)
     }
 
     /// The token as stored and sent to Google.
@@ -108,39 +111,6 @@ impl FcmToken {
 impl fmt::Debug for FcmToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("FcmToken(..)")
-    }
-}
-
-/// Which of Apple's push services an iPhone's token belongs to.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ApnsEnv {
-    /// A development build: Apple's sandbox service. Anything a phone sends that is not
-    /// `production` means this one.
-    #[default]
-    Sandbox,
-    /// A release build: Apple's production service.
-    Production,
-}
-
-impl ApnsEnv {
-    /// The environment a phone named: `production`, or the sandbox for anything else (or
-    /// nothing).
-    #[must_use]
-    pub fn from_wire(env: Option<&str>) -> Self {
-        if env == Some("production") {
-            Self::Production
-        } else {
-            Self::Sandbox
-        }
-    }
-
-    /// Its name, as stored.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sandbox => "sandbox",
-            Self::Production => "production",
-        }
     }
 }
 
@@ -173,7 +143,7 @@ impl Alert {
     pub fn new(title: impl Into<String>, body: &str, room: Option<RoomId>) -> Self {
         Self {
             title: title.into(),
-            body: cut_utf16(body, BODY_LIMIT).to_owned(),
+            body: opensecond_push::Alert::new("", body).body().to_owned(),
             room,
             room_name: None,
             priority: NotificationPriority::Normal,
@@ -454,53 +424,7 @@ impl Alert {
 /// ```
 #[must_use]
 pub fn plain(text: &str) -> String {
-    let unlinked = unlink(text);
-    let unmarked: String = unlinked
-        .chars()
-        .filter(|c| !matches!(c, '*' | '_' | '`' | '#' | '>'))
-        .collect();
-    unmarked.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Every `[text](target)` in `text` as its text alone.
-fn unlink(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        let link = after
-            .find(']')
-            .filter(|close| *close > 0)
-            .and_then(|close| {
-                let target = after[close + 1..].strip_prefix('(')?;
-                let end = target.find(')')?;
-                let used = close + 1 + 1 + end + 1;
-                Some((&after[..close], used))
-            });
-        if let Some((label, used)) = link {
-            out.push_str(label);
-            rest = &after[used..];
-        } else {
-            out.push('[');
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The longest start of `text` that is at most `limit` UTF-16 units, never splitting a
-/// character.
-fn cut_utf16(text: &str, limit: usize) -> &str {
-    let mut units = 0;
-    for (at, c) in text.char_indices() {
-        units += c.len_utf16();
-        if units > limit {
-            return &text[..at];
-        }
-    }
-    text
+    opensecond_push::Alert::plain_text(text)
 }
 
 /// Whether Apple's answer says the token will never work again (the app is gone, or the token

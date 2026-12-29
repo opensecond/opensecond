@@ -18,7 +18,13 @@ use serde::Deserialize;
 
 const PLUGIN_PREFIX: &str = "opensecond-plugin-";
 const SDK_PACKAGE: &str = "opensecond-plugin-sdk";
+const RUNNER_PACKAGE: &str = "opensecond-runner";
 const FORBIDDEN_CORE_CRATES: &[&str] = &["opensecond-server", "opensecond-db"];
+const ALLOWED_PLUGIN_AS_FILES: &[&str] = &[
+    "crates/opensecond-server/src/app/plugins.rs",
+    "crates/opensecond-server/src/app/build.rs",
+    "crates/opensecond-server/src/plugins/mod.rs",
+];
 const EXTENSIONS_GIT_PREFIX: &str = "git+https://github.com/opensecond/extensions";
 const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
     "opensecond-plugin-beliefs",
@@ -546,6 +552,116 @@ fn workspace_plugin_boundaries_hold() {
     println!(
         "verified {} plugin crates under plugins/ and opensecond-plugin-sdk under crates/: zero forbidden dependencies",
         layout.plugin_dirs.len()
+    );
+}
+
+fn check_runner_dependencies(metadata: &Metadata) -> Vec<String> {
+    let mut violations = Vec::new();
+    let member_ids: BTreeSet<&str> = metadata
+        .workspace_members
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let Some(runner) = metadata
+        .packages
+        .iter()
+        .find(|pkg| member_ids.contains(pkg.id.as_str()) && pkg.name == RUNNER_PACKAGE)
+    else {
+        violations.push(format!(
+            "missing `{RUNNER_PACKAGE}` workspace member in `cargo metadata`"
+        ));
+        return violations;
+    };
+
+    for dep in &runner.dependencies {
+        if FORBIDDEN_CORE_CRATES.contains(&dep.name.as_str()) {
+            let kind = dep.kind.as_deref().unwrap_or("normal");
+            violations.push(format!(
+                "`{RUNNER_PACKAGE}` declares forbidden {kind} dependency `{}`",
+                dep.name
+            ));
+        }
+    }
+
+    violations
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries =
+        fs::read_dir(dir).map_err(|err| format!("failed to read `{}`: {err}", dir.display()))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|err| format!("failed to read entry in `{}`: {err}", dir.display()))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn check_server_plugin_as_downcasts(workspace_root: &Path) -> Vec<String> {
+    let server_src = workspace_root.join("crates/opensecond-server/src");
+    let mut files = Vec::new();
+    if let Err(err) = collect_rs_files(&server_src, &mut files) {
+        return vec![err];
+    }
+    files.sort();
+
+    let mut violations = Vec::new();
+    for path in files {
+        let Some(parts) = relative_components(workspace_root, &path) else {
+            violations.push(format!(
+                "source file `{}` is not inside workspace root `{}`",
+                path.display(),
+                workspace_root.display()
+            ));
+            continue;
+        };
+        let rel = parts.join("/");
+        if ALLOWED_PLUGIN_AS_FILES.contains(&rel.as_str()) {
+            continue;
+        }
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(err) => {
+                violations.push(format!("failed to read `{rel}`: {err}"));
+                continue;
+            }
+        };
+        for (idx, line) in source.lines().enumerate() {
+            if line.contains(".plugin_as") {
+                violations.push(format!("{rel}:{}: {}", idx + 1, line.trim()));
+            }
+        }
+    }
+
+    violations
+}
+
+#[test]
+fn runner_never_depends_on_server_or_db() {
+    let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
+    let metadata = load_workspace_metadata(&root).expect("load workspace metadata");
+    let violations = check_runner_dependencies(&metadata);
+    assert!(
+        violations.is_empty(),
+        "runner boundary violations:\n- {}",
+        violations.join("\n- ")
+    );
+}
+
+#[test]
+fn server_plugin_as_downcasts_restricted_to_composition_root() {
+    let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
+    let violations = check_server_plugin_as_downcasts(&root);
+    assert!(
+        violations.is_empty(),
+        "`.plugin_as` downcasts are restricted to the composition root ({}):\n- {}",
+        ALLOWED_PLUGIN_AS_FILES.join(", "),
+        violations.join("\n- ")
     );
 }
 

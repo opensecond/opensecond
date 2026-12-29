@@ -14,9 +14,9 @@ use opensecond_core::SpaceId;
 use opensecond_core::memory::external::{EXTERNAL_WRITABLE_CATEGORIES, is_external_readable_fact};
 use opensecond_core::memory::facts::{CATEGORIES, origin};
 use opensecond_core::memory::recall::{Filter, LIMITS, base_reference, read_bound, render};
+use opensecond_plugin_memory::RecallSource;
 use opensecond_plugin_memory::dto::MemoryGraphQuery;
 use opensecond_plugin_memory::profile::build_prompt_profile_in_space;
-use opensecond_plugin_memory::{MEMORY_PLUGIN_ID, MemoryPlugin, RecallSource};
 use opensecond_plugin_sdk::PluginError;
 use serde::Deserialize;
 use serde_json::json;
@@ -350,12 +350,12 @@ impl Tool for ExternalMemoryGraph {
             .filter(|fact| !is_external_readable_fact(fact))
             .map(|fact| fact.id)
             .collect();
-        let plugin = ctx
+        let graph = ctx
             .app
             .plugins()
-            .plugin_as::<MemoryPlugin>(MEMORY_PLUGIN_ID)
+            .service::<crate::plugins::MemoryGraphHandle>()
             .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
-        let response = plugin
+        let response = graph
             .concept_graph_filtered(
                 MemoryGraphQuery {
                     space_id: Some(space.get()),
