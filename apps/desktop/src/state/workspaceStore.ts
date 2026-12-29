@@ -1,3 +1,4 @@
+import { createDraftsStore } from "@opensecond/client-sync/draftsStore";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { w1DemoAppsCount } from "@/features/connections/w1AppsDemo.ts";
 import { initRoomSidebarForDemo, isRightSidebarDemo } from "@/features/chat/sidebar/roomSidebarStore.ts";
@@ -41,9 +42,11 @@ export type {
 
 export function createWorkspaceStore(options: CreateWorkspaceStoreOptions = {}): StoreApi<WorkspaceState> {
   const liveStore = createLiveStore();
+  const draftsCore = createDraftsStore();
   const rt: WorkspaceRuntime = {
     options,
     liveStore,
+    draftsCore,
     client: null,
     failoverCtrl: null,
     netCleanup: null,

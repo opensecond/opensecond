@@ -87,7 +87,7 @@ const REQUIRED_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./store", 
 
 const DECLARATIVE_VIEW_EXT_PACKAGES = ["ext-health", "ext-briefings", "ext-perceive", "ext-wake", "ext-jisr", "ext-dark"] as const;
 
-const RICH_EXT_PACKAGES = ["browser", "cloud-vm", "diary", "focus", "memory", "ops"] as const;
+const RICH_EXT_PACKAGES = ["browser", "calendar", "cloud-vm", "diary", "focus", "memory", "ops"] as const;
 
 const MOBILE_UI_EXT_PACKAGES = ["browser", "cloud-vm", "diary", "focus", "ops"] as const;
 
@@ -760,6 +760,7 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
   it("wires Desktop lazy delta sync and Mobile drafts store to @opensecond/client-sync subpaths", () => {
     const guards = [
       { relPath: "apps/desktop/src/state/workspaceStore/deltaSyncLazy.ts", subpath: "@opensecond/client-sync/deltaCoordinator" },
+      { relPath: "apps/desktop/src/state/workspaceStore/composerSlice.ts", subpath: "@opensecond/client-sync/draftsStore" },
       { relPath: "apps/mobile/src/state/drafts.ts", subpath: "@opensecond/client-sync/draftsStore" },
     ] as const;
 
@@ -780,7 +781,7 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
 });
 
 describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 0051)", () => {
-  it("consumes all 12 built-in extensions from SHA-pinned opensecond/extensions with zero in-tree packages/ext-* dirs", () => {
+  it("consumes all 13 built-in extensions from SHA-pinned opensecond/extensions with zero in-tree packages/ext-* dirs", () => {
     const packagesRoot = path.join(REPO_ROOT, "packages");
     const inTreeExtDirs = readdirSync(packagesRoot).filter(
       (name) => name.startsWith("ext-") && statSync(path.join(packagesRoot, name)).isDirectory(),
@@ -801,6 +802,7 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
     const expectedDesktop = [
       "briefings",
       "browser",
+      "calendar",
       "cloud-vm",
       "dark",
       "diary",
@@ -1021,15 +1023,18 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
     }
 
     const deletedFeatureDirs = [
+      "apps/desktop/src/features/calendar",
       "apps/desktop/src/features/cloudVm",
       "apps/desktop/src/features/diary",
       "apps/desktop/src/features/browser",
+      "apps/desktop/src/features/quickNote",
       "apps/mobile/src/features/focus",
       "apps/mobile/src/features/cloudVm",
+      "packages/api-client",
     ] as const;
     for (const relDir of deletedFeatureDirs) {
       if (existsSync(path.join(REPO_ROOT, relDir))) {
-        violations.push(`${relDir} must be deleted (migrated to opensecond/extensions)`);
+        violations.push(`${relDir} must be deleted (superseded or migrated to opensecond/extensions)`);
       }
     }
 

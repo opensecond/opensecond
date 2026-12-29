@@ -29,7 +29,7 @@ const LazyCollapsedSidebarRail = lazy(() =>
 );
 // Search & Recall and the quick note load the first time they open, then stay mounted so they close smoothly.
 const LazySpotlightDialog = lazy(() => import("@/features/shell/SpotlightDialog.tsx").then((m) => ({ default: m.SpotlightDialog })));
-const LazyQuickNoteModal = lazy(() => import("@/features/quickNote/QuickNoteModal.tsx").then((m) => ({ default: m.QuickNoteModal })));
+const LazyQuickNoteModal = lazy(() => import("@/plugins/diary/DesktopQuickNote.tsx").then((m) => ({ default: m.DesktopQuickNoteModal })));
 
 /** Mounts `children` from the first time `open` is true, so a dialog's code waits until someone opens it. */
 function MountOnFirstOpen({ open, children }: { open: boolean; children: ReactNode }) {

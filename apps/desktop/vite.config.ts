@@ -234,6 +234,7 @@ export default defineConfig({
           }
           if (/[\\/]@opensecond[\\/]ext-focus[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-focus-desktop";
           if (/[\\/]@opensecond[\\/]ext-memory[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-memory-desktop";
+          if (/[\\/]@opensecond[\\/]ext-calendar[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-calendar-desktop";
           if (/[\\/]@opensecond[\\/]ext-cloud-vm[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-cloud-vm-desktop";
           if (/[\\/]@opensecond[\\/]ext-diary[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-diary-desktop";
           if (/[\\/]@opensecond[\\/]ext-browser[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-browser-desktop";

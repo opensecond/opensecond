@@ -14,11 +14,10 @@ document to what the server really does:
 - real responses are validated against the document;
 - every live-stream event is a `LiveEvent`.
 
-A snapshot test keeps `crates/opensecond-server/openapi.json` current. The TypeScript client in
-`packages/api-client` is generated from that file, and a CI job fails if the committed client
-differs. [ADR 0003](adr/0003-monorepo-layout.md) has the details. These checks arrive with the
-server's first slice and the first TypeScript package; the Status table below says what exists
-today.
+A snapshot test keeps `crates/opensecond-server/openapi.json` current. `@opensecond/api-types` is
+generated from that file, and a CI job fails if the committed types differ. [ADR 0003](adr/0003-monorepo-layout.md)
+has the details. These checks arrive with the server's first slice and the first TypeScript package;
+the Status table below says what exists today.
 
 Design tokens have one committed source, `packages/design-tokens/tokens.json`. The TypeScript
 package's build step generates its code from it, so there is no generated token file to keep in step.
@@ -66,9 +65,10 @@ opensecond/
 │   ├── voice/                  realtime voice calls, voice asks, and dictation transcription
 │   └── wake/                   Value of Computation gate on event wakes
 ├── packages/             TypeScript packages, one pnpm workspace
-│   ├── api-client/       TS client generated from the server's OpenAPI document
-│   ├── connect/          (planned) TS route rules and statements, on the shared vectors
-│   └── design-tokens/    one JSON source of colours, type and spacing
+│   ├── api-types/        TS schemas generated from the server's OpenAPI document
+│   ├── client-api/       shared HTTP/SSE transport and REST endpoint facades
+│   ├── connect/          TS route rules and statements, on the shared vectors
+│   └── design-tokens/    Layer 0 design tokens (colours, type, spacing, motion)
 ├── docs/
 │   ├── adr/              architecture decision records
 │   └── architecture.md   this page
@@ -103,7 +103,8 @@ opensecond/
 | `crates/opensecond-plugin-sdk` | Public contracts between the `opensecond-server` microkernel and built-in plugins: manifests, lifecycle hooks, storage handles, tool/router registrars, and reader traits ([ADR 0042](adr/0042-microkernel-plugin-architecture.md)). |
 | `plugins/` | Built-in microkernel plugins, laid out as `plugins/<short-name>` with package name `opensecond-plugin-<short-name>` (workspace glob `plugins/*`). Only plugin crates belong directly under `plugins/`; `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs` enforces the layout and dependency boundary. |
 | `packages/` | TypeScript shared by mobile and web, kept in one pnpm workspace. |
-| `packages/api-client` | The TS client generated from the server's OpenAPI document, so mobile and web share one checked contract. |
+| `packages/api-types` | Generated TypeScript schemas from the server's OpenAPI document, so clients share one checked contract. |
+| `packages/client-api` | Shared Layer 1 HTTP/SSE transport, wire constants, and domain REST endpoint facades consumed by Desktop and Mobile. |
 | `packages/connect` | (planned) The route rules and the statement encoding in TypeScript for mobile and web, held to the Rust ones by the shared test vectors in `crates/opensecond-api/tests/fixtures/connect/`. |
 | `packages/tool-lines` | How a session's tool calls read in the desktop and phone apps: one plain line per call (a verb and what it acted on), its input and output kept short, without the harness's own notes, and with anything that looks like a secret or a key's path masked. |
 | `packages/design-tokens` | One source of colours, type and spacing, read by the TS builds and app stylesheets. |
@@ -126,7 +127,7 @@ opensecond-sealed ──► opensecond-identity
 opensecond-runner ──► (tests only) opensecond-api
 opensecond-db ──► opensecond-core
 xtask ──► opensecond-api (the release feed), opensecond-core
-mobile, web ──► packages/api-client ◄── crates/opensecond-server/openapi.json
+mobile, web ──► packages/client-api ──► packages/api-types ◄── crates/opensecond-server/openapi.json
             └─► packages/design-tokens
 
 planned (ADR 0007, ADR 0008):
@@ -250,9 +251,9 @@ now acts strictly as a thin microkernel host and adapter layer for every vertica
 | `apps/desktop`, `xtask` | yes |
 | `crates/opensecond-server`, `opensecond-core`, `opensecond-db` (ADR 0002 first) | in progress |
 | OpenAPI document, its snapshot and route tests | with the server's first slice |
-| `packages/api-client` and the `js` CI job | after the first slice |
-| `packages/design-tokens` | later |
-| `apps/mobile` | yes: the React Native app (iOS and Android), checked by the `js` CI job (ADR 0003); its API client is hand-written until `packages/api-client` |
+| `@opensecond/api-types` & `@opensecond/client-api` and the `js` CI job | yes (drift-checked against OpenAPI) |
+| `packages/design-tokens` | yes |
+| `apps/mobile` | yes: the React Native app (iOS and Android), checked by the `js` CI job (ADR 0003), consuming `@opensecond/api-types` and `@opensecond/client-api` |
 | `apps/web`, `deploy/` | placeholders |
 | The MCP endpoint and its tools, the settings actions, the state's sections (ADR 0009) | yes: the registries, with `theme`, `ui` and the theme routes; the areas add theirs |
 | Tasks, projects, areas, findings, artifacts, runs and the plan (ADR 0015) | yes: the tables, the board and the state's keys, `/api/tasks*`, `/api/artifacts/*`, `/api/scheduled`, their settings actions and tools; the workers, runner sessions and projects' channels plug in when their areas land |

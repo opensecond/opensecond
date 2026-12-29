@@ -1,5 +1,5 @@
 //! Kernel adapter bridging `opensecond-plugin-connections` to `opensecond-db`, sibling
-//! plugins (`JisrPlugin`, `BriefingsPlugin`), and kernel services (`providers`, `pools`, `chrome`,
+//! plugin capabilities (`JisrPlugin`), and kernel services (`providers`, `pools`, `chrome`,
 //! `mac`, `messaging`, `switches`, `routines`, `tasks`, `onboarding`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +16,6 @@ use opensecond_core::task::plan::StepId;
 use opensecond_core::task::{Owner, Status, TaskChange, TaskId, Who};
 use opensecond_core::{RoomId, SpaceId};
 use opensecond_db::{Database, DbError, DependencyStore, NewTask, SettingKey};
-use opensecond_plugin_briefings::{BRIEFINGS_MANIFEST, BRIEFINGS_PLUGIN_ID, BriefingsPlugin};
 pub use opensecond_plugin_connections::{
     Added, Admission, AlertTaskSpec, AlertTaskUpdate, ConnectionDeps, ConnectionError,
     ConnectionHost, ConnectionMeta, ConnectionOutage, ConnectionParts, ConnectionService,
@@ -493,9 +492,7 @@ impl ConnectionHost for KernelConnectionHost {
             return false;
         };
         app.plugins()
-            .plugin_as::<BriefingsPlugin>(BRIEFINGS_PLUGIN_ID)
-            .is_some_and(BriefingsPlugin::is_initialized)
-            && BRIEFINGS_MANIFEST.has_capability(Capability::ReadCalendar)
+            .has_enabled_capability("briefings", Capability::ReadCalendar)
     }
 
     fn task_status(&self, id: TaskId) -> BoxFuture<'_, Option<Status>> {

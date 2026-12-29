@@ -1,5 +1,5 @@
 import type { ChatFile, ChatQuote } from "@opensecond/api-types";
-import { MAX_REPLY_QUOTES, REPLY_QUOTE_MAX } from "@opensecond/client-api";
+import { MAX_REPLY_QUOTES, REPLY_QUOTE_MAX } from "@opensecond/client-api/wire";
 import { createStore, type StateCreator } from "zustand/vanilla";
 
 export interface RoomDraft {

@@ -894,4 +894,22 @@ mod synthetic_checks {
             "expected mismatched SHA violation, got: {violations:?}"
         );
     }
+
+    #[test]
+    fn plugin_accessors_avoid_concrete_plugin_downcasts() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("workspace root");
+        let path = root.join("crates/opensecond-server/src/app/plugin_accessors.rs");
+        let source = std::fs::read_to_string(&path).expect("read plugin_accessors.rs");
+        assert!(
+            !source.contains("plugin_as"),
+            "plugin_accessors.rs must use PluginRegistry::service::<T>(), not plugin_as"
+        );
+        assert!(
+            !source.contains("opensecond_plugin_"),
+            "plugin_accessors.rs must not reference concrete opensecond_plugin_* crates"
+        );
+    }
 }

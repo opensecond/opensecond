@@ -1,4 +1,5 @@
 import type { StoreApi } from "zustand/vanilla";
+import type { DraftsStore } from "@opensecond/client-sync/draftsStore";
 import type { SyncSseEvent } from "@opensecond/client-sync/syncTypes";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { FailoverController, FailoverSnapshot } from "@/api/failover.ts";
@@ -345,6 +346,7 @@ export interface DesktopDeltaSyncHandle {
 export interface WorkspaceRuntime {
   options: CreateWorkspaceStoreOptions;
   liveStore: StoreApi<LiveState>;
+  draftsCore: DraftsStore;
   client: OpenSecondApiClient | null;
   failoverCtrl: FailoverController | null;
   netCleanup: (() => void) | null;

@@ -3,10 +3,10 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { DesktopBrowserPage as BrowserPage } from "@/plugins/browser/DesktopBrowserPage.tsx";
 import { DesktopDiaryPage as DiaryPage } from "@/plugins/diary/DesktopDiaryPage.tsx";
-import { QuickNoteModal } from "@/features/quickNote/QuickNoteModal.tsx";
+import { DesktopQuickNoteModal as QuickNoteModal } from "@/plugins/diary/DesktopQuickNote.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { CalendarPage } from "./CalendarPage.tsx";
+import { DesktopCalendarPage as CalendarPage } from "./DesktopCalendarPage.tsx";
 
 beforeAll(() => {
   if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !== "function") {

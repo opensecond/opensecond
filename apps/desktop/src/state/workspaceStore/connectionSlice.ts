@@ -18,6 +18,7 @@ import type { SessionTokens } from "@/shared/ipc.ts";
 import { desktopPerf } from "../clientPerf.ts";
 import { clearServerOfflineCache, hydrateWorkspaceFromMirrorOrCache } from "../offlineCache.ts";
 import { extractRoomNotificationsMap, revokeAllAttachments } from "./helpers.ts";
+import { projectServerDrafts } from "./composerSlice.ts";
 import { rememberLastServer } from "./preferences.ts";
 import { pruneStoreRooms } from "./roomMemoryLru.ts";
 import type { FailedOutgoing, WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
@@ -332,6 +333,7 @@ export function createConnectionSlice(
         roomNotificationsByRoom: {},
         roomNotificationsLoading: {},
         attachments: {},
+        drafts: projectServerDrafts(rt.draftsCore, normalizedCacheUrl),
         failedSends: {},
         opsOutboxByMessage: useMirrorOutbox ? {} : legacyOpsOutbox,
         replyTargets: {},
@@ -552,6 +554,7 @@ export function createConnectionSlice(
       if (prevPrimary) {
         clearServerOfflineCache(prevPrimary).catch(() => undefined);
         clearDesktopOpsOutbox(prevPrimary);
+        rt.draftsCore.getState().clearServerDrafts(prevPrimary);
       }
       clearHeicPreviewCache();
       clearRoomIconCaches();
@@ -659,6 +662,10 @@ export function createConnectionSlice(
           nextRooms?.find((r) => r.id === 1)?.id ?? nextRooms?.find((r) => r.project === null || r.project === undefined)?.id ?? 1;
         if (viewingDeleted) switchToMain = mainId;
         rt.roomLruOrder = rt.roomLruOrder.filter((id) => !removed.has(id));
+        const serverKey = cur.connectionMode === "preview" ? null : cur.primaryUrl;
+        for (const id of removed) {
+          rt.draftsCore.getState().clearDraft(serverKey, id);
+        }
 
         return {
           state: nextState,

@@ -1,3 +1,4 @@
+import { normalizeDraftServerKey, type DraftsStore } from "@opensecond/client-sync/draftsStore";
 import type { ChatMsg } from "@/api/types.ts";
 import { HISTORY_PAGE_SIZE } from "@/api/wire.ts";
 import { appendReplyTarget, removeReplyTargetAt, setReplyCommentAt } from "@/features/chat/quoteTargets.ts";
@@ -31,6 +32,18 @@ type ComposerSlice = Pick<
   | "transcribeAudio"
   | "appendRoomMessages"
 >;
+
+/** Projects the active server's drafts from the shared `DraftsStore` into Desktop's `Record<number, string>` map. */
+export function projectServerDrafts(draftsCore: DraftsStore, serverKey: string | null): Record<number, string> {
+  const scope = normalizeDraftServerKey(serverKey);
+  const entries = draftsCore.getState().byServer[scope];
+  if (!entries) return {};
+  const projected: Record<number, string> = {};
+  for (const [rawRoomId, draft] of Object.entries(entries)) {
+    projected[Number(rawRoomId)] = draft.text;
+  }
+  return projected;
+}
 
 export function createComposerSlice(rt: WorkspaceRuntime, set: WorkspaceSet, get: WorkspaceGet): ComposerSlice {
   return {
@@ -108,9 +121,13 @@ export function createComposerSlice(rt: WorkspaceRuntime, set: WorkspaceSet, get
     clearJumpRequest: () => set({ jumpRequest: null }),
 
     setDraft: (roomId, text) =>
-      set((s) => ({
-        drafts: { ...s.drafts, [roomId]: text },
-      })),
+      set((s) => {
+        const serverKey = s.connectionMode === "preview" ? null : s.primaryUrl;
+        rt.draftsCore.getState().setDraftText(serverKey, roomId, text);
+        return {
+          drafts: { ...s.drafts, [roomId]: text },
+        };
+      }),
 
     addReplyTarget: (roomId, target) =>
       set((s) => ({

@@ -135,12 +135,16 @@ export function createChatActionsSlice(
         ...(mode ? { mode } : {}),
       };
 
-      set((cur) => ({
-        sendingRooms: { ...cur.sendingRooms, [roomId]: true },
-        drafts: { ...cur.drafts, [roomId]: "" },
-        replyTargets: { ...cur.replyTargets, [roomId]: [] },
-        attachments: { ...cur.attachments, [roomId]: [] },
-      }));
+      set((cur) => {
+        const serverKey = cur.connectionMode === "preview" ? null : cur.primaryUrl;
+        rt.draftsCore.getState().clearDraft(serverKey, roomId);
+        return {
+          sendingRooms: { ...cur.sendingRooms, [roomId]: true },
+          drafts: { ...cur.drafts, [roomId]: "" },
+          replyTargets: { ...cur.replyTargets, [roomId]: [] },
+          attachments: { ...cur.attachments, [roomId]: [] },
+        };
+      });
       revokeAttachmentList(roomAttachments);
 
       if (!rt.client || s.connectionMode === "preview") {

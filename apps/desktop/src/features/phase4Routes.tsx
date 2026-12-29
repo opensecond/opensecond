@@ -4,7 +4,7 @@ import type { ThemePage } from "@/design-system/theme/types.ts";
 import type { HutStatusSnapshot } from "@/shared/ipc.ts";
 
 const BrowserPage = lazy(() => import("@/plugins/browser/DesktopBrowserPage.tsx").then((m) => ({ default: m.DesktopBrowserPage })));
-const CalendarPage = lazy(() => import("./calendar/CalendarPage.tsx").then((m) => ({ default: m.CalendarPage })));
+const CalendarPage = lazy(() => import("@/plugins/calendar/DesktopCalendarPage.tsx").then((m) => ({ default: m.DesktopCalendarPage })));
 const ConnectionsPage = lazy(() => import("./connections/ConnectionsPage.tsx").then((m) => ({ default: m.ConnectionsPage })));
 const DiaryPage = lazy(() => import("@/plugins/diary/DesktopDiaryPage.tsx").then((m) => ({ default: m.DesktopDiaryPage })));
 const GoalDetailPage = lazy(() => import("./goals/GoalDetailPage.tsx").then((m) => ({ default: m.GoalDetailPage })));
@@ -13,7 +13,7 @@ const PeoplePage = lazy(() => import("./people/PeoplePage.tsx").then((m) => ({ d
 const NodeDetailsView = lazy(() => import("./projects/NodeDetailsView.tsx").then((m) => ({ default: m.NodeDetailsView })));
 const ProjectDetailPage = lazy(() => import("./projects/ProjectDetailPage.tsx").then((m) => ({ default: m.ProjectDetailPage })));
 const ProjectsPage = lazy(() => import("./projects/ProjectsPage.tsx").then((m) => ({ default: m.ProjectsPage })));
-const QuickNoteView = lazy(() => import("./quickNote/QuickNoteModal.tsx").then((m) => ({ default: m.QuickNoteView })));
+const QuickNoteView = lazy(() => import("@/plugins/diary/DesktopQuickNote.tsx").then((m) => ({ default: m.DesktopQuickNoteView })));
 const SettingsPage = lazy(() => import("./settings/SettingsPage.tsx").then((m) => ({ default: m.SettingsPage })));
 const WeeklyReportPage = lazy(() => import("./weekly/WeeklyReportPage.tsx").then((m) => ({ default: m.WeeklyReportPage })));
 const EnvironmentDetailPage = lazy(() => import("./working/EnvironmentDetailPage.tsx").then((m) => ({ default: m.EnvironmentDetailPage })));

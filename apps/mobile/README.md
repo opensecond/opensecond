@@ -11,8 +11,8 @@ The name and domain are one line, `BRAND` in `app.config.ts`.
 
 The few values the API contract spells (the owner's and the assistant's names in task owners and replies, the header that
 says which room is on screen, the Android push channel, the app's link scheme `opensecond://` and the task-key prefix) are
-each written once, in `src/api/wire.ts`, and read from there. Moving the API to `packages/api-client`, generated from
-`crates/opensecond-server/openapi.json`, is the next step ([docs/architecture.md](../../docs/architecture.md)).
+each written once, in `src/api/wire.ts`, and read from there, alongside shared types and endpoint facades in
+`@opensecond/api-types` and `@opensecond/client-api` ([docs/architecture.md](../../docs/architecture.md)).
 
 ## Setup
 
