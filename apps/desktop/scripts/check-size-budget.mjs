@@ -16,9 +16,9 @@ const BUDGETS = {
   // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
   entryCssRawBytes: 124_000,
   entryCssGzipBytes: 21_500,
-  // All renderer assets including the 6 standalone inline-styled colocated `@opensecond/ext-*/desktop` lazy chunks (self-contained styles/SVGs/token fallbacks; +~10 KiB gzip headroom for Ubuntu CI zlib delta).
-  totalRendererRawBytes: 4_185_000,
-  totalRendererGzipBytes: 1_488_000,
+  // All renderer assets including the 7 standalone inline-styled colocated `@opensecond/ext-*/desktop` lazy chunks (self-contained styles/SVGs/token fallbacks; +~10 KiB gzip headroom for Ubuntu CI zlib delta).
+  totalRendererRawBytes: 4_225_000,
+  totalRendererGzipBytes: 1_500_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };

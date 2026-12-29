@@ -14,8 +14,8 @@ const saveDiaryBook = (book: Parameters<typeof diaryBookStorage.save>[0], isPrev
 import { CollapsedSidebarRail } from "@/features/shell/CollapsedSidebarRail.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { CalendarPage } from "./CalendarPage.tsx";
-import { parseQuickAdd, quickAddWhen } from "./quickAdd.ts";
+import { parseQuickAdd, quickAddWhen } from "@opensecond/ext-calendar/model";
+import { DesktopCalendarPage as CalendarPage } from "./DesktopCalendarPage.tsx";
 
 beforeAll(() => {
   if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !== "function") {

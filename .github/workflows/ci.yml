@@ -377,8 +377,8 @@ jobs:
           fi
 
   # The pnpm workspace (ADR 0003's js job): every package's check script (types, lint, format, tests) from the
-  # workspace's lockfile; today that is apps/desktop, apps/mobile and apps/extension (whose check also builds it and writes its zip),
-  # and the api-client generation step joins it with packages/api-client. The desktop size check and mobile
+  # workspace's lockfile; today that includes the shared client packages, apps/desktop, apps/mobile, and apps/extension (whose check also builds it and writes its zip).
+  # The desktop size check and mobile
   # Clerk-free Android bundle export run only when their paths or shared JS workspace inputs change; website-only
   # changes run @opensecond/website's tests without installing or checking every workspace app. The mobile app's
   # native builds (Xcode, Gradle) are made on a maintainer's machine; see apps/mobile/README.md.

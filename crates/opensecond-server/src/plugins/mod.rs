@@ -180,6 +180,36 @@ impl std::fmt::Debug for MountedRoute {
 
 type MountedRoutes = Vec<MountedRoute>;
 
+/// Immutable, type-indexed container of plugin-backed kernel services sealed once at startup.
+#[derive(Default)]
+pub struct PluginServiceMap {
+    entries: std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
+}
+
+impl std::fmt::Debug for PluginServiceMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginServiceMap")
+            .field("entry_count", &self.entries.len())
+            .finish()
+    }
+}
+
+impl PluginServiceMap {
+    /// Stores `service` keyed by its concrete type `T`.
+    pub fn insert<T: Send + Sync + 'static>(&mut self, service: T) {
+        self.entries
+            .insert(std::any::TypeId::of::<T>(), Box::new(service));
+    }
+
+    /// Returns a reference to the stored service of type `T`, if present.
+    #[must_use]
+    pub fn get<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.entries
+            .get(&std::any::TypeId::of::<T>())?
+            .downcast_ref::<T>()
+    }
+}
+
 /// Central microkernel host managing built-in and adapted plugins.
 #[derive(Clone)]
 pub struct PluginRegistry {
@@ -195,6 +225,7 @@ pub struct PluginRegistry {
     ops_host: Arc<OnceLock<Arc<dyn OpsReportHost>>>,
     work_evidence_sink: Arc<OnceLock<Arc<KernelWorkEvidenceSink>>>,
     ask_resolver: Arc<OnceLock<Arc<dyn AskResolver>>>,
+    services: Arc<OnceLock<PluginServiceMap>>,
     plugins: Arc<Vec<Arc<dyn OpenSecondPlugin>>>,
     registered: Arc<RwLock<Vec<RegisteredPlugin>>>,
     mounted_routes: Arc<RwLock<MountedRoutes>>,
@@ -274,6 +305,7 @@ impl PluginRegistry {
             ops_host: Arc::new(OnceLock::new()),
             work_evidence_sink: Arc::new(OnceLock::new()),
             ask_resolver: Arc::new(OnceLock::new()),
+            services: Arc::new(OnceLock::new()),
             plugins: Arc::new(plugins),
             registered: Arc::default(),
             mounted_routes: Arc::default(),
@@ -336,6 +368,36 @@ impl PluginRegistry {
     /// Binds the [`AskResolver`] for plugins declaring [`Capability::ResolveAsks`].
     pub fn use_ask_resolver(&self, resolver: Arc<dyn AskResolver>) {
         drop(self.ask_resolver.set(resolver));
+    }
+
+    /// Returns whether a built-in plugin with `id` is registered in this host.
+    #[must_use]
+    pub fn has_plugin(&self, id: &str) -> bool {
+        self.plugins.iter().any(|plugin| plugin.manifest().id == id)
+    }
+
+    /// Seals the immutable map of plugin-backed kernel services during startup.
+    pub fn register_services(&self, services: PluginServiceMap) {
+        drop(self.services.set(services));
+    }
+
+    /// Returns a typed reference to a sealed plugin-backed kernel service, if registered.
+    #[must_use]
+    pub fn service<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.services.get()?.get::<T>()
+    }
+
+    /// Returns whether plugin `plugin_id` is booted, enabled, and declares `capability`.
+    #[must_use]
+    pub fn has_enabled_capability(&self, plugin_id: &str, capability: Capability) -> bool {
+        let Ok(registered) = self.registered.read() else {
+            return false;
+        };
+        registered.iter().any(|entry| {
+            entry.enabled
+                && entry.plugin.manifest().id == plugin_id
+                && entry.plugin.manifest().has_capability(capability)
+        })
     }
 
     /// Returns a typed reference to a registered built-in plugin by `id`, if present.
@@ -1015,5 +1077,27 @@ fn map_health(health: PluginHealth) -> PluginHealthInfo {
         total_failures: health.total_failures,
         last_error: health.last_error,
         checked_at: health.checked_at.map(ApiTimestamp::from),
+    }
+}
+
+#[cfg(test)]
+mod service_map_tests {
+    use super::*;
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Alpha(u32);
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Beta(&'static str);
+
+    #[test]
+    fn plugin_service_map_stores_and_retrieves_by_type() {
+        let mut map = PluginServiceMap::default();
+        assert_eq!(map.get::<Alpha>(), None);
+        map.insert(Alpha(42));
+        map.insert(Beta("ok"));
+        assert_eq!(map.get::<Alpha>(), Some(&Alpha(42)));
+        assert_eq!(map.get::<Beta>(), Some(&Beta("ok")));
+        assert_eq!(map.get::<u64>(), None);
     }
 }

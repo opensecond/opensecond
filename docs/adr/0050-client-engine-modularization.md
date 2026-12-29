@@ -126,7 +126,8 @@ Layer 2, `node:*`, React, DOM, or Electron imports); enforces the SDK prebuilt `
 that `apps/desktop/src/plugins/kernel.ts` imports `@opensecond/client-kernel` so Desktop cannot
 silently regress to a kernel-less architecture; and guards host wiring so
 `apps/desktop/src/state/workspaceStore/deltaSyncLazy.ts` imports
-`@opensecond/client-sync/deltaCoordinator` and `apps/mobile/src/state/drafts.ts` imports
+`@opensecond/client-sync/deltaCoordinator`, `apps/desktop/src/state/workspaceStore/composerSlice.ts`
+imports `@opensecond/client-sync/draftsStore`, and `apps/mobile/src/state/drafts.ts` imports
 `@opensecond/client-sync/draftsStore`. The CI `js` job runs `pnpm -r --if-present run check` on
 every `packages/**` change, covering `@opensecond/api-types`, `@opensecond/design-tokens`,
 `@opensecond/client-kernel`, `@opensecond/client-sync`, `@opensecond/client-sync-node`, and
@@ -338,8 +339,10 @@ contracts:
   helpers and error/fallback semantics.
 - **Shared Layer 2 coordinator, drafts core, and Desktop lazy delta sync with SSE gap recovery:**
   `@opensecond/client-sync/deltaCoordinator` (`createDeltaSyncCoordinator`) and
-  `@opensecond/client-sync/draftsStore` (shared vanilla Zustand drafts core consumed by Mobile's
-  `apps/mobile/src/state/drafts.ts`) run cleanly as pure Layer 2 subpaths. On Desktop,
+  `@opensecond/client-sync/draftsStore` (shared vanilla Zustand drafts core consumed by both
+  Desktop's `apps/desktop/src/state/workspaceStore/composerSlice.ts` and Mobile's
+  `apps/mobile/src/state/drafts.ts`, importing wire limits directly from
+  `@opensecond/client-api/wire`) run cleanly as pure Layer 2 subpaths. On Desktop,
   `apps/desktop/src/state/workspaceStore/deltaSyncLazy.ts` (bundled in `mirror-sync-lazy`) wires
   `createDeltaSyncCoordinator` for SSE gap recovery with a `250 ms` reorder grace window, coalesced
   `/api/sync?since=` catch-up requests, graceful fallback on `404`/`405` when an older server lacks

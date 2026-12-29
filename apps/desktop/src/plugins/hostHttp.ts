@@ -113,10 +113,33 @@ function fallbackClientRequest<T>(
   options: HostHttpOptions | undefined,
 ): Promise<T> {
   const unavailable = () => Promise.reject(new Error(`Desktop host HTTP transport unavailable for ${method} /${relPath}`));
-  if (!relPath.startsWith("plugins/")) return unavailable();
-  const sub = relPath.slice(8);
   const signal = options?.signal;
   const query = options?.query;
+
+  if (!relPath.startsWith("plugins/")) {
+    if (method === "GET" && relPath === "calendar") {
+      const fn = getClientMethod(client, "getCalendar");
+      if (!fn) return unavailable();
+      const from = typeof query?.from === "string" ? query.from : "";
+      const to = typeof query?.to === "string" ? query.to : "";
+      return (signal ? fn(from, to, signal) : fn(from, to)) as Promise<T>;
+    }
+    if (method === "GET" && relPath === "scheduled") {
+      const fn = getClientMethod(client, "listScheduled");
+      if (!fn) return unavailable();
+      return (signal ? fn(signal) : fn()) as Promise<T>;
+    }
+    if (method === "POST" && relPath === "talk") {
+      const fn = getClientMethod(client, "postTalk");
+      return fn ? (fn(body) as Promise<T>) : unavailable();
+    }
+    if (method === "POST" && relPath === "notes") {
+      const fn = getClientMethod(client, "saveNote");
+      return fn ? (fn(body) as Promise<T>) : unavailable();
+    }
+    return unavailable();
+  }
+  const sub = relPath.slice(8);
 
   if (method === "GET") {
     if (sub === "focus/state") {

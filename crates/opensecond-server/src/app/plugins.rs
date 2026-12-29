@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use super::build::{Foundation, TalkAndMemory, UiServices};
 use super::deps::Dependencies;
 use super::wiring::{MessagingAndCompute, StateAndBackups, WiredRunners};
-use crate::plugins::PluginRegistry;
+use crate::plugins::{PluginRegistry, PluginServiceMap};
 use crate::services::accounts::AccountService;
 use crate::services::activity::ActivityLog;
 use crate::services::approvals::ApprovalService;
@@ -104,15 +104,29 @@ pub(super) fn build_browser_and_hands(
 
 pub(super) fn bind_plugins(ctx: &BindContext<'_>) -> ReportLog {
     let clock = &ctx.deps.clock;
-    bind_personal_and_side_plugins(ctx);
-    bind_ops_and_host_plugins(ctx);
+    let mut services = PluginServiceMap::default();
+    bind_personal_and_side_plugins(ctx, &mut services);
+    bind_ops_and_host_plugins(ctx, &mut services);
+    if ctx.ui.memory_plugin.is_some() {
+        services.insert(ctx.talk_mem.facts.clone());
+        services.insert(ctx.ui.learning.clone());
+        services.insert(ctx.talk_mem.recall.clone());
+    }
+    if ctx
+        .foundation
+        .plugins
+        .has_plugin(opensecond_plugin_health::HEALTH_PLUGIN_ID)
+    {
+        services.insert(ctx.foundation.personal.health_data.clone());
+    }
+    ctx.foundation.plugins.register_services(services);
     match ctx.talk_mem.briefings.as_ref() {
         Some(plugin) => ReportLog::with_tracker(Arc::clone(clock), plugin.report_tracker()),
         None => ReportLog::new(Arc::clone(clock)),
     }
 }
 
-fn bind_personal_and_side_plugins(ctx: &BindContext<'_>) {
+fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginServiceMap) {
     let (db, f, ui, tm, mc, deps) = (
         ctx.db,
         ctx.foundation,
@@ -149,6 +163,7 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>) {
         plugin.bind_cloud(Arc::new(
             crate::services::calendar::KernelCloudCalendar::new(mc.connections.clone()),
         ));
+        services.insert(f.personal.calendar.clone());
     }
     if let Some(plugin) = f
         .plugins
@@ -158,6 +173,7 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>) {
         plugin.bind_talk(Arc::new(
             crate::services::voice::KernelVoiceTalkBridge::new(tm.talk.clone()),
         ));
+        services.insert(f.personal.voice.clone());
     }
     let meeting_prep = crate::services::meeting_prep::build_meeting_prep(
         f.personal.calendar.clone(),
@@ -166,6 +182,12 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>) {
         Arc::clone(clock),
         tm.briefings.as_ref(),
     );
+    if let Some(briefings) = tm.briefings.as_ref() {
+        if let Some(nightly) = briefings.nightly() {
+            services.insert(nightly.clone());
+        }
+        services.insert(meeting_prep.clone());
+    }
     if let Some(plugin) = f
         .plugins
         .plugin_as::<opensecond_plugin_routines::RoutinesPlugin>(
@@ -180,7 +202,19 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>) {
                 f.core.activity.clone(),
             ),
         ));
+        services.insert(ui.routines.clone());
     }
+    bind_notes_and_family_plugins(f, ui, tm, family, services);
+    bind_ui_appearance_plugins(f, ui, services);
+}
+
+fn bind_notes_and_family_plugins(
+    f: &Foundation,
+    ui: &UiServices,
+    tm: &TalkAndMemory,
+    family: FamilyService,
+    services: &mut PluginServiceMap,
+) {
     if let Some(plugin) = f
         .plugins
         .plugin_as::<opensecond_plugin_notes::NotesPlugin>(opensecond_plugin_notes::NOTES_PLUGIN_ID)
@@ -189,6 +223,7 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>) {
         plugin.bind_recall(Arc::new(crate::services::notes::KernelNoteRecall::new(
             tm.recall.clone(),
         )));
+        services.insert(ui.notes.clone());
     }
     if let Some(plugin) = f
         .plugins
@@ -196,33 +231,36 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>) {
             opensecond_plugin_family::FAMILY_PLUGIN_ID,
         )
     {
-        plugin.bind_service(family);
+        plugin.bind_service(family.clone());
         plugin.bind_host(Arc::new(crate::services::family::KernelFamilyHost::new(
             ui.presence.clone(),
             f.live.clone(),
             ui.stopping.clone(),
             tm.talk.clone(),
         )));
+        services.insert(family);
     }
-    bind_ui_appearance_plugins(f, ui);
 }
 
-fn bind_ui_appearance_plugins(f: &Foundation, ui: &UiServices) {
+fn bind_ui_appearance_plugins(f: &Foundation, ui: &UiServices, services: &mut PluginServiceMap) {
     if let Some(plugin) = f
         .plugins
         .plugin_as::<opensecond_plugin_theme::ThemePlugin>(opensecond_plugin_theme::THEME_PLUGIN_ID)
     {
         plugin.bind_service(ui.theme.clone());
+        services.insert(ui.theme.clone());
     }
     if let Some(plugin) = f
         .plugins
         .plugin_as::<opensecond_plugin_calls::CallsPlugin>(opensecond_plugin_calls::CALLS_PLUGIN_ID)
     {
         plugin.bind_services(f.personal.calls.clone(), f.personal.live_calls.clone());
+        services.insert(f.personal.calls.clone());
+        services.insert(f.personal.live_calls.clone());
     }
 }
 
-fn bind_ops_and_host_plugins(ctx: &BindContext<'_>) {
+fn bind_ops_and_host_plugins(ctx: &BindContext<'_>, services: &mut PluginServiceMap) {
     let (db, f, ui, wr, sb, mc, deps) = (
         ctx.db,
         ctx.foundation,
@@ -249,6 +287,9 @@ fn bind_ops_and_host_plugins(ctx: &BindContext<'_>) {
                 f.core.guard.clone(),
             )),
         );
+        services.insert(ui.browser.clone());
+        services.insert(ui.browser.chrome().clone());
+        services.insert(mc.mac_service.clone());
     }
     let messaging_connection_host = Arc::new(
         crate::services::messaging::KernelMessagingConnectionHost::new(mc.connections.clone()),
@@ -263,6 +304,7 @@ fn bind_ops_and_host_plugins(ctx: &BindContext<'_>) {
             mc.messaging.clone(),
             Arc::clone(&messaging_connection_host) as _,
         );
+        services.insert(mc.messaging.clone());
     }
     if let Some(plugin) = f
         .plugins
@@ -280,6 +322,7 @@ fn bind_ops_and_host_plugins(ctx: &BindContext<'_>) {
         )
     {
         plugin.bind_service(mc.connections.clone());
+        services.insert(mc.connections.clone());
     }
     if let Some(plugin) = f
         .plugins
@@ -304,6 +347,7 @@ fn bind_ops_and_host_plugins(ctx: &BindContext<'_>) {
         )
     {
         plugin.bind_service(wr.live_screen.clone());
+        services.insert(wr.live_screen.clone());
     }
 }
 
