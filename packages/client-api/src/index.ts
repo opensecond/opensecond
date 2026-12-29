@@ -447,4 +447,4 @@ export {
   type ThreadsHttp,
   type WorkspaceClient,
   type WorkspaceHttp,
-} from "./endpoints";
+} from "./endpoints/index";

@@ -205,13 +205,14 @@ activation:
    `@opensecond/client-sync/{deltaCoordinator,draftsStore,needsViewModel,threadViewModel}` contain
    zero `node:*`, bare Node built-in, platform/Electron, React/DOM, `@opensecond/client-sync-node`,
    or DOM global leaks across their transitive local module graphs.
-4. SDK prebuilt build-pipeline contracts across `@opensecond/api-types`, `@opensecond/design-tokens`,
-   and `@opensecond/client-kernel`: `"files": ["dist"]`, `publishConfig.main` (`./dist/index.js`),
-   `publishConfig.types` (`./dist/index.d.ts`), `publishConfig.exports` covering every live
-   `exports` subpath with `{ types: "./dist/*.d.ts", import: "./dist/*.js" }`, `"build"` and
-   `"check:build"` scripts (invoked by `"check"`), a `.gitignore` ignoring `dist/`, and
-   extensionless relative imports in `src/` (zero `from "./...js"`) for React Native Metro
-   compatibility.
+4. Prebuilt build-pipeline contracts across all 11 client workspace packages (including the 3 SDK
+   packages `@opensecond/api-types`, `@opensecond/design-tokens`, and `@opensecond/client-kernel`,
+   auto-discovered from `packages/*/package.json`): `"files": ["dist", "src"]`, `publishConfig.main`
+   (`./dist/index.js`), `publishConfig.types` (`./dist/index.d.ts`), `publishConfig.exports`
+   covering every live `exports` subpath with `{ types: "./dist/*.d.ts", import: "./dist/*.js" }`,
+   `tsconfig.build.json`, `"build"` and `"check:build"` scripts (invoked by `"check"`),
+   `.gitignore` and `.prettierignore` ignoring `dist/`, and extensionless relative imports in
+   `src/` (zero `from "./...js"`) for React Native Metro compatibility.
 5. Zero in-tree `packages/ext-*` directories remain; all 13 extensions are pinned in Desktop
    `devDependencies` (zero `@opensecond/ext-*` in Desktop `dependencies`) and the 6 Mobile
    extensions (`browser`, `cloud-vm`, `diary`, `focus`, `health`, `ops`) are pinned in Mobile

@@ -42,6 +42,144 @@
     "./endpoints/threads": "./src/endpoints/threads.ts",
     "./endpoints/workspace": "./src/endpoints/workspace.ts"
   },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "publishConfig": {
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./errors": {
+        "types": "./dist/errors.d.ts",
+        "import": "./dist/errors.js"
+      },
+      "./fetch": {
+        "types": "./dist/fetch.d.ts",
+        "import": "./dist/fetch.js"
+      },
+      "./sse": {
+        "types": "./dist/sse.d.ts",
+        "import": "./dist/sse.js"
+      },
+      "./wire": {
+        "types": "./dist/wire.d.ts",
+        "import": "./dist/wire.js"
+      },
+      "./compat": {
+        "types": "./dist/compat.d.ts",
+        "import": "./dist/compat.js"
+      },
+      "./http": {
+        "types": "./dist/http.d.ts",
+        "import": "./dist/http.js"
+      },
+      "./chunkedUpload": {
+        "types": "./dist/chunkedUpload.d.ts",
+        "import": "./dist/chunkedUpload.js"
+      },
+      "./liveFocus": {
+        "types": "./dist/liveFocus.d.ts",
+        "import": "./dist/liveFocus.js"
+      },
+      "./workItems": {
+        "types": "./dist/workItems.d.ts",
+        "import": "./dist/workItems.js"
+      },
+      "./endpoints": {
+        "types": "./dist/endpoints/index.d.ts",
+        "import": "./dist/endpoints/index.js"
+      },
+      "./endpoints/agents": {
+        "types": "./dist/endpoints/agents.d.ts",
+        "import": "./dist/endpoints/agents.js"
+      },
+      "./endpoints/approvals": {
+        "types": "./dist/endpoints/approvals.d.ts",
+        "import": "./dist/endpoints/approvals.js"
+      },
+      "./endpoints/auth": {
+        "types": "./dist/endpoints/auth.d.ts",
+        "import": "./dist/endpoints/auth.js"
+      },
+      "./endpoints/chat": {
+        "types": "./dist/endpoints/chat.d.ts",
+        "import": "./dist/endpoints/chat.js"
+      },
+      "./endpoints/connections": {
+        "types": "./dist/endpoints/connections.d.ts",
+        "import": "./dist/endpoints/connections.js"
+      },
+      "./endpoints/devices": {
+        "types": "./dist/endpoints/devices.d.ts",
+        "import": "./dist/endpoints/devices.js"
+      },
+      "./endpoints/files": {
+        "types": "./dist/endpoints/files.d.ts",
+        "import": "./dist/endpoints/files.js"
+      },
+      "./endpoints/issues": {
+        "types": "./dist/endpoints/issues.d.ts",
+        "import": "./dist/endpoints/issues.js"
+      },
+      "./endpoints/notes": {
+        "types": "./dist/endpoints/notes.d.ts",
+        "import": "./dist/endpoints/notes.js"
+      },
+      "./endpoints/ops": {
+        "types": "./dist/endpoints/ops.d.ts",
+        "import": "./dist/endpoints/ops.js"
+      },
+      "./endpoints/plugins": {
+        "types": "./dist/endpoints/plugins.d.ts",
+        "import": "./dist/endpoints/plugins.js"
+      },
+      "./endpoints/providers": {
+        "types": "./dist/endpoints/providers.d.ts",
+        "import": "./dist/endpoints/providers.js"
+      },
+      "./endpoints/roomNotifications": {
+        "types": "./dist/endpoints/roomNotifications.d.ts",
+        "import": "./dist/endpoints/roomNotifications.js"
+      },
+      "./endpoints/scopes": {
+        "types": "./dist/endpoints/scopes.d.ts",
+        "import": "./dist/endpoints/scopes.js"
+      },
+      "./endpoints/sessions": {
+        "types": "./dist/endpoints/sessions.d.ts",
+        "import": "./dist/endpoints/sessions.js"
+      },
+      "./endpoints/settings": {
+        "types": "./dist/endpoints/settings.d.ts",
+        "import": "./dist/endpoints/settings.js"
+      },
+      "./endpoints/spaces": {
+        "types": "./dist/endpoints/spaces.d.ts",
+        "import": "./dist/endpoints/spaces.js"
+      },
+      "./endpoints/state": {
+        "types": "./dist/endpoints/state.d.ts",
+        "import": "./dist/endpoints/state.js"
+      },
+      "./endpoints/tasks": {
+        "types": "./dist/endpoints/tasks.d.ts",
+        "import": "./dist/endpoints/tasks.js"
+      },
+      "./endpoints/threads": {
+        "types": "./dist/endpoints/threads.d.ts",
+        "import": "./dist/endpoints/threads.js"
+      },
+      "./endpoints/workspace": {
+        "types": "./dist/endpoints/workspace.d.ts",
+        "import": "./dist/endpoints/workspace.js"
+      }
+    }
+  },
   "engines": {
     "node": "^22.18.0"
   },
@@ -51,7 +189,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test"
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node --input-type=module -e \"import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]); for (const f of walk('dist')) { if (!f.endsWith('.js') && !f.endsWith('.d.ts')) continue; const dir = path.dirname(f); const s = readFileSync(f, 'utf8'); const n = s.replace(/(\\bfrom\\s*|\\bimport\\s*\\(\\s*)(['\\\"])(\\.\\.?\\/[^'\\\"]+?)\\2/g, (m, pre, q, spec) => { if (/\\.(?:[cm]?js|json)$/.test(spec)) return m; const isDir = !existsSync(path.resolve(dir, spec + '.js')) && !existsSync(path.resolve(dir, spec + '.d.ts')) && (existsSync(path.resolve(dir, spec, 'index.js')) || existsSync(path.resolve(dir, spec, 'index.d.ts'))); return pre + q + spec + (isDir ? '/index.js' : '.js') + q; }); if (n !== s) writeFileSync(f, n); }\"",
+    "check:build": "pnpm run build && node --input-type=module -e \"import { execSync } from 'node:child_process'; import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'; import { registerHooks } from 'node:module'; import path from 'node:path'; import { fileURLToPath, pathToFileURL } from 'node:url'; const built = new Set(); const findDep = (startDir, name) => { let dir = startDir; while (true) { const p = path.join(dir, 'node_modules', name, 'package.json'); if (existsSync(p)) return realpathSync(path.dirname(p)); const next = path.dirname(dir); if (next === dir) return null; dir = next; } }; registerHooks({ resolve(spec, ctx, next) { if (spec.startsWith('@opensecond/')) { const parts = spec.split('/'); const name = parts.slice(0, 2).join('/'); const sub = parts.length > 2 ? './' + parts.slice(2).join('/') : '.'; const base = ctx.parentURL?.startsWith('file:') ? path.dirname(fileURLToPath(ctx.parentURL)) : process.cwd(); const depDir = findDep(base, name); if (depDir) { const dp = JSON.parse(readFileSync(path.join(depDir, 'package.json'), 'utf8')); const rel = dp.publishConfig?.exports?.[sub]?.import; if (typeof rel === 'string') { const abs = path.resolve(depDir, rel); if (!existsSync(abs) && !built.has(depDir) && dp.scripts?.build) { built.add(depDir); execSync('pnpm run build', { cwd: depDir, stdio: 'inherit' }); } if (existsSync(abs)) return { url: pathToFileURL(abs).href, shortCircuit: true }; } } } return next(spec, ctx); } }); const pkg = JSON.parse(readFileSync('package.json', 'utf8')); const pc = pkg.publishConfig || {}; const exps = pc.exports || {}; for (const sub of Object.keys(pkg.exports || {})) { if (!(sub in exps)) throw new Error('Missing publishConfig.exports entry for ' + sub); } for (const p of [pc.main, pc.types]) { if (!p || !existsSync(p) || !statSync(p).isFile()) throw new Error('Missing publishConfig file: ' + String(p)); } for (const [sub, entry] of Object.entries(exps)) { if (!entry || !entry.types || !entry.types.endsWith('.d.ts') || !existsSync(entry.types) || !statSync(entry.types).isFile()) throw new Error('Missing types output for ' + sub + ': ' + String(entry && entry.types)); if (!entry.import || !entry.import.endsWith('.js') || !existsSync(entry.import) || !statSync(entry.import).isFile()) throw new Error('Missing import output for ' + sub + ': ' + String(entry && entry.import)); await import(pathToFileURL(path.resolve(entry.import)).href); }\"",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test && pnpm run check:build"
   },
   "dependencies": {
     "@opensecond/api-types": "workspace:*",
