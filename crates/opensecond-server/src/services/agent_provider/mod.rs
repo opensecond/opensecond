@@ -42,6 +42,10 @@ use opensecond_api::agent_provider::{
 use opensecond_api::time::Timestamp;
 use opensecond_core::Clock;
 use opensecond_db::{DbError, SettingKey, SettingStore};
+use opensecond_model_gateway::{
+    ApiKey as GatewayApiKey, ProviderKind as GatewayProvider, validate_api_key, validate_base_url,
+    validate_model_name, validate_path_override,
+};
 use serde::{Deserialize, Serialize};
 
 pub use check::{
@@ -50,24 +54,13 @@ pub use check::{
 };
 pub use claude_cli::{ClaudeCliProbe, ClaudeProbeRequest, NoClaudeProbe, SystemClaudeProbe};
 pub use env::{MODEL_VARS, OLLAMA_TOKEN, ProviderEnv};
+pub use opensecond_model_gateway::ANTHROPIC_KEY_PREFIX;
 pub use thinks::{Heard, ThinksWith};
 
 use self::bridge::BridgeAccess;
 use crate::convert::timestamp_to_api;
 use crate::services::claude::AgentAccount;
 use crate::services::messaging::secrets::Secrets;
-
-/// What every Anthropic API key starts with.
-pub const ANTHROPIC_KEY_PREFIX: &str = "sk-ant-";
-
-/// The shortest and longest key taken.
-const KEY_LENGTH: std::ops::RangeInclusive<usize> = 8..=512;
-
-/// The longest model name taken.
-const MODEL_LENGTH: usize = 200;
-
-/// The longest path override accepted (`binaryPath` / `configDir`).
-const PATH_LENGTH: usize = 1024;
 
 /// What is saved besides the key.
 const SAVED: SettingKey<Saved> = SettingKey::new("agentProvider");
@@ -197,49 +190,44 @@ impl Provider {
         }
     }
 
+    /// Its corresponding [`GatewayProvider`] in `opensecond-model-gateway`.
+    #[must_use]
+    pub(crate) const fn gateway(self) -> GatewayProvider {
+        match self {
+            Self::Claude => GatewayProvider::Claude,
+            Self::Anthropic => GatewayProvider::Anthropic,
+            Self::DeepSeek => GatewayProvider::DeepSeek,
+            Self::OpenRouter => GatewayProvider::OpenRouter,
+            Self::Ollama => GatewayProvider::Ollama,
+            Self::AnthropicCompatible => GatewayProvider::CustomAnthropic,
+            Self::OpenAi => GatewayProvider::OpenAi,
+            Self::OpenAiCompatible => GatewayProvider::CustomOpenAi,
+        }
+    }
+
     /// Its name, for a sentence.
     #[must_use]
     pub const fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude",
-            Self::Anthropic => "Anthropic",
-            Self::DeepSeek => "DeepSeek",
-            Self::OpenRouter => "OpenRouter",
-            Self::Ollama => "Ollama",
-            Self::AnthropicCompatible => "The Anthropic-compatible endpoint",
-            Self::OpenAi => "OpenAI",
-            Self::OpenAiCompatible => "The OpenAI-compatible endpoint",
-        }
+        self.gateway().display_name()
     }
 
     /// Whether the agent CLI (Claude Code, which speaks Anthropic's API only) reaches it
     /// through the `OpenAI` [`bridge`].
     #[must_use]
     pub const fn bridged(self) -> bool {
-        matches!(self, Self::OpenAi | Self::OpenAiCompatible)
+        self.gateway().is_bridged()
     }
 
     /// Its usual address, when it has one (Anthropic's is the configured one).
     #[must_use]
     pub const fn default_url(self) -> Option<&'static str> {
-        match self {
-            Self::DeepSeek => Some("https://api.deepseek.com"),
-            Self::OpenRouter => Some("https://openrouter.ai/api"),
-            Self::Ollama => Some("http://localhost:11434"),
-            Self::OpenAi => Some("https://api.openai.com/v1"),
-            Self::Claude | Self::Anthropic | Self::AnthropicCompatible | Self::OpenAiCompatible => {
-                None
-            }
-        }
+        self.gateway().default_url()
     }
 
     /// The models it runs on when none is given: the agent's, and the one for quick side calls.
     #[must_use]
     pub const fn default_models(self) -> (Option<&'static str>, Option<&'static str>) {
-        match self {
-            Self::DeepSeek => (Some("deepseek-v4-pro"), Some("deepseek-v4-flash")),
-            _ => (None, None),
-        }
+        self.gateway().default_models()
     }
 
     const fn takes_key(self) -> Takes {
@@ -262,28 +250,10 @@ impl Provider {
         }
     }
 
-    const fn takes_model(self) -> Takes {
-        match self {
-            Self::OpenRouter
-            | Self::Ollama
-            | Self::AnthropicCompatible
-            | Self::OpenAi
-            | Self::OpenAiCompatible => Takes::Required,
-            _ => Takes::Optional,
-        }
-    }
-
-    const fn takes_cli_paths(self) -> Takes {
-        match self {
-            Self::Claude => Takes::Optional,
-            _ => Takes::No,
-        }
-    }
-
     /// The secrets folder's file with its key.
     #[must_use]
     pub fn secret(self) -> String {
-        format!("agent-{}-key", self.kind().as_str())
+        self.gateway().secret_name()
     }
 }
 
@@ -691,7 +661,7 @@ impl AgentProviderService {
         } = wanted(request)?;
         let provider = target.provider;
         // A test lists the models to choose from; what is saved needs one chosen.
-        if provider.takes_model() == Takes::Required && model.is_none() {
+        if provider.gateway().requires_model() && model.is_none() {
             return Err(ProviderError::Malformed(format!(
                 "{} needs a model: choose one of its models.",
                 provider.name()
@@ -830,25 +800,21 @@ fn wanted(request: &ProviderRequest) -> Result<Wanted, ProviderError> {
     };
     let model = given(&request.model);
     let fast_model = given(&request.fast_model);
-    let named = |model: &String| {
-        model.chars().count() <= MODEL_LENGTH && !model.chars().any(char::is_control)
-    };
-    if !model.iter().chain(&fast_model).all(named) {
+    if !model
+        .iter()
+        .chain(&fast_model)
+        .all(|name| validate_model_name(name).is_ok())
+    {
         return malformed("That isn't a model's name.".to_owned());
     }
-    let check_path = |raw: Option<String>, what: &str| -> Result<Option<String>, ProviderError> {
-        match (provider.takes_cli_paths(), raw) {
-            (Takes::No, Some(_)) => {
-                Err(ProviderError::Malformed(format!("{name} takes no {what}.")))
-            }
-            (_, Some(path)) => {
-                if path.chars().count() > PATH_LENGTH || path.chars().any(char::is_control) {
-                    return Err(ProviderError::Malformed(format!(
-                        "That isn't a valid {what}."
-                    )));
-                }
-                Ok(Some(path))
-            }
+    let check_path = |raw: Option<String>,
+                      what: &'static str|
+     -> Result<Option<String>, ProviderError> {
+        match (provider.gateway().accepts_cli_paths(), raw) {
+            (false, Some(_)) => Err(ProviderError::Malformed(format!("{name} takes no {what}."))),
+            (true, Some(path)) => validate_path_override(&path, what)
+                .map(Some)
+                .map_err(|_| ProviderError::Malformed(format!("That isn't a valid {what}."))),
             (_, None) => Ok(None),
         }
     };
@@ -870,22 +836,15 @@ fn wanted(request: &ProviderRequest) -> Result<Wanted, ProviderError> {
 /// `key` as `provider`'s key: one line of visible characters, of a key's length; an
 /// Anthropic key starts with [`ANTHROPIC_KEY_PREFIX`].
 fn api_key(provider: Provider, key: String) -> Result<ApiKey, ProviderError> {
-    let formed = KEY_LENGTH.contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_graphic());
-    let anthropic = |key: &str| {
-        key.starts_with(ANTHROPIC_KEY_PREFIX)
-            && key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    };
-    if provider == Provider::Anthropic && !(formed && anthropic(&key)) {
-        return Err(ProviderError::Malformed(
+    if validate_api_key(provider.gateway(), &key).is_ok() {
+        return Ok(ApiKey::new(key));
+    }
+    if provider == Provider::Anthropic {
+        Err(ProviderError::Malformed(
             "That isn't an Anthropic API key. A key starts with sk-ant- and has no spaces: copy \
              it again from the Claude Console."
                 .to_owned(),
-        ));
-    }
-    if formed {
-        Ok(ApiKey::new(key))
+        ))
     } else {
         Err(ProviderError::Malformed(
             "That isn't an API key: copy it again, whole and on one line.".to_owned(),
@@ -895,28 +854,36 @@ fn api_key(provider: Provider, key: String) -> Result<ApiKey, ProviderError> {
 
 /// `text` as a base URL: an `http://` or `https://` address with a host, and no query or
 /// sign-in in it, without a final `/`.
+///
+/// Delegates to [`validate_base_url`] first; plain `http://` non-loopback addresses (for LAN
+/// Ollama / OpenAI-compatible servers) remain accepted when they pass strict URL parsing.
 fn base_url(text: &str) -> Result<String, ProviderError> {
-    match url::Url::parse(text) {
-        Ok(url)
-            if matches!(url.scheme(), "http" | "https")
-                && url.has_host()
-                && url.query().is_none()
-                && url.fragment().is_none()
-                && url.username().is_empty()
-                && url.password().is_none() =>
-        {
-            Ok(text.trim_end_matches('/').to_owned())
-        }
-        _ => Err(ProviderError::Malformed(
-            "That isn't a base URL: it is an http:// or https:// address, such as \
-             https://api.example.com/v1."
-                .to_owned(),
-        )),
+    if let Ok(normalized) = validate_base_url(text) {
+        return Ok(normalized);
     }
+    if text.trim().starts_with("http://")
+        && let Ok(url) = url::Url::parse(text)
+        && url.scheme() == "http"
+        && url.has_host()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+    {
+        return Ok(text.trim_end_matches('/').to_owned());
+    }
+    Err(ProviderError::Malformed(
+        "That isn't a base URL: it is an http:// or https:// address, such as \
+         https://api.example.com/v1."
+            .to_owned(),
+    ))
 }
 
 /// Which key a check was for, without the key: the start of its SHA-256.
 fn fingerprint(key: &ApiKey) -> String {
+    if let Ok(validated) = GatewayApiKey::new(key.as_str()) {
+        return validated.fingerprint();
+    }
     let digest = ring::digest::digest(&ring::digest::SHA256, key.as_str().as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&digest.as_ref()[..12])
 }

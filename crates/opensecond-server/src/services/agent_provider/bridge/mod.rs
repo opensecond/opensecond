@@ -24,12 +24,7 @@
 //!   one for `haiku`); another name (one the CLI has built in) is mapped to the saved quick
 //!   model when it is a `haiku` model, to the saved model otherwise.
 //!
-//! What is translated, and what isn't, is in the module's `request`, `reply` and `stream` parts
-//! (and ADR 0029).
-
-mod reply;
-mod request;
-mod stream;
+//! What is translated, and what isn't, is in `opensecond_model_gateway::translate` (and ADR 0029).
 
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
@@ -46,13 +41,14 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use base64::Engine as _;
-use opensecond_core::{RandomError, RandomSource, SecretHash, Token};
+use opensecond_core::{RandomError, RandomSource, Token};
+use opensecond_model_gateway::{
+    BridgeToken, Dialect, MessagesRequest, SseEvent, StreamTranslator, ToolNames, TranslationError,
+    estimate_tokens, translate_reply, translate_request,
+};
 use serde_json::{Value, json};
-use subtle::ConstantTimeEq as _;
 use tokio::net::TcpListener;
 
-use self::request::{Dialect, MessagesRequest, ToolNames};
-use self::stream::{Event, Translator};
 use super::{ApiKey, Provider, ProviderStore};
 use crate::error::chain;
 use crate::http::read_body;
@@ -264,11 +260,11 @@ impl Drop for Held {
     }
 }
 
-/// The live tokens' hashes.
+/// The live tokens, stored as zeroized SHA-256-backed [`BridgeToken`]s.
 #[derive(Debug, Default)]
 struct GrantMap {
     next: u64,
-    live: HashMap<u64, SecretHash>,
+    live: HashMap<u64, BridgeToken>,
 }
 
 #[derive(Clone)]
@@ -280,10 +276,11 @@ struct Grants {
 impl Grants {
     fn grant(&self) -> Result<(Token, BridgeGrant), RandomError> {
         let token = Token::generate(self.random.as_ref())?;
+        let held_token = BridgeToken::new(token.as_str()).map_err(RandomError::new)?;
         let mut map = lock(&self.map);
         let id = map.next;
         map.next += 1;
-        map.live.insert(id, token.hash());
+        map.live.insert(id, held_token);
         let held = Held {
             id,
             map: Arc::downgrade(&self.map),
@@ -291,14 +288,13 @@ impl Grants {
         Ok((token, BridgeGrant(Arc::new(held))))
     }
 
-    /// Whether `presented` is a live token: its hash compared with every live one's, each in
-    /// constant time and all of them every time.
+    /// Whether `presented` is a live token: checked against every live one in constant time via
+    /// [`BridgeToken::verify`], visiting all of them every time.
     fn admits(&self, presented: &str) -> bool {
-        let hash = SecretHash::of(presented);
         let map = lock(&self.map);
-        map.live.values().fold(false, |found, live| {
-            found | bool::from(live.as_bytes().ct_eq(hash.as_bytes()))
-        })
+        map.live
+            .values()
+            .fold(false, |found, live| found | live.verify(presented))
     }
 }
 
@@ -415,13 +411,18 @@ async fn messages(State(bridge): State<Bridge>, body: Bytes) -> Response {
 
 async fn count_tokens(body: Bytes) -> Response {
     match read_request(&body)
-        .and_then(|request| request::translate(&request, &request.model, Dialect::Compatible))
+        .and_then(|request| translate(&request, &request.model, Dialect::Compatible))
     {
-        Ok(body) => {
-            axum::Json(json!({ "input_tokens": request::estimate_tokens(&body) })).into_response()
-        }
+        Ok(body) => axum::Json(json!({ "input_tokens": estimate_tokens(&body) })).into_response(),
         Err(failure) => failure.into_response(),
     }
+}
+
+fn translate(request: &MessagesRequest, model: &str, dialect: Dialect) -> Result<Value, Failure> {
+    translate_request(request, model, dialect).map_err(|error| match error {
+        TranslationError::InvalidRequest { reason } => Failure::invalid(reason),
+        other => Failure::invalid(other.to_string()),
+    })
 }
 
 async fn not_found() -> Response {
@@ -534,7 +535,7 @@ impl Bridge {
         let upstream = self.upstream().await?;
         let model = upstream.model_for(&request.model).to_owned();
         let names = ToolNames::of(&request);
-        let sent = request::translate(&request, &model, upstream.dialect())?;
+        let sent = translate(&request, &model, upstream.dialect())?;
         let id = self.message_id()?;
         let name = upstream.provider.name();
         let mut outgoing = self
@@ -587,7 +588,7 @@ impl Bridge {
             return Err(failure);
         }
         if request.stream {
-            let translator = Translator::new(id, model, names);
+            let translator = StreamTranslator::new(id, model, names);
             return Ok(streamed(response, translator, name));
         }
         let whole = tokio::time::timeout(WAIT, read_body(response, REPLY_LIMIT))
@@ -603,7 +604,7 @@ impl Bridge {
                     format!("{name} didn't answer with a chat completion."),
                 )
             })?;
-        Ok(axum::Json(reply::message(&whole, &id, &model, &names)).into_response())
+        Ok(axum::Json(translate_reply(&whole, &id, &model, &names)).into_response())
     }
 }
 
@@ -668,8 +669,12 @@ const OVERLOADED: StatusCode = match StatusCode::from_u16(529) {
 };
 
 /// The endpoint's streamed answer `response` as the Messages API's event stream.
-fn streamed(response: reqwest::Response, translator: Translator, name: &'static str) -> Response {
-    let queue: VecDeque<Event> = translator.start().into();
+fn streamed(
+    response: reqwest::Response,
+    translator: StreamTranslator,
+    name: &'static str,
+) -> Response {
+    let queue: VecDeque<SseEvent> = translator.start().into();
     let pump = Pump {
         response,
         translator,
@@ -691,8 +696,8 @@ fn streamed(response: reqwest::Response, translator: Translator, name: &'static 
 /// Reads the endpoint's stream on as the CLI reads the bridge's: one event at a time.
 struct Pump {
     response: reqwest::Response,
-    translator: Translator,
-    queue: VecDeque<Event>,
+    translator: StreamTranslator,
+    queue: VecDeque<SseEvent>,
     silent: Duration,
     name: &'static str,
 }
@@ -703,7 +708,7 @@ impl Pump {
             if let Some(event) = self.queue.pop_front() {
                 return Some((Ok(Bytes::from(event.to_sse())), self));
             }
-            if self.translator.done() {
+            if self.translator.is_done() {
                 return None;
             }
             match tokio::time::timeout(PING_EVERY, self.response.chunk()).await {
@@ -732,7 +737,7 @@ impl Pump {
                         );
                         self.translator.fail("api_error", &message)
                     } else {
-                        Event::ping()
+                        SseEvent::ping()
                     };
                     self.queue.push_back(event);
                 }
@@ -933,5 +938,23 @@ mod tests {
         assert_eq!(upstream.model_for("claude-haiku-4-5-20251001"), "small");
         assert_eq!(upstream.model_for("claude-opus-5-5"), "big");
         assert_eq!(upstream.dialect(), Dialect::Compatible);
+    }
+
+    #[test]
+    fn translation_errors_map_to_invalid_request_failure() {
+        let request: MessagesRequest = serde_json::from_value(json!({
+            "model": "m",
+            "messages": [{ "role": "user", "content": [
+                { "type": "image", "source": { "type": "file", "file_id": "file_1" } }
+            ]}]
+        }))
+        .unwrap();
+        let failure = translate(&request, "m", Dialect::OpenAi).unwrap_err();
+        assert_eq!(failure.kind, "invalid_request_error");
+        assert!(
+            failure.message.contains("only inline"),
+            "{}",
+            failure.message
+        );
     }
 }

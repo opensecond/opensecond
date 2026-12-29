@@ -3747,12 +3747,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-mcp-client"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "opensecond-mnemonic"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
 dependencies = [
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "opensecond-model-gateway"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+ "zeroize",
 ]
 
 [[package]]
@@ -4420,6 +4445,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensecond-push"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
+dependencies = [
+ "data-encoding",
+ "form_urlencoded",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "opensecond-rebac"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1#4c941104d1561df266c0380bb4489c5a896f87e1"
@@ -4622,6 +4660,8 @@ dependencies = [
  "opensecond-durable",
  "opensecond-fleet",
  "opensecond-identity",
+ "opensecond-mcp-client",
+ "opensecond-model-gateway",
  "opensecond-plugin-beliefs",
  "opensecond-plugin-briefings",
  "opensecond-plugin-calendar",
@@ -4650,6 +4690,7 @@ dependencies = [
  "opensecond-plugin-wake",
  "opensecond-plugin-workspace-transfer",
  "opensecond-provisioner",
+ "opensecond-push",
  "opensecond-relay",
  "opensecond-route",
  "opensecond-runner",

@@ -20,40 +20,47 @@ use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::Clock;
 use opensecond_core::live_activity::{
-    LiveActivityAttributes, LiveActivityEvent, LiveActivityPush, LiveActivityState, STALE_AFTER,
+    LiveActivityAttributes, LiveActivityEvent, LiveActivityPush, LiveActivityState,
 };
-use opensecond_core::push::{Alert, ApnsDevice, ApnsEnv, apns_token_gone};
-use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+use opensecond_core::push::{Alert, ApnsDevice, ApnsEnv};
+use opensecond_push::{
+    APNS_JWT_MAX_AGE_SECS, APNS_JWT_RENEW_BEFORE_EXPIRY_SECS, APNS_JWT_RENEWAL_SECS,
+    APNS_PRODUCTION_HOST, APNS_SANDBOX_HOST, ApnsToken as PushApnsToken, CachedToken, HttpMethod,
+    HttpRequest, JwtSigner as _, LIVE_ACTIVITY_END_KEPT_SECS, LIVE_ACTIVITY_STALE_SECS,
+    LIVE_ACTIVITY_TOPIC_SUFFIX, LiveActivityPayload, LiveActivityToken as PushLiveActivityToken,
+    PushHttpTransport as _, apns_host, assemble_jwt, build_alert_payload, build_alert_request,
+    build_apns_jwt_input, build_live_activity_payload, build_live_activity_request_for_token,
+    classify_apns_response, is_expired_provider_token, parse_pkcs8_pem,
+};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
-use super::http::{HttpClient, HttpError};
-use super::keys::{KeyError, KeyFile, base64url, pkcs8_der, signing_input};
-use super::{ApnsSender, Delivery};
-use crate::error::chain;
+use super::http::{HttpClient, HttpError, to_axum_request};
+use super::keys::{KeyError, KeyFile, RingJwtSigner, key_error_from_signing};
+use super::{ApnsSender, Delivery, from_push_delivery, to_push_alert, to_push_env, unix_secs};
 use crate::http::Protocol;
 
 /// The key's file name in the secrets directory.
 pub const KEY_FILE: &str = "apns-key.p8";
 
 /// Apple's service for development builds.
-pub const SANDBOX_HOST: &str = "https://api.sandbox.push.apple.com";
+pub const SANDBOX_HOST: &str = APNS_SANDBOX_HOST;
 
 /// Apple's service for release builds.
-pub const PRODUCTION_HOST: &str = "https://api.push.apple.com";
+pub const PRODUCTION_HOST: &str = APNS_PRODUCTION_HOST;
 
 /// How long a provider token is used before a new one is made (Apple takes one for an hour).
-pub const TOKEN_RENEWAL: SignedDuration = SignedDuration::from_mins(50);
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "APNS_JWT_RENEWAL_SECS is 50 minutes (3000 s), far below i64::MAX"
+)]
+pub const TOKEN_RENEWAL: SignedDuration = SignedDuration::from_secs(APNS_JWT_RENEWAL_SECS as i64);
 
 /// What a live activity's topic is: the app's bundle id with this after it.
-pub const LIVE_ACTIVITY_TOPIC: &str = ".push-type.liveactivity";
+pub const LIVE_ACTIVITY_TOPIC: &str = LIVE_ACTIVITY_TOPIC_SUFFIX;
 
 /// The app's type that decodes a live activity's attributes, named when a push starts one.
 pub const LIVE_ACTIVITY_ATTRIBUTES: &str = "OpenSecondActivityAttributes";
-
-/// How long Apple keeps trying to deliver a live activity's end to a phone that is off: as long
-/// as an activity can last.
-const END_KEPT: SignedDuration = SignedDuration::from_hours(8);
 
 /// What the APNs sender needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +87,7 @@ pub struct HttpApns {
     key: KeyFile,
     client: HttpClient,
     clock: Arc<dyn Clock>,
-    token: Mutex<Option<(String, Timestamp)>>,
+    token: Mutex<Option<CachedToken>>,
 }
 
 impl HttpApns {
@@ -99,29 +106,56 @@ impl HttpApns {
         })
     }
 
-    /// The provider token: the one made within [`TOKEN_RENEWAL`], or a new one from the key's
-    /// file ([`KeyFile`]: a key put there later is used without a restart).
-    async fn provider_token(&self) -> Result<String, KeyError> {
-        let now = self.clock.now();
-        if let Some((token, made)) = self.kept_token().as_ref()
-            && now - *made < TOKEN_RENEWAL
+    fn scope_key(&self) -> String {
+        format!("{}:{}", self.config.team_id, self.config.key_id)
+    }
+
+    /// The provider token: the cached one if still fresh, or a new one from the key's file
+    /// ([`KeyFile`]: a key put there later is used without a restart).
+    async fn provider_token(&self) -> Result<Zeroizing<String>, KeyError> {
+        let now_secs = unix_secs(self.clock.now());
+        let scope = self.scope_key();
+        if let Some(cached) = self.kept_token().as_ref()
+            && let Some(token) = cached.token_if_fresh_for(&scope, now_secs)
         {
-            return Ok(token.clone());
+            return Ok(Zeroizing::new(token.to_owned()));
         }
         let key = self.key.text().await?;
-        let token = provider_token(&key, &self.config.key_id, &self.config.team_id, now)
-            .inspect_err(|_| self.key.forget())?;
-        *self.kept_token() = Some((token.clone(), now));
+        let token = Zeroizing::new(
+            provider_token(
+                &key,
+                &self.config.key_id,
+                &self.config.team_id,
+                self.clock.now(),
+            )
+            .inspect_err(|_| self.key.forget())?,
+        );
+        let entry = CachedToken::new(
+            token.as_str(),
+            now_secs,
+            APNS_JWT_MAX_AGE_SECS,
+            APNS_JWT_RENEW_BEFORE_EXPIRY_SECS,
+        )
+        .with_scope_key(scope);
+        *self.kept_token() = Some(entry);
         Ok(token)
     }
 
-    fn kept_token(&self) -> std::sync::MutexGuard<'_, Option<(String, Timestamp)>> {
+    fn kept_token(&self) -> std::sync::MutexGuard<'_, Option<CachedToken>> {
         self.token.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn deliver(&self, device: &ApnsDevice, alert: &Alert) -> Delivery {
-        self.push(|token| request(device, &self.config.topic, token, &payload(alert)))
-            .await
+        let token = match self.provider_token().await {
+            Ok(token) => token,
+            Err(error) => return Delivery::Failed(format!("no provider token: {error}")),
+        };
+        let body = payload(alert);
+        let req = match alert_http_request(device, &self.config.topic, &token, alert, &body) {
+            Ok(req) => req,
+            Err(error) => return Delivery::Failed(format!("not a request: {error}")),
+        };
+        self.send_request(req).await
     }
 
     async fn deliver_live_activity(
@@ -129,34 +163,28 @@ impl HttpApns {
         device: &ApnsDevice,
         push: &LiveActivityPush,
     ) -> Delivery {
-        self.push(|token| live_activity_request(device, &self.config.topic, token, push))
-            .await
-    }
-
-    /// Sends the request `make` builds with the provider token, and reads Apple's answer.
-    async fn push(
-        &self,
-        make: impl FnOnce(&str) -> Result<Request<Bytes>, axum::http::Error> + Send,
-    ) -> Delivery {
         let token = match self.provider_token().await {
             Ok(token) => token,
             Err(error) => return Delivery::Failed(format!("no provider token: {error}")),
         };
-        let request = match make(&token) {
-            Ok(request) => request,
+        let req = match live_activity_http_request(device, &self.config.topic, &token, push) {
+            Ok(req) => req,
             Err(error) => return Delivery::Failed(format!("not a request: {error}")),
         };
+        self.send_request(req).await
+    }
+
+    /// Sends `request` over HTTP/2 and classifies Apple's response.
+    async fn send_request(&self, request: HttpRequest) -> Delivery {
         match self.client.send(request).await {
-            Ok(answer) if answer.status.is_success() => Delivery::Delivered,
-            Ok(answer) if apns_token_gone(answer.status.as_u16(), &answer.text) => Delivery::Gone,
-            Ok(answer) => {
-                if answer.text.contains("ExpiredProviderToken") {
+            Ok(response) => {
+                if is_expired_provider_token(&response) {
                     // The next push makes a new one.
                     *self.kept_token() = None;
                 }
-                Delivery::Failed(format!("APNs answered {}: {}", answer.status, answer.text))
+                from_push_delivery(classify_apns_response(&response))
             }
-            Err(error) => Delivery::Failed(chain(&error)),
+            Err(error) => Delivery::Failed(error.to_string()),
         }
     }
 }
@@ -191,21 +219,14 @@ pub fn provider_token(
     team_id: &str,
     issued_at: Timestamp,
 ) -> Result<String, KeyError> {
-    let random = SystemRandom::new();
-    let key = EcdsaKeyPair::from_pkcs8(
-        &ECDSA_P256_SHA256_FIXED_SIGNING,
-        &pkcs8_der(key_pem)?,
-        &random,
-    )
-    .map_err(|rejected| KeyError::Rejected(rejected.to_string()))?;
-    let signed = signing_input(
-        &json!({ "alg": "ES256", "kid": key_id }),
-        &json!({ "iss": team_id, "iat": issued_at.as_second() }),
-    );
-    let signature = key
-        .sign(&random, signed.as_bytes())
-        .map_err(|_| KeyError::Sign)?;
-    Ok(format!("{signed}.{}", base64url(signature.as_ref())))
+    let der = parse_pkcs8_pem(key_pem).map_err(|_| KeyError::NotPem)?;
+    let signing_input = build_apns_jwt_input(key_id, team_id, unix_secs(issued_at))
+        .map_err(key_error_from_signing)?;
+    let signature = RingJwtSigner
+        .sign_es256(&der, signing_input.as_bytes())
+        .map_err(key_error_from_signing)?;
+    let jwt = assemble_jwt(&signing_input, &signature).map_err(key_error_from_signing)?;
+    Ok(jwt.to_string())
 }
 
 /// What Apple is sent for `alert`: the alert with priority/interruption level, configured
@@ -213,42 +234,24 @@ pub fn provider_token(
 /// room metadata, and what a tap opens.
 #[must_use]
 pub fn payload(alert: &Alert) -> Value {
-    let mut aps = json!({
-        "alert": { "title": alert.title(), "body": alert.body() },
-        "thread-id": alert.thread(),
-        "interruption-level": alert.priority().apns_interruption_level(),
-    });
-    if let Some(sound) = alert.sound().apns_sound() {
-        aps["sound"] = json!(sound);
+    let mut value = build_alert_payload(&to_push_alert(alert, alert.sound().apns_sound()));
+    if let Value::Object(ref mut map) = value {
+        if let Some(room) = alert.room() {
+            let room_id = room.get();
+            map.insert("room".to_owned(), json!(room_id));
+            map.insert("room_id".to_owned(), json!(room_id));
+        }
+        if let Some(icon) = alert.icon() {
+            map.insert("room_icon".to_owned(), icon.to_json_value());
+        }
     }
-    if alert.icon().is_some() {
-        aps["mutable-content"] = json!(1);
-    }
-    let mut payload = json!({
-        "aps": aps,
-        "link": alert.link(),
-    });
-    if let Some(room) = alert.room() {
-        let room_id = room.get();
-        payload["room"] = json!(room_id);
-        payload["room_id"] = json!(room_id);
-    }
-    if let Some(name) = alert.room_name() {
-        payload["room_name"] = json!(name);
-    }
-    if let Some(icon) = alert.icon() {
-        payload["room_icon"] = icon.to_json_value();
-    }
-    payload
+    value
 }
 
 /// The host for a phone's service.
 #[must_use]
 pub fn host(env: ApnsEnv) -> &'static str {
-    match env {
-        ApnsEnv::Sandbox => SANDBOX_HOST,
-        ApnsEnv::Production => PRODUCTION_HOST,
-    }
+    apns_host(to_push_env(env))
 }
 
 /// The request that pushes `payload` to `device`, for the app `topic`, with the provider
@@ -280,40 +283,74 @@ pub fn request(
         .body(Bytes::from(payload.to_string()))
 }
 
+fn alert_http_request(
+    device: &ApnsDevice,
+    topic: &str,
+    token: &str,
+    alert: &Alert,
+    body: &Value,
+) -> Result<HttpRequest, String> {
+    if let Ok(apns_token) = PushApnsToken::parse(&device.token) {
+        let push_device = opensecond_push::ApnsDevice::new(apns_token, to_push_env(device.env));
+        let push_alert = to_push_alert(alert, alert.sound().apns_sound());
+        let mut req = build_alert_request(&push_device, topic, token, &push_alert)
+            .map_err(|err| err.to_string())?;
+        req.body = Some(body.to_string());
+        return Ok(req);
+    }
+    let priority = alert.priority().apns_priority();
+    Ok(HttpRequest {
+        method: HttpMethod::Post,
+        url: format!("{}/3/device/{}", host(device.env), device.token),
+        headers: vec![
+            ("authorization".to_owned(), format!("bearer {token}")),
+            ("apns-topic".to_owned(), topic.to_owned()),
+            ("apns-push-type".to_owned(), "alert".to_owned()),
+            ("apns-priority".to_owned(), priority.to_owned()),
+            ("content-type".to_owned(), "application/json".to_owned()),
+        ],
+        body: Some(body.to_string()),
+    })
+}
+
 /// What Apple is sent for a live activity's `push`: what it does, the state the activity shows
 /// from then on, and, for a start, the attributes and the alert the phone announces it with.
 #[must_use]
 pub fn live_activity_payload(push: &LiveActivityPush) -> Value {
-    let at = push.at.as_second();
-    let mut aps = json!({
-        "timestamp": at,
-        "content-state": content_state(&push.state, push.at),
-        "relevance-score": push.state.status.relevance(),
-    });
+    let mut value = build_live_activity_payload(&to_push_live_activity_payload(push));
+    if let LiveActivityEvent::Start(attributes) = &push.event {
+        value["aps"]["event"] = json!("start");
+        value["aps"]["attributes-type"] = json!(LIVE_ACTIVITY_ATTRIBUTES);
+        value["aps"]["attributes"] = attributes_json(attributes);
+        // The phone sends the server the token that updates this activity (iOS 18 asks for
+        // it to be said; iOS 17 always does).
+        value["aps"]["input-push-token"] = json!(1);
+        value["aps"]["alert"] = json!({
+            "title": push.state.title,
+            "body": push.state.step.as_deref().unwrap_or(&attributes.channel_title),
+        });
+    }
+    value
+}
+
+fn to_push_live_activity_payload(push: &LiveActivityPush) -> LiveActivityPayload {
+    let at = unix_secs(push.at);
+    let state = content_state(&push.state, push.at);
+    let relevance = push.state.status.relevance();
     match &push.event {
-        LiveActivityEvent::Start(attributes) => {
-            aps["event"] = json!("start");
-            aps["attributes-type"] = json!(LIVE_ACTIVITY_ATTRIBUTES);
-            aps["attributes"] = attributes_json(attributes);
-            // The phone sends the server the token that updates this activity (iOS 18 asks for
-            // it to be said; iOS 17 always does).
-            aps["input-push-token"] = json!(1);
-            aps["stale-date"] = json!(at + STALE_AFTER.as_secs());
-            aps["alert"] = json!({
-                "title": push.state.title,
-                "body": push.state.step.as_deref().unwrap_or(&attributes.channel_title),
-            });
-        }
-        LiveActivityEvent::Update => {
-            aps["event"] = json!("update");
-            aps["stale-date"] = json!(at + STALE_AFTER.as_secs());
-        }
+        LiveActivityEvent::Start(_) => LiveActivityPayload::update(at, state)
+            .with_relevance_score(relevance)
+            .with_stale_date(at.saturating_add(LIVE_ACTIVITY_STALE_SECS))
+            .with_urgent(true),
+        LiveActivityEvent::Update => LiveActivityPayload::update(at, state)
+            .with_relevance_score(relevance)
+            .with_stale_date(at.saturating_add(LIVE_ACTIVITY_STALE_SECS))
+            .with_urgent(push.urgent),
         LiveActivityEvent::End { dismiss_at } => {
-            aps["event"] = json!("end");
-            aps["dismissal-date"] = json!(dismiss_at.as_second());
+            LiveActivityPayload::end(at, state, Some(unix_secs(*dismiss_at)))
+                .with_relevance_score(relevance)
         }
     }
-    json!({ "aps": aps })
 }
 
 /// The attributes as the app's type decodes them.
@@ -350,6 +387,58 @@ fn content_state(state: &LiveActivityState, at: Timestamp) -> Value {
     json
 }
 
+fn live_activity_http_request(
+    device: &ApnsDevice,
+    topic: &str,
+    token: &str,
+    push: &LiveActivityPush,
+) -> Result<HttpRequest, String> {
+    let payload = to_push_live_activity_payload(push);
+    let body_json = live_activity_payload(push).to_string();
+    if let Ok(la_token) = PushLiveActivityToken::parse(&device.token) {
+        let mut req = build_live_activity_request_for_token(
+            &la_token,
+            to_push_env(device.env),
+            topic,
+            token,
+            &payload,
+        )
+        .map_err(|err| err.to_string())?;
+        if matches!(push.event, LiveActivityEvent::Start(_)) {
+            req.body = Some(body_json);
+        }
+        return Ok(req);
+    }
+    let ends = matches!(push.event, LiveActivityEvent::End { .. });
+    let priority = if push.urgent || push.event != LiveActivityEvent::Update {
+        "10"
+    } else {
+        "5"
+    };
+    let kept = if ends {
+        LIVE_ACTIVITY_END_KEPT_SECS
+    } else {
+        LIVE_ACTIVITY_STALE_SECS
+    };
+    let expiration = unix_secs(push.at).saturating_add(kept);
+    Ok(HttpRequest {
+        method: HttpMethod::Post,
+        url: format!("{}/3/device/{}", host(device.env), device.token),
+        headers: vec![
+            ("authorization".to_owned(), format!("bearer {token}")),
+            (
+                "apns-topic".to_owned(),
+                format!("{topic}{LIVE_ACTIVITY_TOPIC}"),
+            ),
+            ("apns-push-type".to_owned(), "liveactivity".to_owned()),
+            ("apns-priority".to_owned(), priority.to_owned()),
+            ("apns-expiration".to_owned(), expiration.to_string()),
+            ("content-type".to_owned(), "application/json".to_owned()),
+        ],
+        body: Some(body_json),
+    })
+}
+
 /// The request that sends a live activity's `push` to `device`, for the app `topic`, with the
 /// provider token `token`: at once when it is urgent, starts or ends the activity, else when
 /// the phone next wakes.
@@ -363,13 +452,21 @@ pub fn live_activity_request(
     token: &str,
     push: &LiveActivityPush,
 ) -> Result<Request<Bytes>, axum::http::Error> {
+    if let Ok(req) = live_activity_http_request(device, topic, token, push) {
+        return to_axum_request(req, axum::http::Version::HTTP_2);
+    }
     let ends = matches!(push.event, LiveActivityEvent::End { .. });
     let priority = if push.urgent || push.event != LiveActivityEvent::Update {
         "10"
     } else {
         "5"
     };
-    let kept = if ends { END_KEPT } else { STALE_AFTER };
+    let kept = if ends {
+        LIVE_ACTIVITY_END_KEPT_SECS
+    } else {
+        LIVE_ACTIVITY_STALE_SECS
+    };
+    let expiration = unix_secs(push.at).saturating_add(kept);
     Request::builder()
         .method(Method::POST)
         .uri(format!("{}/3/device/{}", host(device.env), device.token))
@@ -378,7 +475,7 @@ pub fn live_activity_request(
         .header("apns-topic", format!("{topic}{LIVE_ACTIVITY_TOPIC}"))
         .header("apns-push-type", "liveactivity")
         .header("apns-priority", priority)
-        .header("apns-expiration", push.at.as_second() + kept.as_secs())
+        .header("apns-expiration", expiration.to_string())
         .header(header::CONTENT_TYPE, "application/json")
         .body(Bytes::from(live_activity_payload(push).to_string()))
 }

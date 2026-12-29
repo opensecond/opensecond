@@ -1,120 +1,13 @@
-//! The coding-thread app's answers, read into typed values: the JSON-RPC answer around a tool's
-//! result, and each tool's result. A field the app may leave out is optional here; one it must
-//! send is required, so an answer that renames it is an error, not an empty value.
+//! The coding-thread app's tool answers, read into typed values. Envelope decoding and
+//! `isError` unwrapping live in `opensecond_mcp_client`. A field the app may leave out is
+//! optional here; one it must send is required, so an answer that renames it is an error, not an
+//! empty value.
 
 use opensecond_core::thread::ActivityItem;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{CodingAppError, ListedThread, Sent, ThreadPage};
-
-/// A JSON-RPC answer to a tool call.
-#[derive(Debug, Deserialize)]
-struct RpcAnswer {
-    /// The call failed before the tool ran (an unknown method, bad arguments).
-    #[serde(default)]
-    error: Option<RpcError>,
-    /// The tool's result.
-    #[serde(default)]
-    result: Option<CallResult>,
-}
-
-/// A JSON-RPC error.
-#[derive(Debug, Deserialize)]
-struct RpcError {
-    #[serde(default)]
-    message: Option<String>,
-}
-
-/// A tool's result: its content, and whether the tool failed.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CallResult {
-    #[serde(default)]
-    content: Vec<Content>,
-    #[serde(default)]
-    is_error: Option<bool>,
-}
-
-/// One part of a result's content; the app's tools answer with one text part holding JSON.
-#[derive(Debug, Deserialize)]
-struct Content {
-    #[serde(default)]
-    text: Option<String>,
-}
-
-/// A tool call's result from the answer's `body` (plain JSON, or the first `data:` line of an
-/// event stream), read as a `T` from the JSON of its first text content. A tool that failed
-/// answers with `isError` and its reason as that text (often `{ code, message }`).
-pub(super) fn tool_result<T: DeserializeOwned>(
-    machine: &str,
-    body: &str,
-) -> Result<T, CodingAppError> {
-    let unreadable = |reason: String| CodingAppError::Unreachable {
-        machine: machine.to_owned(),
-        reason,
-    };
-    let json = if body.trim_start().starts_with('{') {
-        body
-    } else {
-        body.lines()
-            .find_map(|line| line.strip_prefix("data:"))
-            .ok_or_else(|| unreadable("an answer the server can't read".to_owned()))?
-    };
-    let answer: RpcAnswer = serde_json::from_str(json)
-        .map_err(|error| unreadable(format!("an answer the server can't read: {error}")))?;
-    if let Some(error) = answer.error {
-        return Err(CodingAppError::Refused {
-            machine: machine.to_owned(),
-            reason: error.message.unwrap_or_else(|| "an error".to_owned()),
-        });
-    }
-    let result = answer.result.unwrap_or_default();
-    let said = result
-        .content
-        .into_iter()
-        .next()
-        .and_then(|first| first.text)
-        .unwrap_or_default();
-    if result.is_error == Some(true) {
-        return Err(CodingAppError::Refused {
-            machine: machine.to_owned(),
-            reason: refusal(&said),
-        });
-    }
-    serde_json::from_str(&said)
-        .map_err(|error| unreadable(format!("a result the server can't read: {error}")))
-}
-
-/// A failed tool's reason from its text: `code: message` when it is JSON with them, else the
-/// text, else a fixed sentence.
-fn refusal(said: &str) -> String {
-    #[derive(Deserialize)]
-    struct Failure {
-        #[serde(default)]
-        code: Option<String>,
-        #[serde(default)]
-        message: Option<String>,
-    }
-    let joined = serde_json::from_str::<Failure>(said)
-        .ok()
-        .map_or_default(|failure| {
-            [failure.code, failure.message]
-                .into_iter()
-                .flatten()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(": ")
-        });
-    if !joined.is_empty() {
-        joined
-    } else if !said.is_empty() {
-        said.to_owned()
-    } else {
-        "the coding-thread app refused it".to_owned()
-    }
-}
+use super::{ListedThread, Sent, ThreadPage};
 
 /// What the project list tool answers.
 #[derive(Debug, Deserialize)]
@@ -301,25 +194,45 @@ fn truthy(value: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use opensecond_mcp_client::{
+        HttpResponse, RequestId, decode_http_response, decode_tool_result, parse_tool_result,
+    };
+    use serde::de::DeserializeOwned;
     use serde_json::json;
 
     use super::*;
+    use crate::services::coding_app::CodingAppError;
+    use crate::services::coding_app::transport::map_error;
+
+    fn decode<T: DeserializeOwned>(machine: &str, body: &str) -> Result<T, CodingAppError> {
+        let id = RequestId::Number(1);
+        let response = HttpResponse::new(200, body);
+        let rpc = decode_http_response(&response, &id)
+            .and_then(opensecond_mcp_client::JsonRpcResponse::into_result)
+            .and_then(parse_tool_result)
+            .map_err(|err| map_error(machine, err.into()))?;
+        decode_tool_result(&rpc).map_err(|err| map_error(machine, err))
+    }
 
     fn result_of(value: &Value) -> String {
-        json!({ "result": { "content": [{ "type": "text", "text": value.to_string() }] } })
-            .to_string()
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": { "content": [{ "type": "text", "text": value.to_string() }] }
+        })
+        .to_string()
     }
 
     #[test]
     fn a_result_is_read_from_json_or_an_event_stream() {
         let body = result_of(&json!({ "projects": [{ "id": "p1", "title": "Example" }] }));
-        let listed: ProjectList = tool_result("m", &body).unwrap();
+        let listed: ProjectList = decode("m", &body).unwrap();
         assert_eq!(listed.projects[0].id, json!("p1"));
         let stream = format!("event: message\ndata: {body}\n\n");
-        let listed: ProjectList = tool_result("m", &stream).unwrap();
+        let listed: ProjectList = decode("m", &stream).unwrap();
         assert_eq!(listed.projects[0].title.as_deref(), Some("Example"));
         assert!(matches!(
-            tool_result::<ProjectList>("m", "nonsense"),
+            decode::<ProjectList>("m", "nonsense"),
             Err(CodingAppError::Unreachable { .. })
         ));
     }
@@ -327,43 +240,59 @@ mod tests {
     #[test]
     fn a_renamed_field_is_an_error_not_an_empty_value() {
         let renamed = result_of(&json!({ "threads": [{ "id": "mcp:a", "title": "Fix it" }] }));
-        let error = tool_result::<ThreadList>("laptop", &renamed).unwrap_err();
+        let error = decode::<ThreadList>("laptop", &renamed).unwrap_err();
         assert!(
             error.to_string().contains("missing field `threadId`"),
             "{error}"
         );
         let no_list = result_of(&json!({ "items": [] }));
-        assert!(tool_result::<ProjectList>("laptop", &no_list).is_err());
+        assert!(decode::<ProjectList>("laptop", &no_list).is_err());
         let untyped_item = result_of(&json!({ "items": [{ "kind": "user_message" }] }));
-        assert!(tool_result::<ReadAnswer>("laptop", &untyped_item).is_err());
+        assert!(decode::<ReadAnswer>("laptop", &untyped_item).is_err());
     }
 
     #[test]
     fn a_failed_tool_or_call_is_a_refusal_with_its_reason() {
-        let failed = json!({ "result": { "isError": true, "content": [{ "text":
-            "{\"code\":\"thread_not_found\",\"message\":\"No such thread\"}" }] } });
-        let error = tool_result::<Value>("laptop", &failed.to_string()).unwrap_err();
+        let failed = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": { "isError": true, "content": [{ "text":
+                "{\"code\":\"thread_not_found\",\"message\":\"No such thread\"}" }] }
+        });
+        let error = decode::<Value>("laptop", &failed.to_string()).unwrap_err();
         assert_eq!(
             error.to_string(),
             "laptop: thread_not_found: No such thread"
         );
-        let plain = json!({ "result": { "isError": true, "content": [{ "text": "busy" }] } });
+        let plain = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": { "isError": true, "content": [{ "text": "busy" }] }
+        });
         assert_eq!(
-            tool_result::<Value>("m", &plain.to_string())
+            decode::<Value>("m", &plain.to_string())
                 .unwrap_err()
                 .to_string(),
             "m: busy"
         );
-        let bare = json!({ "result": { "isError": true } });
+        let bare = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": { "isError": true }
+        });
         assert_eq!(
-            tool_result::<Value>("m", &bare.to_string())
+            decode::<Value>("m", &bare.to_string())
                 .unwrap_err()
                 .to_string(),
             "m: the coding-thread app refused it"
         );
-        let rpc = json!({ "error": { "code": -32601, "message": "Method not found" } });
+        let rpc = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": { "code": -32601, "message": "Method not found" }
+        });
         assert_eq!(
-            tool_result::<Value>("m", &rpc.to_string())
+            decode::<Value>("m", &rpc.to_string())
                 .unwrap_err()
                 .to_string(),
             "m: Method not found"

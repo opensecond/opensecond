@@ -1,19 +1,21 @@
-//! The MCP client the server reaches each machine's coding-thread app with: JSON-RPC over HTTP
-//! (the streamable transport). It opens a session per machine, sends the protocol version on
-//! every request, and opens a new session once when the app has forgotten its own.
+//! The MCP client the server reaches each machine's coding-thread app with: a `reqwest`
+//! implementation of [`McpHttpTransport`] wrapped in [`McpSessionClient`] (handling JSON-RPC 2.0
+//! framing, `Mcp-Session-Id` tracking, `MCP-Protocol-Version`, JSON/SSE decoding, single `404`
+//! session re-initialization, and tool result envelope unwrapping).
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use reqwest::Client;
-use serde_json::{Value, json};
+use opensecond_mcp_client::{
+    ClientInfo, HttpMethod, HttpRequest, HttpResponse, McpClientConfig, McpError, McpHttpTransport,
+    McpSessionClient, ProtocolError, TransportError,
+};
+use reqwest::{Client, Method};
+use serde::Deserialize;
 
 use super::CodingAppError;
+use crate::config::CodingAppMachine;
 use crate::http::{ClientError, Protocol, client, read_body};
-
-/// The MCP protocol version the server speaks to the app.
-const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// How long the session's opening may take.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -24,174 +26,157 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// The longest answer read from the app: a page of a thread's items, with room to spare.
 const ANSWER_LIMIT: usize = 8 * 1024 * 1024;
 
-/// An answer: its status, the session it names, and its body.
-struct Reply {
-    status: u16,
-    session: Option<String>,
-    body: String,
+/// Plugs the server's `reqwest::Client` into `opensecond_mcp_client`.
+#[derive(Clone, Debug)]
+pub(super) struct ReqwestTransport {
+    client: Client,
 }
 
-/// The MCP client, with each machine's session once it is open.
+impl McpHttpTransport for ReqwestTransport {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+        let method = match request.method {
+            HttpMethod::Get => Method::GET,
+            HttpMethod::Post => Method::POST,
+            HttpMethod::Delete => Method::DELETE,
+        };
+        let timeout = request_timeout(&request);
+        let mut builder = self.client.request(method, &request.url).timeout(timeout);
+        for (name, value) in &request.headers {
+            builder = builder.header(name, value);
+        }
+        if let Some(body) = request.body {
+            builder = builder.body(body);
+        }
+        let response = builder
+            .send()
+            .await
+            .map_err(|error| TransportError::new(crate::error::chain(&error)))?;
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|val| (name.as_str().to_owned(), val.to_owned()))
+            })
+            .collect::<Vec<_>>();
+        let body = read_body(response, ANSWER_LIMIT)
+            .await
+            .map_err(|error| TransportError::new(crate::error::chain(&error)))?;
+        if body.cut {
+            return Err(TransportError::new(format!(
+                "an answer over {ANSWER_LIMIT} bytes"
+            )));
+        }
+        Ok(HttpResponse::from_bytes(status, body.bytes).with_headers(headers))
+    }
+}
+
+/// Uses [`OPEN_TIMEOUT`] for session handshake calls and [`CALL_TIMEOUT`] for tool calls.
+fn request_timeout(request: &HttpRequest) -> Duration {
+    #[derive(Deserialize)]
+    struct MethodPeek<'a> {
+        #[serde(default)]
+        method: Option<&'a str>,
+    }
+
+    match request
+        .body
+        .as_deref()
+        .and_then(|body| serde_json::from_str::<MethodPeek<'_>>(body).ok())
+        .and_then(|peek| peek.method)
+    {
+        Some("initialize" | "notifications/initialized") => OPEN_TIMEOUT,
+        _ => CALL_TIMEOUT,
+    }
+}
+
+/// One [`McpSessionClient`] per configured machine, sharing the server's HTTP client pool.
 #[derive(Debug)]
 pub(super) struct Transport {
-    client: Client,
-    sessions: Mutex<HashMap<String, String>>,
+    clients: HashMap<String, McpSessionClient<ReqwestTransport>>,
 }
 
 impl Transport {
-    /// A client with no session open.
-    pub(super) fn new() -> Result<Self, ClientError> {
-        Ok(Self {
-            client: client(Protocol::Any)?,
-            sessions: Mutex::new(HashMap::new()),
-        })
+    /// Builds a session client for each configured machine with no open session yet.
+    pub(super) fn new(machines: &[CodingAppMachine]) -> Result<Self, ClientError> {
+        let http = client(Protocol::Any)?;
+        let client_info = ClientInfo::new("opensecond", env!("CARGO_PKG_VERSION"));
+        let clients = machines
+            .iter()
+            .map(|machine| {
+                let config = McpClientConfig::new(machine.url.clone(), client_info.clone());
+                let session = McpSessionClient::new(
+                    ReqwestTransport {
+                        client: http.clone(),
+                    },
+                    config,
+                );
+                (machine.name.clone(), session)
+            })
+            .collect();
+        Ok(Self { clients })
     }
 
-    /// Calls the tool `name` with `arguments` on `machine`'s app at `url`, sending `token` as
-    /// the bearer, and answers the reply's body (the JSON-RPC answer, plain or as an event
-    /// stream).
-    pub(super) async fn call(
+    /// Returns the session client for `machine`, or [`CodingAppError::UnknownMachine`].
+    pub(super) fn client(
         &self,
         machine: &str,
-        url: &str,
-        token: Option<&str>,
-        name: &str,
-        arguments: &Value,
-    ) -> Result<String, CodingAppError> {
-        let message = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": { "name": name, "arguments": arguments },
-        });
-        let unreachable = |reason: String| CodingAppError::Unreachable {
-            machine: machine.to_owned(),
-            reason,
-        };
-        let mut retried = false;
-        loop {
-            let session = match self.session(machine) {
-                Some(session) => session,
-                None => self.open(machine, url, token).await?,
-            };
-            let reply = self
-                .post(url, token, Some(&session), &message, CALL_TIMEOUT)
-                .await
-                .map_err(unreachable)?;
-            if matches!(reply.status, 400 | 404) {
-                // The app restarted and forgot the session: a new one, once.
-                self.set_session(machine, None);
-                if !retried {
-                    retried = true;
-                    continue;
-                }
-            }
-            if !(200..300).contains(&reply.status) {
-                return Err(unreachable(format!(
-                    "the coding-thread app said {}",
-                    reply.status
-                )));
-            }
-            return Ok(reply.body);
-        }
-    }
-
-    /// Opens an MCP session on `machine`.
-    async fn open(
-        &self,
-        machine: &str,
-        url: &str,
-        token: Option<&str>,
-    ) -> Result<String, CodingAppError> {
-        let unreachable = |reason: String| CodingAppError::Unreachable {
-            machine: machine.to_owned(),
-            reason,
-        };
-        let hello = json!({
-            "jsonrpc": "2.0",
-            "id": 0,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": { "name": "opensecond", "version": env!("CARGO_PKG_VERSION") },
-            },
-        });
-        let reply = self
-            .post(url, token, None, &hello, OPEN_TIMEOUT)
-            .await
-            .map_err(unreachable)?;
-        let session = reply
-            .session
-            .filter(|_| (200..300).contains(&reply.status))
-            .filter(|session| !session.is_empty())
-            .ok_or_else(|| unreachable(format!("the coding-thread app said {}", reply.status)))?;
-        let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-        self.post(url, token, Some(&session), &ready, OPEN_TIMEOUT)
-            .await
-            .map_err(unreachable)?;
-        self.set_session(machine, Some(session.clone()));
-        Ok(session)
-    }
-
-    async fn post(
-        &self,
-        url: &str,
-        token: Option<&str>,
-        session: Option<&str>,
-        body: &Value,
-        timeout: Duration,
-    ) -> Result<Reply, String> {
-        let mut request = self
-            .client
-            .post(url)
-            .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", PROTOCOL_VERSION)
-            .header("Content-Type", "application/json")
-            .timeout(timeout)
-            .body(body.to_string());
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
-        }
-        if let Some(session) = session {
-            request = request.header("Mcp-Session-Id", session);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| crate::error::chain(&error))?;
-        let status = response.status().as_u16();
-        let session = response
-            .headers()
-            .get("mcp-session-id")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let body = read_body(response, ANSWER_LIMIT)
-            .await
-            .map_err(|error| crate::error::chain(&error))?;
-        if body.cut {
-            return Err(format!("an answer over {ANSWER_LIMIT} bytes"));
-        }
-        Ok(Reply {
-            status,
-            session,
-            body: body.text(),
-        })
-    }
-
-    fn session(&self, machine: &str) -> Option<String> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    ) -> Result<&McpSessionClient<ReqwestTransport>, CodingAppError> {
+        self.clients
             .get(machine)
-            .cloned()
+            .ok_or(CodingAppError::UnknownMachine)
     }
+}
 
-    fn set_session(&self, machine: &str, session: Option<String>) {
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        match session {
-            Some(session) => sessions.insert(machine.to_owned(), session),
-            None => sessions.remove(machine),
-        };
+/// Maps an [`McpError`] into the server's [`CodingAppError`] with the existing user-facing text.
+pub(super) fn map_error(machine: &str, error: McpError) -> CodingAppError {
+    match error {
+        McpError::Transport(err) => CodingAppError::Unreachable {
+            machine: machine.to_owned(),
+            reason: err.message().to_owned(),
+        },
+        McpError::HttpStatus { status, .. } => CodingAppError::Unreachable {
+            machine: machine.to_owned(),
+            reason: format!("the coding-thread app said {status}"),
+        },
+        McpError::ToolRefused(refused) => {
+            let reason = if refused.code.is_none()
+                && refused.raw_text.is_none()
+                && refused.message == "tool refused the call"
+            {
+                "the coding-thread app refused it".to_owned()
+            } else {
+                refused.to_string()
+            };
+            CodingAppError::Refused {
+                machine: machine.to_owned(),
+                reason,
+            }
+        }
+        McpError::Protocol(ProtocolError::RpcError { message, .. }) => CodingAppError::Refused {
+            machine: machine.to_owned(),
+            reason: message,
+        },
+        McpError::Protocol(ProtocolError::InvalidToolResult { reason }) => {
+            CodingAppError::Unreachable {
+                machine: machine.to_owned(),
+                reason: format!("a result the server can't read: {reason}"),
+            }
+        }
+        McpError::Protocol(err) => CodingAppError::Unreachable {
+            machine: machine.to_owned(),
+            reason: format!("an answer the server can't read: {err}"),
+        },
+        McpError::TokenParse(err) => CodingAppError::Unreachable {
+            machine: machine.to_owned(),
+            reason: format!("invalid tokens file: {err}"),
+        },
+        other => CodingAppError::Unreachable {
+            machine: machine.to_owned(),
+            reason: other.to_string(),
+        },
     }
 }

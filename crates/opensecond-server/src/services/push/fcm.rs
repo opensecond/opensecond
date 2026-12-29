@@ -13,20 +13,25 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use axum::body::Bytes;
-use axum::http::{Method, Request, StatusCode, header};
 use futures_util::future::BoxFuture;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use opensecond_core::Clock;
-use opensecond_core::push::{Alert, fcm_token_gone};
-use ring::rand::SystemRandom;
-use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+use opensecond_core::push::Alert;
+use opensecond_push::{
+    CachedToken, CredentialError, DEFAULT_FCM_SEND_BASE, DEFAULT_FCM_TOKEN_URI,
+    FCM_MESSAGING_SCOPE, FcmEndpoints as PushFcmEndpoints, FcmServiceAccount,
+    FcmToken as PushFcmToken, HttpMethod, HttpRequest, JwtSigner as _, PushError,
+    PushHttpTransport as _, TransportError, assemble_jwt, build_fcm_jwt_input,
+    build_message_payload, build_message_request, build_token_exchange_request,
+    classify_fcm_response, parse_token_exchange_response,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use super::http::{HttpClient, HttpError};
-use super::keys::{KeyError, KeyFile, base64url, pkcs8_der, signing_input};
-use super::{Delivery, FcmSender};
+use super::keys::{KeyError, KeyFile, RingJwtSigner, key_error_from_signing};
+use super::{Delivery, FcmSender, from_push_delivery, to_push_alert, unix_secs};
 use crate::error::chain;
 use crate::http::Protocol;
 
@@ -34,22 +39,10 @@ use crate::http::Protocol;
 pub const ACCOUNT_FILE: &str = "fcm-service-account.json";
 
 /// The scope FCM's access tokens need.
-pub const MESSAGING_SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
+pub const MESSAGING_SCOPE: &str = FCM_MESSAGING_SCOPE;
 
-/// The grant type of a JWT traded for an access token (RFC 7523).
-const JWT_BEARER_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
-
-/// How long the signed assertion is valid: the longest Google takes.
-const ASSERTION_LIFETIME: SignedDuration = SignedDuration::from_hours(1);
-
-/// An access token's lifetime when Google's answer doesn't give one.
-const DEFAULT_TOKEN_LIFETIME: SignedDuration = SignedDuration::from_hours(1);
-
-/// How long before its expiry an access token is renewed.
-const RENEW_BEFORE_EXPIRY: SignedDuration = SignedDuration::from_mins(5);
-
-/// The longest refusal text kept for a log line.
-const LOGGED_REPLY_LIMIT: usize = 300;
+/// Valid 32-char placeholder used only when formatting payloads for short test tokens.
+const PLACEHOLDER_TOKEN: &str = "00000000000000000000000000000000";
 
 /// Where the sender gets tokens and sends messages: Google's, or a stand-in's in tests.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,8 +57,8 @@ impl Default for FcmEndpoints {
     /// Google's.
     fn default() -> Self {
         Self {
-            token_url: "https://oauth2.googleapis.com/token".to_owned(),
-            send_base: "https://fcm.googleapis.com".to_owned(),
+            token_url: DEFAULT_FCM_TOKEN_URI.to_owned(),
+            send_base: DEFAULT_FCM_SEND_BASE.to_owned(),
         }
     }
 }
@@ -74,7 +67,11 @@ impl FcmEndpoints {
     /// Where messages for `project` go.
     #[must_use]
     pub fn send_url(&self, project: &str) -> String {
-        format!("{}/v1/projects/{project}/messages:send", self.send_base)
+        PushFcmEndpoints {
+            token_uri: self.token_url.clone(),
+            send_base: self.send_base.clone(),
+        }
+        .send_url(project)
     }
 }
 
@@ -104,23 +101,30 @@ impl fmt::Debug for ServiceAccount {
 
 impl ServiceAccount {
     /// The account in a key file's text, when it has what FCM needs (a project, an address
-    /// and a key, none of them empty).
+    /// and a PKCS #8 PEM private key, none of them empty).
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let account: Self = serde_json::from_str(text).ok()?;
-        let complete = !account.project_id.is_empty()
-            && !account.client_email.is_empty()
-            && !account.private_key.is_empty();
-        complete.then_some(account)
+        let validated = FcmServiceAccount::from_json(text).ok()?;
+        let mut raw: Self = serde_json::from_str(text).ok()?;
+        validated.project_id().clone_into(&mut raw.project_id);
+        validated.client_email().clone_into(&mut raw.client_email);
+        validated
+            .private_key_id()
+            .unwrap_or_default()
+            .clone_into(&mut raw.private_key_id);
+        Some(raw)
     }
-}
 
-/// An access token, whose account it is for, and when to get a new one.
-#[derive(Clone, Debug)]
-struct KeptToken {
-    value: String,
-    client_email: String,
-    renew_at: Timestamp,
+    fn to_push_account(&self, token_uri: &str) -> Result<FcmServiceAccount, CredentialError> {
+        let private_key_id = (!self.private_key_id.is_empty()).then(|| self.private_key_id.clone());
+        FcmServiceAccount::from_pem(
+            &self.project_id,
+            &self.client_email,
+            private_key_id,
+            token_uri,
+            &self.private_key,
+        )
+    }
 }
 
 /// Why no access token was had.
@@ -129,9 +133,9 @@ enum TokenError {
     #[error("no assertion")]
     Assertion(#[source] KeyError),
     #[error("not a request")]
-    Request(#[source] axum::http::Error),
+    Request(#[source] PushError),
     #[error("the token endpoint was not reached")]
-    Http(#[source] HttpError),
+    Http(#[source] TransportError),
     #[error("Google's token endpoint answered {0}")]
     Refused(String),
 }
@@ -148,7 +152,7 @@ pub struct HttpFcm {
     endpoints: FcmEndpoints,
     client: HttpClient,
     clock: Arc<dyn Clock>,
-    token: Mutex<Option<KeptToken>>,
+    token: Mutex<Option<CachedToken>>,
 }
 
 impl HttpFcm {
@@ -172,60 +176,40 @@ impl HttpFcm {
         })
     }
 
-    async fn account(&self) -> Option<ServiceAccount> {
-        ServiceAccount::parse(&self.account_file.text().await.ok()?)
+    async fn account(&self) -> Option<FcmServiceAccount> {
+        let text = self.account_file.text().await.ok()?;
+        let raw = ServiceAccount::parse(&text)?;
+        raw.to_push_account(&self.endpoints.token_url).ok()
     }
 
-    fn kept(&self) -> std::sync::MutexGuard<'_, Option<KeptToken>> {
+    fn kept(&self) -> std::sync::MutexGuard<'_, Option<CachedToken>> {
         self.token.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// An access token for `account`: the one kept, or a new one when it is about to expire.
-    async fn access_token(&self, account: &ServiceAccount) -> Result<String, TokenError> {
-        let now = self.clock.now();
+    async fn access_token(
+        &self,
+        account: &FcmServiceAccount,
+    ) -> Result<Zeroizing<String>, TokenError> {
+        let now_secs = unix_secs(self.clock.now());
+        let scope = account.client_email();
         if let Some(kept) = self.kept().as_ref()
-            && kept.client_email == account.client_email
-            && now < kept.renew_at
+            && let Some(token) = kept.token_if_fresh_for(scope, now_secs)
         {
-            return Ok(kept.value.clone());
+            return Ok(Zeroizing::new(token.to_owned()));
         }
-        let assertion =
-            assertion(account, &self.endpoints.token_url, now).map_err(TokenError::Assertion)?;
-        let form = form_urlencoded::Serializer::new(String::new())
-            .append_pair("grant_type", JWT_BEARER_GRANT)
-            .append_pair("assertion", &assertion)
-            .finish();
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri(&self.endpoints.token_url)
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Bytes::from(form))
+        let assertion = sign_assertion(account, now_secs).map_err(TokenError::Assertion)?;
+        let request = build_token_exchange_request(&self.endpoints.token_url, &assertion)
             .map_err(TokenError::Request)?;
-        let answer = self.client.send(request).await.map_err(TokenError::Http)?;
-        let granted: Option<Granted> = answer
-            .status
-            .is_success()
-            .then(|| serde_json::from_str(&answer.text).ok())
-            .flatten();
-        let Some(granted) = granted.filter(|granted| !granted.access_token.is_empty()) else {
-            // Only a refusal's text is logged: a success carries the token.
-            let said = if answer.status.is_success() {
-                answer.status.to_string()
-            } else {
-                format!("{}: {}", answer.status, cut(&answer.text))
-            };
-            return Err(TokenError::Refused(said));
-        };
-        let lifetime = granted
-            .expires_in
-            .filter(|seconds| *seconds > 0)
-            .map_or(DEFAULT_TOKEN_LIFETIME, SignedDuration::from_secs);
-        *self.kept() = Some(KeptToken {
-            value: granted.access_token.clone(),
-            client_email: account.client_email.clone(),
-            renew_at: now + lifetime - RENEW_BEFORE_EXPIRY,
-        });
-        Ok(granted.access_token)
+        let response = self.client.send(request).await.map_err(TokenError::Http)?;
+        let cached = parse_token_exchange_response(&response, now_secs, Some(scope))
+            .map_err(|err| TokenError::Refused(err.to_string()))?;
+        let token = cached
+            .token_if_fresh(now_secs)
+            .ok_or_else(|| TokenError::Refused("fresh token is not valid".to_owned()))?
+            .to_owned();
+        *self.kept() = Some(cached);
+        Ok(Zeroizing::new(token))
     }
 
     async fn deliver(&self, token: &str, alert: &Alert) -> Delivery {
@@ -242,31 +226,20 @@ impl HttpFcm {
                 return Delivery::Failed(chain(&error));
             }
         };
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri(self.endpoints.send_url(&account.project_id))
-            .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Bytes::from(message(token, alert).to_string()));
-        let request = match request {
+        let send_url = self.endpoints.send_url(account.project_id());
+        let request = match message_http_request(&send_url, &bearer, token, alert) {
             Ok(request) => request,
             Err(error) => return Delivery::Failed(format!("not a request: {error}")),
         };
         match self.client.send(request).await {
-            Ok(answer) if answer.status.is_success() => Delivery::Delivered,
-            Ok(answer) if fcm_token_gone(&answer.text) => Delivery::Gone,
-            Ok(answer) => {
-                if answer.status == StatusCode::UNAUTHORIZED {
+            Ok(response) => {
+                if response.status == 401 {
                     // The next push gets a new one.
                     *self.kept() = None;
                 }
-                Delivery::Failed(format!(
-                    "FCM answered {}: {}",
-                    answer.status,
-                    cut(&answer.text)
-                ))
+                from_push_delivery(classify_fcm_response(&response))
             }
-            Err(error) => Delivery::Failed(chain(&error)),
+            Err(error) => Delivery::Failed(error.to_string()),
         }
     }
 }
@@ -281,14 +254,6 @@ impl FcmSender for HttpFcm {
     }
 }
 
-/// What Google's token endpoint answers.
-#[derive(Deserialize)]
-struct Granted {
-    #[serde(default)]
-    access_token: String,
-    expires_in: Option<i64>,
-}
-
 /// The JWT Google's token endpoint trades for an access token: `{alg: RS256, typ: JWT, kid}`
 /// and `{iss, scope, aud, iat, exp}`, signed with the service account's key.
 ///
@@ -300,27 +265,73 @@ pub fn assertion(
     audience: &str,
     issued_at: Timestamp,
 ) -> Result<String, KeyError> {
-    let key = RsaKeyPair::from_pkcs8(&pkcs8_der(&account.private_key)?)
-        .map_err(|rejected| KeyError::Rejected(rejected.to_string()))?;
-    let signed = signing_input(
-        &json!({ "alg": "RS256", "typ": "JWT", "kid": account.private_key_id }),
-        &json!({
-            "iss": account.client_email,
-            "scope": MESSAGING_SCOPE,
-            "aud": audience,
-            "iat": issued_at.as_second(),
-            "exp": (issued_at + ASSERTION_LIFETIME).as_second(),
-        }),
-    );
-    let mut signature = vec![0; key.public().modulus_len()];
-    key.sign(
-        &RSA_PKCS1_SHA256,
-        &SystemRandom::new(),
-        signed.as_bytes(),
-        &mut signature,
-    )
-    .map_err(|_| KeyError::Sign)?;
-    Ok(format!("{signed}.{}", base64url(&signature)))
+    let push_account = account
+        .to_push_account(audience)
+        .map_err(|_| KeyError::NotPem)?;
+    sign_assertion(&push_account, unix_secs(issued_at)).map(|jwt| jwt.to_string())
+}
+
+fn sign_assertion(
+    account: &FcmServiceAccount,
+    issued_at_unix_secs: u64,
+) -> Result<Zeroizing<String>, KeyError> {
+    let signing_input =
+        build_fcm_jwt_input(account, issued_at_unix_secs).map_err(key_error_from_signing)?;
+    let signature = RingJwtSigner
+        .sign_rs256(account.private_key_der(), signing_input.as_bytes())
+        .map_err(key_error_from_signing)?;
+    assemble_jwt(&signing_input, &signature).map_err(key_error_from_signing)
+}
+
+fn build_push_alert(alert: &Alert) -> (opensecond_push::Alert, &'static str) {
+    let channel_id = alert.sound().fcm_channel(alert.priority());
+    let mut push_alert = to_push_alert(alert, alert.sound().fcm_sound())
+        .with_data("sound", alert.sound().as_str())
+        .with_data("channel_id", channel_id);
+    if let Some(room) = alert.room() {
+        let room_id = room.to_string();
+        push_alert = push_alert
+            .with_data("room", room_id.clone())
+            .with_data("room_id", room_id);
+    }
+    if let Some(icon) = alert.icon() {
+        push_alert = push_alert.with_data("room_icon", icon.to_json_value().to_string());
+    }
+    (push_alert, channel_id)
+}
+
+fn patch_fcm_payload(value: &mut Value, channel_id: &str, has_room: bool) {
+    if let Some(notification) = value["message"]["android"]["notification"].as_object_mut() {
+        notification.insert("channel_id".to_owned(), json!(channel_id));
+        if !has_room {
+            notification.remove("tag");
+        }
+    }
+}
+
+fn message_http_request(
+    send_url: &str,
+    bearer: &str,
+    token: &str,
+    alert: &Alert,
+) -> Result<HttpRequest, String> {
+    let body = message(token, alert).to_string();
+    if let Ok(fcm_token) = PushFcmToken::parse(token) {
+        let (push_alert, _) = build_push_alert(alert);
+        let mut req = build_message_request(send_url, bearer, &fcm_token, &push_alert)
+            .map_err(|err| err.to_string())?;
+        req.body = Some(body);
+        return Ok(req);
+    }
+    Ok(HttpRequest {
+        method: HttpMethod::Post,
+        url: send_url.to_owned(),
+        headers: vec![
+            ("authorization".to_owned(), format!("Bearer {bearer}")),
+            ("content-type".to_owned(), "application/json".to_owned()),
+        ],
+        body: Some(body),
+    })
 }
 
 /// FCM's message for one phone. The notification shows by itself while the app is closed;
@@ -328,53 +339,16 @@ pub fn assertion(
 /// channel id, room metadata, and optional `room_icon` JSON.
 #[must_use]
 pub fn message(token: &str, alert: &Alert) -> Value {
-    let channel_id = alert.sound().fcm_channel(alert.priority());
-    let mut data = json!({
-        "link": alert.link(),
-        "thread": alert.thread(),
-        "group": alert.thread(),
-        "priority": alert.priority().as_str(),
-        "sound": alert.sound().as_str(),
-        "channel_id": channel_id,
-    });
-    if let Some(room) = alert.room() {
-        let room_id = room.to_string();
-        data["room"] = json!(room_id);
-        data["room_id"] = json!(room_id);
+    let (push_alert, channel_id) = build_push_alert(alert);
+    let parsed = PushFcmToken::parse(token);
+    let fallback = PushFcmToken::parse(PLACEHOLDER_TOKEN);
+    let Some(fcm_token) = parsed.as_ref().ok().or(fallback.as_ref().ok()) else {
+        return Value::Null;
+    };
+    let mut value = build_message_payload(fcm_token, &push_alert);
+    if parsed.is_err() {
+        value["message"]["token"] = json!(token);
     }
-    if let Some(name) = alert.room_name() {
-        data["room_name"] = json!(name);
-    }
-    if let Some(icon) = alert.icon() {
-        data["room_icon"] = json!(icon.to_json_value().to_string());
-    }
-    let mut android_notification = json!({
-        "channel_id": channel_id,
-        "notification_priority": alert.priority().fcm_notification_priority(),
-    });
-    if alert.room().is_some() {
-        android_notification["tag"] = json!(alert.thread());
-    }
-    if let Some(sound) = alert.sound().fcm_sound() {
-        android_notification["sound"] = json!(sound);
-    }
-    json!({
-        "message": {
-            "token": token,
-            "notification": { "title": alert.title(), "body": alert.body() },
-            "data": data,
-            "android": {
-                "priority": alert.priority().fcm_priority(),
-                "notification": android_notification,
-            },
-        },
-    })
-}
-
-/// The start of `text`, for a log line.
-fn cut(text: &str) -> &str {
-    match text.char_indices().nth(LOGGED_REPLY_LIMIT) {
-        Some((at, _)) => &text[..at],
-        None => text,
-    }
+    patch_fcm_payload(&mut value, channel_id, alert.room().is_some());
+    value
 }

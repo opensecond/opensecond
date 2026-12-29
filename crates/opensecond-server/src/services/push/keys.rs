@@ -1,14 +1,19 @@
 //! What the push services' tokens are made of: key files, PEM keys, base64url and compact JWTs
-//! signed with ring.
+//! signed with ring through [`opensecond_push::JwtSigner`].
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::Clock;
+use opensecond_push::{
+    JwtSigner, SigningError, base64url_encode, encode_jwt_signing_input, parse_pkcs8_pem,
+};
+use ring::rand::SystemRandom;
+use ring::signature::{
+    ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, RSA_PKCS1_SHA256, RsaKeyPair,
+};
 use serde_json::Value;
 
 /// Why a signed token could not be made.
@@ -29,39 +34,67 @@ pub enum KeyError {
     Sign,
 }
 
+/// Maps an [`opensecond_push::SigningError`] to [`KeyError`].
+pub(crate) fn key_error_from_signing(err: SigningError) -> KeyError {
+    match err {
+        SigningError::InvalidKey(reason) => KeyError::Rejected(reason),
+        _ => KeyError::Sign,
+    }
+}
+
+/// `ring`-backed [`JwtSigner`] producing `ES256` (APNs) and `RS256` (FCM) signatures.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RingJwtSigner;
+
+impl JwtSigner for RingJwtSigner {
+    fn sign_es256(&self, pkcs8_der: &[u8], input: &[u8]) -> Result<Vec<u8>, SigningError> {
+        let random = SystemRandom::new();
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8_der, &random)
+            .map_err(|rejected| SigningError::InvalidKey(rejected.to_string()))?;
+        let signature = key
+            .sign(&random, input)
+            .map_err(|_| SigningError::SignFailed("ES256 signing failed".to_owned()))?;
+        Ok(signature.as_ref().to_vec())
+    }
+
+    fn sign_rs256(&self, pkcs8_der: &[u8], input: &[u8]) -> Result<Vec<u8>, SigningError> {
+        let key = RsaKeyPair::from_pkcs8(pkcs8_der)
+            .map_err(|rejected| SigningError::InvalidKey(rejected.to_string()))?;
+        let mut signature = vec![0; key.public().modulus_len()];
+        key.sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            input,
+            &mut signature,
+        )
+        .map_err(|_| SigningError::SignFailed("RS256 signing failed".to_owned()))?;
+        Ok(signature)
+    }
+}
+
 /// The DER bytes of the PEM `PRIVATE KEY` block in `text` (a PKCS #8 key, as Apple's `.p8`
 /// files and Google's service account keys hold).
 ///
 /// # Errors
 ///
-/// [`KeyError::NotPem`] when `text` holds no such block, or its body is not base64.
+/// [`KeyError::NotPem`] when `text` holds no valid PKCS #8 PEM block.
 pub fn pkcs8_der(text: &str) -> Result<Vec<u8>, KeyError> {
-    const BEGIN: &str = "-----BEGIN PRIVATE KEY-----";
-    const END: &str = "-----END PRIVATE KEY-----";
-    let start = text.find(BEGIN).ok_or(KeyError::NotPem)? + BEGIN.len();
-    let length = text[start..].find(END).ok_or(KeyError::NotPem)?;
-    let body: String = text[start..start + length]
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace())
-        .collect();
-    STANDARD.decode(body).map_err(|_| KeyError::NotPem)
+    parse_pkcs8_pem(text)
+        .map(|der| der.to_vec())
+        .map_err(|_| KeyError::NotPem)
 }
 
 /// `bytes` in base64url without padding, as JWTs write them.
 #[must_use]
 pub fn base64url(bytes: &[u8]) -> String {
-    URL_SAFE_NO_PAD.encode(bytes)
+    base64url_encode(bytes)
 }
 
 /// The signed part of a compact JWT: its header and claims, each base64url-encoded JSON,
 /// joined by a dot.
 #[must_use]
 pub fn signing_input(header: &Value, claims: &Value) -> String {
-    format!(
-        "{}.{}",
-        base64url(header.to_string().as_bytes()),
-        base64url(claims.to_string().as_bytes())
-    )
+    encode_jwt_signing_input(header, claims).unwrap_or_default()
 }
 
 /// How long a key file's text, once read, is used before the file is read again.
