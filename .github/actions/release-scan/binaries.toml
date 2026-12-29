@@ -92,3 +92,11 @@ condition = "AND"
 paths = ['''\.strings\.txt$''']
 regexTarget = "match"
 regexes = ['''@[A-Za-z0-9-]+\.[a-z]?[A-Z][A-Za-z]*$''']
+
+[[allowlists]]
+description = "Concatenated shell-arg leak-detector literals (` --`, ` -H `, ` -X `, ` -d `, ` -s `, `token=`, `api_key=`, `curl `) in opensecond-core live_delivery.rs, which gitleaks generic-api-key misreads as a secret assigned to `token=`"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''\.strings\.txt$''']
+regexTarget = "line"
+regexes = [''' -- -H  -X  -d  -s token[=]api_key[=]curl ''']
