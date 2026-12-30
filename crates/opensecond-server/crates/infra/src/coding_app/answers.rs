@@ -201,8 +201,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::services::coding_app::CodingAppError;
-    use crate::services::coding_app::transport::map_error;
+    use crate::coding_app::CodingAppError;
+    use crate::coding_app::transport::map_error;
 
     fn decode<T: DeserializeOwned>(machine: &str, body: &str) -> Result<T, CodingAppError> {
         let id = RequestId::Number(1);

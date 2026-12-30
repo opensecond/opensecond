@@ -6,9 +6,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use opensecond_api::setup::{SetupItemId, SetupPage, SetupState};
 use opensecond_db::Database;
+use opensecond_plugin_hands::mac::{MacHealth, NoMacHelper};
 use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::mac::{MacHealth, NoMacHelper};
 use opensecond_server::services::messaging::MessagingDeps;
 use serde_json::json;
 

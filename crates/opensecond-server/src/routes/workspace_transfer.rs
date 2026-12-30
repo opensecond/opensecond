@@ -70,7 +70,7 @@ fn fail(err: &WorkspaceTransferError) -> Response {
         WorkspaceTransferError::Upstream(_) => StatusCode::BAD_GATEWAY,
         WorkspaceTransferError::NotFound => StatusCode::NOT_FOUND,
         WorkspaceTransferError::Busy => StatusCode::SERVICE_UNAVAILABLE,
-        WorkspaceTransferError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        WorkspaceTransferError::Internal(_) | _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     refusal(status, &err.to_string())
 }

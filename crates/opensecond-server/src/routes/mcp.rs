@@ -37,7 +37,7 @@ pub(super) fn gate_error_response(error: &ExecutionGateError) -> Response {
         }
         ExecutionGateError::StaleFence(_) => StatusCode::CONFLICT,
         ExecutionGateError::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
-        ExecutionGateError::Db(_) => {
+        ExecutionGateError::Db(_) | _ => {
             tracing::error!(%error, "execution gate database error");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,

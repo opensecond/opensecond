@@ -21,10 +21,10 @@ use crate::services::accounts::AccountService;
 use crate::services::agent_provider::{AgentProviderService, Provider, ThinksWith};
 use crate::services::auth::{AuthError, AuthService};
 use crate::services::chrome::ChromeService;
-use crate::services::mac::{MacError, MacService};
 use crate::services::messaging::Messaging;
 use crate::services::push::PushService;
 use crate::services::runners::RunnerService;
+use opensecond_plugin_hands::mac::{MacError, MacService};
 
 /// Why the checklist couldn't be made.
 #[derive(Debug, thiserror::Error)]

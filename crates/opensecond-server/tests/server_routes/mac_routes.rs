@@ -11,8 +11,8 @@ use axum::Json;
 use axum::http::{HeaderMap, StatusCode};
 use opensecond_api::mac::{ExtensionFolder, MacStatus, helper as helper_paths};
 use opensecond_api::paths;
+use opensecond_plugin_hands::mac::{HttpMacHelper, MacError, MacHealth, MacHelper};
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::mac::{HttpMacHelper, MacError, MacHealth, MacHelper};
 use serde_json::{Value, json};
 
 use crate::common::{Call, TestApp};
@@ -302,6 +302,6 @@ async fn the_http_helper_reads_the_extension_s_folder_and_sends_it_the_zip() {
         2,
         "a zip over the cap is never sent"
     );
-    let none = opensecond_server::services::mac::NoMacHelper;
+    let none = opensecond_plugin_hands::mac::NoMacHelper;
     assert!(matches!(none.extension().await, Err(MacError::NotSetUp)));
 }

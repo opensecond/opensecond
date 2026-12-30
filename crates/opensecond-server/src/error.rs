@@ -33,13 +33,13 @@ use crate::plugins::ExternalPluginError;
 use crate::services::agent_provider::ProviderError;
 use crate::services::auth::AuthError;
 use crate::services::backup::BackupError;
-use crate::services::mac::MacError;
 use crate::services::nodes::NodeError;
 use crate::services::pairing::PairingError;
 use crate::services::state::StateError;
 use crate::services::talk::TalkError;
 use crate::services::task_threads::TaskThreadError;
 use crate::services::uploads::UploadError;
+use opensecond_plugin_hands::mac::MacError;
 
 /// The sentence for every server fault.
 const FAULT: &str = "Something went wrong on the server.";

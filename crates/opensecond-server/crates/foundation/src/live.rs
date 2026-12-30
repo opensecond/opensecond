@@ -54,7 +54,7 @@ impl Drop for HomeFocusGuard {
 }
 
 /// Maximum UTF-8 bytes of live thinking summary retained in [`Live::thinking`].
-pub(crate) const MAX_LIVE_THINKING_BYTES: usize = 2048;
+pub const MAX_LIVE_THINKING_BYTES: usize = 2048;
 
 /// The Agent a live turn belongs to, as the live stream names it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -225,7 +225,7 @@ pub struct LiveHub {
     plugin_events: broadcast::Sender<PluginLiveEvent>,
     onboarding_events: broadcast::Sender<OnboardingChangedEvent>,
     provisioning_events: broadcast::Sender<ProvisionProgressEvent>,
-    versioner: Arc<OnceLock<crate::services::state_version::StateVersioner>>,
+    versioner: Arc<OnceLock<crate::state_version::StateVersioner>>,
 }
 
 impl Default for LiveHub {
@@ -291,14 +291,14 @@ impl LiveHub {
         tx.send_replace(room);
         true
     }
-    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) that this
+    /// Attaches the [`StateVersioner`](crate::state_version::StateVersioner) that this
     /// hub bumps on every live state mutation.
-    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+    pub fn use_versioner(&self, versioner: crate::state_version::StateVersioner) {
         drop(self.versioner.set(versioner));
     }
 
     /// Marks `room`'s room-local state as changed (used for queue mutations without SSE frames).
-    pub(crate) fn notify_room_changed(&self, room: RoomId) {
+    pub fn notify_room_changed(&self, room: RoomId) {
         self.bump_room(room);
     }
 
@@ -1080,7 +1080,7 @@ fn attribution(live: Option<&Live>) -> (Option<String>, Option<String>) {
 /// Derives sanitized plain human-readable [`ThinkingStep`] lines strictly from explicit
 /// [`LivePlanItem`] checklist entries (never from tool events or raw filenames).
 #[must_use]
-pub(crate) fn live_plan_to_thinking_steps(items: &[LivePlanItem]) -> Vec<ThinkingStep> {
+pub fn live_plan_to_thinking_steps(items: &[LivePlanItem]) -> Vec<ThinkingStep> {
     let tuples: Vec<(&str, &str, Option<&str>, &str)> = items
         .iter()
         .map(|item| {

@@ -18,7 +18,7 @@ use opensecond_core::Clock;
 use opensecond_db::{DbError, LogStore, SettingKey, SettingStore};
 use serde::{Deserialize, Serialize};
 
-use crate::convert::timestamp_to_api;
+use opensecond_server_foundation::convert::timestamp_to_api;
 
 /// Default Claude CLI permission mode (`Full Access`).
 pub const DEFAULT_CLI_PERMISSION_MODE: &str = "bypassPermissions";

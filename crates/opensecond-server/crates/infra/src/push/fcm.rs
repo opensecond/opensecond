@@ -32,8 +32,8 @@ use zeroize::Zeroizing;
 use super::http::{HttpClient, HttpError};
 use super::keys::{KeyError, KeyFile, RingJwtSigner, key_error_from_signing};
 use super::{Delivery, FcmSender, from_push_delivery, to_push_alert, unix_secs};
-use crate::error::chain;
-use crate::http::Protocol;
+use opensecond_server_foundation::error_chain as chain;
+use opensecond_server_foundation::http::Protocol;
 
 /// The service account's file name in the secrets directory.
 pub const ACCOUNT_FILE: &str = "fcm-service-account.json";

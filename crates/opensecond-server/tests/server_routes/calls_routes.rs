@@ -18,8 +18,8 @@ use opensecond_core::RoomId;
 use opensecond_core::event::Event;
 use opensecond_core::message::{Author, HistoryQuery};
 use opensecond_db::Database;
+use opensecond_plugin_hands::mac::RecorderCommand;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::mac::RecorderCommand;
 use serde_json::{Value, json};
 
 use crate::common::{Call, TestApp, text};

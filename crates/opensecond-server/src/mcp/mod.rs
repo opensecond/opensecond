@@ -18,7 +18,7 @@ use opensecond_api::mcp::{
 };
 use serde_json::{Map, Value};
 
-pub mod execution_tokens;
+pub use opensecond_server_security::execution_tokens;
 pub mod flat;
 pub(crate) mod tools;
 

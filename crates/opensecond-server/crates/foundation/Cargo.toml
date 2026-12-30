@@ -1,0 +1,37 @@
+[package]
+name = "opensecond-server-foundation"
+description = "Layer 0 shared primitives for the OpenSecond server: HTTP client stack, live event hub, state versioning, id/time conversion, quiet hours, private paths, presence, display switches, ember name, and activity log."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes = { workspace = true }
+flate2 = { workspace = true, features = ["rust_backend"] }
+form_urlencoded = { workspace = true }
+futures-util = { workspace = true }
+http = { workspace = true }
+jiff = { workspace = true, features = ["std"] }
+opensecond-api = { workspace = true }
+opensecond-core = { workspace = true, features = ["serde"] }
+opensecond-db = { workspace = true }
+reqwest = { workspace = true, features = ["http2", "rustls-no-provider"] }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
+webpki-roots = { workspace = true }
+zstd = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

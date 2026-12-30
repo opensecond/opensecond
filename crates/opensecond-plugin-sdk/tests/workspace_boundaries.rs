@@ -1088,9 +1088,9 @@ mod synthetic_checks {
         );
 
         let gate = std::fs::read_to_string(
-            root.join("crates/opensecond-server/src/services/execution_gate.rs"),
+            root.join("crates/opensecond-server/crates/security/src/execution_gate.rs"),
         )
-        .expect("read services/execution_gate.rs");
+        .expect("read security/src/execution_gate.rs");
         assert!(
             !gate.contains("AGENT_TOOLS"),
             "services/execution_gate.rs must read ToolRegistry::core_agent_base_names()"

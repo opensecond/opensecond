@@ -276,7 +276,8 @@ fn build_exec_and_urls(db: &Database, deps: &mut Dependencies) -> ExecAndUrls {
         ExecutionTokenRegistry::new(random, clock, db.token_leases(), db.rooms());
     let execution_gate =
         ExecutionGateService::new(db.agents(), db.tasks(), execution_tokens.clone())
-            .with_budget_ledger(db.budget_ledger());
+            .with_budget_ledger(db.budget_ledger())
+            .with_agent_base_tools(crate::plugins::ToolRegistry::core_agent_base_names);
     let (secrets_dir_for_messaging, public_url_for_messaging) =
         (secrets_dir.clone(), public_url.clone());
     let (connections_secrets_dir, connections_public_url) =

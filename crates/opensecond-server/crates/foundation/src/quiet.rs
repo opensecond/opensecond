@@ -21,7 +21,7 @@ const QUIET: SettingKey<Quiet> = SettingKey::new(QUIET_KEY);
 #[error("{0}")]
 pub struct PeriodicTickError(pub String);
 
-/// Generic periodic background tick source polled by [`crate::services::wake::WakeService`].
+/// Generic periodic background tick source polled by `WakeService`.
 ///
 /// Implementations enqueue any due events directly into their own stores and return how many
 /// events were newly emitted.

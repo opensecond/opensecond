@@ -1,4 +1,4 @@
-//! What the push services send through: the server's one HTTP client ([`crate::http`]),
+//! What the push services send through: the server's one HTTP client ([`opensecond_server_foundation::http`]),
 //! adapted to [`opensecond_push::PushHttpTransport`] with a time limit on each exchange and a
 //! cap on how much of an answer is read.
 
@@ -9,8 +9,8 @@ use axum::http::{Method, Request, Version};
 use opensecond_push::{HttpMethod, HttpRequest, HttpResponse, PushHttpTransport, TransportError};
 use reqwest::Client;
 
-use crate::error::chain;
-use crate::http::{ClientError, Protocol, client, read_body};
+use opensecond_server_foundation::error_chain as chain;
+use opensecond_server_foundation::http::{ClientError, Protocol, client, read_body};
 
 /// How long one request to a push service may take, from sending to the whole answer.
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);

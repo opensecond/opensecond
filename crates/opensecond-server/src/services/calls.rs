@@ -15,17 +15,17 @@ use opensecond_core::{Clock, RandomSource, RoomId};
 use opensecond_db::{CallStore, EventStore, MessageStore, RoomStore};
 use opensecond_plugin_calls::{
     CallRecorderPort, CallStorageError, CallsStorage, Copilot, LiveCall, LiveCallParts,
-    LiveCallService, LiveTranscriber,
+    LiveTranscriber,
 };
 use opensecond_plugin_sdk::{MacError, RecorderCommand};
 use serde_json::{Map, Value};
 
 pub use opensecond_plugin_calls::{
     CallError, CallParts, CallService, CallTranscriber, CallsConfig, CommandTranscriber, FOLDER,
-    NoTranscriber, TranscribeFailure, TranscriptionJob, transcriber_args,
+    LiveCallService, NoTranscriber, TranscribeFailure, TranscriptionJob, transcriber_args,
 };
 
-use crate::services::mac::MacService;
+use opensecond_plugin_hands::mac::MacService;
 
 /// Kernel adapter exposing `CallStore`, `RoomStore`, `EventStore`, and `MessageStore` to
 /// `opensecond-plugin-calls`.

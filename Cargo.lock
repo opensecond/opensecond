@@ -4619,7 +4619,6 @@ dependencies = [
  "opensecond-durable",
  "opensecond-fleet",
  "opensecond-identity",
- "opensecond-mcp-client",
  "opensecond-model-gateway",
  "opensecond-plugin-beliefs",
  "opensecond-plugin-briefings",
@@ -4648,13 +4647,14 @@ dependencies = [
  "opensecond-plugin-voice",
  "opensecond-plugin-wake",
  "opensecond-provisioner",
- "opensecond-push",
  "opensecond-rebac",
  "opensecond-relay",
  "opensecond-route",
  "opensecond-runner",
  "opensecond-sealed",
- "opensecond-vault",
+ "opensecond-server-foundation",
+ "opensecond-server-infra",
+ "opensecond-server-security",
  "qrcode",
  "regex",
  "reqwest",
@@ -4686,6 +4686,84 @@ dependencies = [
  "zeroize",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "opensecond-server-foundation"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "form_urlencoded",
+ "futures-util",
+ "http",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-db",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "webpki-roots",
+ "zstd",
+]
+
+[[package]]
+name = "opensecond-server-infra"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "flate2",
+ "futures-util",
+ "image",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-db",
+ "opensecond-identity",
+ "opensecond-mcp-client",
+ "opensecond-push",
+ "opensecond-server-foundation",
+ "reqwest",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "webpki-roots",
+ "zeroize",
+]
+
+[[package]]
+name = "opensecond-server-security"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-db",
+ "opensecond-plugin-sdk",
+ "opensecond-server-foundation",
+ "opensecond-vault",
+ "sea-orm",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]

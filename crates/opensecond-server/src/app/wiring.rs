@@ -22,7 +22,6 @@ use crate::services::environments::EnvironmentService;
 use crate::services::guard::desk::GuardHeard;
 use crate::services::health::LoopMonitor;
 use crate::services::jobs::JobService;
-use crate::services::mac::MacService;
 use crate::services::machines::MachineService;
 use crate::services::messaging::hooks::{ServerTasks, WhatsAppAnswers};
 use crate::services::pools::{LivePools, PoolParts, PoolService};
@@ -37,6 +36,7 @@ use crate::services::switches::SwitchService;
 use crate::services::task_threads::{TaskThreadParts, TaskThreadService};
 use crate::services::transfer::TransferService;
 use crate::services::workers_view::WorkerSessions;
+use opensecond_plugin_hands::mac::MacService;
 
 pub(super) struct WiredRunners {
     pub(super) transfer: TransferService,
