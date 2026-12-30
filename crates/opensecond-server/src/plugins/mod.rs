@@ -12,6 +12,7 @@ pub mod hook_bus;
 pub mod ops_host;
 pub mod readers;
 pub mod runtime_loader;
+pub mod runtime_mcp;
 pub mod sockets;
 pub mod tool_registry;
 pub mod work_evidence;
@@ -57,6 +58,9 @@ pub use readers::{
     KernelWorkspaceReadinessReader,
 };
 pub use runtime_loader::RuntimeExtensionLoader;
+pub use runtime_mcp::{
+    RUNTIME_SERVER_PREFIX, RuntimeMcpTool, call_runtime_mcp_tool, list_runtime_mcp_tools,
+};
 pub use sockets::{
     KernelCoreRunService, KernelRoomBadges, KernelSearchIndex, NoopCoreRunService,
     PluginStateRegistry,

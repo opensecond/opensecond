@@ -11,13 +11,14 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::{ErrorKind, Read as _};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use crate::plugins::external::ssrf::validate_loopback_base_url;
+use crate::plugins::external::ssrf::{build_loopback_client, validate_loopback_base_url};
 
 /// Environment variable overriding the drop-in runtime extensions directory.
 pub const DEFAULT_RUNTIME_EXTENSIONS_ENV: &str = "OPENSECOND_EXTENSIONS_DIR";
@@ -33,7 +34,7 @@ pub const MAX_VIEW_DEPTH: usize = 16;
 
 const DEFAULT_VIEW_FILENAME: &str = "view.json";
 const SOURCE_RUNTIME: &str = "runtime";
-const HEALTH_HEALTHY: &str = "healthy";
+pub(crate) const HEALTH_HEALTHY: &str = "healthy";
 const HEALTH_DEGRADED: &str = "degraded";
 
 fn default_enabled() -> bool {
@@ -138,6 +139,7 @@ struct RuntimeLoaderState {
 pub struct RuntimeExtensionLoader {
     root_dir: PathBuf,
     state: Arc<RwLock<RuntimeLoaderState>>,
+    mcp_client: Arc<OnceLock<Result<Client, String>>>,
 }
 
 /// Resolves the default runtime extensions directory from `OPENSECOND_EXTENSIONS_DIR`, falling
@@ -168,7 +170,26 @@ impl RuntimeExtensionLoader {
         Self {
             root_dir,
             state: Arc::new(RwLock::new(initial)),
+            mcp_client: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Returns a lazily initialized loopback-only HTTP client for runtime extension MCP calls.
+    ///
+    /// Pins `localhost` to loopback addresses, disables redirects and proxies, and bounds each
+    /// request to [`crate::plugins::runtime_mcp::RUNTIME_MCP_TIMEOUT`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic message if the underlying HTTP/TLS client cannot be constructed.
+    pub fn mcp_client(&self) -> Result<&Client, String> {
+        self.mcp_client
+            .get_or_init(|| {
+                build_loopback_client(crate::plugins::runtime_mcp::RUNTIME_MCP_TIMEOUT)
+                    .map_err(|err| err.to_string())
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// Creates a loader using [`default_extensions_dir`].
@@ -221,7 +242,7 @@ impl RuntimeExtensionLoader {
 }
 
 /// Validates strict runtime extension IDs matching `^[a-z][a-z0-9_-]{1,31}$`.
-fn is_valid_runtime_id(id: &str) -> bool {
+pub(crate) fn is_valid_runtime_id(id: &str) -> bool {
     let bytes = id.as_bytes();
     if !(2..=32).contains(&bytes.len()) {
         return false;
