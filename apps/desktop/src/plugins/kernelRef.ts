@@ -31,13 +31,12 @@ export function setDesktopKernel(kernel: ClientKernel | null): void {
   if (kernel === activeKernel) return;
   unsubscribeActiveKernel?.();
   unsubscribeActiveKernel = null;
+  activeMessageBlockResolver = null;
   activeKernel = kernel;
   if (kernel !== null) {
     unsubscribeActiveKernel = kernel.subscribe(() => {
       notify();
     });
-  } else {
-    activeMessageBlockResolver = null;
   }
   notify();
 }

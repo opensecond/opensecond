@@ -834,8 +834,7 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
   ensureDesktopServices(kernel, { store });
 
   if (kernel === desktopKernel) {
-    bindDesktopFocusRoomStoreToKernel(kernel);
-    setDesktopKernel(kernel);
+    activateDesktopKernelRef(kernel);
   }
 
   const unmarkBound = markDesktopKernelBoundStore(store);

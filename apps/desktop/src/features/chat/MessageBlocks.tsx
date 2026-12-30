@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState, type ReactNode } from "react";
+import { Suspense, isValidElement, lazy, useState, type ReactNode } from "react";
 import type {
   AccountPickerBlock,
   AgentsIntroBlock,
@@ -26,6 +26,7 @@ import { DelegationGroupCard } from "./DelegationGroupCard.tsx";
 import { SecondOpinionCard, type SecondOpinionBlock } from "./multiAgent/SecondOpinionBlock.tsx";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
+import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
 import { resolveDesktopKernelMessageBlockRenderer } from "@/plugins/kernelRef.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { openThreadInPane } from "./sidebar/openThread.ts";
@@ -696,6 +697,14 @@ export interface MessageBlocksProps {
   onOpenExternal: (url: string) => void;
 }
 
+function isRenderableReactNode(value: unknown): value is ReactNode {
+  if (value === null || value === undefined || typeof value === "boolean" || typeof value === "string" || typeof value === "number") {
+    return true;
+  }
+  if (isValidElement(value)) return true;
+  return Array.isArray(value) && value.every(isRenderableReactNode);
+}
+
 /** Renders structured interactive `MessageBlock` cards attached to an assistant turn. Unknown kinds are ignored cleanly. */
 export function MessageBlocks({
   blocks,
@@ -727,7 +736,22 @@ export function MessageBlocks({
         }
         const kernelRenderer = resolveDesktopKernelMessageBlockRenderer(block.kind);
         if (kernelRenderer) {
-          return kernelRenderer(block, ctx) as ReactNode;
+          try {
+            const rendered = kernelRenderer(block, ctx);
+            if (!isRenderableReactNode(rendered)) return null;
+            return (
+              <PluginErrorBoundary
+                key={`${block.kind}-${idx}`}
+                pluginId={block.kind}
+                pluginName={block.kind}
+                slotId={`message-block-${idx}`}
+              >
+                {rendered}
+              </PluginErrorBoundary>
+            );
+          } catch {
+            return null;
+          }
         }
         switch (block.kind) {
           case "first_steps":

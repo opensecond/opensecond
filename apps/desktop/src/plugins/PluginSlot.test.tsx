@@ -7,12 +7,13 @@ import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import {
   HOST_MESSAGE_BLOCKS_TOKEN,
+  bindDesktopKernelLifecycle,
   clearDesktopRuntimeExtensions,
   createDesktopKernel,
   resetDesktopKernelForTests,
   syncDesktopRuntimeExtensions,
 } from "./kernel.ts";
-import { setDesktopKernel } from "./kernelRef.ts";
+import { resolveDesktopKernelMessageBlockRenderer, setDesktopKernel } from "./kernelRef.ts";
 import { PluginSlot } from "./PluginSlot.tsx";
 import { clearPluginSlotRegistry, registerPluginSlotComponent, type PluginSlotComponentProps } from "./registry.ts";
 
@@ -289,6 +290,36 @@ describe("PluginSlot", () => {
         </WorkspaceStoreProvider>,
       );
       expect(screen.queryByTestId("kernel-custom-block")).not.toBeInTheDocument();
+
+      // Fault isolation: throwing renderers and invalid non-ReactNode returns must not crash MessageBlocks.
+      kernel.requireService(HOST_MESSAGE_BLOCKS_TOKEN).register(
+        "demo.throws",
+        () => {
+          throw new Error("boom");
+        },
+        "demo-faulty",
+      );
+      kernel.requireService(HOST_MESSAGE_BLOCKS_TOKEN).register("demo.bad_obj", () => ({ notReactNode: true }), "demo-faulty");
+      const faultyBlocks = [
+        { kind: "demo.throws", payload: {} },
+        { kind: "demo.bad_obj", payload: {} },
+      ] as unknown as MessageBlock[];
+      rerender(
+        <WorkspaceStoreProvider value={store}>
+          <MessageBlocks blocks={faultyBlocks} roomId={1} onNavigate={vi.fn()} onOpenExternal={vi.fn()} />
+        </WorkspaceStoreProvider>,
+      );
+      expect(screen.getByTestId("message-blocks")).toBeInTheDocument();
+
+      // Replacing active kernel clears the stale resolver; bindDesktopKernelLifecycle restores it.
+      setDesktopKernel(createDesktopKernel({ plugins: [] }));
+      expect(resolveDesktopKernelMessageBlockRenderer("demo.throws")).toBeUndefined();
+      const unbind = bindDesktopKernelLifecycle(store, { emitBoot: false });
+      try {
+        expect(resolveDesktopKernelMessageBlockRenderer("demo.throws")).toBeTypeOf("function");
+      } finally {
+        unbind();
+      }
     } finally {
       setDesktopKernel(null);
     }
