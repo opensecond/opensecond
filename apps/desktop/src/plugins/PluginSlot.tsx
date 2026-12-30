@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore, type ComponentType, type LazyExoticComponent } from "react";
-import type { ClientSlotEntry, ClientSlotKind, ClientSlotLoader } from "@opensecond/client-kernel";
+import type { ClientPluginRecord, ClientSlotEntry, ClientSlotKind, ClientSlotLoader } from "@opensecond/client-kernel";
 import type { PluginDescriptor, PluginLiveEvent, PluginSlotKind, PluginUiSlot } from "@/api/types.ts";
 import { cn } from "@/design-system/index.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
@@ -89,17 +89,64 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
     }
 
     const matched: ResolvedSlotEntry[] = [];
+    const matchedKeys = new Set<string>();
+    const serverPluginIds = new Set<string>();
     for (const plugin of plugins) {
+      serverPluginIds.add(plugin.id);
       if (!plugin.enabled) continue;
       for (const uiSlot of plugin.uiSlots ?? []) {
         if (uiSlot.slot !== slot) continue;
-        const kernelEntry = kernelSlotByKey.get(`${plugin.id}:${uiSlot.slotId}`);
+        const key = `${plugin.id}:${uiSlot.slotId}`;
+        const kernelEntry = kernelSlotByKey.get(key);
         const Component = kernelEntry
           ? getOrCreateLazyKernelSlot(kernelEntry.loader)
           : (getPluginSlotComponent(plugin.id, uiSlot.slotId) ??
             (plugin.source === "external" && uiSlot.slot !== "settings.panel" && Boolean(uiSlot.route) ? LazyExternalSlotView : undefined));
         if (!Component) continue;
+        matchedKeys.add(key);
         matched.push({ plugin, uiSlot, Component });
+      }
+    }
+    if (kernel && kernelSlots.length > 0 && typeof kernel.listPlugins === "function") {
+      const runtimeRecords = new Map<string, ClientPluginRecord>();
+      for (const record of kernel.listPlugins()) {
+        if (record.enabled && record.manifest.serverManaged === false && !serverPluginIds.has(record.manifest.id)) {
+          runtimeRecords.set(record.manifest.id, record);
+        }
+      }
+      for (const kernelEntry of kernelSlots) {
+        const key = `${kernelEntry.pluginId}:${kernelEntry.declaration.slotId}`;
+        if (matchedKeys.has(key)) continue;
+        const record = runtimeRecords.get(kernelEntry.pluginId);
+        if (!record) continue;
+        const uiSlot: PluginUiSlot = {
+          slot,
+          slotId: kernelEntry.declaration.slotId,
+          title: kernelEntry.declaration.title,
+          priority: kernelEntry.declaration.priority ?? 0,
+        };
+        const plugin: PluginDescriptor = {
+          id: record.manifest.id,
+          name: record.manifest.name,
+          version: record.manifest.version,
+          description: record.manifest.description,
+          enabled: true,
+          defaultEnabled: record.manifest.defaultEnabled ?? true,
+          capabilities: [...record.manifest.capabilities],
+          hooks: [],
+          migrations: [],
+          uiSlots: [uiSlot],
+          routePrefix: null,
+          settingsSchema: null,
+          source: "external",
+          health: {
+            status: "healthy",
+            consecutiveFailures: 0,
+            totalFailures: 0,
+          },
+        };
+        matchedKeys.add(key);
+        matched.push({ plugin, uiSlot, Component: getOrCreateLazyKernelSlot(kernelEntry.loader) });
       }
     }
     matched.sort(

@@ -1,5 +1,6 @@
 export {
   HOST_HTTP_TOKEN,
+  HOST_MESSAGE_BLOCKS_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
   HOST_UI_TOKEN,
@@ -29,13 +30,19 @@ export {
   initMobileKernel,
   mobileKernel,
   resetMobileKernelForTests,
+  resolveMobileKernelMessageBlockRenderer,
   toClientNetworkLink,
   type CreateMobileKernelOptions,
   type MobileLifecycleObserverDeps,
 } from "./kernel";
 export { createMobileHostUi, type CreateMobileHostUiOptions, type MobileAlertFn } from "./hostUi";
 export { DeclarativeExtensionView, type DeclarativeExtensionViewProps } from "./DeclarativeExtensionView";
-export { MOBILE_DECLARATIVE_EXTENSION_ROUTES, registerLazyMobileDeclarativeExtensions } from "./declarativeExtensions";
+export {
+  MOBILE_DECLARATIVE_EXTENSION_ROUTES,
+  clearMobileRuntimeExtensions,
+  registerLazyMobileDeclarativeExtensions,
+  syncMobileRuntimeExtensions,
+} from "./declarativeExtensions";
 export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary";
 export { PluginRouteScreen, type PluginRouteScreenProps } from "./PluginRouteScreen";
 export { PluginSlot, type PluginSlotProps } from "./PluginSlot";

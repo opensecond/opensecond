@@ -272,7 +272,7 @@ export default defineConfig({
             /[\\/]src[\\/]plugins[\\/](?:health|briefings|memory|perceive|jisr|dark)[\\/](?:healthSummaryCache|briefingsSummaryCache|memorySummaryCache|perceiveSummaryCache|jisrSummaryCache|darkSummaryCache)\.ts$/.test(
               id,
             ) ||
-            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui)\.ts$/.test(id) ||
+            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui|runtimeExtensions)\.ts$/.test(id) ||
             /[\\/]@opensecond[\\/]ext-[^\\/]+[\\/]dist[\\/][^\\/]+\.js$/.test(id) ||
             /[\\/]packages[\\/]ext-[^\\/]+[\\/]src[\\/][^\\/]+\.ts$/.test(id)
           ) {

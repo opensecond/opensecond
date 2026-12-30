@@ -387,6 +387,9 @@ export async function syncRuntimeExtensions(
     runtimeRecordsByKernel.set(kernel, records);
   }
   const page = await client.list(options.signal);
+  if (options.signal?.aborted) {
+    return { registered: [], unregistered: [], skipped: [] };
+  }
   const registered: string[] = [];
   const unregistered: string[] = [];
   const skipped: string[] = [];
@@ -413,6 +416,9 @@ export async function syncRuntimeExtensions(
         activeIds.add(id);
         if (entry.hasView) {
           await prev.provider.refresh();
+          if (options.signal?.aborted) {
+            return { registered, unregistered, skipped };
+          }
         }
         continue;
       }

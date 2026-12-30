@@ -26,6 +26,7 @@ import { DelegationGroupCard } from "./DelegationGroupCard.tsx";
 import { SecondOpinionCard, type SecondOpinionBlock } from "./multiAgent/SecondOpinionBlock.tsx";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
+import { resolveDesktopKernelMessageBlockRenderer } from "@/plugins/kernelRef.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { openThreadInPane } from "./sidebar/openThread.ts";
 
@@ -709,19 +710,24 @@ export function MessageBlocks({
   return (
     <div data-testid="message-blocks" className="flex flex-col gap-2.5 pt-1">
       {blocks.map((block, idx) => {
+        const ctx: DesktopMessageBlockRendererContext = {
+          block,
+          index: idx,
+          roomId,
+          messageId,
+          messageText,
+          onDecisionAnswered,
+          onReportAgain,
+          onNavigate,
+          onOpenExternal,
+        };
         const registered = getDesktopMessageBlockRenderer(block.kind);
         if (registered) {
-          return registered({
-            block,
-            index: idx,
-            roomId,
-            messageId,
-            messageText,
-            onDecisionAnswered,
-            onReportAgain,
-            onNavigate,
-            onOpenExternal,
-          });
+          return registered(ctx);
+        }
+        const kernelRenderer = resolveDesktopKernelMessageBlockRenderer(block.kind);
+        if (kernelRenderer) {
+          return kernelRenderer(block, ctx) as ReactNode;
         }
         switch (block.kind) {
           case "first_steps":

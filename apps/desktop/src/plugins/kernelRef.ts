@@ -1,7 +1,10 @@
 import type { ClientKernel } from "@opensecond/client-kernel";
 
+type DesktopKernelMessageBlockResolver = (kind: string) => ((block: unknown, ctx: unknown) => unknown) | undefined;
+
 let activeKernel: ClientKernel | null = null;
 let unsubscribeActiveKernel: (() => void) | null = null;
+let activeMessageBlockResolver: DesktopKernelMessageBlockResolver | null = null;
 let version = 0;
 const listeners = new Set<() => void>();
 const boundStores = new WeakMap<object, number>();
@@ -33,8 +36,20 @@ export function setDesktopKernel(kernel: ClientKernel | null): void {
     unsubscribeActiveKernel = kernel.subscribe(() => {
       notify();
     });
+  } else {
+    activeMessageBlockResolver = null;
   }
   notify();
+}
+
+/** Binds the active Desktop kernel's message block resolver without pulling `@opensecond/client-kernel` into Entry JS. */
+export function setDesktopMessageBlockResolver(resolver: DesktopKernelMessageBlockResolver | null): void {
+  activeMessageBlockResolver = resolver;
+}
+
+/** Resolves a message block renderer registered via `HOST_MESSAGE_BLOCKS_TOKEN` on the active Desktop kernel. */
+export function resolveDesktopKernelMessageBlockRenderer(kind: string): ((block: unknown, ctx: unknown) => unknown) | undefined {
+  return activeMessageBlockResolver?.(kind);
 }
 
 /** Subscribes to both active kernel ref swaps and mutations inside the active kernel. */

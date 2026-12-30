@@ -18,6 +18,7 @@ import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { CHAT_THUMB_WIDTH_SINGLE } from "@/features/files/serverImageLoader";
+import { resolveMobileKernelMessageBlockRenderer } from "@/plugins/kernel";
 import { useTheme, type CastRole } from "@/theme";
 import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
 import { buildMarkdownCacheKey, getCachedBlocks, type Block } from "@/ui/markdownParse";
@@ -603,21 +604,26 @@ export const AssistantBubble = memo(function AssistantBubble({
       {blocks && blocks.length > 0
         ? blocks.map((block, idx) => {
             if (block.kind === "incident_report") return null;
+            const ctx: MobileMessageBlockRendererContext = {
+              block,
+              index: idx,
+              messageId,
+              agents,
+              onOpenThread,
+              onCancelDelegation,
+              onOpenIssueThread,
+              onPickIssueDecision,
+              onResolveDuplicate,
+              onJumpToRoomMessage,
+              onReportAgainFromCard,
+            };
             const registered = getMobileMessageBlockRenderer(block.kind);
             if (registered) {
-              return registered({
-                block,
-                index: idx,
-                messageId,
-                agents,
-                onOpenThread,
-                onCancelDelegation,
-                onOpenIssueThread,
-                onPickIssueDecision,
-                onResolveDuplicate,
-                onJumpToRoomMessage,
-                onReportAgainFromCard,
-              });
+              return registered(ctx);
+            }
+            const kernelRenderer = resolveMobileKernelMessageBlockRenderer(block.kind);
+            if (kernelRenderer) {
+              return kernelRenderer(block, ctx) as ReactNode;
             }
             if (block.kind === "delegation_group") {
               return (

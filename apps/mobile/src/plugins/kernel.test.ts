@@ -1,5 +1,6 @@
 import {
   HOST_HTTP_TOKEN,
+  HOST_MESSAGE_BLOCKS_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
   HOST_UI_TOKEN,
@@ -9,6 +10,7 @@ import {
   type ClientLifecycleEvent,
   type ClientPlugin,
   type ClientPluginManifest,
+  type HostHttpClient,
   type HostNavigation,
   type HostUiBridge,
 } from "@opensecond/client-kernel";
@@ -43,6 +45,7 @@ import {
   initMobileKernel,
   mobileKernel,
   resetMobileKernelForTests,
+  resolveMobileKernelMessageBlockRenderer,
   toClientNetworkLink,
 } from "./kernel";
 import {
@@ -873,5 +876,202 @@ describe("mobile microkernel plugin host", () => {
     expect(rnMocks.openURL).toHaveBeenCalledWith("https://opensecond.ai");
     rnMocks.openURL.mockRejectedValueOnce(new Error("cannot open url"));
     await expect(defaultUi.openExternal("bad://url")).resolves.toBe(false);
+  });
+
+  it("auto-syncs drop-in runtime extensions with default lazy slot loaders and clears them on sign_out", async () => {
+    const { clearMobileRuntimeExtensions, syncMobileRuntimeExtensions } = await import("./declarativeExtensions");
+    const http: HostHttpClient = {
+      get: <T>(path: string): Promise<T> => {
+        if (path === "/api/plugins/runtime") {
+          return Promise.resolve({
+            directory: "/tmp/ext",
+            extensions: [
+              {
+                id: "mobile-dropin",
+                name: "Mobile Drop-In",
+                version: "1.0.0",
+                description: "Runtime extension",
+                source: "runtime",
+                enabled: true,
+                capabilities: ["ui_slots"],
+                uiSlots: [
+                  {
+                    slot: "sidebar_section",
+                    slotId: "mobile-dropin-section",
+                    title: "Mobile Drop-In",
+                    priority: 15,
+                  },
+                ],
+                hasView: true,
+                healthStatus: "healthy",
+              },
+            ],
+          } as T);
+        }
+        if (path === "/api/plugins/runtime/mobile-dropin/view") {
+          return Promise.resolve({
+            id: "mobile-dropin",
+            title: "Mobile Drop-In",
+            nodes: [{ kind: "notice", tone: "neutral", title: "Mobile Live" }],
+          } as T);
+        }
+        return Promise.reject(new Error(`unexpected path: ${path}`));
+      },
+      post: () => Promise.reject(new Error("unexpected post")),
+      put: () => Promise.reject(new Error("unexpected put")),
+      patch: () => Promise.reject(new Error("unexpected patch")),
+      delete: () => Promise.reject(new Error("unexpected delete")),
+    };
+
+    const kernel = createMobileKernel({ plugins: [], services: { hostHttp: http } });
+    const sessionStore = createStore<SessionState>()(() => ({ status: "signedOut", serverUrl: null, fallback: null }) as SessionState);
+    const fallbackStore = createStore<FallbackState>()(() => ({ using: "server" }) as FallbackState);
+    const connectionStore = createConnectionStore();
+    const roomSyncStore = createRoomSyncStore();
+
+    const detach = attachMobileLifecycleObservers({
+      kernel,
+      sessionStore,
+      fallbackStore,
+      connectionStore,
+      roomSyncStore,
+      getActiveServerId: (session) => (session.status === "signedIn" ? session.serverUrl : null),
+      getNetworkKind: () => "wifi",
+      dispatch: async () => ({ ok: [], failed: [] }),
+    });
+
+    try {
+      sessionStore.setState({ status: "signedIn", serverUrl: "https://example.test", fallback: null });
+      await vi.waitFor(() => {
+        expect(kernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["mobile-dropin"]);
+      });
+
+      const slotEntry = kernel.resolveSlots("sidebar_section")[0]!;
+      expect(slotEntry.declaration.slotId).toBe("mobile-dropin-section");
+      expect(typeof slotEntry.loader).toBe("function");
+
+      sessionStore.setState({ status: "signedOut", serverUrl: null, fallback: null });
+      expect(kernel.resolveSlots("sidebar_section")).toEqual([]);
+
+      const manual = await syncMobileRuntimeExtensions(kernel, http);
+      expect(manual.registered).toEqual(["mobile-dropin"]);
+      expect(clearMobileRuntimeExtensions(kernel)).toEqual(["mobile-dropin"]);
+      expect(kernel.resolveSlots("sidebar_section")).toEqual([]);
+    } finally {
+      detach();
+    }
+  });
+
+  it("prevents stale server-A runtime responses from overwriting server-B and clears extensions when server-B fails", async () => {
+    let callCount = 0;
+    let resolveServerA!: (value: unknown) => void;
+    const serverAPromise = new Promise((resolve) => {
+      resolveServerA = resolve;
+    });
+
+    const http: HostHttpClient = {
+      get: <T>(path: string): Promise<T> => {
+        if (path !== "/api/plugins/runtime") return Promise.reject(new Error(`unexpected path: ${path}`));
+        callCount += 1;
+        if (callCount === 1) return serverAPromise as Promise<T>;
+        if (callCount === 2) {
+          return Promise.resolve({
+            directory: "/srv-b/ext",
+            extensions: [
+              {
+                id: "srv-b-ext",
+                name: "Server B",
+                version: "1.0.0",
+                description: "B",
+                source: "runtime",
+                enabled: true,
+                capabilities: ["ui_slots"],
+                uiSlots: [{ slot: "sidebar_section", slotId: "b-slot", title: "B", priority: 10 }],
+                hasView: false,
+                healthStatus: "healthy",
+              },
+            ],
+          } as T);
+        }
+        return Promise.reject(new Error("404 not found"));
+      },
+      post: () => Promise.reject(new Error("unexpected post")),
+      put: () => Promise.reject(new Error("unexpected put")),
+      patch: () => Promise.reject(new Error("unexpected patch")),
+      delete: () => Promise.reject(new Error("unexpected delete")),
+    };
+
+    const kernel = createMobileKernel({ plugins: [], services: { hostHttp: http } });
+    const sessionStore = createStore<SessionState>()(() => ({ status: "signedOut", serverUrl: null, fallback: null }) as SessionState);
+    const fallbackStore = createStore<FallbackState>()(() => ({ using: "server" }) as FallbackState);
+    const connectionStore = createConnectionStore();
+    const roomSyncStore = createRoomSyncStore();
+
+    const detach = attachMobileLifecycleObservers({
+      kernel,
+      sessionStore,
+      fallbackStore,
+      connectionStore,
+      roomSyncStore,
+      getActiveServerId: (session) => (session.status === "signedIn" ? session.serverUrl : null),
+      getNetworkKind: () => "wifi",
+      dispatch: async () => ({ ok: [], failed: [] }),
+    });
+
+    try {
+      // Connect to Server A (slow), then immediately switch to Server B (fast).
+      sessionStore.setState({ status: "signedIn", serverUrl: "https://server-a.test", fallback: null });
+      sessionStore.setState({ status: "signedIn", serverUrl: "https://server-b.test", fallback: null });
+      await vi.waitFor(() => {
+        expect(kernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["srv-b-ext"]);
+      });
+
+      // Late Server A response resolves after Server B; Server B's extension must stay intact.
+      resolveServerA({
+        directory: "/srv-a/ext",
+        extensions: [
+          {
+            id: "srv-a-ext",
+            name: "Server A",
+            version: "1.0.0",
+            description: "A",
+            source: "runtime",
+            enabled: true,
+            capabilities: ["ui_slots"],
+            uiSlots: [{ slot: "sidebar_section", slotId: "a-slot", title: "A", priority: 10 }],
+            hasView: false,
+            healthStatus: "healthy",
+          },
+        ],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(kernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["srv-b-ext"]);
+
+      // Switching to Server C (404 / no runtime endpoint) must clear Server B's extensions immediately.
+      sessionStore.setState({ status: "signedIn", serverUrl: "https://server-c.test", fallback: null });
+      expect(kernel.resolveSlots("sidebar_section")).toEqual([]);
+    } finally {
+      detach();
+    }
+  });
+
+  it("exposes HOST_MESSAGE_BLOCKS_TOKEN on mobileKernel and resolves plugin-registered block renderers", () => {
+    const kernel = resetMobileKernelForTests({ plugins: [] });
+    const registry = kernel.requireService(HOST_MESSAGE_BLOCKS_TOKEN);
+    const renderer = vi.fn((block: unknown) => block);
+    const unregister = registry.register("demo.mobile_card", renderer, "demo-plugin");
+
+    expect(resolveMobileKernelMessageBlockRenderer("demo.mobile_card")).toBe(renderer);
+    expect(resolveMobileKernelMessageBlockRenderer("unknown.card")).toBeUndefined();
+
+    unregister();
+    expect(resolveMobileKernelMessageBlockRenderer("demo.mobile_card")).toBeUndefined();
+
+    registry.register("demo.mobile_owned", renderer, "demo-plugin");
+    expect(registry.unregisterByPlugin("demo-plugin")).toBe(1);
+    expect(resolveMobileKernelMessageBlockRenderer("demo.mobile_owned")).toBeUndefined();
+
+    resetMobileKernelForTests();
   });
 });

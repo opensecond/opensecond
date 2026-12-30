@@ -13,6 +13,7 @@ import {
   type ServerPluginDescriptor,
 } from "./host";
 import { HOST_STORAGE_TOKEN, type ClientLifecycleEvent, type ClientPlugin, type ClientPluginContext, type ServiceToken } from "./lifecycle";
+import { HOST_MESSAGE_BLOCKS_TOKEN } from "./messageBlocks";
 import {
   validateClientManifest,
   type ClientActivationEvent,
@@ -585,6 +586,11 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     }
     plugins.delete(pluginId);
     clearPluginRegistrations(pluginId);
+    try {
+      getService(HOST_MESSAGE_BLOCKS_TOKEN)?.unregisterByPlugin(pluginId);
+    } catch {
+      // Unregistration must always finish detaching plugin state.
+    }
     try {
       entry.disposables.dispose();
     } catch {
