@@ -72,6 +72,8 @@ const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
     "opensecond-plugin-focus",
     "opensecond-plugin-hands",
     "opensecond-plugin-health",
+    "opensecond-plugin-lab",
+    "opensecond-plugin-memory",
     "opensecond-plugin-messaging",
     "opensecond-plugin-notes",
     "opensecond-plugin-onboarding",
@@ -242,9 +244,6 @@ fn classify_members<'a>(
         }
     }
 
-    if plugin_crates.is_empty() {
-        violations.push("expected at least one workspace member under `plugins/`".to_owned());
-    }
     if sdk_crate.is_none() {
         violations.push(format!(
             "missing `{SDK_PACKAGE}` workspace member at `crates/{SDK_PACKAGE}/Cargo.toml`"
@@ -467,41 +466,42 @@ fn check_workspace_boundaries(metadata: &Metadata) -> Vec<String> {
 fn check_plugins_directory_layout(workspace_root: &Path, metadata: &Metadata) -> Vec<String> {
     let mut violations = Vec::new();
     let plugins_dir = workspace_root.join("plugins");
-    let entries = match fs::read_dir(&plugins_dir) {
-        Ok(entries) => entries,
+    let mut disk_dirs = BTreeSet::new();
+    match fs::read_dir(&plugins_dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(err) => {
+                        violations.push(format!(
+                            "failed to read entry under `{}`: {err}",
+                            plugins_dir.display()
+                        ));
+                        continue;
+                    }
+                };
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !path.is_dir() {
+                    violations.push(format!(
+                        "non-directory entry `plugins/{name}` is not allowed under `plugins/`"
+                    ));
+                    continue;
+                }
+                if !path.join("Cargo.toml").is_file() {
+                    violations.push(format!(
+                        "directory `plugins/{name}` is missing `Cargo.toml`"
+                    ));
+                    continue;
+                }
+                disk_dirs.insert(name);
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => {
             violations.push(format!("failed to read `{}`: {err}", plugins_dir.display()));
             return violations;
         }
-    };
-
-    let mut disk_dirs = BTreeSet::new();
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(err) => {
-                violations.push(format!(
-                    "failed to read entry under `{}`: {err}",
-                    plugins_dir.display()
-                ));
-                continue;
-            }
-        };
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !path.is_dir() {
-            violations.push(format!(
-                "non-directory entry `plugins/{name}` is not allowed under `plugins/`"
-            ));
-            continue;
-        }
-        if !path.join("Cargo.toml").is_file() {
-            violations.push(format!(
-                "directory `plugins/{name}` is missing `Cargo.toml`"
-            ));
-            continue;
-        }
-        disk_dirs.insert(name);
     }
 
     let mut layout_violations = Vec::new();
@@ -573,15 +573,14 @@ fn workspace_plugin_boundaries_hold() {
         "unexpected layout violations: {layout_violations:?}"
     );
 
-    let expected_dirs: BTreeSet<String> =
-        ["lab", "memory"].into_iter().map(str::to_owned).collect();
-    assert_eq!(
-        layout.plugin_dirs, expected_dirs,
-        "expected only `plugins/lab` and `plugins/memory` to remain in-tree"
+    assert!(
+        layout.plugin_dirs.is_empty(),
+        "all 26 server plugins live in opensecond/extensions; expected zero in-tree `plugins/*` directories, found {:?}",
+        layout.plugin_dirs
     );
     println!(
-        "verified {} plugin crates under plugins/ and opensecond-plugin-sdk under crates/: zero forbidden dependencies",
-        layout.plugin_dirs.len()
+        "verified 0 in-tree plugin crates under plugins/, {} external server plugins, and opensecond-plugin-sdk under crates/: zero forbidden dependencies",
+        EXTRACTED_SERVER_PLUGINS.len()
     );
 }
 

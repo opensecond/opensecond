@@ -357,6 +357,16 @@ pub async fn bind(
             "whatsapp_send" => (Source::WhatsAppOwner, "send", true),
             "wa_group_reply" => (Source::WhatsAppAssistant, "send", false),
             "mcp_call" => {
+                // Drop-in runtime extensions (`runtime:<id>`) are local loopback-only
+                // extensions managed by `RuntimeExtensionLoader`, not Connections DB servers.
+                // Never bypass the gate for external inbound callers (`ctx.inbound_space`).
+                if ctx.inbound_space.is_none()
+                    && text("server")
+                        .and_then(crate::plugins::runtime_mcp::parse_runtime_server_id)
+                        .is_some()
+                {
+                    return None;
+                }
                 // Always bound: a call the gate can't place is refused by it, never let through.
                 let id = mcp_server_id(text("server").unwrap_or_default());
                 let source = Source::of(&id).unwrap_or_else(|| Source::Mcp(id.clone()));

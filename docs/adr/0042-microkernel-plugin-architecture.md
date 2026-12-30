@@ -1,6 +1,6 @@
 # 0042. Microkernel and Built-in Plugin Architecture
 
-- Status: Proposed
+- Status: Accepted (Implemented)
 - Date: 2026-12-06
 - Builds on: [ADR 0002](0002-rust-server.md) (Rust server), [ADR 0003](0003-monorepo-layout.md) (monorepo layout), [ADR 0009](0009-mcp-settings-and-state-groundwork.md) (MCP, settings, and state registries), [ADR 0014](0014-agent-runtime-and-wake-rule.md) (agent runtime and wake rule), [ADR 0015](0015-tasks-projects-and-plan.md) (tasks, projects, and plan), [ADR 0035](0035-task-plans.md) (task plans), [ADR 0038](0038-conversation-tree-and-hut-execution.md) (conversation tree and hut execution), [ADR 0040](0040-electron-desktop-and-design-system.md) (Electron desktop and Design System), [ADR 0041](0041-three-plane-infrastructure-ux.md) (three-plane infrastructure UX and Connections plane)
 
@@ -122,7 +122,7 @@ pub trait OpenSecondPlugin: Send + Sync + 'static {
 | `before_turn_context` | Parallel fan-out across subscribed plugins before `ClaudeAssistant` / `HutAssistant` turn dispatch | Per-plugin timeout **150 ms**; total phase wall-clock cap **250 ms**; explicit token budget | Contributes scored, prioritized `ContextFrame` entries for prompt assembly |
 | `after_turn` | Asynchronous non-blocking spawn on a kernel `TaskTracker` | Bounded background execution; drained on shutdown | Observes completed turns (reply or `NO_REPLY`, recorded trace summary, usage, tool outcomes) |
 | `on_task_event` | Post-commit dispatch from `TaskService` | Fired strictly after SQLite transaction commit | Reacts to task create, update, status transition, `plan_set`, `plan_step`, ask, answer, done |
-| `on_signal_event` | Post-ingest dispatch from signal producers | Coalesced/ordered per room or source | Reacts to normalized inbound signals (`jisr` connectors, `services/messaging/news.rs`, `CalendarService`, `WakeService`) |
+| `on_signal_event` | Post-ingest dispatch from signal producers | Coalesced/ordered per room or source | Reacts to normalized inbound signals (`connectors` bridge — formerly `jisr` — `services/messaging/news.rs`, `CalendarService`, `WakeService`) |
 | `wake_gate` | Awaited by `WakeService` once a room's waiting events are due, before the wake counts against the hourly ceilings; `wake_posted` follows when the room wakes | Per-plugin timeout **100 ms**; fails open (an error, panic or late answer wakes the room); built-in plugins only | Judges whether the batch is worth a turn: wake, wake framed as one question, or hold the events (at most 8 hours) |
 | `before_turn_compact` | Awaited by `TalkService` before turn dispatch (with `compact_sessions` capability) | Per-plugin timeout **150 ms**; fails open to `Keep`; built-in plugins only | Scores context bloat and, when active and net-saving positive, requests a fresh session seeded with a compiled checkpoint |
 
@@ -148,7 +148,7 @@ pub struct ContextFrame {
 
 pub struct SignalEvent {
     pub id: String,
-    pub source: String,          // e.g., "jisr:github", "messaging:slack", "calendar", "wake"
+    pub source: String,          // e.g., "connectors:github", "messaging:slack", "calendar", "wake"
     pub kind: String,
     pub room: Option<RoomId>,
     pub actor: Option<String>,
@@ -229,7 +229,7 @@ UI surfaces in `apps/desktop` and `apps/mobile` expose explicit, error-isolated 
 | Focus management (`opensecond-plugin-focus` wrapping `opensecond-focus`) | **Built-in Plugin** | Attention stack, task-plan DAG, drift detection, and turn scoring live cleanly behind hooks, tools, and `chat.rightRail` |
 | Memory & retrieval adapters (`opensecond-plugin-memory`, e.g., `opensecond-mnemonic`, FTS5/vector strategies) | **Built-in Plugin** | Retrieval algorithms and ranking policies evolve rapidly and benefit from `before_turn_context` + `after_turn` |
 | Briefings & digests (`opensecond-plugin-briefings`: meeting prep, nightly rollups, weekly reports) | **Built-in Plugin** | Derived summaries over `TaskReader`, `TurnReader`, and `SignalEvent` streams |
-| External bridges & optional verticals (`jisr` connector adapters, calendar/health integrations, browser/side-apps) | **Built-in / External Plugin** | Optional capabilities per hut; emit `SignalEvent`s and declare `Connections` panels without bloating core |
+| External bridges & optional verticals (`connectors` adapters — formerly `jisr` — calendar/health integrations, browser/side-apps) | **Built-in / External Plugin** | Optional capabilities per hut; emit `SignalEvent`s and declare `Connections` panels without bloating core |
 
 ---
 
@@ -317,7 +317,7 @@ impl OpenSecondPlugin for FocusPlugin {
 1. **`before_turn_context`:** Queries the room's active Focus Stack and ready DAG frontier from `plugin_focus_*`, formats a compact `ContextFrame` (current focus frame, parent return frame, blocking DAG dependencies, active drift warning) within the assigned token budget, and injects it before `ClaudeAssistant` / `HutAssistant` constructs the turn prompt.
 2. **`after_turn`:** Runs `opensecond_focus::TurnScorer` on the completed turn summary, persists the coherence/drift reading to `plugin_focus_turn_scores`, and emits `PluginEvent { plugin_id: "focus", topic: "stack_updated" | "drift_detected", ... }` to `KernelEventBus` (which pushes an incremental SSE `plugin_event` to `chat.rightRail`).
 3. **`on_task_event`:** Keeps the Task-Plan DAG (`plugin_focus_dag_edges`) synchronized whenever `TaskService` emits `PlanSet`, `PlanStepUpdated`, `TaskStatusChanged`, or `TaskDone`, automatically surfacing newly unblocked frontier nodes.
-4. **`on_signal_event`:** Scores incoming `SignalEvent`s (`jisr`, messaging news, calendar, wake) against the top of the Focus Stack so low-urgency interruptions defer cleanly while urgent aligned signals surface with stack context.
+4. **`on_signal_event`:** Scores incoming `SignalEvent`s (`connectors`, messaging news, calendar, wake) against the top of the Focus Stack so low-urgency interruptions defer cleanly while urgent aligned signals surface with stack context.
 5. **MCP tools & HTTP routes:** Registers `focus_stack_push`, `focus_stack_pop`, `focus_stack_status`, `focus_dag_link`, and `focus_drift_report` via `ToolRegistry` (kept distinct from existing `plan::FocusSet` / `plan::FocusDrop` watch-list tools in `crates/opensecond-server/src/mcp/tools/plan.rs`) and exposes `/api/plugins/focus/*` via `OpenApiRouter`.
 6. **UI slots:** Renders the live Focus Stack & DAG Plan Rail in `chat.rightRail`, focus-frontier badges in `task.badge`, quick push/pop/switch actions in `command.palette` (`SpotlightDialog.tsx`), and sensitivity/budget settings in `settings.panel` (`Connections`).
 
@@ -343,12 +343,14 @@ Rather than pausing product delivery for a big-bang rewrite, OpenSecond adopts t
   - Selectively extract loosely coupled features from `crates/opensecond-server/src/services/` into built-in plugins without disrupting live releases:
     - Briefings & digests (`meeting_prep.rs`, `nightly.rs`, `report.rs`) -> `opensecond-plugin-briefings`
     - Retrieval & profile adapters (`recall.rs`, `profile.rs`, `learning.rs`) -> `opensecond-plugin-memory`
-    - Optional verticals (`parties.rs`, `dark.rs`, external `jisr` bridges) -> dedicated plugins
+    - Optional verticals (`parties.rs`, `dark.rs`, external `connectors` bridges) -> dedicated plugins
   - Core API routes and existing `opensecond://` deep links stay backwards-compatible via thin kernel shims during extraction.
-- **Phase 3 — Out-of-Process Plugin Host & Vertical Extension Extraction:**
-  - Introduce `ExternalPluginAdapter` speaking local MCP + loopback HTTP/IPC against the exact `PluginManifest`, hook contracts, and declarative UI slots.
+- **Phase 3 — Out-of-Process Plugin Host, Full Vertical Extraction & Completed End-State:**
+  - **Drop-in runtime plug-and-play loader & loopback MCP wiring:** `RuntimeExtensionLoader` (`crates/opensecond-server/src/plugins/runtime_loader.rs`) scans `OPENSECOND_EXTENSIONS_DIR` (defaulting to `~/.opensecond/extensions/`) on startup and on demand via `GET /api/plugins/runtime`, `POST /api/plugins/runtime/reload`, and `GET /api/plugins/runtime/{id}/view` (`routes/plugins_runtime.rs`). Manifests and declarative Tier-1 `view.json` documents are size- and depth-bounded, path-canonicalized against traversal/symlink escapes, and fault-isolated; optional `mcpUrl` declarations are guarded by `validate_loopback_base_url` (`127.0.0.1`, `[::1]`, or `localhost`) and wired for loopback MCP tool execution.
   - Surface third-party install, capability approval, and per-plugin health toggles inside [ADR 0041](0041-three-plane-infrastructure-ux.md)'s `Connections` plane.
-  - **Vertical server extraction (17 plugins completed):** Seventeen optional Rust microkernel plugins (`beliefs`, `briefings`, `calendar`, `calls`, `connectors` -> `extensions/jisr/server`, `dark`, `family`, `focus`, `hands` -> `extensions/browser/server`, `health`, `notes` -> `extensions/diary/server`, `ops`, `perceive`, `provisioning` -> `extensions/cloud-vm/server`, `screen`, `voice`, and `wake`) moved out of `plugins/` into standalone [`https://github.com/opensecond/extensions`](https://github.com/opensecond/extensions) alongside their `extensions/<name>/client/` packages where present, pinned by one immutable 40-hex commit rev in `Cargo.toml` and allow-listed in `deny.toml`. Seven core workbench plugins (`compact`, `connections`, `messaging`, `onboarding`, `routines`, `theme`, `workspace-transfer`) stay in-tree, while `memory` and `lab` remain deferred in-tree pending active memory/evaluation work. Root `Cargo.toml` patches `https://github.com/opensecond/opensecond` back to `crates/opensecond-{api,core,plugin-sdk}` for single SDK crate identity, and `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs` enforces single-SHA pinning, removal from `plugins/`, and zero direct or transitive dependencies on `opensecond-server`, `opensecond-db`, or sibling plugins across both in-tree and external plugins.
+  - **Completed microkernel end-state (`plugins/` = `0` in-tree folders, 26 external server plugins):** All 26 Rust server plugins (`beliefs`, `briefings`, `calendar`, `calls`, `compact`, `connections`, `connectors` at `extensions/connectors/server` — renamed from `extensions/jisr/server`, `dark`, `family`, `focus`, `hands` at `extensions/browser/server`, `health`, `lab`, `memory`, `messaging`, `notes` at `extensions/diary/server`, `onboarding`, `ops`, `perceive`, `provisioning` at `extensions/cloud-vm/server`, `routines`, `screen`, `tasks`, `theme`, `voice`, and `wake`) are extracted out of `plugins/` into standalone [`https://github.com/opensecond/extensions`](https://github.com/opensecond/extensions) alongside their `extensions/<name>/client/` packages where present (`workspace-transfer` was reclassified into Core `opensecond-server`). Root `Cargo.toml` pins all 26 external plugins to one immutable 40-hex commit rev, allow-lists them in `deny.toml`, and patches `https://github.com/opensecond/opensecond` back to `crates/opensecond-{api,core,plugin-sdk}` for single SDK crate identity.
+  - **6-crate internal server DAG & permanent boundary guards:** `opensecond-server` internals are layered into 6 crates under `crates/opensecond-server/crates/{foundation,security,infra,chat,tasks,agents}`, permanently locked in `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs` alongside acyclic graph checks, runner isolation, composition-root-only `plugin_as` downcasts, dynamic `ToolRegistry` enforcement, single-SHA external pinning, and zero Core→Plugin SQL FKs/JOINs (`core_db_never_joins_or_queries_plugin_tables`).
+  - **CI Deletion Test:** `crates/opensecond-server/tests/plugin_deletion.rs` mechanically proves Core boots, migrates, and serves core HTTP routes with `tasks` removed or with `0` plugins registered.
 
 ---
 
