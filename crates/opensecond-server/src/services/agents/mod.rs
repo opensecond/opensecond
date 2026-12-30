@@ -10,9 +10,9 @@
 pub mod conversations;
 mod inbound;
 mod messaging;
-pub mod scope;
+pub use opensecond_server_chat::agent_scope as scope;
 pub mod slack;
-pub(crate) mod wire;
+pub(crate) use opensecond_server_chat::agent_wire as wire;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;

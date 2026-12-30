@@ -26,7 +26,7 @@ fn refusal(status: StatusCode, text: impl Into<String>) -> Response {
 fn answer(error: TaskError) -> Response {
     match error {
         TaskError::Refused(text) => refusal(StatusCode::BAD_REQUEST, text),
-        other => {
+        other @ TaskError::Db(_) => {
             tracing::error!(error = %other, "a task view route failed");
             ApiError::Internal.into_response()
         }

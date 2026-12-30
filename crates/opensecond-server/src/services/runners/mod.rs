@@ -33,7 +33,7 @@ use subtle::ConstantTimeEq as _;
 
 pub(crate) use mirror::chat_message_from_stored;
 pub use parse::{engine_infos, is_acp_model, is_session_id};
-pub(crate) use parse::{form, name_in, text, truthy};
+pub(crate) use parse::{form, text, truthy};
 pub(crate) use types::RunnerThreads;
 pub use types::{
     DEFAULT_RUNNER, DirectSession, Filter, LIST_LENGTH, Opened, RunnerEngines, RunnerLook,

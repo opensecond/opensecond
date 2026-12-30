@@ -31,7 +31,7 @@ impl From<TaskError> for ToolError {
     fn from(error: TaskError) -> Self {
         match error {
             TaskError::Refused(text) => Self::refused(text),
-            other => Self::failed(other),
+            other @ TaskError::Db(_) => Self::failed(other),
         }
     }
 }

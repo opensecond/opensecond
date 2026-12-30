@@ -19,7 +19,7 @@ impl From<TaskError> for ActionError {
     fn from(error: TaskError) -> Self {
         match error {
             TaskError::Refused(text) => Self::Refused(text),
-            other => Self::failed(other),
+            other @ TaskError::Db(_) => Self::failed(other),
         }
     }
 }
