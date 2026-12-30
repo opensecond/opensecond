@@ -95,10 +95,12 @@ const API_ONLY_EXT_EXPORTS = [".", "./manifest", "./api"] as const;
 
 const DECLARATIVE_VIEW_EXT_PACKAGES = [
   "ext-briefings",
+  "ext-calendar",
   "ext-compact",
   "ext-connectors",
   "ext-dark",
   "ext-health",
+  "ext-memory",
   "ext-onboarding",
   "ext-perceive",
   "ext-routines",
@@ -843,6 +845,7 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
     const expectedMobile = [
       "briefings",
       "browser",
+      "calendar",
       "cloud-vm",
       "compact",
       "connectors",
@@ -850,6 +853,7 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       "diary",
       "focus",
       "health",
+      "memory",
       "onboarding",
       "ops",
       "perceive",

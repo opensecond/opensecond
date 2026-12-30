@@ -76,9 +76,11 @@ const EXPECTED_PLUGIN_IDS = [
   "browser",
   "agents",
   "briefings",
+  "calendar",
   "compact",
   "jisr",
   "dark",
+  "memory",
   "onboarding",
   "perceive",
   "routines",
@@ -176,7 +178,7 @@ afterEach(() => {
 });
 
 describe("mobile microkernel plugin host", () => {
-  it("registers all 12 built-in plugins plus 10 lazy declarative extensions with valid unique mobile manifests", () => {
+  it("registers all 12 built-in plugins plus 12 lazy declarative extensions with valid unique mobile manifests", () => {
     expect(BUILT_IN_MOBILE_PLUGINS).toHaveLength(12);
     const records = mobileKernel.listPlugins();
     expect(records.map((r) => r.manifest.id)).toEqual([...EXPECTED_PLUGIN_IDS]);
@@ -618,7 +620,7 @@ describe("mobile microkernel plugin host", () => {
     const runtime = createMobileKernel();
     expect(runtime.unregisterPlugin("focus")).toBe(true);
     expect(runtime.unregisterPlugin("health")).toBe(true);
-    expect(runtime.listPlugins()).toHaveLength(20);
+    expect(runtime.listPlugins()).toHaveLength(22);
     expect(runtime.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
     expect(runtime.resolveRoute(FOCUS_ROUTE_ID)).toBeUndefined();
     expect(runtime.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT)).toEqual([]);
@@ -709,7 +711,7 @@ describe("mobile microkernel plugin host", () => {
       expect(runtime.unregisterPlugin(target.id)).toBe(true);
 
       for (const kernel of [omitted, runtime]) {
-        expect(kernel.listPlugins()).toHaveLength(kernel === omitted ? 11 : 21);
+        expect(kernel.listPlugins()).toHaveLength(kernel === omitted ? 11 : 23);
         expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
         for (const routeId of allRoutes) {
           if ((target.routes as readonly string[]).includes(routeId)) {
@@ -736,7 +738,7 @@ describe("mobile microkernel plugin host", () => {
     }
 
     for (const kernel of [omittedAll, runtimeAll]) {
-      expect(kernel.listPlugins()).toHaveLength(kernel === omittedAll ? 8 : 18);
+      expect(kernel.listPlugins()).toHaveLength(kernel === omittedAll ? 8 : 20);
       for (const target of targets) {
         expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
         expect(kernel.emitEvent({ topic: `${target.id}.updated`, pluginId: target.id })).toBe(0);

@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostHttpClient } from "@opensecond/client-kernel";
 import type { MessageBlock, PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
-import { MessageBlocks } from "@/features/chat/MessageBlocks.tsx";
+import { ToastProvider } from "@/design-system/index.ts";
+import { getDesktopMessageBlockRenderer, MessageBlocks } from "@/features/chat/MessageBlocks.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import {
@@ -323,5 +324,94 @@ describe("PluginSlot", () => {
     } finally {
       setDesktopKernel(null);
     }
+  });
+
+  it("registers onboarding message block kinds outside the core switch and renders them cleanly", () => {
+    const onboardingKinds = ["first_steps", "connect_apps", "agents_intro", "memory_intro", "hosting_choices", "phone_pair_qr"] as const;
+
+    for (const kind of onboardingKinds) {
+      expect(getDesktopMessageBlockRenderer(kind)).toBeTypeOf("function");
+    }
+
+    const blocks: MessageBlock[] = [
+      {
+        kind: "first_steps",
+        payload: {
+          completed: false,
+          dismissed: false,
+          doneCount: 0,
+          nextStepId: null,
+          requiredDoneCount: 0,
+          requiredTotalCount: 7,
+          stage: "new",
+          steps: [],
+          totalCount: 9,
+        },
+      },
+      {
+        kind: "connect_apps",
+        payload: {
+          browseRoute: "/connections",
+          catalogTotalCount: 10,
+          connectedCount: 1,
+          featured: [],
+        },
+      },
+      {
+        kind: "agents_intro",
+        payload: {
+          acknowledged: false,
+          customAgentsCount: 0,
+          examples: [],
+          highlights: [],
+        },
+      },
+      {
+        kind: "memory_intro",
+        payload: {
+          acknowledged: false,
+          factsCount: 0,
+          layers: [],
+          rulesCount: 0,
+        },
+      },
+      {
+        kind: "hosting_choices",
+        payload: {
+          currentMode: "local",
+          options: [],
+          pairedDevicesCount: 1,
+          pairedMachinesCount: 1,
+          remoteReachable: false,
+          workspaceRole: "primary",
+        },
+      },
+      {
+        kind: "phone_pair_qr",
+        payload: {
+          code: "ABCD-EFGH",
+          expiresAt: null,
+          link: null,
+          mobilePaired: false,
+          note: "Scan to pair.",
+        },
+      },
+    ];
+
+    const store = createWorkspaceStore({ demoMode: null });
+    render(
+      <ToastProvider>
+        <WorkspaceStoreProvider value={store}>
+          <MessageBlocks blocks={blocks} roomId={1} onNavigate={vi.fn()} onOpenExternal={vi.fn()} />
+        </WorkspaceStoreProvider>
+      </ToastProvider>,
+    );
+
+    expect(screen.getByTestId("message-block-first-steps")).toBeInTheDocument();
+    expect(screen.getByTestId("message-block-connect-apps")).toBeInTheDocument();
+    expect(screen.getByTestId("message-block-agents-intro")).toBeInTheDocument();
+    expect(screen.getByTestId("message-block-memory-intro")).toBeInTheDocument();
+    expect(screen.getByTestId("message-block-hosting-choices")).toBeInTheDocument();
+    expect(screen.getByTestId("message-block-phone-pair-qr")).toBeInTheDocument();
   });
 });
