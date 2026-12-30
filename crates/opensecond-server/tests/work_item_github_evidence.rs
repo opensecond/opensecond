@@ -41,11 +41,11 @@ use opensecond_db::{
     Database, DatabaseUrl, NewChannel, NewSpace, NewTask,
     RecordEvidenceInput as DbRecordEvidenceInput, UpsertAssignmentInput,
 };
-use opensecond_plugin_connections::catalog::Source as ConnectionSource;
 use opensecond_plugin_connectors::{JISR_PLUGIN_ID, JisrPlugin, compute_signature_256};
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
+use opensecond_server::services::connections::catalog::Source as ConnectionSource;
 use opensecond_server::services::sync::SyncLiveEvent;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 use serde_json::{Value, json};

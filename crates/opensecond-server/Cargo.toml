@@ -31,6 +31,18 @@ flate2 = { workspace = true, features = ["rust_backend"] }
 futures-util = { workspace = true }
 garde = { workspace = true }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
+opensecond-capability = { workspace = true }
+opensecond-connector-core = { workspace = true }
+opensecond-connector-gmail = { workspace = true }
+opensecond-connector-google-calendar = { workspace = true }
+opensecond-connector-google-drive = { workspace = true }
+opensecond-connector-imap = { workspace = true }
+opensecond-connector-mcp = { workspace = true }
+opensecond-connector-oauth = { workspace = true }
+opensecond-connector-outlook = { workspace = true }
+opensecond-connector-slack = { workspace = true }
+opensecond-rebac = { workspace = true }
 qrcode = { workspace = true, features = ["svg"] }
 regex = { workspace = true, features = ["perf", "std", "unicode"] }
 ring = { workspace = true }
@@ -124,11 +136,6 @@ winapi-util = "0.1.11"
 
 [dev-dependencies]
 http-body-util = { workspace = true }
-jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
-opensecond-connector-core = { workspace = true }
-opensecond-connector-google-drive = { workspace = true }
-opensecond-connector-imap = { workspace = true }
-opensecond-connector-oauth = { workspace = true }
 sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-sqlite"] }
 jsonschema = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util"] }

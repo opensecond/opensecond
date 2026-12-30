@@ -958,7 +958,7 @@ impl MessagingConnectionHost for KernelMessagingConnectionHost {
 
     fn oauth_callback_page<'a>(&'a self, query: &'a OAuthCallbackQuery) -> BoxFuture<'a, Response> {
         Box::pin(async move {
-            opensecond_plugin_connections::routes::callback_page(&self.connections, query).await
+            crate::routes::connections::callback_page(&self.connections, query).await
         })
     }
 
@@ -970,14 +970,19 @@ impl MessagingConnectionHost for KernelMessagingConnectionHost {
         Box::pin(async move {
             let space = self.caller_space(ctx.room, ctx.worker).await;
             self.connections
+                .external_connectors()?
                 .resolve_imap(explicit, space)
                 .await
-                .map(|source| source.id())
         })
     }
 
     fn imap_list_folders<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { self.connections.imap_list_folders(id).await })
+        Box::pin(async move {
+            let Some(external) = self.connections.external_connectors() else {
+                return Err("The connections plugin is disabled.".to_owned());
+            };
+            external.imap_list_folders(id).await
+        })
     }
 
     fn imap_read<'a>(
@@ -986,7 +991,12 @@ impl MessagingConnectionHost for KernelMessagingConnectionHost {
         folder: Option<&'a str>,
         limit: Option<u32>,
     ) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { self.connections.imap_read(id, folder, limit).await })
+        Box::pin(async move {
+            let Some(external) = self.connections.external_connectors() else {
+                return Err("The connections plugin is disabled.".to_owned());
+            };
+            external.imap_read(id, folder, limit).await
+        })
     }
 
     fn imap_search<'a>(
@@ -994,7 +1004,12 @@ impl MessagingConnectionHost for KernelMessagingConnectionHost {
         id: &'a str,
         payload: Value,
     ) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { self.connections.imap_search(id, payload).await })
+        Box::pin(async move {
+            let Some(external) = self.connections.external_connectors() else {
+                return Err("The connections plugin is disabled.".to_owned());
+            };
+            external.imap_search(id, payload).await
+        })
     }
 
     fn imap_draft<'a>(
@@ -1002,7 +1017,12 @@ impl MessagingConnectionHost for KernelMessagingConnectionHost {
         id: &'a str,
         payload: Value,
     ) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { self.connections.imap_draft(id, payload).await })
+        Box::pin(async move {
+            let Some(external) = self.connections.external_connectors() else {
+                return Err("The connections plugin is disabled.".to_owned());
+            };
+            external.imap_draft(id, payload).await
+        })
     }
 
     fn imap_send<'a>(
@@ -1010,7 +1030,12 @@ impl MessagingConnectionHost for KernelMessagingConnectionHost {
         id: &'a str,
         payload: Value,
     ) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { self.connections.imap_send(id, payload).await })
+        Box::pin(async move {
+            let Some(external) = self.connections.external_connectors() else {
+                return Err("The connections plugin is disabled.".to_owned());
+            };
+            external.imap_send(id, payload).await
+        })
     }
 }
 

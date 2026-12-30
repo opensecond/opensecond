@@ -6,7 +6,7 @@
 //! - **Library** entries come from the connector library's manifests (`gmail`,
 //!   `google-calendar`, `outlook`, `slack`, `github`, `imap`, `google-drive`, `mcp`): their
 //!   names, sign-in, capabilities, action groups and starter prompts. Where the server's gate
-//!   already governs a connector ([`Source::groups`]), its groups are the ones shown, so Browse
+//!   already governs a connector (the action gate's groups), its groups are the ones shown, so Browse
 //!   never promises a default the gate doesn't apply.
 //! - **Curated** entries are well-known remote MCP servers, added through the MCP host.
 //! - **Built-in** entries are the AI accounts and the owner's devices.
@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use crate::host::{ConnectorRequest, NewConnectorRequest};
+use crate::port::{ConnectionsCorePort, PortConnectorRequest, PortError, PortNewConnectorRequest};
 use jiff::SignedDuration;
 use opensecond_api::connection_catalog::{
     CATEGORIES, CatalogCategory, CatalogEntry, CatalogGroup, CatalogPage, CatalogQuery,
@@ -33,8 +33,6 @@ use opensecond_api::connections::{ConnectionKind, ConnectionView, GroupPolicy};
 use opensecond_connector_core::{ActionPolicyDefault, AuthFlow, ConnectorManifest};
 use opensecond_core::SpaceId;
 
-use crate::catalog::{GroupSpec, Source};
-use crate::service::{ConnectionError, ConnectionService};
 use opensecond_plugin_sdk::timestamp_to_api;
 
 /// How far back the suggestions read a Space's ledger.
@@ -91,7 +89,7 @@ struct LibraryExtra {
     kind: &'static str,
     description: &'static str,
     /// The gate's groups for it, when the gate governs it.
-    gate: Option<Source>,
+    gate: Option<GateKind>,
     tags: &'static [&'static str],
     starters: &'static [&'static str],
     companions: &'static [&'static str],
@@ -107,7 +105,7 @@ struct Curated {
     url: Option<&'static str>,
     auth_modes: &'static [&'static str],
     capabilities: &'static [&'static str],
-    gate: Option<Source>,
+    gate: Option<GateKind>,
     matcher: Matcher,
     tags: &'static [&'static str],
     starters: &'static [&'static str],
@@ -125,7 +123,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "mail_calendar",
             kind: "app",
             description: "Read, search and answer your Gmail; sending always asks you first.",
-            gate: Some(Source::Gmail(String::new())),
+            gate: Some(GateKind::Gmail),
             tags: &[
                 "email",
                 "mail",
@@ -147,7 +145,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "mail_calendar",
             kind: "app",
             description: "See your Google Calendar and add or move events, asking first.",
-            gate: Some(Source::GoogleCalendar(String::new())),
+            gate: Some(GateKind::GoogleCalendar),
             tags: &[
                 "calendar",
                 "meetings",
@@ -168,7 +166,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "mail_calendar",
             kind: "app",
             description: "Microsoft 365 mail and calendar: read, plan and send as you, with your OK.",
-            gate: Some(Source::Outlook(String::new())),
+            gate: Some(GateKind::Outlook),
             tags: &[
                 "email",
                 "mail",
@@ -190,7 +188,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "messaging",
             kind: "app",
             description: "Catch up on Slack channels and threads; posting as you always asks.",
-            gate: Some(Source::Slack(String::new())),
+            gate: Some(GateKind::Slack),
             tags: &[
                 "chat", "messages", "channels", "team", "threads", "mentions",
             ],
@@ -206,10 +204,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "code_dev",
             kind: "app",
             description: "Issues, pull requests and reviews from your GitHub repositories.",
-            gate: Some(Source::Bridge {
-                connector: super::catalog::BRIDGE_CONNECTOR.to_owned(),
-                connection: String::new(),
-            }),
+            gate: Some(GateKind::Bridge),
             tags: &[
                 "code",
                 "repositories",
@@ -232,7 +227,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "mail_calendar",
             kind: "app",
             description: "Any mailbox with an app password: iCloud Mail, Fastmail or your own host.",
-            gate: Some(Source::Imap(String::new())),
+            gate: Some(GateKind::Imap),
             tags: &[
                 "email", "mail", "inbox", "icloud", "fastmail", "smtp", "imap",
             ],
@@ -244,7 +239,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "docs_storage",
             kind: "app",
             description: "Find, read and draft documents in your Google Drive folders.",
-            gate: Some(Source::GoogleDrive(String::new())),
+            gate: Some(GateKind::GoogleDrive),
             tags: &[
                 "files",
                 "documents",
@@ -262,7 +257,7 @@ fn library_extras() -> [LibraryExtra; 8] {
             category: "mcp",
             kind: "mcp",
             description: "Add any remote or local MCP server by its address or command.",
-            gate: Some(Source::Mcp(String::new())),
+            gate: Some(GateKind::Mcp),
             tags: &["tools", "server", "custom", "integration", "protocol"],
             starters: &[
                 "List the tools my MCP servers offer",
@@ -307,7 +302,7 @@ fn curated() -> Vec<Curated> {
         url: Some(url),
         auth_modes: &["oauth"],
         capabilities: MCP_CAPABILITIES,
-        gate: Some(Source::Mcp(String::new())),
+        gate: Some(GateKind::Mcp),
         matcher: Matcher::McpServer(id),
         tags,
         starters,
@@ -569,7 +564,7 @@ fn curated() -> Vec<Curated> {
             url: None,
             auth_modes: &["local_handoff"],
             capabilities: &["read", "act"],
-            gate: Some(Source::Chrome(0)),
+            gate: Some(GateKind::Chrome),
             matcher: Matcher::Connector("chrome"),
             tags: &["browser", "web", "pages", "shopping", "forms", "chrome"],
             starters: &[
@@ -587,7 +582,7 @@ fn curated() -> Vec<Curated> {
             url: None,
             auth_modes: &["local_handoff"],
             capabilities: &["read", "act"],
-            gate: Some(Source::Hands),
+            gate: Some(GateKind::Hands),
             matcher: Matcher::Connector("hands"),
             tags: &["mac", "computer", "apps", "screen", "reminders", "calendar"],
             starters: &[
@@ -605,7 +600,7 @@ fn curated() -> Vec<Curated> {
             url: None,
             auth_modes: &["local_handoff"],
             capabilities: &["read", "act"],
-            gate: Some(Source::WhatsAppAssistant),
+            gate: Some(GateKind::WhatsAppAssistant),
             matcher: Matcher::Id("whatsapp:assistant"),
             tags: &["chat", "messages", "phone", "groups", "family", "whatsapp"],
             starters: &["Reply to the family group with today's schedule"],
@@ -614,16 +609,100 @@ fn curated() -> Vec<Curated> {
     ]
 }
 
-fn gate_groups(source: &Source) -> Vec<CatalogGroup> {
-    source.groups().iter().map(group_of_spec).collect()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GateKind {
+    Gmail,
+    GoogleCalendar,
+    Outlook,
+    Slack,
+    Bridge,
+    Imap,
+    GoogleDrive,
+    Mcp,
+    Chrome,
+    Hands,
+    WhatsAppAssistant,
 }
 
-fn group_of_spec(spec: &GroupSpec) -> CatalogGroup {
-    CatalogGroup {
-        id: spec.id.to_owned(),
-        label: spec.label.to_owned(),
-        default_policy: spec.default.to_api(),
-        fixed_core: spec.fixed_core,
+fn gate_groups(kind: GateKind) -> Vec<CatalogGroup> {
+    let group =
+        |id: &str, label: &str, default_policy: GroupPolicy, fixed_core: bool| CatalogGroup {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            default_policy,
+            fixed_core,
+        };
+    match kind {
+        GateKind::Chrome => vec![
+            group("read", "Read pages", GroupPolicy::Allow, false),
+            group(
+                "change",
+                "Click, type and open pages",
+                GroupPolicy::Allow,
+                false,
+            ),
+            group("pay", "Pay", GroupPolicy::Ask, true),
+        ],
+        GateKind::Hands => vec![
+            group(
+                "read",
+                "See apps, the screen and the calendar",
+                GroupPolicy::Allow,
+                false,
+            ),
+            group(
+                "change",
+                "Use apps and add to the calendar",
+                GroupPolicy::Allow,
+                false,
+            ),
+        ],
+        GateKind::Bridge => vec![
+            group("read", "Search and read", GroupPolicy::Allow, false),
+            group("change", "Change things", GroupPolicy::Ask, false),
+        ],
+        GateKind::Slack => vec![
+            group("read", "Read messages", GroupPolicy::Allow, false),
+            group("send", "Send as you", GroupPolicy::Ask, true),
+        ],
+        GateKind::WhatsAppAssistant => vec![
+            group("read", "Read messages", GroupPolicy::Allow, false),
+            group("send", "Answer as the assistant", GroupPolicy::Allow, false),
+        ],
+        GateKind::Gmail => vec![
+            group("read", "Search and read mail", GroupPolicy::Allow, false),
+            group("send", "Send mail as you", GroupPolicy::Ask, true),
+        ],
+        GateKind::Imap => vec![
+            group("read", "Search and read mail", GroupPolicy::Allow, false),
+            group("change", "Save drafts", GroupPolicy::Ask, false),
+            group("send", "Send mail as you", GroupPolicy::Ask, true),
+        ],
+        GateKind::GoogleCalendar => vec![
+            group("read", "See your calendar", GroupPolicy::Allow, false),
+            group("change", "Add and change events", GroupPolicy::Ask, false),
+        ],
+        GateKind::GoogleDrive => vec![
+            group("read", "Search and read files", GroupPolicy::Allow, false),
+            group(
+                "change",
+                "Create and edit documents",
+                GroupPolicy::Ask,
+                false,
+            ),
+            group("share", "Share files with others", GroupPolicy::Ask, false),
+            group("delete", "Move files to trash", GroupPolicy::Never, false),
+        ],
+        GateKind::Outlook => vec![
+            group("read", "Read mail and calendar", GroupPolicy::Allow, false),
+            group("change", "Add and change events", GroupPolicy::Ask, false),
+            group("send", "Send mail as you", GroupPolicy::Ask, true),
+        ],
+        GateKind::Mcp => vec![
+            group("read", "Look up and read", GroupPolicy::Allow, false),
+            group("change", "Make changes", GroupPolicy::Ask, false),
+            group("delete", "Delete", GroupPolicy::Ask, false),
+        ],
     }
 }
 
@@ -668,7 +747,7 @@ fn build_specs() -> Vec<Spec> {
         .map(|(word, _)| word.to_owned())
         .collect();
         let action_groups = match &extra.gate {
-            Some(source) => gate_groups(source),
+            Some(source) => gate_groups(*source),
             None => manifest
                 .action_groups
                 .iter()
@@ -732,7 +811,7 @@ fn build_specs() -> Vec<Spec> {
                 url: item.url.map(str::to_owned),
                 auth_modes: words(item.auth_modes),
                 capabilities: words(item.capabilities),
-                action_groups: item.gate.as_ref().map_or_else(Vec::new, gate_groups),
+                action_groups: item.gate.map_or_else(Vec::new, gate_groups),
                 tags: words(item.tags),
                 starter_prompts: words(item.starters),
                 connected: false,
@@ -780,28 +859,35 @@ fn mcp_named(id: &str, slug: &str) -> bool {
 
 /// The catalog entry id a ledger row's connection id is an instance of, when its id says.
 fn spec_id_of_connection(id: &str) -> Option<&'static str> {
-    let source = Source::of(id)?;
-    let key = match &source {
-        Source::Gmail(_) => "gmail",
-        Source::Imap(_) => "imap",
-        Source::GoogleCalendar(_) => "google-calendar",
-        Source::GoogleDrive(_) => "google-drive",
-        Source::Outlook(_) => "outlook",
-        Source::Slack(_) => "slack",
-        Source::Bridge { .. } => "github",
-        Source::Chrome(_) => "chrome",
-        Source::Hands => "hands",
-        Source::WhatsAppAssistant | Source::WhatsAppOwner => "whatsapp",
-        Source::Mcp(name) => {
-            return specs()
-                .iter()
-                .find(|spec| match spec.matcher {
-                    Matcher::McpServer(slug) => mcp_named(&format!("mcp:{name}"), slug),
-                    _ => false,
-                })
-                .map_or(Some("mcp"), |spec| Some(spec_id(spec)));
+    let key = if id == "hands" {
+        "hands"
+    } else if id == "whatsapp:assistant" || id == "whatsapp:owner" {
+        "whatsapp"
+    } else {
+        let (prefix, rest) = id.split_once(':')?;
+        if rest.is_empty() {
+            return None;
         }
-        Source::Provider { .. } | Source::Pool(_) => return None,
+        match prefix {
+            "gmail" => "gmail",
+            "imap" => "imap",
+            "google-calendar" => "google-calendar",
+            "google-drive" => "google-drive",
+            "outlook" => "outlook",
+            "slack" => "slack",
+            "github" => "github",
+            "chrome" => "chrome",
+            "mcp" => {
+                return specs()
+                    .iter()
+                    .find(|spec| match spec.matcher {
+                        Matcher::McpServer(slug) => mcp_named(id, slug),
+                        _ => false,
+                    })
+                    .map_or(Some("mcp"), |spec| Some(spec_id(spec)));
+            }
+            _ => return None,
+        }
     };
     specs()
         .iter()
@@ -1087,7 +1173,7 @@ fn starters(views: &[ConnectionView], space: i64) -> Vec<StarterPrompt> {
     out
 }
 
-fn request_view(request: &ConnectorRequest) -> ConnectorRequestView {
+fn request_view(request: &PortConnectorRequest) -> ConnectorRequestView {
     ConnectorRequestView {
         id: request.id,
         name: request.name.clone(),
@@ -1107,165 +1193,156 @@ fn trimmed(value: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-impl ConnectionService {
-    /// The Space `space` names (left out: the Personal Space), if it is one.
-    async fn browse_space(&self, space: Option<i64>) -> Result<i64, ConnectionError> {
-        let space = space.unwrap_or(SpaceId::PERSONAL.get());
-        if self.unknown_spaces(&[space]).await?.is_empty() {
-            Ok(space)
-        } else {
-            Err(ConnectionError::Invalid(format!("No Space {space}.")))
-        }
+/// The Space `space` names (left out: the Personal Space), if it is one.
+async fn browse_space(
+    port: &dyn ConnectionsCorePort,
+    space: Option<i64>,
+) -> Result<i64, PortError> {
+    let space = space.unwrap_or(SpaceId::PERSONAL.get());
+    if port.unknown_spaces(&[space]).await?.is_empty() {
+        Ok(space)
+    } else {
+        Err(PortError::Invalid(format!("No Space {space}.")))
     }
+}
 
-    /// The Browse catalog under `query`.
-    ///
-    /// # Errors
-    ///
-    /// [`ConnectionError::Invalid`] for an unknown category or Space; the database's.
-    pub async fn catalog(&self, query: &CatalogQuery) -> Result<CatalogPage, ConnectionError> {
-        if let Some(category) = query.category.as_deref()
-            && !CATEGORIES.contains(&category)
-        {
-            return Err(ConnectionError::Invalid(format!(
-                "category is one of {}.",
-                CATEGORIES.join(", ")
-            )));
-        }
-        let space = self.browse_space(query.space).await?;
-        let views = self.views().await?;
-        let words = query.q.as_deref().map_or_else(Vec::new, tokens);
-        let mut matched: Vec<(u32, usize, CatalogEntry)> = with_status(&views, space)
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, entry)| {
-                let score = if words.is_empty() {
-                    0
-                } else {
-                    relevance(&entry, &words)?
-                };
-                Some((score, index, entry))
-            })
-            .collect();
-        let categories = CATEGORIES
-            .iter()
-            .map(|id| CatalogCategory {
-                id: (*id).to_owned(),
-                label: category_label(id).to_owned(),
-                count: u32::try_from(matched.iter().filter(|(_, _, e)| e.category == *id).count())
-                    .unwrap_or(u32::MAX),
-            })
-            .collect();
-        if let Some(category) = query.category.as_deref() {
-            matched.retain(|(_, _, e)| e.category == category);
-        }
-        matched.sort_by(|(a_score, a_index, _), (b_score, b_index, _)| {
-            b_score.cmp(a_score).then(a_index.cmp(b_index))
-        });
-        Ok(CatalogPage {
-            space,
-            categories,
-            entries: matched.into_iter().map(|(_, _, e)| e).collect(),
-        })
+/// The Browse catalog under `query`.
+///
+/// # Errors
+///
+/// [`PortError::Invalid`] for an unknown category or Space; the database's.
+pub async fn catalog(
+    port: &dyn ConnectionsCorePort,
+    query: &CatalogQuery,
+) -> Result<CatalogPage, PortError> {
+    if let Some(category) = query.category.as_deref()
+        && !CATEGORIES.contains(&category)
+    {
+        return Err(PortError::Invalid(format!(
+            "category is one of {}.",
+            CATEGORIES.join(", ")
+        )));
     }
-
-    /// The connectors suggested for `space`, and its "Try asking" prompts.
-    ///
-    /// # Errors
-    ///
-    /// [`ConnectionError::Invalid`] for an unknown Space; the database's.
-    pub async fn suggestions(
-        &self,
-        space: Option<i64>,
-    ) -> Result<SuggestionsPage, ConnectionError> {
-        let space = self.browse_space(space).await?;
-        let views = self.views().await?;
-        let entries = with_status(&views, space);
-        let mut signals = SpaceSignals {
-            rooms: self
-                .inner
-                .storage
-                .room_names_in(SpaceId::new(space))
-                .await?,
-            ..SpaceSignals::default()
-        };
-        let since = self.now() - LEDGER_WINDOW;
-        for (connection, decision) in self
-            .inner
-            .storage
-            .decisions_in_space(&space.to_string(), since)
-            .await?
-        {
-            let Some(id) = spec_id_of_connection(&connection) else {
-                continue;
+    let space = browse_space(port, query.space).await?;
+    let views = port.views().await?;
+    let words = query.q.as_deref().map_or_else(Vec::new, tokens);
+    let mut matched: Vec<(u32, usize, CatalogEntry)> = with_status(&views, space)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let score = if words.is_empty() {
+                0
+            } else {
+                relevance(&entry, &words)?
             };
-            match decision.as_str() {
-                "space_denied" | "auth_expired" => *signals.refused.entry(id).or_default() += 1,
-                "allowed" | "approved" => *signals.used.entry(id).or_default() += 1,
-                _ => {}
-            }
-        }
-        Ok(SuggestionsPage {
-            space,
-            recommended_connectors: rank(&entries, &signals),
-            starter_prompts: starters(&views, space),
+            Some((score, index, entry))
         })
-    }
-
-    /// The owner's connector requests, newest first.
-    ///
-    /// # Errors
-    ///
-    /// The database's.
-    pub async fn requests(&self) -> Result<ConnectorRequestsPage, ConnectionError> {
-        Ok(ConnectorRequestsPage {
-            requests: self
-                .inner
-                .storage
-                .request_list()
-                .await?
-                .iter()
-                .map(request_view)
-                .collect(),
+        .collect();
+    let categories = CATEGORIES
+        .iter()
+        .map(|id| CatalogCategory {
+            id: (*id).to_owned(),
+            label: category_label(id).to_owned(),
+            count: u32::try_from(matched.iter().filter(|(_, _, e)| e.category == *id).count())
+                .unwrap_or(u32::MAX),
         })
+        .collect();
+    if let Some(category) = query.category.as_deref() {
+        matched.retain(|(_, _, e)| e.category == category);
     }
+    matched.sort_by(|(a_score, a_index, _), (b_score, b_index, _)| {
+        b_score.cmp(a_score).then(a_index.cmp(b_index))
+    });
+    Ok(CatalogPage {
+        space,
+        categories,
+        entries: matched.into_iter().map(|(_, _, e)| e).collect(),
+    })
+}
 
-    /// Records a connector request.
-    ///
-    /// # Errors
-    ///
-    /// The database's.
-    pub async fn add_request(
-        &self,
-        write: &ConnectorRequestWrite,
-    ) -> Result<ConnectorRequestView, ConnectionError> {
-        let made = self
-            .inner
-            .storage
-            .request_create(
-                &NewConnectorRequest {
-                    name: write.name.trim().to_owned(),
-                    url: trimmed(write.url.as_deref()),
-                    notes: trimmed(write.notes.as_deref()),
-                    category: trimmed(write.category.as_deref()),
-                },
-                self.now(),
-            )
-            .await?;
-        Ok(request_view(&made))
-    }
-
-    /// Withdraws the request `id`.
-    ///
-    /// # Errors
-    ///
-    /// [`ConnectionError::NotFound`]; the database's.
-    pub async fn delete_request(&self, id: i64) -> Result<(), ConnectionError> {
-        if self.inner.storage.request_delete(id).await? {
-            Ok(())
-        } else {
-            Err(ConnectionError::NotFound)
+/// The connectors suggested for `space`, and its "Try asking" prompts.
+///
+/// # Errors
+///
+/// [`PortError::Invalid`] for an unknown Space; the database's.
+pub async fn suggestions(
+    port: &dyn ConnectionsCorePort,
+    space: Option<i64>,
+) -> Result<SuggestionsPage, PortError> {
+    let space = browse_space(port, space).await?;
+    let views = port.views().await?;
+    let entries = with_status(&views, space);
+    let mut signals = SpaceSignals {
+        rooms: port.room_names_in(SpaceId::new(space)).await?,
+        ..SpaceSignals::default()
+    };
+    let since = port.now() - LEDGER_WINDOW;
+    for (connection, decision) in port.decisions_in_space(&space.to_string(), since).await? {
+        let Some(id) = spec_id_of_connection(&connection) else {
+            continue;
+        };
+        match decision.as_str() {
+            "space_denied" | "auth_expired" => *signals.refused.entry(id).or_default() += 1,
+            "allowed" | "approved" => *signals.used.entry(id).or_default() += 1,
+            _ => {}
         }
+    }
+    Ok(SuggestionsPage {
+        space,
+        recommended_connectors: rank(&entries, &signals),
+        starter_prompts: starters(&views, space),
+    })
+}
+
+/// The owner's connector requests, newest first.
+///
+/// # Errors
+///
+/// The database's.
+pub async fn requests(port: &dyn ConnectionsCorePort) -> Result<ConnectorRequestsPage, PortError> {
+    Ok(ConnectorRequestsPage {
+        requests: port
+            .request_list()
+            .await?
+            .iter()
+            .map(request_view)
+            .collect(),
+    })
+}
+
+/// Records a connector request.
+///
+/// # Errors
+///
+/// The database's.
+pub async fn add_request(
+    port: &dyn ConnectionsCorePort,
+    write: &ConnectorRequestWrite,
+) -> Result<ConnectorRequestView, PortError> {
+    let made = port
+        .request_create(
+            &PortNewConnectorRequest {
+                name: write.name.trim().to_owned(),
+                url: trimmed(write.url.as_deref()),
+                notes: trimmed(write.notes.as_deref()),
+                category: trimmed(write.category.as_deref()),
+            },
+            port.now(),
+        )
+        .await?;
+    Ok(request_view(&made))
+}
+
+/// Withdraws the request `id`.
+///
+/// # Errors
+///
+/// [`PortError::NotFound`]; the database's.
+pub async fn delete_request(port: &dyn ConnectionsCorePort, id: i64) -> Result<(), PortError> {
+    if port.request_delete(id).await? {
+        Ok(())
+    } else {
+        Err(PortError::NotFound)
     }
 }
 

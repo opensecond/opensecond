@@ -23,7 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use crate::host::{AlertTaskSpec, AlertTaskUpdate, ConnectionOutage, SubjectKind};
+use super::host::{AlertTaskSpec, AlertTaskUpdate, ConnectionOutage, SubjectKind};
 use jiff::Timestamp;
 use opensecond_api::connections::{
     CONNECTION_AUTH_ALERT, ConnectionAlert, ConnectionEvent, ConnectionLifecycle, ConnectionView,
@@ -32,8 +32,8 @@ use opensecond_core::task::TaskId;
 use opensecond_core::task::plan::{StepId, StepState};
 use tokio_util::sync::CancellationToken;
 
-use crate::dependencies::parse_step_subject;
-use crate::service::{ConnectionError, ConnectionService};
+use super::dependencies::parse_step_subject;
+use super::service::{ConnectionError, ConnectionService};
 
 /// What happened to a connection, as the library's `LifecycleSink` names it.
 #[derive(Clone, Debug, PartialEq, Eq)]

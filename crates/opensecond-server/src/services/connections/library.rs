@@ -2,7 +2,7 @@
 //! through the auth broker, adding MCP servers through the host, their part of the composite
 //! view, their tools behind the gate, and disconnecting them.
 
-use crate::host::{ConnectionStorageError, LedgerEntry, StoredConnector};
+use super::host::{ConnectionStorageError, LedgerEntry, StoredConnector};
 use opensecond_api::connections::{
     ConnectionEvent, ConnectionFlow, ConnectionHealthView, ConnectionStart, ConnectionView,
     McpAddRequest, McpProbe, McpProbeRequest, OAuthCallbackQuery,
@@ -10,11 +10,11 @@ use opensecond_api::connections::{
 use opensecond_core::SpaceId;
 use serde_json::Value;
 
-use crate::apps::{self, short_name};
-use crate::auth::{AfterSignIn, AuthError, CLIENT_ID, CLIENT_SECRET, ConnectorConfig};
-use crate::catalog::Source;
-use crate::mcp::{self as host, API_KEY, Classified, Found, KeptTool, McpError, env_key};
-use crate::service::{ConnectionError, ConnectionService, Entry, nonempty};
+use super::apps::{self, short_name};
+use super::auth::{AfterSignIn, AuthError, CLIENT_ID, CLIENT_SECRET, ConnectorConfig};
+use super::catalog::Source;
+use super::mcp::{self as host, API_KEY, Classified, Found, KeptTool, McpError, env_key};
+use super::service::{ConnectionError, ConnectionService, Entry, nonempty};
 use opensecond_plugin_sdk::timestamp_to_api;
 
 /// What adding an MCP server came to.
@@ -63,6 +63,27 @@ impl From<McpError> for ConnectionError {
 impl ConnectionService {
     // ── Signing in ──
 
+    fn validate_start_scope(
+        &self,
+        connector: &str,
+        scope: Option<&Value>,
+    ) -> Result<(), ConnectionError> {
+        let Some(scope) = scope else {
+            return Ok(());
+        };
+        if connector != "google-drive" {
+            return Err(ConnectionError::Invalid(format!(
+                "{connector} does not accept a folder scope before sign-in.",
+            )));
+        }
+        if let Some(external) = self.external_connectors() {
+            external
+                .validate_gdrive_scope(scope)
+                .map_err(ConnectionError::Invalid)?;
+        }
+        Ok(())
+    }
+
     /// Starts signing in a new app connection (or another account of one): its flow.
     ///
     /// # Errors
@@ -79,16 +100,7 @@ impl ConnectionService {
                 start.connector.trim()
             ))
         })?;
-        if let Some(scope) = &start.scope {
-            if app.connector == "google-drive" {
-                super::gdrive::validate_gdrive_scope(scope)?;
-            } else {
-                return Err(ConnectionError::Invalid(format!(
-                    "{} does not accept a folder scope before sign-in.",
-                    app.connector
-                )));
-            }
-        }
+        self.validate_start_scope(app.connector, start.scope.as_ref())?;
         let spaces = self.spaces_named(start.spaces.as_ref()).await?;
         let (copied_policies, copied_send) = self
             .resolve_starter_policies(
@@ -143,9 +155,9 @@ impl ConnectionService {
         self.inner.storage.connector_put(&stored, now).await?;
         if let Some(scope) = &start.scope {
             let mut state = self.inner.storage.state(&id).await?.unwrap_or_else(|| {
-                crate::host::StoredConnectionState {
+                super::host::StoredConnectionState {
                     connection_id: id.clone(),
-                    ..crate::host::StoredConnectionState::default()
+                    ..super::host::StoredConnectionState::default()
                 }
             });
             state.scope = (!scope.is_null()).then(|| scope.to_string());
@@ -237,10 +249,11 @@ impl ConnectionService {
             AfterSignIn::App => {
                 self.inner.broker.mark(&stored, "connected", None).await;
                 if stored.connector == "google-drive"
+                    && let Some(external) = self.external_connectors()
                     && let Ok(Some(mut connected)) =
                         self.inner.storage.connector_get(&stored.id).await
                 {
-                    let (discovery, _) = self.discover_gdrive(&connected, false).await;
+                    let (discovery, _) = external.discover_gdrive(&connected, false).await;
                     if let Some(discovery) = discovery {
                         let mut cfg = ConnectorConfig::of(&connected);
                         cfg.discovery = Some(discovery);
@@ -726,7 +739,7 @@ impl ConnectionService {
     /// The library's connections, as the view's entries.
     pub(crate) async fn library_entries(
         &self,
-        kept: &impl Fn(&Source) -> Option<crate::host::StoredConnectionState>,
+        kept: &impl Fn(&Source) -> Option<super::host::StoredConnectionState>,
     ) -> Result<Vec<Entry>, ConnectionStorageError> {
         let mut out = Vec::new();
         for stored in self.inner.storage.connector_list().await? {

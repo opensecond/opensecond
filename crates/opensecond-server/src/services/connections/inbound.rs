@@ -22,7 +22,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use crate::host::{InboundClient, LedgerEntry, NewInboundClient};
+use super::host::{InboundClient, LedgerEntry, NewInboundClient};
 use base64::Engine as _;
 use jsonwebtoken::jwk::{AlgorithmParameters, JwkSet, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
@@ -38,8 +38,8 @@ use opensecond_core::{RandomSource, SpaceId};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::gate::GateCall;
 use super::{Admission, ConnectionError, ConnectionService, Pass};
-use crate::gate::GateCall;
 use opensecond_plugin_sdk::timestamp_to_api;
 
 /// How old the issuer's keys may get before they are fetched again.
@@ -238,7 +238,7 @@ impl InboundAuth {
             Some(InboundIssuer {
                 keys: InboundKeys::Discover,
                 ..
-            }) => match crate::http::shared_client() {
+            }) => match super::http::shared_client() {
                 Ok(client) => Some(client),
                 Err(error) => {
                     tracing::error!(%error, "the inbound gateway can't reach the account's keys");
@@ -407,7 +407,7 @@ impl InboundAuth {
         url: &str,
     ) -> Result<T, String> {
         let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
-        if !crate::http::is_secure(&parsed) {
+        if !super::http::is_secure(&parsed) {
             return Err(format!("{url} is not https://"));
         }
         let response = http
@@ -419,7 +419,7 @@ impl InboundAuth {
         if !response.status().is_success() {
             return Err(format!("{url} answered {}", response.status()));
         }
-        let body = crate::http::read_body(response, FETCH_LIMIT)
+        let body = super::http::read_body(response, FETCH_LIMIT)
             .await
             .map_err(|e| e.to_string())?;
         serde_json::from_slice(&body.bytes).map_err(|e| e.to_string())

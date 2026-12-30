@@ -552,7 +552,7 @@ pub struct HostSwitchMcpServer {
 
 // ── Storage Trait ────────────────────────────────────────────────────────────
 
-/// Persistence port backing [`crate::ConnectionService`], [`crate::vault::ConnectionVault`], and
+/// Persistence port backing [`super::ConnectionService`], [`super::vault::ConnectionVault`], and
 /// inbound/catalog/dependency stores.
 pub trait ConnectionStorage: fmt::Debug + Send + Sync {
     // Space bindings & policies & states & routing & ledger

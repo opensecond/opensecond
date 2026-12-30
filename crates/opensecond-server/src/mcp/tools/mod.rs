@@ -34,6 +34,7 @@ mod delegation;
 mod external_memory;
 mod facts;
 mod files;
+mod mcp_proxy;
 mod nodes;
 mod plan;
 mod proposals;
@@ -116,6 +117,7 @@ pub(crate) fn register_core_tools(reg: &mut crate::plugins::tool_registry::CoreT
     agent_memory::register(reg);
     agent_tasks::register(reg);
     external_memory::register(reg);
+    mcp_proxy::register(reg);
 }
 
 /// What a tool call runs with: the server's services, and the room whose session called.
@@ -676,13 +678,15 @@ mod tests {
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
         assert_eq!(eager.len(), 62, "unexpected eager count: {eager:?}");
-        assert_eq!(lazy.len(), 18, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 80);
+        assert_eq!(lazy.len(), 20, "unexpected lazy count: {lazy:?}");
+        assert_eq!(tools.iter().count(), 82);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();
         let mut expected_lazy = vec![
             "agent_dm",
+            "mcp_call",
+            "mcp_tools",
             "propose_task",
             "session_move",
             "session_read",

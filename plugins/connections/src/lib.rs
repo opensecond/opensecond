@@ -1,32 +1,18 @@
-//! Built-in Connections & Spaces microkernel plugin (`opensecond-plugin-connections`).
+//! Built-in External `SaaS` Connectors & App Browse microkernel plugin
+//! (`opensecond-plugin-connections`).
 //!
-//! Owns the composite connections view, Space isolation, action gate, vault, OAuth auth broker,
-//! IMAP/MCP/Google Drive connectors, inbound MCP gateway helpers, `/api/connections/*`,
-//! `/api/spaces/*`, and all 9 Google Drive / MCP server tools.
+//! Owns the App Browse catalog (`/api/connections/catalog`, `/api/connections/suggestions`,
+//! `/api/connections/requests`, `/api/connections/requests/{id}`), Google Drive connector and
+//! its 7 MCP tools, IMAP/SMTP connector, and cloud calendar connector (Google Calendar / Outlook),
+//! talking to Core through the narrow [`port::ConnectionsCorePort`] trait.
 
-pub mod access;
-pub mod apps;
-pub mod auth;
 pub mod browse;
 pub mod calendar;
-pub mod catalog;
-pub mod dependencies;
-pub mod gate;
 pub mod gdrive;
-pub mod host;
-mod http;
 pub mod imap;
-pub mod inbound;
-pub mod library;
-pub mod lifecycle;
-pub mod mcp;
-mod migrate;
+pub mod port;
 pub mod routes;
-pub mod routing;
-pub mod secrets;
-pub mod service;
 pub mod tools;
-pub mod vault;
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -34,30 +20,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
+use opensecond_api::connection_catalog::{CatalogPage, CatalogQuery};
+use opensecond_api::connections::{ConnectionDiscovery, ConnectionView, ImapConnectRequest};
 use opensecond_api::paths;
+use opensecond_core::SpaceId;
 use opensecond_plugin_sdk::{
     Capability, HookKind, MigrationMeta, OpenSecondPlugin, PluginContext, PluginError,
     PluginHealth, PluginManifest, PluginMigration, PluginRouter, PluginSlotKind,
     PluginToolRegistrar, UiSlotDecl,
 };
+use serde_json::Value;
 
-pub use crate::host::{
-    AlertTaskSpec, AlertTaskUpdate, ConnectionHost, ConnectionOutage, ConnectionStorage,
-    ConnectionStorageError, ConnectorRequest, DependencyLink, HostChromeProfile,
-    HostJisrConnection, HostMacHealth, HostPool, HostProviderInstance, HostSwitchMcpServer,
-    HostWhatsAppConnection, InboundClient, LedgerCounts, LedgerEntry, LedgerRow, LegacyMailAccount,
-    LinkOrigin, NewConnectorRequest, NewInboundClient, NewSpace, PlanStepRecord, SpaceChange,
-    SpaceRemoval, StoredConnectionState, StoredConnector, StoredConnectorRouting, StoredPolicy,
-    SubjectKind, TaskPlanRecord, TaskSummaryRecord,
+pub use crate::calendar::NewEvent;
+pub use crate::port::{
+    ConnectionsCorePort, PortConnectorRequest, PortEndpoints, PortError, PortNewConnectorRequest,
+    PortStorageError, PortStoredConnectionState, PortStoredConnector,
 };
-pub use crate::library::Added;
-pub use crate::service::{
-    Admission, ConnectionDeps, ConnectionError, ConnectionParts, ConnectionService, Pass,
-    SpaceError,
-};
-pub use opensecond_connector_core::ConnectionMeta;
 
-/// Canonical plugin identifier for Connections & Spaces.
+/// Canonical plugin identifier for Connections (`SaaS` connectors + App Browse catalog).
 pub const CONNECTIONS_PLUGIN_ID: &str = "connections";
 
 const CONNECTIONS_CAPABILITIES: &[Capability] = &[
@@ -91,8 +71,8 @@ pub const CONNECTIONS_MANIFEST: PluginManifest = PluginManifest {
     name: Cow::Borrowed("Connections"),
     version: Cow::Borrowed(env!("CARGO_PKG_VERSION")),
     description: Cow::Borrowed(
-        "Composite connections view, Space isolation, action gate, vault, OAuth broker, \
-         IMAP/MCP/Drive connectors, and /api/connections/* + /api/spaces/* routes.",
+        "External SaaS connectors (Google Drive, IMAP/SMTP, cloud calendar) and the App Browse \
+         catalog routes.",
     ),
     capabilities: Cow::Borrowed(CONNECTIONS_CAPABILITIES),
     hooks: Cow::Borrowed(CONNECTIONS_HOOKS),
@@ -107,7 +87,7 @@ const MIGRATION_0001: &str = include_str!("../migrations/0001_connections_tables
 #[derive(Debug, Default)]
 struct ConnectionsPluginInner {
     initialized: AtomicBool,
-    service: OnceLock<ConnectionService>,
+    port: OnceLock<Arc<dyn ConnectionsCorePort>>,
 }
 
 /// Shared handle passed into routes and MCP tools; supports binding before or after `init`.
@@ -117,12 +97,16 @@ pub(crate) struct ConnectionsPluginState {
 }
 
 impl ConnectionsPluginState {
-    fn bind_service(&self, service: ConnectionService) {
-        drop(self.inner.service.set(service));
+    fn bind_port(&self, port: Arc<dyn ConnectionsCorePort>) {
+        drop(self.inner.port.set(port));
     }
 
-    pub(crate) fn service(&self) -> Option<&ConnectionService> {
-        self.inner.service.get()
+    pub(crate) fn port(&self) -> Option<&dyn ConnectionsCorePort> {
+        self.inner.port.get().map(Arc::as_ref)
+    }
+
+    pub(crate) fn port_arc(&self) -> Option<Arc<dyn ConnectionsCorePort>> {
+        self.inner.port.get().cloned()
     }
 
     fn mark_initialized(&self) {
@@ -134,11 +118,174 @@ impl ConnectionsPluginState {
     }
 
     fn is_bound(&self) -> bool {
-        self.inner.service.get().is_some()
+        self.inner.port.get().is_some()
     }
 }
 
-/// Built-in OpenSecond microkernel plugin owning Connections & Spaces.
+/// Handle registered in the host's service map allowing Core routes and services to invoke
+/// the plugin's `SaaS` connectors and App Browse catalog when enabled.
+#[derive(Clone, Debug)]
+pub struct ConnectionsPluginHandle {
+    port: Arc<dyn ConnectionsCorePort>,
+}
+
+impl ConnectionsPluginHandle {
+    /// Creates a handle wrapping `port`.
+    #[must_use]
+    pub fn new(port: Arc<dyn ConnectionsCorePort>) -> Self {
+        Self { port }
+    }
+
+    /// Queries the App Browse catalog.
+    ///
+    /// # Errors
+    ///
+    /// [`PortError`] for invalid filters or storage errors.
+    pub async fn catalog(&self, query: &CatalogQuery) -> Result<CatalogPage, PortError> {
+        browse::catalog(self.port.as_ref(), query).await
+    }
+
+    /// Validates and connects an `IMAP`/`SMTP` mailbox.
+    ///
+    /// # Errors
+    ///
+    /// [`PortError`] for invalid configuration, rejected credentials, or upstream failures.
+    pub async fn connect_imap(
+        &self,
+        request: &ImapConnectRequest,
+    ) -> Result<ConnectionView, PortError> {
+        imap::connect_imap(self.port.as_ref(), request).await
+    }
+
+    /// Runs read-only `IMAP` folder discovery for `stored`.
+    pub async fn discover_imap(
+        &self,
+        stored: &PortStoredConnector,
+        paused: bool,
+    ) -> (Option<ConnectionDiscovery>, bool) {
+        imap::discover_imap(self.port.as_ref(), stored, paused).await
+    }
+
+    /// Validates an `IMAP` folder `scope` JSON value.
+    ///
+    /// # Errors
+    ///
+    /// Error description if invalid.
+    pub fn validate_imap_scope(&self, scope: &Value) -> Result<(), String> {
+        imap::validate_imap_scope(scope).map_err(|e| e.to_string())
+    }
+
+    /// Resolves which `IMAP` connection id a tool call targets.
+    pub async fn resolve_imap(&self, explicit: Option<&str>, space: SpaceId) -> Option<String> {
+        imap::resolve_imap(self.port.as_ref(), explicit, space).await
+    }
+
+    /// Lists `IMAP` folders with message and unread counts.
+    ///
+    /// # Errors
+    ///
+    /// Connector error string.
+    pub async fn imap_list_folders(&self, id: &str) -> Result<String, String> {
+        imap::imap_list_folders(self.port.as_ref(), id).await
+    }
+
+    /// Reads recent `IMAP` messages from `folder`.
+    ///
+    /// # Errors
+    ///
+    /// Connector or scope error string.
+    pub async fn imap_read(
+        &self,
+        id: &str,
+        folder: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<String, String> {
+        imap::imap_read(self.port.as_ref(), id, folder, limit).await
+    }
+
+    /// Searches messages in a scoped `IMAP` folder.
+    ///
+    /// # Errors
+    ///
+    /// Connector or scope error string.
+    pub async fn imap_search(&self, id: &str, payload: Value) -> Result<String, String> {
+        imap::imap_search(self.port.as_ref(), id, payload).await
+    }
+
+    /// Saves a draft message to the connection's drafts folder.
+    ///
+    /// # Errors
+    ///
+    /// Connector error string.
+    pub async fn imap_draft(&self, id: &str, payload: Value) -> Result<String, String> {
+        imap::imap_draft(self.port.as_ref(), id, payload).await
+    }
+
+    /// Sends an email over `SMTP`.
+    ///
+    /// # Errors
+    ///
+    /// Connector error string.
+    pub async fn imap_send(&self, id: &str, payload: Value) -> Result<String, String> {
+        imap::imap_send(self.port.as_ref(), id, payload).await
+    }
+
+    /// Runs read-only Google Drive folder discovery for `stored`.
+    pub async fn discover_gdrive(
+        &self,
+        stored: &PortStoredConnector,
+        paused: bool,
+    ) -> (Option<ConnectionDiscovery>, bool) {
+        gdrive::discover_gdrive(self.port.as_ref(), stored, paused).await
+    }
+
+    /// Validates a Google Drive folder `scope` JSON value.
+    ///
+    /// # Errors
+    ///
+    /// Error description if invalid.
+    pub fn validate_gdrive_scope(&self, scope: &Value) -> Result<(), String> {
+        gdrive::validate_gdrive_scope(scope).map_err(|e| e.to_string())
+    }
+
+    /// Resolves which Google Drive connection id a tool call targets.
+    pub async fn resolve_gdrive(&self, explicit: Option<&str>, space: SpaceId) -> Option<String> {
+        gdrive::resolve_gdrive(self.port.as_ref(), explicit, space).await
+    }
+
+    /// Returns the first usable cloud calendar connection for `space`.
+    pub async fn cloud_calendar(&self, space: SpaceId) -> Option<PortStoredConnector> {
+        calendar::cloud_calendar(self.port.as_ref(), space).await
+    }
+
+    /// Lists upcoming events from `stored` for the next `days`.
+    ///
+    /// # Errors
+    ///
+    /// Connector error string.
+    pub async fn calendar_upcoming(
+        &self,
+        stored: &PortStoredConnector,
+        days: u32,
+    ) -> Result<String, String> {
+        calendar::calendar_upcoming(self.port.as_ref(), stored, days).await
+    }
+
+    /// Adds an event to `stored`.
+    ///
+    /// # Errors
+    ///
+    /// Connector error string.
+    pub async fn calendar_add(
+        &self,
+        stored: &PortStoredConnector,
+        event: &NewEvent,
+    ) -> Result<String, String> {
+        calendar::calendar_add(self.port.as_ref(), stored, event).await
+    }
+}
+
+/// Built-in OpenSecond microkernel plugin owning external `SaaS` connectors and App Browse.
 #[derive(Clone, Debug, Default)]
 pub struct ConnectionsPlugin {
     state: ConnectionsPluginState,
@@ -151,15 +298,15 @@ impl ConnectionsPlugin {
         Self::default()
     }
 
-    /// Binds the kernel-backed [`ConnectionService`] used by routes and MCP tools.
-    pub fn bind_service(&self, service: ConnectionService) {
-        self.state.bind_service(service);
+    /// Binds the Core port used by browse routes, `SaaS` connectors, and Google Drive tools.
+    pub fn bind_port(&self, port: Arc<dyn ConnectionsCorePort>) {
+        self.state.bind_port(port);
     }
 
-    /// Returns the bound [`ConnectionService`], if available.
+    /// Returns a [`ConnectionsPluginHandle`] once bound.
     #[must_use]
-    pub fn service(&self) -> Option<&ConnectionService> {
-        self.state.service()
+    pub fn handle(&self) -> Option<ConnectionsPluginHandle> {
+        self.state.port_arc().map(ConnectionsPluginHandle::new)
     }
 }
 
@@ -204,7 +351,7 @@ impl OpenSecondPlugin for ConnectionsPlugin {
                 PluginHealth::healthy()
             } else {
                 PluginHealth::degraded(
-                    "Connections plugin waiting for initialization and service binding.",
+                    "Connections plugin waiting for initialization and port binding.",
                 )
             }
         })
@@ -231,21 +378,6 @@ mod tests {
         let router = plugin.register_routes(PluginRouter::new());
         let doc = router.into_inner().into_openapi();
         for path in [
-            "/api/spaces",
-            "/api/spaces/{id}",
-            "/api/connections",
-            "/api/connections/events",
-            "/api/connections/{id}",
-            "/api/connections/{id}/activity",
-            "/api/connections/{id}/dependencies",
-            "/api/connections/{id}/reauth",
-            "/api/connections/oauth/start",
-            "/api/connections/oauth/callback",
-            "/api/connections/flows/{flowId}",
-            "/api/connections/mcp/probe",
-            "/api/connections/mcp",
-            "/api/connections/imap",
-            "/api/connections/connectors/{connector}/routing",
             "/api/connections/catalog",
             "/api/connections/suggestions",
             "/api/connections/requests",
@@ -253,15 +385,15 @@ mod tests {
         ] {
             assert!(
                 doc.paths.paths.contains_key(path),
-                "missing connections route {path}"
+                "missing connections browse route {path}"
             );
         }
-        assert_eq!(doc.paths.paths.len(), 19);
+        assert_eq!(doc.paths.paths.len(), 4);
 
         let mut registrar = PluginToolRegistrar::new(manifest);
         plugin.register_tools(&mut registrar).unwrap();
         let tools = registrar.into_tools();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 7);
         for name in [
             "gdrive_list",
             "gdrive_search",
@@ -270,8 +402,6 @@ mod tests {
             "gdrive_update_doc",
             "gdrive_share",
             "gdrive_trash",
-            "mcp_tools",
-            "mcp_call",
         ] {
             assert!(
                 tools.iter().any(|t| t.tool.name() == name),

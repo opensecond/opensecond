@@ -32,7 +32,7 @@ use crate::services::connections::inbound::{
 
 fn connections_or_503(app: &AppState) -> Result<&ConnectionService, Box<Response>> {
     app.connections().ok_or_else(|| {
-        Box::new(opensecond_plugin_connections::routes::refusal(
+        Box::new(crate::routes::connections::refusal(
             StatusCode::SERVICE_UNAVAILABLE,
             "Connections service unavailable.",
         ))
@@ -243,7 +243,7 @@ fn with_space_argument(
 /// `401` (or `403` for a token without a gateway scope) with the RFC 9728 challenge.
 fn challenge(app: &AppState, refusal: &InboundRefusal) -> Response {
     let Some(connections) = app.connections() else {
-        return opensecond_plugin_connections::routes::refusal(
+        return crate::routes::connections::refusal(
             StatusCode::SERVICE_UNAVAILABLE,
             "Connections service unavailable.",
         );
@@ -307,7 +307,7 @@ pub(super) async fn list(
     };
     match connections.inbound_clients().await {
         Ok(page) => Json(page).into_response(),
-        Err(error) => opensecond_plugin_connections::routes::failure(&error),
+        Err(error) => crate::routes::connections::failure(&error),
     }
 }
 
@@ -343,7 +343,7 @@ pub(super) async fn create(
     };
     match connections.create_inbound(&create).await {
         Ok(made) => (StatusCode::CREATED, Json(made)).into_response(),
-        Err(error) => opensecond_plugin_connections::routes::failure(&error),
+        Err(error) => crate::routes::connections::failure(&error),
     }
 }
 
@@ -370,10 +370,7 @@ pub(super) async fn revoke(
         return error.into_response();
     }
     let Ok(Path(id)) = path else {
-        return opensecond_plugin_connections::routes::refusal(
-            StatusCode::NOT_FOUND,
-            "No such client grant.",
-        );
+        return crate::routes::connections::refusal(StatusCode::NOT_FOUND, "No such client grant.");
     };
     let connections = match connections_or_503(&app) {
         Ok(connections) => connections,
@@ -381,11 +378,10 @@ pub(super) async fn revoke(
     };
     match connections.revoke_inbound(id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(ConnectionError::NotFound) => opensecond_plugin_connections::routes::refusal(
-            StatusCode::NOT_FOUND,
-            "No such client grant.",
-        ),
-        Err(error) => opensecond_plugin_connections::routes::failure(&error),
+        Err(ConnectionError::NotFound) => {
+            crate::routes::connections::refusal(StatusCode::NOT_FOUND, "No such client grant.")
+        }
+        Err(error) => crate::routes::connections::failure(&error),
     }
 }
 
@@ -413,7 +409,7 @@ pub(super) async fn memory_config(
     };
     match connections.inbound_memory_config().await {
         Ok(config) => Json(config).into_response(),
-        Err(error) => opensecond_plugin_connections::routes::failure(&error),
+        Err(error) => crate::routes::connections::failure(&error),
     }
 }
 
@@ -449,6 +445,6 @@ pub(super) async fn update_memory_config(
     };
     match connections.update_inbound_memory_config(&config).await {
         Ok(saved) => Json(saved).into_response(),
-        Err(error) => opensecond_plugin_connections::routes::failure(&error),
+        Err(error) => crate::routes::connections::failure(&error),
     }
 }

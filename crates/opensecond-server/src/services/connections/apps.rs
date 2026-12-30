@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn every_app_has_its_catalog_groups() {
         for app in APPS {
-            let source = crate::catalog::Source::of(&format!("{}:x", app.connector))
+            let source = super::super::catalog::Source::of(&format!("{}:x", app.connector))
                 .unwrap_or_else(|| panic!("{}", app.connector));
             assert!(source.group("read").is_some(), "{}", app.connector);
         }

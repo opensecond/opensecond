@@ -16,7 +16,8 @@ use opensecond_api::error::ErrorBody;
 
 use super::{failure, internal_error, parse_valid_body, refusal};
 use crate::ConnectionsPluginState;
-use crate::service::ConnectionError;
+use crate::browse;
+use crate::port::PortError;
 
 /// The Browse catalog: the connector library's apps, well-known remote MCP servers, and the
 /// AI accounts and devices, each with its sign-in, action groups (and the policies they start
@@ -39,16 +40,16 @@ pub(crate) async fn catalog(
     State(state): State<ConnectionsPluginState>,
     query: Result<Query<CatalogQuery>, QueryRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    let Some(port) = state.port() else {
+        tracing::error!("connections plugin route called before port binding");
         return internal_error();
     };
     let Ok(Query(query)) = query else {
-        return failure(&ConnectionError::Invalid(
+        return failure(&PortError::Invalid(
             "category is a category id, q is text and space is a Space id.".to_owned(),
         ));
     };
-    match service.catalog(&query).await {
+    match browse::catalog(port, &query).await {
         Ok(page) => Json(page).into_response(),
         Err(error) => failure(&error),
     }
@@ -73,14 +74,14 @@ pub(crate) async fn suggestions(
     State(state): State<ConnectionsPluginState>,
     query: Result<Query<SuggestionsQuery>, QueryRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    let Some(port) = state.port() else {
+        tracing::error!("connections plugin route called before port binding");
         return internal_error();
     };
     let Ok(Query(query)) = query else {
-        return failure(&ConnectionError::Invalid("space is a Space id.".to_owned()));
+        return failure(&PortError::Invalid("space is a Space id.".to_owned()));
     };
-    match service.suggestions(query.space).await {
+    match browse::suggestions(port, query.space).await {
         Ok(page) => Json(page).into_response(),
         Err(error) => failure(&error),
     }
@@ -98,11 +99,11 @@ pub(crate) async fn suggestions(
     )
 )]
 pub(crate) async fn requests(State(state): State<ConnectionsPluginState>) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    let Some(port) = state.port() else {
+        tracing::error!("connections plugin route called before port binding");
         return internal_error();
     };
-    match service.requests().await {
+    match browse::requests(port).await {
         Ok(page) => Json(page).into_response(),
         Err(error) => failure(&error),
     }
@@ -125,15 +126,15 @@ pub(crate) async fn request(
     State(state): State<ConnectionsPluginState>,
     raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    let Some(port) = state.port() else {
+        tracing::error!("connections plugin route called before port binding");
         return internal_error();
     };
     let write = match parse_valid_body(raw) {
         Ok(v) => v,
         Err(response) => return *response,
     };
-    match service.add_request(&write).await {
+    match browse::add_request(port, &write).await {
         Ok(made) => (StatusCode::CREATED, Json(made)).into_response(),
         Err(error) => failure(&error),
     }
@@ -156,16 +157,16 @@ pub(crate) async fn withdraw(
     State(state): State<ConnectionsPluginState>,
     path: Result<Path<i64>, PathRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    let Some(port) = state.port() else {
+        tracing::error!("connections plugin route called before port binding");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
         return refusal(StatusCode::NOT_FOUND, "No such request.");
     };
-    match service.delete_request(id).await {
+    match browse::delete_request(port, id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(ConnectionError::NotFound) => refusal(StatusCode::NOT_FOUND, "No such request."),
+        Err(PortError::NotFound) => refusal(StatusCode::NOT_FOUND, "No such request."),
         Err(error) => failure(&error),
     }
 }

@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::host::{ConnectionOutage, ConnectionStorageError, DependencyLink, SubjectKind};
+use super::host::{ConnectionOutage, ConnectionStorageError, DependencyLink, SubjectKind};
 use opensecond_api::connections::{
     ConnectionDependenciesPage, ConnectionDependents, ConnectionImpact, ConnectionView,
     DependencyLinkView, ImpactRoutine, ImpactStep, ImpactTask,
@@ -22,8 +22,8 @@ use opensecond_core::task::TaskId;
 use opensecond_core::task::plan::{StepId, StepState};
 use opensecond_plugin_sdk::SkippedSource;
 
-use crate::catalog::Source;
-use crate::service::{ConnectionError, ConnectionService, Pass};
+use super::catalog::Source;
+use super::service::{ConnectionError, ConnectionService, Pass};
 use opensecond_plugin_sdk::timestamp_to_api;
 
 /// The morning brief, as a routine's subject id.
