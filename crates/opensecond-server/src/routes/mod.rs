@@ -55,6 +55,7 @@ mod picker;
 mod pins;
 mod plugins;
 mod plugins_external;
+mod plugins_runtime;
 mod pools;
 mod proposals;
 mod providers;
@@ -203,6 +204,10 @@ const BEARER: &str = "bearer";
         opensecond_api::builds::RecordBuildProvenanceRequest,
         opensecond_api::builds::ReleaseBuildView,
         opensecond_api::builds::RecordBuildProvenanceResponse,
+        crate::plugins::runtime_loader::RuntimeUiSlotDecl,
+        crate::plugins::runtime_loader::RuntimeExtensionManifest,
+        crate::plugins::runtime_loader::RuntimeExtensionEntry,
+        crate::plugins::runtime_loader::RuntimeExtensionsPage,
     )),
     tags(
         (name = "auth", description = "Pairing a device and renewing its session"),
@@ -554,6 +559,9 @@ fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(plugins_external::update, plugins_external::remove))
         .routes(routes!(plugins_external::probe))
         .routes(routes!(plugins_external::proxy))
+        .routes(routes!(plugins_runtime::list))
+        .routes(routes!(plugins_runtime::reload))
+        .routes(routes!(plugins_runtime::view))
 }
 
 /// The signed-in device behind a request that acts for the owner (runs something, spends
@@ -718,9 +726,57 @@ fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
     router
 }
 
+/// Returns `true` for task-domain HTTP endpoints owned by the `tasks` plugin.
+fn is_tasks_domain_path(path: &str) -> bool {
+    let exact_or_prefix = |prefix: &str| {
+        path == prefix
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    if exact_or_prefix("/api/tasks")
+        || exact_or_prefix("/api/task-views")
+        || exact_or_prefix("/api/goals")
+        || exact_or_prefix("/api/issues")
+    {
+        return true;
+    }
+    if let Some(rest) = path.strip_prefix("/api/threads/")
+        && let Some((id, tail)) = rest.split_once('/')
+        && !id.is_empty()
+        && (tail == "work" || tail.starts_with("work/"))
+    {
+        return true;
+    }
+    if let Some(rest) = path.strip_prefix("/api/rooms/")
+        && let Some((id, tail)) = rest.split_once('/')
+        && !id.is_empty()
+        && tail.starts_with("proposals/")
+    {
+        return true;
+    }
+    false
+}
+
+/// Returns `404 Not Found` for task-domain endpoints when the `tasks` plugin is omitted.
+async fn gate_tasks_domain_routes(request: Request<Body>, next: Next) -> Response {
+    if is_tasks_domain_path(request.uri().path()) {
+        return ApiError::NotFound.into_response();
+    }
+    next.run(request).await
+}
+
 /// Every route for `state`, including mounted plugin sub-routers.
 pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
     let (router, _) = api_for(state).split_for_parts();
+    let router = if state
+        .plugins()
+        .has_plugin(opensecond_plugin_tasks::TASKS_PLUGIN_ID)
+    {
+        router
+    } else {
+        router.layer(axum::middleware::from_fn(gate_tasks_domain_routes))
+    };
     router.fallback(not_found)
 }
 
@@ -814,4 +870,60 @@ pub(super) fn fault(error: opensecond_db::DbError) -> ApiError {
 /// Any path no route has.
 async fn not_found() -> ApiError {
     ApiError::NotFound
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_tasks_domain_path;
+
+    #[test]
+    fn tasks_domain_path_matching_handles_exact_nested_and_unrelated_paths() {
+        for path in [
+            "/api/tasks",
+            "/api/tasks/query",
+            "/api/tasks/parse",
+            "/api/tasks/42",
+            "/api/tasks/42/message",
+            "/api/task-views",
+            "/api/task-views/7",
+            "/api/goals",
+            "/api/goals/compass",
+            "/api/goals/3/links",
+            "/api/goals/3/nudge/snooze",
+            "/api/issues",
+            "/api/issues/board",
+            "/api/issues/track",
+            "/api/threads/12/work",
+            "/api/threads/12/work/stage",
+            "/api/threads/12/work/checks/4",
+            "/api/rooms/9/proposals/2/start",
+            "/api/rooms/9/proposals/2/dismiss",
+        ] {
+            assert!(is_tasks_domain_path(path), "expected match for {path}");
+        }
+
+        for path in [
+            "/health",
+            "/api/state",
+            "/api/spaces",
+            "/api/channels",
+            "/api/talk",
+            "/api/history",
+            "/api/tasks-other",
+            "/api/task-views-other",
+            "/api/goals-other",
+            "/api/issues-other",
+            "/api/threads",
+            "/api/threads/12",
+            "/api/threads/12/messages",
+            "/api/threads/12/worker",
+            "/api/threads//work",
+            "/api/rooms/9/messages",
+            "/api/rooms/9/scope",
+            "/api/rooms//proposals/1/start",
+            "/api/plugins",
+        ] {
+            assert!(!is_tasks_domain_path(path), "expected no match for {path}");
+        }
+    }
 }

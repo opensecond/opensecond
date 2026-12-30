@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useState, type ReactNode } from "react";
 import type {
   AccountPickerBlock,
   AgentsIntroBlock,
@@ -629,6 +629,61 @@ function HowTasksWorkCard({ block, roomId }: { block: HowTasksWorkBlock; roomId:
   );
 }
 
+export interface DesktopMessageBlockRendererContext {
+  readonly block: MessageBlock;
+  readonly index: number;
+  readonly roomId: number;
+  readonly messageId?: number;
+  readonly messageText?: string;
+  readonly onDecisionAnswered?: () => void;
+  readonly onReportAgain?: (block: IncidentReportBlock) => void;
+  readonly onNavigate: (route: DesktopRoute) => void;
+  readonly onOpenExternal: (url: string) => void;
+}
+
+export type DesktopMessageBlockRenderer = (ctx: DesktopMessageBlockRendererContext) => ReactNode;
+
+const desktopMessageBlockRenderers = new Map<string, DesktopMessageBlockRenderer>();
+
+/** Registers a pluggable renderer for a message block `kind`. Returns an unregister function. */
+export function registerDesktopMessageBlockRenderer(kind: string, renderer: DesktopMessageBlockRenderer): () => void {
+  desktopMessageBlockRenderers.set(kind, renderer);
+  return () => {
+    if (desktopMessageBlockRenderers.get(kind) === renderer) {
+      desktopMessageBlockRenderers.delete(kind);
+    }
+  };
+}
+
+/** Returns the registered pluggable renderer for a message block `kind`, if any. */
+export function getDesktopMessageBlockRenderer(kind: string): DesktopMessageBlockRenderer | undefined {
+  return desktopMessageBlockRenderers.get(kind);
+}
+
+registerDesktopMessageBlockRenderer("how_tasks_work", ({ block, index, roomId }) => (
+  <HowTasksWorkCard key={`${block.kind}-${index}`} block={block.payload as HowTasksWorkBlock} roomId={roomId} />
+));
+registerDesktopMessageBlockRenderer("incident_report", ({ block, onReportAgain }) => (
+  <Suspense key={`${block.kind}-${(block.payload as IncidentReportBlock).reportId}`} fallback={null}>
+    <LazyIncidentReportCard block={block.payload as IncidentReportBlock} onReportAgain={onReportAgain} />
+  </Suspense>
+));
+registerDesktopMessageBlockRenderer("issue_card", ({ block, index, roomId }) => (
+  <Suspense key={`${block.kind}-${(block.payload as IssueCardBlock).taskId}-${index}`} fallback={null}>
+    <LazyIssueCardBlockView block={block.payload as IssueCardBlock} roomId={roomId} />
+  </Suspense>
+));
+registerDesktopMessageBlockRenderer("issue_list", ({ block, index, roomId }) => (
+  <Suspense key={`${block.kind}-${index}`} fallback={null}>
+    <LazyIssueListBlockView block={block.payload as IssueListBlock} roomId={roomId} />
+  </Suspense>
+));
+registerDesktopMessageBlockRenderer("issue_duplicate", ({ block, index, messageId, roomId }) => (
+  <Suspense key={`${block.kind}-${messageId ?? index}`} fallback={null}>
+    <LazyIssueDuplicateBlockView messageId={messageId ?? 0} block={block.payload as IssueDuplicateBlock} roomId={roomId} />
+  </Suspense>
+));
+
 export interface MessageBlocksProps {
   blocks: readonly MessageBlock[];
   roomId: number;
@@ -654,6 +709,20 @@ export function MessageBlocks({
   return (
     <div data-testid="message-blocks" className="flex flex-col gap-2.5 pt-1">
       {blocks.map((block, idx) => {
+        const registered = getDesktopMessageBlockRenderer(block.kind);
+        if (registered) {
+          return registered({
+            block,
+            index: idx,
+            roomId,
+            messageId,
+            messageText,
+            onDecisionAnswered,
+            onReportAgain,
+            onNavigate,
+            onOpenExternal,
+          });
+        }
         switch (block.kind) {
           case "first_steps":
             return <FirstStepsCard key={`${block.kind}-${idx}`} block={block.payload as FirstStepsBlock} roomId={roomId} />;
@@ -681,8 +750,6 @@ export function MessageBlocks({
                 onNavigate={onNavigate}
               />
             );
-          case "how_tasks_work":
-            return <HowTasksWorkCard key={`${block.kind}-${idx}`} block={block.payload as HowTasksWorkBlock} roomId={roomId} />;
           case "account_picker":
             return <AccountPickerCard key={`${block.kind}-${idx}`} block={block.payload as AccountPickerBlock} />;
           case "decision":
@@ -699,30 +766,6 @@ export function MessageBlocks({
             return <DelegationGroupCard key={`${block.kind}-${idx}`} block={block.payload as DelegationGroupBlock} roomId={roomId} />;
           case "second_opinion":
             return <SecondOpinionCard key={`${block.kind}-${idx}`} block={block.payload as SecondOpinionBlock} roomId={roomId} />;
-          case "incident_report":
-            return (
-              <Suspense key={`${block.kind}-${(block.payload as IncidentReportBlock).reportId}`} fallback={null}>
-                <LazyIncidentReportCard block={block.payload as IncidentReportBlock} onReportAgain={onReportAgain} />
-              </Suspense>
-            );
-          case "issue_card":
-            return (
-              <Suspense key={`${block.kind}-${(block.payload as IssueCardBlock).taskId}-${idx}`} fallback={null}>
-                <LazyIssueCardBlockView block={block.payload as IssueCardBlock} roomId={roomId} />
-              </Suspense>
-            );
-          case "issue_list":
-            return (
-              <Suspense key={`${block.kind}-${idx}`} fallback={null}>
-                <LazyIssueListBlockView block={block.payload as IssueListBlock} roomId={roomId} />
-              </Suspense>
-            );
-          case "issue_duplicate":
-            return (
-              <Suspense key={`${block.kind}-${messageId ?? idx}`} fallback={null}>
-                <LazyIssueDuplicateBlockView messageId={messageId ?? 0} block={block.payload as IssueDuplicateBlock} roomId={roomId} />
-              </Suspense>
-            );
           case "ops_report_receipt":
             return null;
           default:

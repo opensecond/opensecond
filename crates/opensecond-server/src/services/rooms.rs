@@ -26,7 +26,7 @@ use opensecond_core::tree::validate_card;
 use opensecond_core::{Clock, RoomId, SpaceId};
 use opensecond_db::{
     AgentStore, DbError, DeletedRoom, EventStore, FamilyStore, MessageStore, ProjectStore,
-    RoomCardStore, RoomOwnerUpdate, RoomStore, RoomStoreError, ScopeStore, SpaceStore,
+    RoomCardStore, RoomOwnerUpdate, RoomStore, RoomStoreError, ScopeStore, SpaceStore, TaskStore,
 };
 use tokio::sync::broadcast;
 
@@ -443,6 +443,7 @@ pub struct RoomsService {
     cards: Option<RoomCardStore>,
     agents: Option<AgentStore>,
     family: Option<FamilyStore>,
+    tasks: Option<TaskStore>,
     targets: Arc<OnceLock<RoomTargetService>>,
     agent_turns: Arc<OnceLock<crate::services::agent_turns::AgentTurns>>,
     sync: Arc<OnceLock<crate::services::sync::SyncService>>,
@@ -470,6 +471,7 @@ impl RoomsService {
             cards: None,
             agents: None,
             family: None,
+            tasks: None,
             targets: Arc::new(OnceLock::new()),
             agent_turns: Arc::new(OnceLock::new()),
             sync: Arc::new(OnceLock::new()),
@@ -518,6 +520,13 @@ impl RoomsService {
     #[must_use]
     pub fn with_family(mut self, family: FamilyStore) -> Self {
         self.family = Some(family);
+        self
+    }
+
+    /// Attaches the [`TaskStore`] so deleted rooms clear originating thread pointers.
+    #[must_use]
+    pub fn with_tasks(mut self, tasks: TaskStore) -> Self {
+        self.tasks = Some(tasks);
         self
     }
 
@@ -1174,6 +1183,13 @@ impl RoomsService {
             None => None,
         };
         let deleted = self.rooms.delete_channel(id).await?;
+        if let Some(tasks) = &self.tasks {
+            for rid in &deleted.removed_room_ids {
+                if let Err(error) = tasks.clear_origin_room(*rid).await {
+                    tracing::warn!(%error, room = %rid, "failed to clear origin_room after channel delete");
+                }
+            }
+        }
         let now = self.clock.now();
         self.emit_event_with_space(&deleted.room, RoomsChangeKind::Deleted, space_id, now);
         Ok(deleted)

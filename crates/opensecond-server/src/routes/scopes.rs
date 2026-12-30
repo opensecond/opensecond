@@ -332,8 +332,16 @@ pub(super) async fn delete_room(
         Ok(deleted) => deleted,
         Err(error) => return delete_failure(error),
     };
+    let occurred_at = app.clock().now();
     for rid in &deleted.removed_room_ids {
         app.agent_turns().forget_room(*rid).await;
+        app.plugins()
+            .hooks()
+            .on_room_deleted(opensecond_plugin_sdk::RoomDeletedEvent {
+                room_id: *rid,
+                space_id: None,
+                occurred_at,
+            });
     }
     if let Err(error) = app
         .activity()

@@ -121,6 +121,7 @@ opensecond-plugin-provisioning = { workspace = true }
 opensecond-plugin-routines = { workspace = true }
 opensecond-plugin-screen = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
+opensecond-plugin-tasks = { workspace = true }
 opensecond-plugin-theme = { workspace = true }
 opensecond-plugin-voice = { workspace = true }
 opensecond-sealed = { workspace = true }

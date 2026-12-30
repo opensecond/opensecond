@@ -728,7 +728,8 @@ fn build_talk_and_wake(
         .with_scopes(db.scopes())
         .with_cards(db.room_cards())
         .with_agents(db.agents())
-        .with_family(db.family());
+        .with_family(db.family())
+        .with_tasks(db.tasks());
     let wake = WakeService::new(WakeParts {
         settings: db.settings(),
         events: db.events(),

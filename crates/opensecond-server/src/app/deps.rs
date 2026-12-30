@@ -163,6 +163,9 @@ pub struct Dependencies {
     pub agent_bridge: Option<BridgeAccess>,
     /// Microkernel plugins booted and hosted by [`crate::plugins::PluginRegistry`] (none by default).
     pub plugins: Vec<Arc<dyn opensecond_plugin_sdk::OpenSecondPlugin>>,
+    /// Optional directory scanned for drop-in runtime extensions (`manifest.json` + `view.json`).
+    /// Defaults to `OPENSECOND_EXTENSIONS_DIR` or `<home>/.opensecond/extensions`.
+    pub runtime_extensions_dir: Option<PathBuf>,
     /// Ember Lite, reached with the sign-in the apps forward (held in memory only).
     pub ember_lite: crate::services::ember_lite::EmberLite,
     /// The built-in AI setting the plugins were built around (none: a default one over
@@ -263,6 +266,7 @@ impl Default for Dependencies {
             claude_probe: Arc::new(NoClaudeProbe),
             agent_bridge: None,
             plugins: Vec::new(),
+            runtime_extensions_dir: None,
             ember_lite: crate::services::ember_lite::EmberLite::default(),
             builtin_ai: None,
             machine_key_path: None,

@@ -205,6 +205,29 @@ describe("validateExtensionViewDocument", () => {
         nodes: [{ kind: "field", id: "mode", label: "Mode", fieldKind: "select", value: "a", options: [], actionId: "set_mode" }],
       }),
     ).toThrow(/option/i);
+    expect(() =>
+      validateExtensionViewDocument({
+        id: "malformed-option",
+        nodes: [
+          {
+            kind: "field",
+            id: "mode",
+            label: "Mode",
+            fieldKind: "select",
+            value: "a",
+            options: [null as unknown as { value: string; label: string }],
+            actionId: "set_mode",
+          },
+        ],
+      }),
+    ).toThrow(/option must be an object/i);
+    expect(() =>
+      validateExtensionViewDocument({
+        id: "object-title",
+        title: { nested: true } as unknown as string,
+        nodes: [],
+      }),
+    ).toThrow(/title must be a string/i);
   });
 
   it("rejects empty action ids or labels across action_row, section, and notice", () => {

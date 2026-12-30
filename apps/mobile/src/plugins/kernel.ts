@@ -24,6 +24,7 @@ import { agentsPlugin } from "./agents";
 import { browserPlugin } from "./browser";
 import { chatPlugin } from "./chat";
 import { cloudVmPlugin } from "./cloud-vm";
+import { registerLazyMobileDeclarativeExtensions } from "./declarativeExtensions";
 import { diaryPlugin } from "./diary";
 import { focusPlugin } from "./focus";
 import { healthPlugin } from "./health";
@@ -125,6 +126,9 @@ export function createMobileKernel(options: CreateMobileKernelOptions = {}): Cli
   }
   for (const plugin of options.plugins ?? BUILT_IN_MOBILE_PLUGINS) {
     kernel.registerPlugin(plugin);
+  }
+  if (options.plugins === undefined) {
+    registerLazyMobileDeclarativeExtensions(kernel);
   }
   return kernel;
 }

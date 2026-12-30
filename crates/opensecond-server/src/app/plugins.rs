@@ -141,6 +141,25 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) -> ReportLog {
     {
         services.insert(ctx.foundation.personal.health_data.clone());
     }
+    if let Some(plugin) = ctx
+        .foundation
+        .plugins
+        .plugin_as::<opensecond_plugin_tasks::TasksPlugin>(opensecond_plugin_tasks::TASKS_PLUGIN_ID)
+    {
+        let host = Arc::new(crate::services::tasks_plugin::KernelTasksHost::new(
+            ctx.db.tasks(),
+            ctx.foundation.core.plan.clone(),
+            ctx.db.work_items(),
+            ctx.db.spaces(),
+            ctx.db.rooms(),
+            ctx.db.messages(),
+            ctx.db.message_proposals(),
+            Arc::clone(clock),
+        ));
+        let service = opensecond_plugin_tasks::TasksPluginService::new(host);
+        plugin.bind_service(service.clone());
+        services.insert(service);
+    }
     ctx.foundation.plugins.register_services(services);
     match ctx.talk_mem.briefings.as_ref() {
         Some(plugin) => ReportLog::with_tracker(

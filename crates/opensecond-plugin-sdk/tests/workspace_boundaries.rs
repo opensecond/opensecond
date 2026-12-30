@@ -80,6 +80,7 @@ const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
     "opensecond-plugin-provisioning",
     "opensecond-plugin-routines",
     "opensecond-plugin-screen",
+    "opensecond-plugin-tasks",
     "opensecond-plugin-theme",
     "opensecond-plugin-voice",
     "opensecond-plugin-wake",
@@ -975,6 +976,34 @@ fn server_plugin_as_downcasts_restricted_to_composition_root() {
         ALLOWED_PLUGIN_AS_FILES.join(", "),
         violations.join("\n- ")
     );
+}
+
+#[test]
+fn core_db_never_joins_or_queries_plugin_tables() {
+    let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
+
+    let rooms_path = root.join("crates/opensecond-db/src/rooms.rs");
+    let rooms_src =
+        fs::read_to_string(&rooms_path).expect("read crates/opensecond-db/src/rooms.rs");
+    assert!(
+        !rooms_src.contains("thread_work"),
+        "crates/opensecond-db/src/rooms.rs must not reference `thread_work`"
+    );
+
+    let lab_path = root.join("crates/opensecond-db/src/lab.rs");
+    let lab_src = fs::read_to_string(&lab_path).expect("read crates/opensecond-db/src/lab.rs");
+    for forbidden in [
+        "plugin_perceive_",
+        "plugin_focus_",
+        "plugin_beliefs_",
+        "plugin_wake_",
+        "plugin_compact_",
+    ] {
+        assert!(
+            !lab_src.contains(forbidden),
+            "crates/opensecond-db/src/lab.rs must not reference `{forbidden}`"
+        );
+    }
 }
 
 #[cfg(test)]

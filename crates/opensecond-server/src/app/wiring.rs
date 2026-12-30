@@ -687,6 +687,15 @@ pub(super) fn assemble_inner(
         ));
     let waitlist =
         crate::services::waitlist::WaitlistService::new(db.settings(), Arc::clone(&deps.clock));
+    let runtime_extensions = if let Some(dir) = deps.runtime_extensions_dir {
+        crate::plugins::RuntimeExtensionLoader::new(dir)
+    } else if std::env::var_os("OPENSECOND_EXTENSIONS_DIR").is_some_and(|value| !value.is_empty()) {
+        crate::plugins::RuntimeExtensionLoader::default_from_env()
+    } else if let Some(home) = deps.home.as_ref() {
+        crate::plugins::RuntimeExtensionLoader::new(home.join(".opensecond").join("extensions"))
+    } else {
+        crate::plugins::RuntimeExtensionLoader::default_from_env()
+    };
     let (room_targets, task_threads, proposals, agent_turns, execution, runners) =
         inputs.runners.into_kernels(
             f.core.execution_tokens,
@@ -779,6 +788,7 @@ pub(super) fn assemble_inner(
         execution,
         runners,
         plugins: f.plugins,
+        runtime_extensions,
     })
 }
 

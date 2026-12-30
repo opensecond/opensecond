@@ -3811,6 +3811,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plugins/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists discovered drop-in runtime extensions, their UI slots, capabilities, and health status. */
+        get: operations["list__get_api_plugins_runtime"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/runtime/{id}/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns the validated declarative Tier-1 JSON view document for a runtime extension. */
+        get: operations["view"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/runtime/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-scans the configured runtime extensions directory on disk and returns the updated list. */
+        post: operations["reload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/tasks/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns aggregate workspace counts for tasks, goals, issues, and open proposals. */
+        get: operations["get_summary__get_api_plugins_tasks_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plugins/wake/config": {
         parameters: {
             query?: never;
@@ -21907,6 +21975,75 @@ export interface components {
             /** @description The runners. */
             runners: components["schemas"]["RunnerRow"][];
         };
+        /** @description Runtime extension summary returned by `/api/plugins/runtime` and `/api/plugins/runtime/reload`. */
+        RuntimeExtensionEntry: {
+            /** @description Declared capability names. */
+            capabilities: string[];
+            /** @description Short description of the extension. */
+            description: string;
+            /** @description Whether the extension is enabled. */
+            enabled: boolean;
+            /** @description Whether a valid declarative Tier-1 JSON view document is loaded. */
+            hasView: boolean;
+            /** @description Diagnostic detail when `health_status` is `"degraded"`. */
+            healthDetail?: string | null;
+            /** @description Health status (`"healthy"` or `"degraded"`). */
+            healthStatus: string;
+            /** @description Unique extension identifier. */
+            id: string;
+            /** @description Validated loopback-only MCP URL, if declared and accepted. */
+            mcpUrl?: string | null;
+            /** @description Human-readable extension name. */
+            name: string;
+            /** @description Hosting source identifier (always `"runtime"`). */
+            source: string;
+            /** @description Declarative UI slots contributed by this extension. */
+            uiSlots: components["schemas"]["RuntimeUiSlotDecl"][];
+            /** @description Extension version string. */
+            version: string;
+        };
+        /** @description On-disk `manifest.json` schema for a drop-in runtime extension. */
+        RuntimeExtensionManifest: {
+            /** @description Declared capability names. */
+            capabilities?: string[];
+            /** @description Short description shown in extension lists. */
+            description?: string;
+            /** @description Whether the extension is enabled (defaults to `true`). */
+            enabled?: boolean;
+            /** @description Unique extension identifier matching `^[a-z][a-z0-9_-]{1,31}$`. */
+            id: string;
+            /** @description Optional loopback-only HTTP(S) MCP endpoint (`127.0.0.1`, `[::1]`, or `localhost`). */
+            mcpUrl?: string | null;
+            /** @description Human-readable extension name. */
+            name: string;
+            /** @description Declarative UI slots contributed by this extension. */
+            uiSlots?: components["schemas"]["RuntimeUiSlotDecl"][];
+            /** @description Extension version string. */
+            version: string;
+            /** @description Optional single filename for the declarative view document (defaults to `view.json`). */
+            viewFile?: string | null;
+        };
+        /** @description Response body listing the scanned directory and discovered runtime extensions. */
+        RuntimeExtensionsPage: {
+            /** @description Filesystem directory scanned for drop-in runtime extensions. */
+            directory: string;
+            /** @description Discovered runtime extension entries sorted deterministically. */
+            extensions: components["schemas"]["RuntimeExtensionEntry"][];
+        };
+        /** @description Declarative UI slot contribution declared inside a runtime extension's `manifest.json`. */
+        RuntimeUiSlotDecl: {
+            /**
+             * Format: int32
+             * @description Ordering hint relative to sibling slots.
+             */
+            priority?: number;
+            /** @description Host anchor slot name (for example `sidebar.section` or `chat.rightRail`). */
+            slot: string;
+            /** @description Extension-unique identifier for this slot contribution. */
+            slotId: string;
+            /** @description Display title shown by host shells. */
+            title: string;
+        };
         /**
          * @description One of: off, auto, bwrap, sandbox-exec. A newer server may send another word; clients keep it as it is.
          * @example off
@@ -23868,6 +24005,39 @@ export interface components {
          * @example project
          */
         TaskSort: string;
+        /** @description Aggregate workspace counts exposed by `GET /api/plugins/tasks/summary`. */
+        TasksSummary: {
+            /**
+             * Format: int64
+             * @description Count of currently active tasks.
+             */
+            activeCount: number;
+            /**
+             * Format: int64
+             * @description Count of completed tasks.
+             */
+            doneCount: number;
+            /**
+             * Format: int64
+             * @description Count of tracked goals.
+             */
+            goalsCount: number;
+            /**
+             * Format: int64
+             * @description Count of tracked issues / work items.
+             */
+            issuesCount: number;
+            /**
+             * Format: int64
+             * @description Count of unresolved proposals awaiting review.
+             */
+            openProposalsCount: number;
+            /**
+             * Format: int64
+             * @description Count of tasks waiting on user or external input.
+             */
+            waitingCount: number;
+        };
         /**
          * @description One of: archived, done, needs_you, blocked, running, waiting_others, not_started, idle. A newer server may send another word; clients keep it as it is.
          * @example archived
@@ -37322,6 +37492,143 @@ export interface operations {
             };
             /** @description Sign-in is enforced and there is no session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list__get_api_plugins_runtime: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discovered drop-in runtime extensions and their health status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeExtensionsPage"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Runtime extension identifier */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Validated declarative Tier-1 JSON view document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Runtime extension or view document not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reloaded drop-in runtime extensions from disk */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeExtensionsPage"];
+                };
+            };
+            /** @description No signed-in device */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_summary__get_api_plugins_tasks_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aggregate tasks summary counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TasksSummary"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Tasks plugin is unbound or failed to compute summary */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

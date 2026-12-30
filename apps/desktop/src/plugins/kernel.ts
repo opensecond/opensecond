@@ -5,7 +5,9 @@ import {
   HOST_STORAGE_TOKEN,
   HOST_UI_TOKEN,
   createClientKernel,
+  createRuntimeExtensionClient,
   createServiceToken,
+  syncRuntimeExtensions,
   type ClientActivationEvent,
   type ClientKernel,
   type ClientLifecycleEvent,
@@ -21,6 +23,8 @@ import {
   type HostStorage,
   type HostUiBridge,
   type LifecycleDispatchResult,
+  type SyncRuntimeExtensionsOptions,
+  type SyncRuntimeExtensionsResult,
 } from "@opensecond/client-kernel";
 import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import {
@@ -29,6 +33,7 @@ import {
   createBriefingsManifest,
   type BriefingsExtensionSlotRegistration,
 } from "@opensecond/ext-briefings";
+import { COMPACT_PLUGIN_ID, createCompactManifest } from "@opensecond/ext-compact/manifest";
 import { DARK_PLUGIN_ID, createDarkExtension } from "@opensecond/ext-dark";
 import { FOCUS_PLUGIN_ID, createFocusExtension, type FocusExtensionSlotRegistration } from "@opensecond/ext-focus";
 import {
@@ -39,12 +44,16 @@ import {
 } from "@opensecond/ext-health";
 import { JISR_PLUGIN_ID, createJisrExtension, createJisrManifest, type JisrExtensionSlotRegistration } from "@opensecond/ext-connectors";
 import { MEMORY_PLUGIN_ID, createMemoryExtension, type MemoryExtensionSlotRegistration } from "@opensecond/ext-memory";
+import { ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "@opensecond/ext-onboarding/manifest";
 import {
   PERCEIVE_PLUGIN_ID,
   createPerceiveExtension,
   createPerceiveManifest,
   type PerceiveExtensionSlotRegistration,
 } from "@opensecond/ext-perceive";
+import { ROUTINES_PLUGIN_ID, createRoutinesManifest } from "@opensecond/ext-routines/manifest";
+import { TASKS_PLUGIN_ID, createTasksManifest } from "@opensecond/ext-tasks/manifest";
+import { THEME_PLUGIN_ID, createThemeManifest } from "@opensecond/ext-theme/manifest";
 import { WAKE_PLUGIN_ID, createWakeExtension, createWakeManifest, type WakeExtensionSlotRegistration } from "@opensecond/ext-wake";
 import { createWakeSummaryStore, type WakeSummaryStore } from "@opensecond/ext-wake/store";
 import type { StoreApi } from "zustand/vanilla";
@@ -198,6 +207,21 @@ const JISR_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settin
 
 const defaultHostHttpByKernel = new WeakMap<ClientKernel, HostHttpClient>();
 const slotOverridesByKernel = new WeakMap<ClientKernel, Map<string, ClientSlotLoader<DesktopSlotComponent>>>();
+const runtimeExtensionIdsByKernel = new WeakMap<ClientKernel, Set<string>>();
+
+/** Fetches `/api/plugins/runtime` and synchronizes drop-in runtime extensions onto a Desktop kernel. */
+export function syncDesktopRuntimeExtensions(
+  kernel: ClientKernel,
+  http: HostHttpClient,
+  options: SyncRuntimeExtensionsOptions = {},
+): Promise<SyncRuntimeExtensionsResult> {
+  const existing = runtimeExtensionIdsByKernel.get(kernel);
+  const trackedIds = options.trackedIds ?? existing ?? new Set<string>();
+  if (!options.trackedIds && !existing) {
+    runtimeExtensionIdsByKernel.set(kernel, trackedIds);
+  }
+  return syncRuntimeExtensions(kernel, createRuntimeExtensionClient(http), { ...options, trackedIds });
+}
 
 function resolveLazySlotLoaders<T extends { readonly slotId: string; readonly loader: ClientSlotLoader<DesktopSlotComponent> }>(
   kernel: ClientKernel,
@@ -404,7 +428,7 @@ function registerLazyDesktopPlugin(
   kernel.registerLazyPlugin(manifest, () => Promise.resolve(createExtension(manifest)));
 }
 
-/** Registers all 8 built-in Desktop extensions onto `kernel` using shared live state stores. */
+/** Registers all 13 built-in Desktop extensions onto `kernel` using shared live state stores and lazy dynamic imports. */
 export function registerDesktopExtensions(kernel: ClientKernel): void {
   const hasPlugin = (id: string): boolean => kernel.listPlugins().some((entry) => entry.manifest.id === id);
   const lazyManifest = (
@@ -514,6 +538,77 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
         getHttp: () => resolveKernelHttp(kernel),
       }),
     );
+  }
+
+  const lazyExtensionManifest = (
+    createManifest: (overrides: Partial<ClientPluginManifest>) => ClientPluginManifest,
+    activationEvents: readonly ClientActivationEvent[],
+  ): ClientPluginManifest =>
+    createManifest({
+      platforms: ["desktop"],
+      serverManaged: false,
+      defaultEnabled: true,
+      capabilities: ["lifecycle", "services", "events"],
+      activationEvents,
+    });
+
+  if (!hasPlugin(COMPACT_PLUGIN_ID)) {
+    const manifest = lazyExtensionManifest(createCompactManifest, ["onSlot:settings_panel", "onEvent:compact.*"]);
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createCompactExtension } = await import("@opensecond/ext-compact");
+      return createCompactExtension<DesktopSlotComponent>({
+        manifest,
+        getHttp: () => resolveKernelHttp(kernel),
+      });
+    });
+  }
+
+  if (!hasPlugin(ONBOARDING_PLUGIN_ID)) {
+    const manifest = lazyExtensionManifest(createOnboardingManifest, [
+      "onSlot:settings_panel",
+      "onSlot:sidebar_section",
+      "onEvent:onboarding.*",
+    ]);
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createOnboardingExtension } = await import("@opensecond/ext-onboarding");
+      return createOnboardingExtension<DesktopSlotComponent>({
+        manifest,
+        getHttp: () => resolveKernelHttp(kernel),
+      });
+    });
+  }
+
+  if (!hasPlugin(ROUTINES_PLUGIN_ID)) {
+    const manifest = lazyExtensionManifest(createRoutinesManifest, ["onSlot:settings_panel", "onEvent:routines.*"]);
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createRoutinesExtension } = await import("@opensecond/ext-routines");
+      return createRoutinesExtension<DesktopSlotComponent>({
+        manifest,
+        getHttp: () => resolveKernelHttp(kernel),
+      });
+    });
+  }
+
+  if (!hasPlugin(TASKS_PLUGIN_ID)) {
+    const manifest = lazyExtensionManifest(createTasksManifest, ["onSlot:sidebar_section", "onSlot:settings_panel", "onEvent:tasks.*"]);
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createTasksExtension } = await import("@opensecond/ext-tasks");
+      return createTasksExtension<DesktopSlotComponent>({
+        manifest,
+        getHttp: () => resolveKernelHttp(kernel),
+      });
+    });
+  }
+
+  if (!hasPlugin(THEME_PLUGIN_ID)) {
+    const manifest = lazyExtensionManifest(createThemeManifest, ["onSlot:settings_panel", "onEvent:theme.*"]);
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createThemeExtension } = await import("@opensecond/ext-theme");
+      return createThemeExtension<DesktopSlotComponent>({
+        manifest,
+        getHttp: () => resolveKernelHttp(kernel),
+      });
+    });
   }
 }
 

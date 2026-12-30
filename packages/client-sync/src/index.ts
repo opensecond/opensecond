@@ -205,6 +205,7 @@ export {
   type CachedRoomChat,
   type LegacySnapshotAdapter,
   type MirrorStoreState,
+  type OutboxHandler,
   type SyncEngine,
   type SyncEngineApi,
   type SyncEngineChatStore,

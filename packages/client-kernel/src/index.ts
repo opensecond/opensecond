@@ -60,6 +60,12 @@ export {
   type LifecycleDispatchResult,
 } from "./registry";
 export {
+  HOST_MESSAGE_BLOCKS_TOKEN,
+  createMessageBlockRegistry,
+  type MessageBlockRegistry,
+  type MessageBlockRenderer,
+} from "./messageBlocks";
+export {
   DEFAULT_PERF_BUFFER_CAPACITY,
   createClientPerfBuffer,
   type ClientPerfBuffer,
@@ -92,3 +98,20 @@ export {
   type ExtensionViewToggleRowNode,
   type ExtensionViewTone,
 } from "./ui";
+export {
+  createRuntimeExtensionClient,
+  createRuntimeExtensionPlugin,
+  createRuntimeExtensionViewProvider,
+  isClientCapability,
+  isClientSlotKind,
+  syncRuntimeExtensions,
+  type CreateRuntimeExtensionPluginOptions,
+  type RuntimeExtensionClient,
+  type RuntimeExtensionEntry,
+  type RuntimeExtensionSlotLoaderFactory,
+  type RuntimeExtensionViewProvider,
+  type RuntimeExtensionsPage,
+  type RuntimeUiSlotDecl,
+  type SyncRuntimeExtensionsOptions,
+  type SyncRuntimeExtensionsResult,
+} from "./runtimeExtensions";

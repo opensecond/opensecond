@@ -157,6 +157,12 @@ pub(crate) async fn delete(
     match service.delete_space(id).await {
         Ok(()) => {
             service.notify_onboarding_changed().await;
+            app.plugins()
+                .hooks()
+                .on_space_deleted(opensecond_plugin_sdk::SpaceDeletedEvent {
+                    space_id: opensecond_core::SpaceId::new(id),
+                    occurred_at: app.clock().now(),
+                });
             StatusCode::NO_CONTENT.into_response()
         }
         Err(error) => failure(&error),

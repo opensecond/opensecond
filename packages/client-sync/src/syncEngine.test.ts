@@ -543,4 +543,90 @@ describe("@opensecond/client-sync syncEngine", () => {
     h.engine.dispose();
     h.adapter.closeSync();
   });
+
+  it("dispatches pluggable outboxHandlers and registerOutboxHandler overrides with safe disposal", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const received: string[] = [];
+    const customReportReceipt = {
+      ok: true,
+      alreadyReported: false,
+      reportId: 42,
+      targetRoomId: 9,
+      targetRoomName: "ops",
+      reportMessageId: 500,
+      sourceRoomId: 1,
+      sourceMessageId: 77,
+      receipt: {
+        reportId: 42,
+        targetRoomId: 9,
+        targetRoomName: "ops",
+        reportMessageId: 500,
+        reportedAt: "2026-12-27T10:00:00Z",
+        status: "open" as const,
+      },
+      incident: {} as never,
+    };
+
+    const http = new OpenSecondHttp({
+      baseUrl: () => "https://home.example.com",
+      fetch: () => Promise.resolve(jsonRes(404, {})),
+    });
+
+    const engine = createSyncEngine({
+      mirror,
+      api: makeApi(http),
+      outboxHandlers: {
+        create_note: (_serverId, item) => {
+          received.push(`init:${item.kind}:${item.clientId}`);
+          return Promise.resolve();
+        },
+        report_ops: (_serverId, item) => {
+          received.push(`override:${item.kind}:${item.clientId}`);
+          return Promise.resolve({ opsReportResponse: customReportReceipt });
+        },
+      },
+    });
+
+    const sid = "machine:custom-outbox";
+    engine.hydrateSync(sid, 1);
+
+    // Initial outboxHandlers dispatch both custom/extension kinds and report_ops without api.ops.
+    engine.outbox.enqueueMutation(sid, "create_note", { text: "Saved" }, { clientId: "note-1" });
+    engine.outbox.enqueueOpsReport(sid, {
+      roomId: 1,
+      messageId: 77,
+      includeContext: false,
+      digestVersion: 1,
+      previewDigest: "ab".repeat(32),
+      clientReportId: "rep-1",
+      clientReportedAt: "2026-12-27T10:00:00Z",
+    });
+
+    await vi.waitFor(() => {
+      expect(received).toContain("init:create_note:note-1");
+      expect(received).toContain("override:report_ops:rep-1");
+    });
+
+    // Runtime registerOutboxHandler overrides and stale disposer cannot remove a newer replacement.
+    const disposeFirst = engine.registerOutboxHandler("create_task", (_serverId, item) => {
+      received.push(`first:${item.clientId}`);
+      return Promise.resolve();
+    });
+    const disposeSecond = engine.registerOutboxHandler("create_task", (_serverId, item) => {
+      received.push(`second:${item.clientId}`);
+      return Promise.resolve();
+    });
+    disposeFirst();
+
+    engine.outbox.enqueueMutation(sid, "create_task", { title: "Check" }, { clientId: "task-1" });
+    await vi.waitFor(() => {
+      expect(received).toContain("second:task-1");
+    });
+    expect(received).not.toContain("first:task-1");
+
+    disposeSecond();
+    engine.dispose();
+    adapter.closeSync();
+  });
 });

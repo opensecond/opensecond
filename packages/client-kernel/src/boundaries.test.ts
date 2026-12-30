@@ -4,7 +4,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { HOST_UI_TOKEN as HOST_UI_TOKEN_FROM_HOST, createNoopHostUi as createNoopHostUiFromHost } from "./host";
-import { HOST_UI_TOKEN as HOST_UI_TOKEN_FROM_INDEX, createNoopHostUi as createNoopHostUiFromIndex } from "./index";
+import {
+  HOST_UI_TOKEN as HOST_UI_TOKEN_FROM_INDEX,
+  createClientKernel,
+  createNoopHostUi as createNoopHostUiFromIndex,
+  type ClientLifecycleEvent,
+} from "./index";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -88,11 +93,23 @@ const REQUIRED_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./store", 
 const API_ONLY_EXT_PACKAGES = ["ext-screen"] as const;
 const API_ONLY_EXT_EXPORTS = [".", "./manifest", "./api"] as const;
 
-const DECLARATIVE_VIEW_EXT_PACKAGES = ["ext-health", "ext-briefings", "ext-perceive", "ext-wake", "ext-connectors", "ext-dark"] as const;
+const DECLARATIVE_VIEW_EXT_PACKAGES = [
+  "ext-briefings",
+  "ext-compact",
+  "ext-connectors",
+  "ext-dark",
+  "ext-health",
+  "ext-onboarding",
+  "ext-perceive",
+  "ext-routines",
+  "ext-tasks",
+  "ext-theme",
+  "ext-wake",
+] as const;
 
-const RICH_EXT_PACKAGES = ["browser", "calendar", "cloud-vm", "diary", "focus", "memory", "ops"] as const;
+const RICH_EXT_PACKAGES = ["browser", "calendar", "cloud-vm", "diary", "focus", "memory", "ops", "tasks"] as const;
 
-const MOBILE_UI_EXT_PACKAGES = ["browser", "cloud-vm", "diary", "focus", "ops"] as const;
+const MOBILE_UI_EXT_PACKAGES = ["browser", "cloud-vm", "diary", "focus", "ops", "tasks"] as const;
 
 const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints", expectedTarget: "./src/endpoints/index.ts" },
@@ -784,7 +801,7 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
 });
 
 describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 0051)", () => {
-  it("consumes all 14 built-in extensions from SHA-pinned opensecond/extensions with zero in-tree packages/ext-* dirs", () => {
+  it("consumes all 19 built-in extensions from SHA-pinned opensecond/extensions with zero in-tree packages/ext-* dirs", () => {
     const packagesRoot = path.join(REPO_ROOT, "packages");
     const inTreeExtDirs = readdirSync(packagesRoot).filter(
       (name) => name.startsWith("ext-") && statSync(path.join(packagesRoot, name)).isDirectory(),
@@ -807,18 +824,41 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       "browser",
       "calendar",
       "cloud-vm",
+      "compact",
       "connectors",
       "dark",
       "diary",
       "focus",
       "health",
       "memory",
+      "onboarding",
       "ops",
       "perceive",
+      "routines",
       "screen",
+      "tasks",
+      "theme",
       "wake",
     ] as const;
-    const expectedMobile = ["browser", "cloud-vm", "diary", "focus", "health", "ops", "screen"] as const;
+    const expectedMobile = [
+      "briefings",
+      "browser",
+      "cloud-vm",
+      "compact",
+      "connectors",
+      "dark",
+      "diary",
+      "focus",
+      "health",
+      "onboarding",
+      "ops",
+      "perceive",
+      "routines",
+      "screen",
+      "tasks",
+      "theme",
+      "wake",
+    ] as const;
     const pinRe = /^github:opensecond\/extensions#([0-9a-f]{40})&path:extensions\/([a-z0-9-]+)\/client$/;
     const seenShas = new Set<string>();
     const violations: string[] = [];
@@ -1231,5 +1271,90 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
 
     expect(importsHealthView).toBe(true);
     expect(importsDeclarativeView).toBe(true);
+  });
+
+  it("allows running a ClientKernel without tasks or after unregistering tasks with zero missing-dependency errors", async () => {
+    const lifecycleEvents: readonly ClientLifecycleEvent[] = [
+      { type: "boot", serverId: "srv-1" },
+      { type: "foreground" },
+      { type: "background" },
+      { type: "network_change", online: true, link: "wifi" },
+      { type: "server_change", previousServerId: "srv-1", serverId: "srv-2" },
+      { type: "sign_out", previousServerId: "srv-2" },
+    ];
+
+    const makeStub = (id: string, capabilities: readonly ("lifecycle" | "ui_slots" | "events")[] = ["lifecycle"]) => ({
+      manifest: {
+        id,
+        name: id,
+        version: "0.1.0",
+        description: `${id} test stub`,
+        capabilities,
+      },
+      hooks: {
+        onBoot: () => undefined,
+        onForeground: () => undefined,
+        onBackground: () => undefined,
+        onNetworkChange: () => undefined,
+        onServerChange: () => undefined,
+        onSignOut: () => undefined,
+      },
+    });
+
+    const withoutTasks = createClientKernel({ platform: "desktop" });
+    withoutTasks.registerPlugin(makeStub("settings"));
+    withoutTasks.registerPlugin(makeStub("chat"));
+    withoutTasks.registerPlugin(makeStub("focus"));
+    withoutTasks.registerPlugin(makeStub("ops"));
+
+    for (const event of lifecycleEvents) {
+      const result = await withoutTasks.dispatchLifecycle(event);
+      expect(result.failed).toEqual([]);
+      expect(result.ok).toEqual(["settings", "chat", "focus", "ops"]);
+    }
+
+    const withTasks = createClientKernel({ platform: "mobile" });
+    withTasks.registerPlugin(makeStub("settings"));
+    withTasks.registerPlugin(makeStub("chat"));
+    withTasks.registerPlugin({
+      manifest: {
+        id: "tasks",
+        name: "Tasks",
+        version: "0.1.0",
+        description: "Tasks test stub",
+        capabilities: ["ui_slots", "lifecycle", "events"],
+        uiSlots: [{ slot: "sidebar_section", slotId: "tasks-sidebar", title: "Tasks", priority: 50 }],
+      },
+      setup(ctx) {
+        ctx.registerSlot("tasks-sidebar", () => Promise.resolve({ default: () => null }));
+        ctx.addDisposable(ctx.onEvent({ pluginId: "tasks" }, () => undefined));
+      },
+    });
+    withTasks.registerPlugin(makeStub("ops"));
+
+    expect(withTasks.unregisterPlugin("tasks")).toBe(true);
+    expect(withTasks.unregisterPlugin("tasks")).toBe(false);
+    expect(withTasks.resolveSlots("sidebar_section").filter((s) => s.pluginId === "tasks")).toEqual([]);
+    expect(withTasks.emitEvent({ topic: "tasks_changed", pluginId: "tasks" })).toBe(0);
+
+    for (const event of lifecycleEvents) {
+      const result = await withTasks.dispatchLifecycle(event);
+      expect(result.failed).toEqual([]);
+      expect(result.ok).toEqual(["settings", "chat", "ops"]);
+    }
+
+    const hardDepViolations: string[] = [];
+    for (const pluginsRoot of [
+      path.join(REPO_ROOT, "apps", "desktop", "src", "plugins"),
+      path.join(REPO_ROOT, "apps", "mobile", "src", "plugins"),
+    ]) {
+      for (const file of walkSourceFiles(pluginsRoot)) {
+        const content = stripComments(readFileSync(file, "utf8"));
+        if (/dependsOn\s*:\s*\[[^\]]*["']tasks["'][^\]]*\]/.test(content)) {
+          hardDepViolations.push(path.relative(REPO_ROOT, file));
+        }
+      }
+    }
+    expect(hardDepViolations).toEqual([]);
   });
 });

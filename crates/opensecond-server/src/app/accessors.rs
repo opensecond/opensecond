@@ -141,6 +141,12 @@ impl AppState {
         &self.inner.plugins
     }
 
+    /// Hot-reloadable drop-in runtime extensions loaded from disk.
+    #[must_use]
+    pub fn runtime_extensions(&self) -> &crate::plugins::RuntimeExtensionLoader {
+        &self.inner.runtime_extensions
+    }
+
     /// The machine's identity, when the server has one (always, when it serves).
     #[must_use]
     pub fn machine(&self) -> Option<&Machine> {

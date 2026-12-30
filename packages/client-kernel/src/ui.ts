@@ -156,6 +156,24 @@ function isArrayValue(value: unknown): boolean {
   return Array.isArray(value);
 }
 
+function assertRequiredString(value: unknown, docId: string, context: string): void {
+  if (typeof value !== "string") {
+    throw new Error(`Invalid ExtensionViewDocument "${docId}": ${context} must be a string.`);
+  }
+}
+
+function assertOptionalString(value: unknown, docId: string, context: string): void {
+  if (value !== undefined && typeof value !== "string") {
+    throw new Error(`Invalid ExtensionViewDocument "${docId}": ${context} must be a string when provided.`);
+  }
+}
+
+function assertOptionalBoolean(value: unknown, docId: string, context: string): void {
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new Error(`Invalid ExtensionViewDocument "${docId}": ${context} must be a boolean when provided.`);
+  }
+}
+
 function validateTone(tone: unknown, docId: string, context: string): void {
   if (typeof tone !== "string" || !VALID_TONES.has(tone)) {
     throw new Error(`Invalid ExtensionViewDocument "${docId}": ${context} has invalid tone.`);
@@ -166,7 +184,13 @@ function validateAction(action: unknown, docId: string, context: string): void {
   if (typeof action !== "object" || action === null) {
     throw new Error(`Invalid ExtensionViewDocument "${docId}": ${context} action must be an object.`);
   }
-  const candidate = action as { readonly id?: unknown; readonly label?: unknown; readonly variant?: unknown };
+  const candidate = action as {
+    readonly id?: unknown;
+    readonly label?: unknown;
+    readonly variant?: unknown;
+    readonly disabled?: unknown;
+    readonly loading?: unknown;
+  };
   if (!isNonEmptyString(candidate.id)) {
     throw new Error(`Invalid ExtensionViewDocument "${docId}": ${context} action must have a non-empty id.`);
   }
@@ -176,6 +200,8 @@ function validateAction(action: unknown, docId: string, context: string): void {
   if (candidate.variant !== undefined && (typeof candidate.variant !== "string" || !VALID_ACTION_VARIANTS.has(candidate.variant))) {
     throw new Error(`Invalid ExtensionViewDocument "${docId}": ${context} action "${candidate.id}" has invalid variant.`);
   }
+  assertOptionalBoolean(candidate.disabled, docId, `${context} action "${candidate.id}" disabled`);
+  assertOptionalBoolean(candidate.loading, docId, `${context} action "${candidate.id}" loading`);
 }
 
 function validateNode(node: ExtensionViewNode, depth: number, docId: string): void {
@@ -188,6 +214,12 @@ function validateNode(node: ExtensionViewNode, depth: number, docId: string): vo
 
   switch (node.kind) {
     case "section": {
+      assertOptionalString(node.id, docId, `section at depth ${depth} id`);
+      assertRequiredString(node.title, docId, `section at depth ${depth} title`);
+      assertOptionalString(node.subtitle, docId, `section at depth ${depth} subtitle`);
+      assertOptionalString(node.badge, docId, `section at depth ${depth} badge`);
+      assertOptionalBoolean(node.collapsible, docId, `section at depth ${depth} collapsible`);
+      assertOptionalBoolean(node.defaultExpanded, docId, `section at depth ${depth} defaultExpanded`);
       if (node.action !== undefined) {
         validateAction(node.action, docId, `section at depth ${depth}`);
       }
@@ -200,6 +232,7 @@ function validateNode(node: ExtensionViewNode, depth: number, docId: string): vo
       return;
     }
     case "kpi_grid": {
+      assertOptionalString(node.id, docId, `kpi_grid at depth ${depth} id`);
       if (!isArrayValue(node.items)) {
         throw new Error(`Invalid ExtensionViewDocument "${docId}": kpi_grid at depth ${depth} must have an items array.`);
       }
@@ -207,6 +240,10 @@ function validateNode(node: ExtensionViewNode, depth: number, docId: string): vo
         if (typeof item !== "object" || item === null) {
           throw new Error(`Invalid ExtensionViewDocument "${docId}": kpi_grid item at depth ${depth} must be an object.`);
         }
+        assertOptionalString(item.id, docId, `kpi_grid item at depth ${depth} id`);
+        assertRequiredString(item.label, docId, `kpi_grid item at depth ${depth} label`);
+        assertRequiredString(item.value, docId, `kpi_grid item at depth ${depth} value`);
+        assertOptionalString(item.detail, docId, `kpi_grid item at depth ${depth} detail`);
         if (item.tone !== undefined) {
           validateTone(item.tone, docId, `kpi_grid item at depth ${depth}`);
         }
@@ -214,6 +251,10 @@ function validateNode(node: ExtensionViewNode, depth: number, docId: string): vo
       return;
     }
     case "metric_row": {
+      assertOptionalString(node.id, docId, `metric_row at depth ${depth} id`);
+      assertRequiredString(node.label, docId, `metric_row at depth ${depth} label`);
+      assertRequiredString(node.value, docId, `metric_row at depth ${depth} value`);
+      assertOptionalString(node.detail, docId, `metric_row at depth ${depth} detail`);
       if (node.tone !== undefined) {
         validateTone(node.tone, docId, `metric_row at depth ${depth}`);
       }
@@ -226,12 +267,22 @@ function validateNode(node: ExtensionViewNode, depth: number, docId: string): vo
       if (!isNonEmptyString(node.actionId)) {
         throw new Error(`Invalid ExtensionViewDocument "${docId}": toggle_row "${node.id}" must have a non-empty actionId.`);
       }
+      assertRequiredString(node.label, docId, `toggle_row "${node.id}" label`);
+      assertOptionalString(node.description, docId, `toggle_row "${node.id}" description`);
+      if (typeof node.checked !== "boolean") {
+        throw new Error(`Invalid ExtensionViewDocument "${docId}": toggle_row "${node.id}" checked must be a boolean.`);
+      }
+      assertOptionalBoolean(node.disabled, docId, `toggle_row "${node.id}" disabled`);
       return;
     }
     case "list_row": {
       if (!isNonEmptyString(node.id)) {
         throw new Error(`Invalid ExtensionViewDocument "${docId}": list_row at depth ${depth} must have a non-empty id.`);
       }
+      assertRequiredString(node.title, docId, `list_row "${node.id}" title`);
+      assertOptionalString(node.subtitle, docId, `list_row "${node.id}" subtitle`);
+      assertOptionalString(node.badge, docId, `list_row "${node.id}" badge`);
+      assertOptionalString(node.icon, docId, `list_row "${node.id}" icon`);
       if (node.actionId !== undefined && !isNonEmptyString(node.actionId)) {
         throw new Error(`Invalid ExtensionViewDocument "${docId}": list_row "${node.id}" actionId must be non-empty when provided.`);
       }
@@ -241,6 +292,7 @@ function validateNode(node: ExtensionViewNode, depth: number, docId: string): vo
       return;
     }
     case "action_row": {
+      assertOptionalString(node.id, docId, `action_row at depth ${depth} id`);
       if (!isArrayValue(node.actions)) {
         throw new Error(`Invalid ExtensionViewDocument "${docId}": action_row at depth ${depth} must have an actions array.`);
       }
@@ -250,7 +302,10 @@ function validateNode(node: ExtensionViewNode, depth: number, docId: string): vo
       return;
     }
     case "notice": {
+      assertOptionalString(node.id, docId, `notice at depth ${depth} id`);
       validateTone(node.tone, docId, `notice at depth ${depth}`);
+      assertRequiredString(node.title, docId, `notice at depth ${depth} title`);
+      assertOptionalString(node.body, docId, `notice at depth ${depth} body`);
       if (node.action !== undefined) {
         validateAction(node.action, docId, `notice at depth ${depth}`);
       }
@@ -263,11 +318,27 @@ function validateNode(node: ExtensionViewNode, depth: number, docId: string): vo
       if (!isNonEmptyString(node.actionId)) {
         throw new Error(`Invalid ExtensionViewDocument "${docId}": field "${node.id}" must have a non-empty actionId.`);
       }
+      assertRequiredString(node.label, docId, `field "${node.id}" label`);
+      if (typeof node.value !== "string" && typeof node.value !== "number") {
+        throw new Error(`Invalid ExtensionViewDocument "${docId}": field "${node.id}" value must be a string or number.`);
+      }
+      assertOptionalString(node.placeholder, docId, `field "${node.id}" placeholder`);
+      assertOptionalBoolean(node.disabled, docId, `field "${node.id}" disabled`);
       if (typeof node.fieldKind !== "string" || !VALID_FIELD_KINDS.has(node.fieldKind)) {
         throw new Error(`Invalid ExtensionViewDocument "${docId}": field "${node.id}" has invalid fieldKind.`);
       }
-      if (node.fieldKind === "select" && (!Array.isArray(node.options) || node.options.length === 0)) {
-        throw new Error(`Invalid ExtensionViewDocument "${docId}": select field "${node.id}" must declare at least one option.`);
+      if (node.fieldKind === "select") {
+        if (!Array.isArray(node.options) || node.options.length === 0) {
+          throw new Error(`Invalid ExtensionViewDocument "${docId}": select field "${node.id}" must declare at least one option.`);
+        }
+        for (const opt of node.options as readonly unknown[]) {
+          if (typeof opt !== "object" || opt === null) {
+            throw new Error(`Invalid ExtensionViewDocument "${docId}": select field "${node.id}" option must be an object.`);
+          }
+          const option = opt as { readonly value?: unknown; readonly label?: unknown };
+          assertRequiredString(option.value, docId, `select field "${node.id}" option value`);
+          assertRequiredString(option.label, docId, `select field "${node.id}" option label`);
+        }
       }
       return;
     }
@@ -287,6 +358,8 @@ export function validateExtensionViewDocument(doc: ExtensionViewDocument): void 
   if (!isNonEmptyString(doc.id)) {
     throw new Error("Invalid ExtensionViewDocument: id must be a non-empty string.");
   }
+  assertOptionalString(doc.title, doc.id, "title");
+  assertOptionalString(doc.emptyText, doc.id, "emptyText");
   if (!isArrayValue(doc.nodes)) {
     throw new Error(`Invalid ExtensionViewDocument "${doc.id}": nodes must be an array.`);
   }

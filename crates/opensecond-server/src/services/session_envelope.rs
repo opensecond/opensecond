@@ -31,7 +31,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jiff::Timestamp;
 use opensecond_core::tree::{Budget, CardEntry, ContextInput};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{DbError, PrefixLedgerRow, PrefixLedgerStore, RoomStore, prefix_sha256};
+use opensecond_db::{
+    DbError, PrefixLedgerRow, PrefixLedgerStore, RoomStore, TaskStore, prefix_sha256,
+};
 use serde::{Deserialize, Serialize};
 
 /// The static prefix's epoch: bumped when a security or correctness change to the static text
@@ -642,6 +644,7 @@ impl Ledger {
 #[derive(Clone)]
 pub struct SessionEnvelope {
     rooms: RoomStore,
+    tasks: Option<TaskStore>,
     rules: Option<crate::services::learning::LearningService>,
     profile: Option<crate::services::profile::ProfileService>,
     nodes: Option<crate::services::nodes::NodeService>,
@@ -671,12 +674,21 @@ impl SessionEnvelope {
     ) -> Self {
         Self {
             rooms,
+            tasks: None,
             rules,
             profile,
             nodes,
             ledger,
             clock,
         }
+    }
+
+    /// Attaches [`TaskStore`] so open task threads are filtered to active work statuses without a
+    /// Core→Plugin SQL JOIN.
+    #[must_use]
+    pub fn with_tasks(mut self, tasks: TaskStore) -> Self {
+        self.tasks = Some(tasks);
+        self
     }
 
     /// The state a session of the default agent in `room` is shown now; with `handover`, its
@@ -732,7 +744,11 @@ impl SessionEnvelope {
             .map(|known| (known.id.get(), known.name.clone()))
             .collect();
         channels.insert(room.get(), name.clone());
-        let active_thread_ids = self.rooms.active_thread_ids().await?;
+        let open_threads = self.rooms.open_thread_rooms().await?;
+        let active_thread_ids = match &self.tasks {
+            Some(tasks) => tasks.filter_active_thread_ids(&open_threads).await?,
+            None => open_threads.into_iter().map(|(id, _)| id).collect(),
+        };
         let room_names: HashMap<i64, &str> = rooms
             .iter()
             .map(|known| (known.id.get(), known.name.as_str()))
@@ -1728,7 +1744,8 @@ mod tests {
             )),
             Ledger::default(),
             clock,
-        );
+        )
+        .with_tasks(db.tasks());
         let snap = envelope.snapshot(RoomId::MAIN, false).await.unwrap();
         assert_eq!(snap.threads.len(), MAX_ACTIVE_THREADS);
         for inactive in inactive_rooms {

@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use opensecond_core::agents::AgentId;
 use opensecond_core::room::Room;
 use opensecond_core::scope::ScopeLifetime;
-use opensecond_core::task::{ProjectId, Status, TaskId};
+use opensecond_core::task::{ProjectId, TaskId};
 use opensecond_core::tree::{RoomTree, TreeNode, TreeRefusal};
 use opensecond_core::{MessageId, RoomId, SpaceId};
 use sea_orm::sea_query::Expr;
@@ -17,7 +17,7 @@ use sea_orm::{
 
 use crate::entity::{
     call, configured_agent, failover_event, family_room, live_activity, message, prefix_ledger,
-    room, setting, space, thread_work, wa_chat, wa_sent,
+    room, setting, space, wa_chat, wa_sent,
 };
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
@@ -218,38 +218,45 @@ impl RoomStore {
             .collect()
     }
 
-    /// Room ids of unarchived task threads that are actively running or waiting
-    /// (`working` or `waiting`), or have no `thread_work` row, newest activity first.
+    /// Room ids of unarchived task threads, newest room creation first.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`] when the query fails.
-    pub async fn active_thread_ids(&self) -> Result<Vec<RoomId>, DbError> {
-        let sql = "SELECT r.id \
-                   FROM rooms r \
-                   LEFT JOIN thread_work tw ON tw.room_id = r.id \
-                   WHERE r.task IS NOT NULL \
-                     AND r.archived_at IS NULL \
-                     AND (tw.status IS NULL OR tw.status IN (?, ?)) \
-                   ORDER BY COALESCE(tw.updated, r.created_at) DESC, r.id DESC";
-        let values: Vec<sea_orm::Value> = vec![
-            Status::Working.as_str().into(),
-            Status::Waiting.as_str().into(),
-        ];
+    pub async fn open_thread_ids(&self) -> Result<Vec<RoomId>, DbError> {
+        Ok(self
+            .open_thread_rooms()
+            .await?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect())
+    }
+
+    /// `(room_id, created_at_ms)` pairs of unarchived task threads, newest room creation first.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`] when the query fails.
+    pub async fn open_thread_rooms(&self) -> Result<Vec<(RoomId, i64)>, DbError> {
+        let sql = "SELECT id, created_at \
+                   FROM rooms \
+                   WHERE task IS NOT NULL \
+                     AND archived_at IS NULL \
+                   ORDER BY created_at DESC, id DESC";
         let rows = self
             .read_conn
-            .query_all_raw(sea_orm::Statement::from_sql_and_values(
+            .query_all_raw(sea_orm::Statement::from_string(
                 sea_orm::DbBackend::Sqlite,
                 sql,
-                values,
             ))
             .await?;
-        let mut ids = Vec::with_capacity(rows.len());
+        let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let id: i64 = row.try_get("", "id")?;
-            ids.push(RoomId::new(id));
+            let created_at: i64 = row.try_get("", "created_at")?;
+            out.push((RoomId::new(id), created_at));
         }
-        Ok(ids)
+        Ok(out)
     }
 
     /// The task thread room belonging to `task`, if it has one.
@@ -987,17 +994,6 @@ impl RoomStore {
             .col_expr(room::Column::Parent, Expr::value(Some(RoomId::MAIN.get())))
             .filter(room::Column::Parent.is_in(removed_ids.clone()))
             .filter(room::Column::Id.is_not_in(removed_ids.clone()))
-            .exec(&txn)
-            .await?;
-
-        // Preserve unrelated work threads while clearing their origin_room pointer.
-        thread_work::Entity::update_many()
-            .col_expr(
-                thread_work::Column::OriginRoom,
-                Expr::value(Option::<i64>::None),
-            )
-            .filter(thread_work::Column::OriginRoom.is_in(removed_ids.clone()))
-            .filter(thread_work::Column::RoomId.is_not_in(removed_ids.clone()))
             .exec(&txn)
             .await?;
 

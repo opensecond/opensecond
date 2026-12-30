@@ -17424,6 +17424,133 @@
         ]
       }
     },
+    "/api/plugins/runtime": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Lists discovered drop-in runtime extensions, their UI slots, capabilities, and health status.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Discovered drop-in runtime extensions and their health status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeExtensionsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/runtime/reload": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Re-scans the configured runtime extensions directory on disk and returns the updated list.",
+        "operationId": "reload",
+        "responses": {
+          "200": {
+            "description": "Reloaded drop-in runtime extensions from disk",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeExtensionsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/runtime/{id}/view": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Returns the validated declarative Tier-1 JSON view document for a runtime extension.",
+        "operationId": "view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Runtime extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Validated declarative Tier-1 JSON view document",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Runtime extension or view document not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/plugins/focus/state": {
       "get": {
         "tags": [
@@ -27869,6 +27996,52 @@
           },
           "409": {
             "description": "Owner does not hold control or session closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/plugins/tasks/summary": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Returns aggregate workspace counts for tasks, goals, issues, and open proposals.",
+        "operationId": "get_summary",
+        "responses": {
+          "200": {
+            "description": "Aggregate tasks summary counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TasksSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Tasks plugin is unbound or failed to compute summary",
             "content": {
               "application/json": {
                 "schema": {
@@ -65899,6 +66072,192 @@
           }
         }
       },
+      "RuntimeExtensionEntry": {
+        "type": "object",
+        "description": "Runtime extension summary returned by `/api/plugins/runtime` and `/api/plugins/runtime/reload`.",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "description",
+          "source",
+          "enabled",
+          "capabilities",
+          "uiSlots",
+          "hasView",
+          "healthStatus"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique extension identifier."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable extension name."
+          },
+          "version": {
+            "type": "string",
+            "description": "Extension version string."
+          },
+          "description": {
+            "type": "string",
+            "description": "Short description of the extension."
+          },
+          "source": {
+            "type": "string",
+            "description": "Hosting source identifier (always `\"runtime\"`)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the extension is enabled."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Declared capability names."
+          },
+          "uiSlots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeUiSlotDecl"
+            },
+            "description": "Declarative UI slots contributed by this extension."
+          },
+          "hasView": {
+            "type": "boolean",
+            "description": "Whether a valid declarative Tier-1 JSON view document is loaded."
+          },
+          "mcpUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Validated loopback-only MCP URL, if declared and accepted."
+          },
+          "healthStatus": {
+            "type": "string",
+            "description": "Health status (`\"healthy\"` or `\"degraded\"`)."
+          },
+          "healthDetail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Diagnostic detail when `health_status` is `\"degraded\"`."
+          }
+        }
+      },
+      "RuntimeExtensionManifest": {
+        "type": "object",
+        "description": "On-disk `manifest.json` schema for a drop-in runtime extension.",
+        "required": [
+          "id",
+          "name",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique extension identifier matching `^[a-z][a-z0-9_-]{1,31}$`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable extension name."
+          },
+          "version": {
+            "type": "string",
+            "description": "Extension version string."
+          },
+          "description": {
+            "type": "string",
+            "description": "Short description shown in extension lists."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Declared capability names."
+          },
+          "uiSlots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeUiSlotDecl"
+            },
+            "description": "Declarative UI slots contributed by this extension."
+          },
+          "viewFile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional single filename for the declarative view document (defaults to `view.json`)."
+          },
+          "mcpUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional loopback-only HTTP(S) MCP endpoint (`127.0.0.1`, `[::1]`, or `localhost`)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the extension is enabled (defaults to `true`)."
+          }
+        }
+      },
+      "RuntimeExtensionsPage": {
+        "type": "object",
+        "description": "Response body listing the scanned directory and discovered runtime extensions.",
+        "required": [
+          "directory",
+          "extensions"
+        ],
+        "properties": {
+          "directory": {
+            "type": "string",
+            "description": "Filesystem directory scanned for drop-in runtime extensions."
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeExtensionEntry"
+            },
+            "description": "Discovered runtime extension entries sorted deterministically."
+          }
+        }
+      },
+      "RuntimeUiSlotDecl": {
+        "type": "object",
+        "description": "Declarative UI slot contribution declared inside a runtime extension's `manifest.json`.",
+        "required": [
+          "slot",
+          "slotId",
+          "title"
+        ],
+        "properties": {
+          "slot": {
+            "type": "string",
+            "description": "Host anchor slot name (for example `sidebar.section` or `chat.rightRail`)."
+          },
+          "slotId": {
+            "type": "string",
+            "description": "Extension-unique identifier for this slot contribution."
+          },
+          "title": {
+            "type": "string",
+            "description": "Display title shown by host shells."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ordering hint relative to sibling slots."
+          }
+        }
+      },
       "SandboxMode": {
         "type": "string",
         "description": "One of: off, auto, bwrap, sandbox-exec. A newer server may send another word; clients keep it as it is.",
@@ -71675,6 +72034,56 @@
               "$ref": "#/components/schemas/TaskView"
             },
             "description": "Every view."
+          }
+        }
+      },
+      "TasksSummary": {
+        "type": "object",
+        "description": "Aggregate workspace counts exposed by `GET /api/plugins/tasks/summary`.",
+        "required": [
+          "activeCount",
+          "waitingCount",
+          "doneCount",
+          "goalsCount",
+          "issuesCount",
+          "openProposalsCount"
+        ],
+        "properties": {
+          "activeCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of currently active tasks.",
+            "minimum": 0
+          },
+          "waitingCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of tasks waiting on user or external input.",
+            "minimum": 0
+          },
+          "doneCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of completed tasks.",
+            "minimum": 0
+          },
+          "goalsCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of tracked goals.",
+            "minimum": 0
+          },
+          "issuesCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of tracked issues / work items.",
+            "minimum": 0
+          },
+          "openProposalsCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of unresolved proposals awaiting review.",
+            "minimum": 0
           }
         }
       },
