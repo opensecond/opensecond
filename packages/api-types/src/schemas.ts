@@ -1042,6 +1042,7 @@ export type TaskStatus = components["schemas"]["TaskStatus"];
 export type TaskView = components["schemas"]["TaskView"];
 export type TaskViewPatch = components["schemas"]["TaskViewPatch"];
 export type TaskViews = components["schemas"]["TaskViews"];
+export type TasksSummary = components["schemas"]["TasksSummary"];
 export type ThemeChange = components["schemas"]["ThemeChange"];
 export type ThemeChoice = components["schemas"]["ThemeChoice"];
 export type ThemePage = components["schemas"]["ThemePage"];

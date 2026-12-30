@@ -283,7 +283,7 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("registers host SDK tokens, all 8 default built-in extensions, work_strip contribution, and event error accounting", async () => {
+  it("registers host SDK tokens, all 13 default built-in extensions, work_strip contribution, and event error accounting", async () => {
     const perf = createClientPerfBuffer({ capacity: 16 });
     const kernel = createDesktopKernel({ services: { perf } });
 
@@ -301,6 +301,11 @@ describe("desktop client kernel lifecycle", () => {
       "wake",
       "jisr",
       "dark",
+      "compact",
+      "onboarding",
+      "routines",
+      "tasks",
+      "theme",
     ]);
 
     expect(kernel.resolveSlots("right_rail").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
@@ -552,7 +557,18 @@ describe("desktop client kernel lifecycle", () => {
     for (const eagerId of ["focus", "memory", "dark"] as const) {
       expect(kernel.isPluginActivated(eagerId)).toBe(true);
     }
-    for (const lazyId of ["health", "briefings", "perceive", "wake", "jisr"] as const) {
+    for (const lazyId of [
+      "health",
+      "briefings",
+      "perceive",
+      "wake",
+      "jisr",
+      "compact",
+      "onboarding",
+      "routines",
+      "tasks",
+      "theme",
+    ] as const) {
       expect(kernel.isPluginActivated(lazyId)).toBe(false);
     }
 
@@ -594,17 +610,23 @@ describe("desktop client kernel lifecycle", () => {
       ).toBe(overrideLoader);
     });
 
-    // Activating sidebar_section activates health (briefings already active) without activating wake/jisr/perceive.
-    expect(await kernel.activateForEvent("onSlot:sidebar_section")).toEqual(["health"]);
+    // Activating sidebar_section activates health, onboarding, and tasks (briefings already active),
+    // without activating wake/jisr/perceive/compact/routines/theme.
+    expect(await kernel.activateForEvent("onSlot:sidebar_section")).toEqual(["health", "onboarding", "tasks"]);
     expect(kernel.isPluginActivated("health")).toBe(true);
+    expect(kernel.isPluginActivated("onboarding")).toBe(true);
+    expect(kernel.isPluginActivated("tasks")).toBe(true);
     expect(kernel.isPluginActivated("wake")).toBe(false);
     expect(kernel.isPluginActivated("jisr")).toBe(false);
     expect(kernel.isPluginActivated("perceive")).toBe(false);
 
     // Activating settings_panel activates enabled lazy extensions and skips disabled perceive.
-    expect(await kernel.activateForEvent("onSlot:settings_panel")).toEqual(["wake", "jisr"]);
+    expect(await kernel.activateForEvent("onSlot:settings_panel")).toEqual(["wake", "jisr", "compact", "routines", "theme"]);
     expect(kernel.isPluginActivated("wake")).toBe(true);
     expect(kernel.isPluginActivated("jisr")).toBe(true);
+    expect(kernel.isPluginActivated("compact")).toBe(true);
+    expect(kernel.isPluginActivated("routines")).toBe(true);
+    expect(kernel.isPluginActivated("theme")).toBe(true);
     expect(kernel.isPluginActivated("perceive")).toBe(false);
 
     // Re-enabling perceive allows subsequent activation.
@@ -614,38 +636,64 @@ describe("desktop client kernel lifecycle", () => {
     expect(kernel.isPluginActivated("perceive")).toBe(true);
   });
 
-  it.each(["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const)(
-    "satisfies the delete-one-extension invariant when %s is unregistered individually",
-    async (extensionId) => {
-      const kernel = createDesktopKernel();
-      const allIds = ["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const;
-      const allSlotKinds: readonly ClientSlotKind[] = [
-        "tab_bar",
-        "sidebar_section",
-        "right_rail",
-        "settings_panel",
-        "task_badge",
-        "command_palette",
-        "chat_message_action",
-        "chat_header_action",
-        "composer_action",
-      ];
+  it.each([
+    "focus",
+    "health",
+    "briefings",
+    "memory",
+    "perceive",
+    "wake",
+    "jisr",
+    "dark",
+    "compact",
+    "onboarding",
+    "routines",
+    "tasks",
+    "theme",
+  ] as const)("satisfies the delete-one-extension invariant when %s is unregistered individually", async (extensionId) => {
+    const kernel = createDesktopKernel();
+    const allIds = [
+      "focus",
+      "health",
+      "briefings",
+      "memory",
+      "perceive",
+      "wake",
+      "jisr",
+      "dark",
+      "compact",
+      "onboarding",
+      "routines",
+      "tasks",
+      "theme",
+    ] as const;
+    const allSlotKinds: readonly ClientSlotKind[] = [
+      "tab_bar",
+      "sidebar_section",
+      "right_rail",
+      "settings_panel",
+      "task_badge",
+      "command_palette",
+      "chat_message_action",
+      "chat_header_action",
+      "composer_action",
+    ];
 
-      if (!kernel.isPluginActivated(extensionId)) {
-        expect(await kernel.activatePlugin(extensionId)).toBe(true);
-      }
-      expect(kernel.emitEvent({ topic: "probe", pluginId: extensionId })).toBe(1);
-      expect(kernel.unregisterPlugin(extensionId)).toBe(true);
-      expect(kernel.unregisterPlugin(extensionId)).toBe(false);
+    if (!kernel.isPluginActivated(extensionId)) {
+      expect(await kernel.activatePlugin(extensionId)).toBe(true);
+    }
+    const probeTopic = extensionId === "onboarding" ? "onboarding_changed" : "probe";
+    expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(1);
+    expect(kernel.unregisterPlugin(extensionId)).toBe(true);
+    expect(kernel.unregisterPlugin(extensionId)).toBe(false);
 
-      expect(kernel.listPlugins().map((entry) => entry.manifest.id)).toEqual(allIds.filter((id) => id !== extensionId));
-      for (const kind of allSlotKinds) {
-        expect(kernel.resolveSlots(kind).filter((slot) => slot.pluginId === extensionId)).toEqual([]);
-      }
-      expect(kernel.resolveContributions("work_strip.room_focus").filter((c) => c.pluginId === extensionId)).toEqual([]);
-      expect(kernel.emitEvent({ topic: "probe", pluginId: extensionId })).toBe(0);
-    },
-  );
+    expect(kernel.listPlugins().map((entry) => entry.manifest.id)).toEqual(allIds.filter((id) => id !== extensionId));
+    for (const kind of allSlotKinds) {
+      expect(kernel.resolveSlots(kind).filter((slot) => slot.pluginId === extensionId)).toEqual([]);
+    }
+    expect(kernel.resolveContributions("work_strip.room_focus").filter((c) => c.pluginId === extensionId)).toEqual([]);
+    expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(0);
+  });
 
   it("satisfies the delete-one-extension invariant when all 8 extensions are unregistered or kernel is null", async () => {
     const kernel = resetDesktopKernelForTests();

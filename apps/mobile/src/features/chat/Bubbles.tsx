@@ -46,6 +46,71 @@ import { ThreadUpdateRow } from "./ThreadUpdateRow";
 import { TraceRow } from "./TraceRow";
 import { useWarmChat } from "./warmChat";
 
+export interface MobileMessageBlockRendererContext {
+  readonly block: MessageBlock;
+  readonly index: number;
+  readonly messageId?: number;
+  readonly agents?: readonly AgentRow[];
+  readonly onOpenThread?: (room: number) => void;
+  readonly onCancelDelegation?: (parentThreadId: number) => void | Promise<void>;
+  readonly onOpenIssueThread?: (taskId: number, key: string, threadRoom: number | null) => void;
+  readonly onPickIssueDecision?: (taskId: number, threadRoom: number | null, choice: string) => void;
+  readonly onResolveDuplicate?: (messageId: number, action: "merge" | "create_new") => void;
+  readonly onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
+  readonly onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+}
+
+export type MobileMessageBlockRenderer = (ctx: MobileMessageBlockRendererContext) => ReactNode;
+
+const mobileMessageBlockRenderers = new Map<string, MobileMessageBlockRenderer>();
+
+/** Registers a pluggable renderer for a message block `kind` on Mobile. Returns an unregister function. */
+export function registerMobileMessageBlockRenderer(kind: string, renderer: MobileMessageBlockRenderer): () => void {
+  mobileMessageBlockRenderers.set(kind, renderer);
+  return () => {
+    if (mobileMessageBlockRenderers.get(kind) === renderer) {
+      mobileMessageBlockRenderers.delete(kind);
+    }
+  };
+}
+
+/** Returns the registered pluggable renderer for a message block `kind` on Mobile, if any. */
+export function getMobileMessageBlockRenderer(kind: string): MobileMessageBlockRenderer | undefined {
+  return mobileMessageBlockRenderers.get(kind);
+}
+
+registerMobileMessageBlockRenderer("incident_report", ({ block, onJumpToRoomMessage, onReportAgainFromCard }) => (
+  <IncidentReportCard
+    block={block.payload as IncidentReportBlock}
+    onJumpToMessage={onJumpToRoomMessage}
+    onReportAgain={onReportAgainFromCard}
+  />
+));
+registerMobileMessageBlockRenderer("issue_card", ({ block, index, onOpenIssueThread, onPickIssueDecision }) => {
+  const payload = block.payload as IssueCardBlockData;
+  return (
+    <IssueCardBlockView
+      key={`${block.kind}-${payload.taskId}-${index}`}
+      block={payload}
+      onOpen={onOpenIssueThread}
+      onPickOption={onPickIssueDecision}
+    />
+  );
+});
+registerMobileMessageBlockRenderer("issue_list", ({ block, index, onOpenIssueThread }) => (
+  <IssueListBlockView key={`${block.kind}-${index}`} block={block.payload as IssueListBlockData} onOpen={onOpenIssueThread} />
+));
+registerMobileMessageBlockRenderer("issue_duplicate", ({ block, index, messageId, onResolveDuplicate }) =>
+  messageId !== undefined ? (
+    <IssueDuplicateBlockView
+      key={`${block.kind}-${messageId}-${index}`}
+      messageId={messageId}
+      block={block.payload as IssueDuplicateBlockData}
+      onResolve={onResolveDuplicate}
+    />
+  ) : null,
+);
+
 export interface BubbleProps {
   messageId?: number;
   at?: string | null;
@@ -207,6 +272,7 @@ export const UserBubble = memo(function UserBubble({
   const outer = radius.bubble;
   const words = text.trim() !== "";
   const incidentBlock = useMemo(() => getIncidentReportBlock(blocks), [blocks]);
+  const incidentRenderer = getMobileMessageBlockRenderer("incident_report");
   const opsReceipt = useMemo(() => getOpsReportReceiptBlock(blocks), [blocks]);
   const quoteItems = useMemo(() => messageQuotesOf({ reply, quotes }), [reply, quotes]);
   const hasQuotes = quoteItems.length > 0;
@@ -235,8 +301,14 @@ export const UserBubble = memo(function UserBubble({
         ) : (
           <Attachments files={files} align="right" />
         ))}
-      {incidentBlock ? (
-        <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} onReportAgain={onReportAgainFromCard} />
+      {incidentBlock && incidentRenderer ? (
+        incidentRenderer({
+          block: { kind: "incident_report", payload: incidentBlock },
+          index: 0,
+          messageId,
+          onJumpToRoomMessage,
+          onReportAgainFromCard,
+        })
       ) : words || hasQuotes ? (
         <Pressable
           onLongPress={onMenu}
@@ -382,9 +454,15 @@ export const AssistantBubble = memo(function AssistantBubble({
     [blocks],
   );
   const incidentBlock = useMemo(() => getIncidentReportBlock(blocks), [blocks]);
+  const incidentRenderer = getMobileMessageBlockRenderer("incident_report");
   const opsReceipt = useMemo(() => getOpsReportReceiptBlock(blocks), [blocks]);
   const hasIssueBlocks = useMemo(
-    () => (blocks ?? []).some((b) => b.kind === "issue_card" || b.kind === "issue_list" || b.kind === "issue_duplicate"),
+    () =>
+      (blocks ?? []).some(
+        (b) =>
+          (b.kind === "issue_card" || b.kind === "issue_list" || b.kind === "issue_duplicate") &&
+          Boolean(getMobileMessageBlockRenderer(b.kind)),
+      ),
     [blocks],
   );
   const rich = useMemo(
@@ -513,11 +591,34 @@ export const AssistantBubble = memo(function AssistantBubble({
         </Pressable>
       )}
       {hasTrace ? <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} /> : null}
-      {incidentBlock ? (
-        <IncidentReportCard block={incidentBlock} onJumpToMessage={onJumpToRoomMessage} onReportAgain={onReportAgainFromCard} />
-      ) : null}
+      {incidentBlock && incidentRenderer
+        ? incidentRenderer({
+            block: { kind: "incident_report", payload: incidentBlock },
+            index: 0,
+            messageId,
+            onJumpToRoomMessage,
+            onReportAgainFromCard,
+          })
+        : null}
       {blocks && blocks.length > 0
         ? blocks.map((block, idx) => {
+            if (block.kind === "incident_report") return null;
+            const registered = getMobileMessageBlockRenderer(block.kind);
+            if (registered) {
+              return registered({
+                block,
+                index: idx,
+                messageId,
+                agents,
+                onOpenThread,
+                onCancelDelegation,
+                onOpenIssueThread,
+                onPickIssueDecision,
+                onResolveDuplicate,
+                onJumpToRoomMessage,
+                onReportAgainFromCard,
+              });
+            }
             if (block.kind === "delegation_group") {
               return (
                 <DelegationGroupCard
@@ -526,32 +627,6 @@ export const AssistantBubble = memo(function AssistantBubble({
                   agents={agents}
                   onOpenThread={onOpenThread}
                   onCancelGroup={onCancelDelegation}
-                />
-              );
-            }
-            if (block.kind === "issue_card") {
-              const payload = block.payload as IssueCardBlockData;
-              return (
-                <IssueCardBlockView
-                  key={`${block.kind}-${payload.taskId}-${idx}`}
-                  block={payload}
-                  onOpen={onOpenIssueThread}
-                  onPickOption={onPickIssueDecision}
-                />
-              );
-            }
-            if (block.kind === "issue_list") {
-              return (
-                <IssueListBlockView key={`${block.kind}-${idx}`} block={block.payload as IssueListBlockData} onOpen={onOpenIssueThread} />
-              );
-            }
-            if (block.kind === "issue_duplicate" && messageId !== undefined) {
-              return (
-                <IssueDuplicateBlockView
-                  key={`${block.kind}-${messageId}-${idx}`}
-                  messageId={messageId}
-                  block={block.payload as IssueDuplicateBlockData}
-                  onResolve={onResolveDuplicate}
                 />
               );
             }

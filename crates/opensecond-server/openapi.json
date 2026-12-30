@@ -27884,6 +27884,52 @@
           }
         ]
       }
+    },
+    "/api/plugins/tasks/summary": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Returns aggregate workspace counts for tasks, goals, issues, and open proposals.",
+        "operationId": "get_summary",
+        "responses": {
+          "200": {
+            "description": "Aggregate tasks summary counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TasksSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Tasks plugin is unbound or failed to compute summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -71675,6 +71721,56 @@
               "$ref": "#/components/schemas/TaskView"
             },
             "description": "Every view."
+          }
+        }
+      },
+      "TasksSummary": {
+        "type": "object",
+        "description": "Aggregate workspace counts exposed by `GET /api/plugins/tasks/summary`.",
+        "required": [
+          "activeCount",
+          "waitingCount",
+          "doneCount",
+          "goalsCount",
+          "issuesCount",
+          "openProposalsCount"
+        ],
+        "properties": {
+          "activeCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of currently active tasks.",
+            "minimum": 0
+          },
+          "waitingCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of tasks waiting on user or external input.",
+            "minimum": 0
+          },
+          "doneCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of completed tasks.",
+            "minimum": 0
+          },
+          "goalsCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of tracked goals.",
+            "minimum": 0
+          },
+          "issuesCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of tracked issues / work items.",
+            "minimum": 0
+          },
+          "openProposalsCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Count of unresolved proposals awaiting review.",
+            "minimum": 0
           }
         }
       },

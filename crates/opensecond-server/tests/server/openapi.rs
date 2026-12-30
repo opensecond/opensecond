@@ -458,6 +458,7 @@ fn the_document_lists_the_slice_s_routes() {
         ("POST", "/api/plugins/compact/config"),
         ("GET", "/api/plugins/compact/stats"),
         ("GET", "/api/plugins/compact/receipts"),
+        ("GET", "/api/plugins/tasks/summary"),
         ("GET", paths::OPS_CONFIG),
         ("PUT", paths::OPS_CONFIG),
         ("GET", paths::OPS_REPORT_PREVIEW),

@@ -90,6 +90,7 @@ pub struct ClaudeAssistant {
     pub(super) spawner: Arc<dyn CliSpawner>,
     pub(super) settings: SettingStore,
     pub(super) rooms: RoomStore,
+    pub(super) tasks: Option<opensecond_db::TaskStore>,
     pub(super) clock: Arc<dyn Clock>,
     state: Mutex<Rooms>,
     /// Where the sessions' background tasks are kept (the state's `tasks`), once set.
@@ -144,6 +145,7 @@ impl ClaudeAssistant {
             spawner,
             settings,
             rooms,
+            tasks: None,
             clock,
             state: Mutex::new(Rooms {
                 fallback_pool,
@@ -175,14 +177,26 @@ impl ClaudeAssistant {
     /// envelope of every session of the default agent, on this engine or another.
     #[must_use]
     pub fn envelope(&self) -> SessionEnvelope {
-        SessionEnvelope::new(
+        let envelope = SessionEnvelope::new(
             self.rooms.clone(),
             self.rules.clone(),
             self.profile.clone(),
             self.nodes.get().cloned(),
             self.ledger.clone(),
             Arc::clone(&self.clock),
-        )
+        );
+        match &self.tasks {
+            Some(tasks) => envelope.with_tasks(tasks.clone()),
+            None => envelope,
+        }
+    }
+
+    /// Binds [`TaskStore`](opensecond_db::TaskStore) so session envelopes filter open task
+    /// threads by active work status.
+    #[must_use]
+    pub fn with_tasks(mut self, tasks: opensecond_db::TaskStore) -> Self {
+        self.tasks = Some(tasks);
+        self
     }
 
     /// Binds [`RoomContextService`](crate::services::room_context::RoomContextService) to

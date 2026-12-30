@@ -113,6 +113,7 @@ pub mod sync_dict;
 pub mod talk;
 pub mod task_threads;
 pub use opensecond_server_tasks::tasks;
+pub mod tasks_plugin;
 pub mod theme;
 pub use opensecond_server_chat::threads;
 pub mod traces;

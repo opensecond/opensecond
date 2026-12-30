@@ -944,3 +944,154 @@ async fn agent_supervision_fields_persist_and_block_deleting_managers_with_repor
     agents.update(&specialist, at(3)).await.unwrap();
     assert!(agents.delete(&lead.id).await.unwrap());
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end migration fixture seeds and verifies all FK child tables"
+)]
+async fn drop_configured_agents_project_fk_migration_is_lossless_and_drops_fk() {
+    use opensecond_db::DatabaseUrl;
+    use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("opensecond.db");
+    let url = DatabaseUrl::from_path(&db_path).unwrap();
+
+    opensecond_db::migrate_pre_drop_agent_project_fk_for_test(&url)
+        .await
+        .unwrap();
+
+    // Seed a project, configured agent with project_id set, report edge, and child rows.
+    let raw = sea_orm::Database::connect(url.as_str()).await.unwrap();
+    raw.execute_unprepared("PRAGMA foreign_keys = ON;")
+        .await
+        .unwrap();
+    for stmt in [
+        "INSERT INTO projects (id, name, created, updated) VALUES (42, 'Example Project', 100, 100)",
+        "INSERT INTO rooms (id, name, created_at, space_id, visibility, kind) \
+         VALUES (20, 'Helper DM', 100, 1, 'private', 'direct')",
+        "INSERT INTO configured_agents (id, name, principal, dm_room_id, project_id, \
+         enabled, worker_shell, created_at, updated_at, reports_to, role, notification_mode) \
+         VALUES ('helper', 'Helper', 'Example Ltd', 20, 42, 1, 0, 100, 200, 'main', 'Engineer', 'important')",
+        "INSERT INTO agent_channels (agent_id, position, kind, address) \
+         VALUES ('helper', 0, 'slack', 'C0EXAMPLE')",
+        "INSERT INTO messages (id, room_id, author, author_agent_id, text, created_at) \
+         VALUES (500, 1, 'assistant', 'helper', 'Attributed message', 300)",
+        "INSERT INTO rooms (id, name, created_at, space_id, visibility, kind, task) \
+         VALUES (30, 'Work Thread', 100, 1, 'private', 'bounded', 1)",
+        "INSERT INTO thread_work (room_id, task_id, owner, assignee_kind, assignee_agent_id, \
+         delegated_by_agent_id, status, updated) \
+         VALUES (30, 1, 'assistant', 'agent', 'helper', 'main', 'working', 300)",
+        "INSERT INTO work_item_assignments (thread_id, principal_kind, agent_id, role, assigned_at_ms) \
+         VALUES (30, 'agent', 'helper', 'lead', 300)",
+    ] {
+        raw.execute_unprepared(stmt).await.unwrap();
+    }
+    raw.close().await.unwrap();
+
+    // Connecting runs the pending migration inside a transaction with PRAGMA foreign_keys = ON.
+    let db = Database::connect(&url).await.unwrap();
+    let helper = db
+        .agents()
+        .get(&AgentId::parse("helper").unwrap())
+        .await
+        .unwrap()
+        .expect("helper agent survives migration");
+    assert_eq!(
+        helper.project.map(opensecond_core::task::ProjectId::get),
+        Some(42)
+    );
+    assert_eq!(helper.reports_to, Some(AgentId::MAIN));
+    assert_eq!(helper.role.as_deref(), Some("Engineer"));
+    assert_eq!(
+        helper.notification_mode,
+        opensecond_core::room_notifications::NotificationMode::Important
+    );
+    db.close().await.unwrap();
+
+    // Verify PRAGMA foreign_key_list(configured_agents) has ZERO rows referencing projects,
+    // and every dependent row survived losslessly with zero FK violations.
+    let check = sea_orm::Database::connect(url.as_str()).await.unwrap();
+    let fk_rows = check
+        .query_all_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "PRAGMA foreign_key_list(configured_agents)".to_owned(),
+        ))
+        .await
+        .unwrap();
+    let fk_tables: Vec<String> = fk_rows
+        .iter()
+        .map(|row| row.try_get_by_index::<String>(2).unwrap())
+        .collect();
+    assert!(
+        !fk_tables.iter().any(|t| t.eq_ignore_ascii_case("projects")),
+        "configured_agents must not reference projects, found FKs: {fk_tables:?}"
+    );
+    assert!(fk_tables.iter().any(|t| t.eq_ignore_ascii_case("rooms")));
+    assert!(fk_tables.iter().any(|t| t.eq_ignore_ascii_case("spaces")));
+    assert!(
+        fk_tables
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case("configured_agents"))
+    );
+
+    let msg_author: Option<String> = check
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT author_agent_id FROM messages WHERE id = 500".to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+    assert_eq!(msg_author.as_deref(), Some("helper"));
+
+    let tw_assignee: Option<String> = check
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT assignee_agent_id FROM thread_work WHERE room_id = 30".to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+    assert_eq!(tw_assignee.as_deref(), Some("helper"));
+
+    let channel_count: i64 = check
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT COUNT(*) FROM agent_channels WHERE agent_id = 'helper'".to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+    assert_eq!(channel_count, 1);
+
+    let wia_count: i64 = check
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT COUNT(*) FROM work_item_assignments WHERE thread_id = 30 AND agent_id = 'helper'"
+                .to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+    assert_eq!(wia_count, 1);
+
+    let fk_violations = check
+        .query_all_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "PRAGMA foreign_key_check".to_owned(),
+        ))
+        .await
+        .unwrap();
+    assert!(fk_violations.is_empty(), "FK violations: {fk_violations:?}");
+    check.close().await.unwrap();
+}

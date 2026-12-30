@@ -117,7 +117,7 @@ export interface OutboxExecutionResult {
   serverMessage?: MirrorChatMsg | null;
   /** Server queued or did not immediately create a message bubble; remove both outbox row and temp `id < 0` row. */
   discardOptimistic?: boolean;
-  /** Accepted or deduplicated `POST /api/plugins/ops/reports` response. */
+  /** Optional acknowledgement receipt returned by a report outbox handler. */
   opsReportResponse?: CreateOpsReportResponse | null;
 }
 

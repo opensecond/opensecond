@@ -31,7 +31,7 @@ const CLOSING_ASIDE_RE = /\s*\([^()]*\)\s*$/;
 const TRAILING_PUNCT_RE = /[\s,.;:(]+$/;
 const SENTENCE_RE = /.+?[.!?…](?=\s|$)|.+$/g;
 
-// Matches `isSystemMoment` bookkeeping lines in `apps/mobile/src/features/tasks/threadState.ts`.
+// Built-in bookkeeping lines filtered from human-facing status updates.
 const SYSTEM_WORDS = new Set([
   "Started",
   "Back to to do",

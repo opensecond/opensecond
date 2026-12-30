@@ -62,6 +62,7 @@ import {
   toAgentRow,
   type MirrorAgentRecord,
   type MirrorChatMsg,
+  type MirrorOutboxRecord,
   type MirrorRoomMemberRecord,
   type MirrorRoomRecord,
   type MirrorSpaceRecord,
@@ -206,10 +207,14 @@ export interface SyncEngineApi {
   settings?: {
     apply(change: SettingsChange): Promise<Reply & OpenSecondState>;
   };
+  /** @deprecated Legacy fallback; prefer injecting `outboxHandlers["report_ops"]` or calling `registerOutboxHandler`. */
   ops?: {
     createReport(body: CreateOpsReportRequest): Promise<CreateOpsReportResponse>;
   };
 }
+
+/** Pluggable handler invoked by the sync engine to execute an extension-owned or overridden outbox mutation kind. */
+export type OutboxHandler = (serverId: string, item: MirrorOutboxRecord) => Promise<OutboxExecutionResult | void>;
 
 export interface SyncEngineDeps<TPushResult extends SyncPushPreHydrationResult = SyncPushPreHydrationResult> {
   mirror: MirrorDb;
@@ -220,6 +225,8 @@ export interface SyncEngineDeps<TPushResult extends SyncPushPreHydrationResult =
   imageLoader?: PrefetchImageLoader;
   legacySnapshot?: LegacySnapshotAdapter;
   drainPushPreHydration?: (serverId: string) => Promise<TPushResult | null>;
+  /** Optional map of extension-registered outbox mutation handlers keyed by outbox kind. Overrides built-in dispatch when present. */
+  outboxHandlers?: Readonly<Record<string, OutboxHandler>>;
   decompressZstd?: ZstdDecompressor;
   supportsZstdDictV1?: () => boolean;
   canNetwork?: () => boolean;
@@ -491,6 +498,32 @@ export function createSyncEngine<TPushResult extends SyncPushPreHydrationResult 
 
   const resolvedRandomBytes = randomBytes ?? defaultRandomBytes;
   const syncClient = createSyncClient(api.http, { supportsZstdDictV1: deps.supportsZstdDictV1 });
+  const dynamicOutboxHandlers = new Map<string, OutboxHandler>();
+  if (deps.outboxHandlers) {
+    for (const [kind, handler] of Object.entries(deps.outboxHandlers)) {
+      const trimmedKind = kind.trim();
+      if (trimmedKind === "" || trimmedKind !== kind) {
+        throw new Error(`Invalid outbox handler kind "${kind}": must be non-empty and trimmed.`);
+      }
+      dynamicOutboxHandlers.set(trimmedKind, handler);
+    }
+  }
+
+  function registerOutboxHandler(kind: string, handler: OutboxHandler): () => void {
+    const trimmedKind = kind.trim();
+    if (trimmedKind === "" || trimmedKind !== kind) {
+      throw new Error(`Invalid outbox handler kind "${kind}": must be non-empty and trimmed.`);
+    }
+    dynamicOutboxHandlers.set(trimmedKind, handler);
+    let disposed = false;
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      if (dynamicOutboxHandlers.get(trimmedKind) === handler) {
+        dynamicOutboxHandlers.delete(trimmedKind);
+      }
+    };
+  }
 
   const mirrorStore = createStore<MirrorStoreState>()(() => ({
     serverId: null,
@@ -1176,6 +1209,10 @@ export function createSyncEngine<TPushResult extends SyncPushPreHydrationResult 
       };
     },
     execute: async (serverId, item): Promise<OutboxExecutionResult | void> => {
+      const customHandler = dynamicOutboxHandlers.get(item.kind);
+      if (customHandler) {
+        return customHandler(serverId, item);
+      }
       const kind = item.kind as OutboxKind;
       switch (kind) {
         case "send_message": {
@@ -2278,6 +2315,7 @@ export function createSyncEngine<TPushResult extends SyncPushPreHydrationResult 
     recordGroupBriefConflict,
     clearGroupBriefConflict,
     enqueueSeen,
+    registerOutboxHandler,
     recordOpsReportSent,
     enqueueOpsReport,
     updateAndResendOpsReport,

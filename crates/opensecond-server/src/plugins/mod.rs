@@ -148,6 +148,7 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_connections::ConnectionsPlugin::new()),
         Arc::new(opensecond_plugin_provisioning::ProvisioningPlugin::new()),
         Arc::new(opensecond_plugin_screen::ScreenPlugin::new()),
+        Arc::new(opensecond_plugin_tasks::TasksPlugin::new()),
     ]
 }
 

@@ -60,6 +60,12 @@ export {
   type LifecycleDispatchResult,
 } from "./registry";
 export {
+  HOST_MESSAGE_BLOCKS_TOKEN,
+  createMessageBlockRegistry,
+  type MessageBlockRegistry,
+  type MessageBlockRenderer,
+} from "./messageBlocks";
+export {
   DEFAULT_PERF_BUFFER_CAPACITY,
   createClientPerfBuffer,
   type ClientPerfBuffer,

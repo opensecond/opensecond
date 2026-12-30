@@ -35,6 +35,7 @@ export {
 } from "./kernel";
 export { createMobileHostUi, type CreateMobileHostUiOptions, type MobileAlertFn } from "./hostUi";
 export { DeclarativeExtensionView, type DeclarativeExtensionViewProps } from "./DeclarativeExtensionView";
+export { MOBILE_DECLARATIVE_EXTENSION_ROUTES, registerLazyMobileDeclarativeExtensions } from "./declarativeExtensions";
 export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary";
 export { PluginRouteScreen, type PluginRouteScreenProps } from "./PluginRouteScreen";
 export { PluginSlot, type PluginSlotProps } from "./PluginSlot";

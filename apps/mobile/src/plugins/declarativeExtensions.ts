@@ -1,0 +1,278 @@
+import type { ClientActivationEvent, ClientKernel, ClientPlugin, ClientPluginManifest } from "@opensecond/client-kernel";
+import { BRIEFINGS_PLUGIN_ID, createBriefingsManifest } from "@opensecond/ext-briefings/manifest";
+import { COMPACT_PLUGIN_ID, createCompactManifest } from "@opensecond/ext-compact/manifest";
+import { JISR_PLUGIN_ID, createJisrManifest } from "@opensecond/ext-connectors/manifest";
+import { DARK_PLUGIN_ID, createDarkManifest } from "@opensecond/ext-dark/manifest";
+import { ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "@opensecond/ext-onboarding/manifest";
+import { PERCEIVE_PLUGIN_ID, createPerceiveManifest } from "@opensecond/ext-perceive/manifest";
+import { ROUTINES_PLUGIN_ID, createRoutinesManifest } from "@opensecond/ext-routines/manifest";
+import { TASKS_PLUGIN_ID, createTasksManifest } from "@opensecond/ext-tasks/manifest";
+import { THEME_PLUGIN_ID, createThemeManifest } from "@opensecond/ext-theme/manifest";
+import { WAKE_PLUGIN_ID, createWakeManifest } from "@opensecond/ext-wake/manifest";
+import type { MobilePluginRouteComponent } from "./tokens";
+
+interface DeclarativeMobileExtensionEntry {
+  readonly pluginId: string;
+  readonly routeId: string;
+  readonly title: string;
+  readonly createManifest: (overrides?: Partial<ClientPluginManifest>) => ClientPluginManifest;
+  readonly loadPlugin: (manifest: ClientPluginManifest) => Promise<ClientPlugin>;
+  readonly loadRoute: () => Promise<{ default: MobilePluginRouteComponent }>;
+}
+
+const MOBILE_DECLARATIVE_CAPABILITIES = ["ui_slots", "lifecycle", "services", "events", "routes"] as const;
+
+function buildDeclarativeManifest(
+  createManifest: (overrides?: Partial<ClientPluginManifest>) => ClientPluginManifest,
+  pluginId: string,
+  routeId: string,
+  title: string,
+): ClientPluginManifest {
+  const activationEvents: readonly ClientActivationEvent[] = [`onRoute:${routeId}`, `onEvent:${pluginId}.*`];
+  return createManifest({
+    platforms: ["mobile"],
+    capabilities: MOBILE_DECLARATIVE_CAPABILITIES,
+    serverManaged: false,
+    defaultEnabled: true,
+    activationEvents,
+    routes: [{ routeId, title, presentation: "screen" }],
+  });
+}
+
+function wrapWithDeclarativeRoute(
+  basePlugin: ClientPlugin,
+  routeId: string,
+  loadRoute: () => Promise<{ default: MobilePluginRouteComponent }>,
+): ClientPlugin {
+  return {
+    ...basePlugin,
+    setup(ctx) {
+      basePlugin.setup?.(ctx);
+      ctx.addDisposable(ctx.registerRoute(routeId, loadRoute));
+    },
+  };
+}
+
+/** Canonical dynamic route IDs exposed by the lazy Tier-1 + Tasks declarative Mobile extensions. */
+export const MOBILE_DECLARATIVE_EXTENSION_ROUTES = {
+  briefings: "BriefingsDetails",
+  compact: "CompactDetails",
+  connectors: "ConnectorsDetails",
+  dark: "DarkDetails",
+  onboarding: "OnboardingDetails",
+  perceive: "PerceiveDetails",
+  routines: "RoutinesDetails",
+  tasks: "TasksDetails",
+  theme: "ThemeDetails",
+  wake: "WakeDetails",
+} as const;
+
+const DECLARATIVE_MOBILE_EXTENSIONS: readonly DeclarativeMobileExtensionEntry[] = [
+  {
+    pluginId: BRIEFINGS_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.briefings,
+    title: "Briefings",
+    createManifest: createBriefingsManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-briefings")).createBriefingsExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createBriefingsSummaryStore }, { createBriefingsDeclarativeViewProvider }] =
+        await Promise.all([
+          import("./DeclarativeExtensionRoute"),
+          import("@opensecond/ext-briefings/store"),
+          import("@opensecond/ext-briefings/view"),
+        ]);
+      return {
+        default: createDeclarativeExtensionRoute("briefings", createBriefingsSummaryStore, (store, getHttp) =>
+          createBriefingsDeclarativeViewProvider({ store, surface: "settings", getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: COMPACT_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.compact,
+    title: "Compact",
+    createManifest: createCompactManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-compact")).createCompactExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createCompactSummaryStore }, { createCompactDeclarativeViewProvider }] =
+        await Promise.all([
+          import("./DeclarativeExtensionRoute"),
+          import("@opensecond/ext-compact/store"),
+          import("@opensecond/ext-compact/view"),
+        ]);
+      return {
+        default: createDeclarativeExtensionRoute("compact", createCompactSummaryStore, (store, getHttp) =>
+          createCompactDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: JISR_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.connectors,
+    title: "Jisr Bridges",
+    createManifest: createJisrManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-connectors")).createJisrExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createJisrStatusStore }, { createJisrDeclarativeViewProvider }] = await Promise.all([
+        import("./DeclarativeExtensionRoute"),
+        import("@opensecond/ext-connectors/store"),
+        import("@opensecond/ext-connectors/view"),
+      ]);
+      return {
+        default: createDeclarativeExtensionRoute("connectors", createJisrStatusStore, (store, getHttp) =>
+          createJisrDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: DARK_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.dark,
+    title: "Dark Room",
+    createManifest: createDarkManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-dark")).createDarkExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createDarkSummaryStore }, { createDarkDeclarativeViewProvider }] = await Promise.all([
+        import("./DeclarativeExtensionRoute"),
+        import("@opensecond/ext-dark/store"),
+        import("@opensecond/ext-dark/view"),
+      ]);
+      return {
+        default: createDeclarativeExtensionRoute("dark", createDarkSummaryStore, (store, getHttp) =>
+          createDarkDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: ONBOARDING_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.onboarding,
+    title: "Onboarding",
+    createManifest: createOnboardingManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-onboarding")).createOnboardingExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createOnboardingStore }, { createOnboardingDeclarativeViewProvider }] =
+        await Promise.all([
+          import("./DeclarativeExtensionRoute"),
+          import("@opensecond/ext-onboarding/store"),
+          import("@opensecond/ext-onboarding/view"),
+        ]);
+      return {
+        default: createDeclarativeExtensionRoute("onboarding", createOnboardingStore, (store, getHttp) =>
+          createOnboardingDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: PERCEIVE_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.perceive,
+    title: "Perceive",
+    createManifest: createPerceiveManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-perceive")).createPerceiveExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createPerceiveSummaryStore }, { createPerceiveDeclarativeViewProvider }] =
+        await Promise.all([
+          import("./DeclarativeExtensionRoute"),
+          import("@opensecond/ext-perceive/store"),
+          import("@opensecond/ext-perceive/view"),
+        ]);
+      return {
+        default: createDeclarativeExtensionRoute("perceive", createPerceiveSummaryStore, (store, getHttp) =>
+          createPerceiveDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: ROUTINES_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.routines,
+    title: "Routines & Quiet Hours",
+    createManifest: createRoutinesManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-routines")).createRoutinesExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createRoutinesStore }, { createRoutinesDeclarativeViewProvider }] = await Promise.all([
+        import("./DeclarativeExtensionRoute"),
+        import("@opensecond/ext-routines/store"),
+        import("@opensecond/ext-routines/view"),
+      ]);
+      return {
+        default: createDeclarativeExtensionRoute("routines", createRoutinesStore, (store, getHttp) =>
+          createRoutinesDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: TASKS_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.tasks,
+    title: "Tasks",
+    createManifest: createTasksManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-tasks")).createTasksExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createTasksSummaryStore }, { createTasksDeclarativeViewProvider }] = await Promise.all([
+        import("./DeclarativeExtensionRoute"),
+        import("@opensecond/ext-tasks/store"),
+        import("@opensecond/ext-tasks/view"),
+      ]);
+      return {
+        default: createDeclarativeExtensionRoute("tasks", createTasksSummaryStore, (store, getHttp) =>
+          createTasksDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: THEME_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.theme,
+    title: "Theme",
+    createManifest: createThemeManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-theme")).createThemeExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createThemeStore }, { createThemeDeclarativeViewProvider }] = await Promise.all([
+        import("./DeclarativeExtensionRoute"),
+        import("@opensecond/ext-theme/store"),
+        import("@opensecond/ext-theme/view"),
+      ]);
+      return {
+        default: createDeclarativeExtensionRoute("theme", createThemeStore, (store, getHttp) =>
+          createThemeDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: WAKE_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.wake,
+    title: "Wake",
+    createManifest: createWakeManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-wake")).createWakeExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createWakeSummaryStore }, { createWakeDeclarativeViewProvider }] = await Promise.all([
+        import("./DeclarativeExtensionRoute"),
+        import("@opensecond/ext-wake/store"),
+        import("@opensecond/ext-wake/view"),
+      ]);
+      return {
+        default: createDeclarativeExtensionRoute("wake", createWakeSummaryStore, (store, getHttp) =>
+          createWakeDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+];
+
+/** Registers all 10 Tier-1 + Tasks declarative Mobile extensions lazily on `kernel`. */
+export function registerLazyMobileDeclarativeExtensions(kernel: ClientKernel): void {
+  const existing = new Set(kernel.listPlugins().map((entry) => entry.manifest.id));
+  for (const entry of DECLARATIVE_MOBILE_EXTENSIONS) {
+    if (existing.has(entry.pluginId)) continue;
+    const manifest = buildDeclarativeManifest(entry.createManifest, entry.pluginId, entry.routeId, entry.title);
+    kernel.registerLazyPlugin(manifest, async () => {
+      const basePlugin = await entry.loadPlugin(manifest);
+      return wrapWithDeclarativeRoute(basePlugin, entry.routeId, entry.loadRoute);
+    });
+  }
+}

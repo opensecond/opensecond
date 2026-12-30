@@ -3811,6 +3811,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plugins/tasks/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns aggregate workspace counts for tasks, goals, issues, and open proposals. */
+        get: operations["get_summary__get_api_plugins_tasks_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plugins/wake/config": {
         parameters: {
             query?: never;
@@ -23868,6 +23885,39 @@ export interface components {
          * @example project
          */
         TaskSort: string;
+        /** @description Aggregate workspace counts exposed by `GET /api/plugins/tasks/summary`. */
+        TasksSummary: {
+            /**
+             * Format: int64
+             * @description Count of currently active tasks.
+             */
+            activeCount: number;
+            /**
+             * Format: int64
+             * @description Count of completed tasks.
+             */
+            doneCount: number;
+            /**
+             * Format: int64
+             * @description Count of tracked goals.
+             */
+            goalsCount: number;
+            /**
+             * Format: int64
+             * @description Count of tracked issues / work items.
+             */
+            issuesCount: number;
+            /**
+             * Format: int64
+             * @description Count of unresolved proposals awaiting review.
+             */
+            openProposalsCount: number;
+            /**
+             * Format: int64
+             * @description Count of tasks waiting on user or external input.
+             */
+            waitingCount: number;
+        };
         /**
          * @description One of: archived, done, needs_you, blocked, running, waiting_others, not_started, idle. A newer server may send another word; clients keep it as it is.
          * @example archived
@@ -37322,6 +37372,44 @@ export interface operations {
             };
             /** @description Sign-in is enforced and there is no session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_summary__get_api_plugins_tasks_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aggregate tasks summary counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TasksSummary"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Tasks plugin is unbound or failed to compute summary */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

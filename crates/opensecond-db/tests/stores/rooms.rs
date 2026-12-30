@@ -1257,7 +1257,7 @@ async fn room_card_clear_and_update_owner_fields_space_cascade() {
 }
 
 #[tokio::test]
-async fn active_thread_ids_filters_by_status_and_archive_newest_first() {
+async fn open_thread_rooms_and_filter_active_thread_ids_newest_first() {
     use opensecond_core::task::{Status, TaskChange, Who};
     use opensecond_db::NewTask;
 
@@ -1302,9 +1302,9 @@ async fn active_thread_ids_filters_by_status_and_archive_newest_first() {
         }
     };
 
-    let _todo = make("Todo task", Status::Todo, 10).await;
-    let _done = make("Done task", Status::Done, 20).await;
-    let _canceled = make("Canceled task", Status::Canceled, 30).await;
+    let todo = make("Todo task", Status::Todo, 10).await;
+    let done = make("Done task", Status::Done, 20).await;
+    let canceled = make("Canceled task", Status::Canceled, 30).await;
     let working_old = make("Working old", Status::Working, 40).await;
     let waiting_mid = make("Waiting mid", Status::Waiting, 50).await;
     let archived_active = make("Archived working", Status::Working, 60).await;
@@ -1314,6 +1314,15 @@ async fn active_thread_ids_filters_by_status_and_archive_newest_first() {
         .unwrap();
     let working_new = make("Working new", Status::Working, 70).await;
 
-    let active = rooms.active_thread_ids().await.unwrap();
+    let open = rooms.open_thread_rooms().await.unwrap();
+    let open_ids = rooms.open_thread_ids().await.unwrap();
+    let expected_open = vec![working_new, waiting_mid, working_old, canceled, done, todo];
+    assert_eq!(open_ids, expected_open);
+    assert_eq!(
+        open.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        expected_open
+    );
+
+    let active = tasks.filter_active_thread_ids(&open).await.unwrap();
     assert_eq!(active, vec![working_new, waiting_mid, working_old]);
 }
