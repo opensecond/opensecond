@@ -1,14 +1,17 @@
 import {
   HOST_HTTP_TOKEN,
+  HOST_MESSAGE_BLOCKS_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
   HOST_UI_TOKEN,
   createClientKernel,
+  createMessageBlockRegistry,
   type ClientKernel,
   type ClientLifecycleEvent,
   type ClientNetworkLinkKind,
   type ClientPlugin,
   type LifecycleDispatchResult,
+  type MessageBlockRenderer,
 } from "@opensecond/client-kernel";
 import { createMemoryHostStorage, type ClientLiveEvent, type HostHttpClient } from "@opensecond/client-kernel/host";
 import type { StoreApi } from "zustand/vanilla";
@@ -24,7 +27,11 @@ import { agentsPlugin } from "./agents";
 import { browserPlugin } from "./browser";
 import { chatPlugin } from "./chat";
 import { cloudVmPlugin } from "./cloud-vm";
-import { registerLazyMobileDeclarativeExtensions } from "./declarativeExtensions";
+import {
+  clearMobileRuntimeExtensions,
+  registerLazyMobileDeclarativeExtensions,
+  syncMobileRuntimeExtensions,
+} from "./declarativeExtensions";
 import { diaryPlugin } from "./diary";
 import { focusPlugin } from "./focus";
 import { healthPlugin } from "./health";
@@ -107,6 +114,12 @@ export function bindMobileServices(kernel: ClientKernel, services: Partial<Mobil
     kernel.registerService(HOST_UI_TOKEN, createMobileHostUi());
   }
 
+  if (services.messageBlocks !== undefined) {
+    kernel.registerService(HOST_MESSAGE_BLOCKS_TOKEN, services.messageBlocks);
+  } else if (!kernel.hasService(HOST_MESSAGE_BLOCKS_TOKEN)) {
+    kernel.registerService(HOST_MESSAGE_BLOCKS_TOKEN, createMessageBlockRegistry());
+  }
+
   if (services.hostNavigation !== undefined) {
     kernel.registerService(HOST_NAVIGATION_TOKEN, services.hostNavigation);
   }
@@ -121,6 +134,7 @@ export function createMobileKernel(options: CreateMobileKernelOptions = {}): Cli
   });
   kernel.registerService(HOST_STORAGE_TOKEN, options.services?.hostStorage ?? createMemoryHostStorage());
   kernel.registerService(HOST_UI_TOKEN, options.services?.hostUi ?? createMobileHostUi());
+  kernel.registerService(HOST_MESSAGE_BLOCKS_TOKEN, options.services?.messageBlocks ?? createMessageBlockRegistry());
   if (options.services) {
     bindMobileServices(kernel, options.services);
   }
@@ -135,6 +149,11 @@ export function createMobileKernel(options: CreateMobileKernelOptions = {}): Cli
 
 /** Shared mobile microkernel host instance used by the app shell and `<PluginSlot>`. */
 export let mobileKernel: ClientKernel = createMobileKernel();
+
+/** Resolves a message block renderer registered via `HOST_MESSAGE_BLOCKS_TOKEN` on the active Mobile kernel. */
+export function resolveMobileKernelMessageBlockRenderer(kind: string): MessageBlockRenderer | undefined {
+  return mobileKernel.getService(HOST_MESSAGE_BLOCKS_TOKEN)?.resolve(kind);
+}
 
 /** Binds mobile core services onto the shared `mobileKernel` instance and returns it. */
 export function initMobileKernel(services: Partial<MobileServices>): ClientKernel {
@@ -169,6 +188,8 @@ export interface MobileLifecycleObserverDeps {
   readonly getNetworkKind: () => NetworkLinkKind | null | undefined;
   readonly dispatch?: (event: ClientLifecycleEvent) => Promise<LifecycleDispatchResult>;
   readonly onDispatchError?: (where: string, cause: unknown) => void;
+  readonly kernel?: ClientKernel;
+  readonly syncRuntimeExtensions?: boolean;
 }
 
 /**
@@ -176,6 +197,7 @@ export interface MobileLifecycleObserverDeps {
  * `network_change` events into the microkernel without coupling store factories to the plugin host.
  */
 export function attachMobileLifecycleObservers(deps: MobileLifecycleObserverDeps): () => void {
+  const kernel = deps.kernel ?? mobileKernel;
   const dispatch = deps.dispatch ?? dispatchMobileLifecycle;
   const reportError = deps.onDispatchError ?? logError;
 
@@ -185,9 +207,41 @@ export function attachMobileLifecycleObservers(deps: MobileLifecycleObserverDeps
     });
   };
 
+  let activeRuntimeAbort: AbortController | null = null;
+  let disposed = false;
+
+  const abortRuntimeSync = (): void => {
+    activeRuntimeAbort?.abort();
+    activeRuntimeAbort = null;
+  };
+
+  const syncRuntimeForServer = (serverId: string | null): void => {
+    if (disposed || deps.syncRuntimeExtensions === false) return;
+    abortRuntimeSync();
+    clearMobileRuntimeExtensions(kernel);
+    if (!serverId) return;
+    const http = kernel.getService(HOST_HTTP_TOKEN);
+    if (!http) return;
+    const controller = new AbortController();
+    activeRuntimeAbort = controller;
+    syncMobileRuntimeExtensions(kernel, http, { signal: controller.signal })
+      .catch(() => {
+        // Ignore servers that do not expose `/api/plugins/runtime` or transient offline errors.
+      })
+      .finally(() => {
+        if (activeRuntimeAbort === controller) {
+          activeRuntimeAbort = null;
+        }
+      });
+  };
+
   let currentServerId = deps.getActiveServerId(deps.sessionStore.getState(), deps.fallbackStore.getState().using);
   let lastOnline = !isNoInternet(deps.connectionStore.getState());
   let lastLink = toClientNetworkLink(lastOnline, deps.getNetworkKind());
+
+  if (currentServerId) {
+    syncRuntimeForServer(currentServerId);
+  }
 
   const checkNetwork = (): void => {
     const nextOnline = !isNoInternet(deps.connectionStore.getState());
@@ -204,12 +258,14 @@ export function attachMobileLifecycleObservers(deps: MobileLifecycleObserverDeps
     if (before.status === "signedIn" && now.status === "signedOut") {
       const previousServerId = currentServerId ?? deps.getActiveServerId(before, using);
       currentServerId = nextServerId;
+      syncRuntimeForServer(null);
       emit({ type: "sign_out", previousServerId });
       return;
     }
     if (nextServerId !== currentServerId) {
       const previousServerId = currentServerId;
       currentServerId = nextServerId;
+      syncRuntimeForServer(nextServerId);
       emit({ type: "server_change", previousServerId, serverId: nextServerId });
     }
   });
@@ -220,6 +276,7 @@ export function attachMobileLifecycleObservers(deps: MobileLifecycleObserverDeps
     if (nextServerId === currentServerId) return;
     const previousServerId = currentServerId;
     currentServerId = nextServerId;
+    syncRuntimeForServer(nextServerId);
     emit({ type: "server_change", previousServerId, serverId: nextServerId });
   });
 
@@ -234,6 +291,8 @@ export function attachMobileLifecycleObservers(deps: MobileLifecycleObserverDeps
   });
 
   return () => {
+    disposed = true;
+    abortRuntimeSync();
     unsubSession();
     unsubFallback();
     unsubConnection();

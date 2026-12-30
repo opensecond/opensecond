@@ -1,10 +1,12 @@
 import type { ComponentType } from "react";
 import {
   HOST_HTTP_TOKEN,
+  HOST_MESSAGE_BLOCKS_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
   HOST_UI_TOKEN,
   createClientKernel,
+  createMessageBlockRegistry,
   createRuntimeExtensionClient,
   createServiceToken,
   syncRuntimeExtensions,
@@ -17,12 +19,15 @@ import {
   type ClientPluginManifest,
   type ClientSlotLoader,
   type ClientUiSlotDecl,
+  type DeclarativeViewProvider,
   type HostHttpClient,
   type HostNavigation,
   type HostSettingsTarget,
   type HostStorage,
   type HostUiBridge,
   type LifecycleDispatchResult,
+  type MessageBlockRegistry,
+  type RuntimeExtensionEntry,
   type SyncRuntimeExtensionsOptions,
   type SyncRuntimeExtensionsResult,
 } from "@opensecond/client-kernel";
@@ -68,7 +73,7 @@ import { desktopHealthSummaryStore } from "./health/healthSummaryCache.ts";
 import { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource } from "./hostHttp.ts";
 import { createDesktopHostUi } from "./hostUi.ts";
 import { desktopJisrStatusStore } from "./jisr/jisrSummaryCache.ts";
-import { markDesktopKernelBoundStore, setDesktopKernel } from "./kernelRef.ts";
+import { markDesktopKernelBoundStore, notifyDesktopKernelChange, setDesktopKernel, setDesktopMessageBlockResolver } from "./kernelRef.ts";
 import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
 import { desktopPerceiveSummaryStore } from "./perceive/perceiveSummaryCache.ts";
 import type { PluginSlotComponentProps } from "./registry.ts";
@@ -76,7 +81,7 @@ import type { PluginSlotComponentProps } from "./registry.ts";
 /** Shared singleton backing Wake settings and `@opensecond/ext-wake` live refreshes. */
 export const desktopWakeSummaryStore: WakeSummaryStore = createWakeSummaryStore();
 
-export { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource };
+export { HOST_MESSAGE_BLOCKS_TOKEN, createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource };
 
 /** Typed kernel service token exposing the active Desktop workspace store. */
 export const DESKTOP_STORE_TOKEN = createServiceToken<StoreApi<WorkspaceState>>("desktop.workspaceStore");
@@ -91,6 +96,7 @@ export interface DesktopServices {
   readonly storage?: HostStorage;
   readonly navigation?: HostNavigation;
   readonly ui?: HostUiBridge;
+  readonly messageBlocks?: MessageBlockRegistry;
 }
 
 export interface CreateDesktopKernelOptions {
@@ -209,8 +215,49 @@ const defaultHostHttpByKernel = new WeakMap<ClientKernel, HostHttpClient>();
 const slotOverridesByKernel = new WeakMap<ClientKernel, Map<string, ClientSlotLoader<DesktopSlotComponent>>>();
 const runtimeExtensionIdsByKernel = new WeakMap<ClientKernel, Set<string>>();
 
+const createDefaultDesktopRuntimeSlotLoader = (
+  provider: DeclarativeViewProvider,
+  entry: RuntimeExtensionEntry,
+): ClientSlotLoader<DesktopSlotComponent> => {
+  return async () => {
+    const [{ createElement, useEffect }, { DeclarativeExtensionView }] = await Promise.all([
+      import("react"),
+      import("./DeclarativeExtensionView.tsx"),
+    ]);
+    const RuntimeExtensionSlotView: DesktopSlotComponent = () => {
+      useEffect(() => {
+        if (entry.hasView && "refresh" in provider && typeof provider.refresh === "function") {
+          void (provider as { refresh: () => Promise<void> }).refresh().catch(() => undefined);
+        }
+      }, []);
+      return createElement(DeclarativeExtensionView, {
+        provider,
+        testId: `runtime-ext-${entry.id}`,
+      });
+    };
+    return { default: RuntimeExtensionSlotView };
+  };
+};
+
+/** Unregisters all tracked drop-in runtime extensions from a Desktop kernel. */
+export function clearDesktopRuntimeExtensions(kernel: ClientKernel): readonly string[] {
+  const trackedIds = runtimeExtensionIdsByKernel.get(kernel);
+  if (!trackedIds || trackedIds.size === 0) return [];
+  const removed: string[] = [];
+  for (const id of [...trackedIds]) {
+    trackedIds.delete(id);
+    if (kernel.unregisterPlugin(id)) {
+      removed.push(id);
+    }
+  }
+  if (removed.length > 0) {
+    notifyDesktopKernelChange();
+  }
+  return removed;
+}
+
 /** Fetches `/api/plugins/runtime` and synchronizes drop-in runtime extensions onto a Desktop kernel. */
-export function syncDesktopRuntimeExtensions(
+export async function syncDesktopRuntimeExtensions(
   kernel: ClientKernel,
   http: HostHttpClient,
   options: SyncRuntimeExtensionsOptions = {},
@@ -220,7 +267,15 @@ export function syncDesktopRuntimeExtensions(
   if (!options.trackedIds && !existing) {
     runtimeExtensionIdsByKernel.set(kernel, trackedIds);
   }
-  return syncRuntimeExtensions(kernel, createRuntimeExtensionClient(http), { ...options, trackedIds });
+  const result = await syncRuntimeExtensions(kernel, createRuntimeExtensionClient(http), {
+    createSlotLoader: createDefaultDesktopRuntimeSlotLoader,
+    ...options,
+    trackedIds,
+  });
+  if (result.registered.length > 0 || result.unregistered.length > 0) {
+    notifyDesktopKernelChange();
+  }
+  return result;
 }
 
 function resolveLazySlotLoaders<T extends { readonly slotId: string; readonly loader: ClientSlotLoader<DesktopSlotComponent> }>(
@@ -407,6 +462,9 @@ function ensureDesktopServices(kernel: ClientKernel, services?: Partial<DesktopS
   }
   if (services?.ui !== undefined || !kernel.hasService(HOST_UI_TOKEN)) {
     kernel.registerService(HOST_UI_TOKEN, services?.ui ?? createDesktopHostUi());
+  }
+  if (services?.messageBlocks !== undefined || !kernel.hasService(HOST_MESSAGE_BLOCKS_TOKEN)) {
+    kernel.registerService(HOST_MESSAGE_BLOCKS_TOKEN, services?.messageBlocks ?? createMessageBlockRegistry());
   }
 }
 
@@ -680,10 +738,15 @@ export function createDesktopKernel(options: CreateDesktopKernelOptions = {}): C
   return kernel;
 }
 
+function activateDesktopKernelRef(kernel: ClientKernel): void {
+  bindDesktopFocusRoomStoreToKernel(kernel);
+  setDesktopKernel(kernel);
+  setDesktopMessageBlockResolver((kind) => kernel.getService(HOST_MESSAGE_BLOCKS_TOKEN)?.resolve(kind));
+}
+
 /** Shared Desktop microkernel host instance bound by `WorkspaceShell`. */
 export let desktopKernel: ClientKernel = createDesktopKernel();
-bindDesktopFocusRoomStoreToKernel(desktopKernel);
-setDesktopKernel(desktopKernel);
+activateDesktopKernelRef(desktopKernel);
 
 /** Dispatches a normalized lifecycle event to all enabled plugins on `desktopKernel`. */
 export function dispatchDesktopLifecycle(event: ClientLifecycleEvent): Promise<LifecycleDispatchResult> {
@@ -701,8 +764,7 @@ export function resetDesktopKernelForTests(options: CreateDesktopKernelOptions =
   desktopJisrStatusStore.reset();
   desktopDarkSummaryStore.reset();
   desktopKernel = createDesktopKernel(options);
-  bindDesktopFocusRoomStoreToKernel(desktopKernel);
-  setDesktopKernel(desktopKernel);
+  activateDesktopKernelRef(desktopKernel);
   return desktopKernel;
 }
 
@@ -740,6 +802,7 @@ export interface BindDesktopKernelLifecycleOptions {
   readonly kernel?: ClientKernel;
   readonly dispatch?: (event: ClientLifecycleEvent) => Promise<LifecycleDispatchResult>;
   readonly emitBoot?: boolean;
+  readonly syncRuntimeExtensionsOnConnect?: boolean;
   readonly win?: Pick<Window, "addEventListener" | "removeEventListener">;
   readonly doc?: Pick<Document, "hidden" | "addEventListener" | "removeEventListener"> & { hasFocus?: () => boolean };
   readonly getNavigatorOnline?: () => boolean;
@@ -771,8 +834,7 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
   ensureDesktopServices(kernel, { store });
 
   if (kernel === desktopKernel) {
-    bindDesktopFocusRoomStoreToKernel(kernel);
-    setDesktopKernel(kernel);
+    activateDesktopKernelRef(kernel);
   }
 
   const unmarkBound = markDesktopKernelBoundStore(store);
@@ -783,10 +845,44 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
     });
   };
 
+  let activeRuntimeAbort: AbortController | null = null;
+  let lastRuntimeSyncedServerId: string | null = null;
+  let disposed = false;
+
+  const abortRuntimeSync = (): void => {
+    activeRuntimeAbort?.abort();
+    activeRuntimeAbort = null;
+  };
+
+  const maybeSyncRuntimeExtensions = (state: WorkspaceState, force = false): void => {
+    if (disposed || options.syncRuntimeExtensionsOnConnect === false) return;
+    const serverId = activeServerId(state);
+    if (!serverId || !state.pluginsLoaded) return;
+    if (!force && serverId === lastRuntimeSyncedServerId) return;
+    const client = state.getClient();
+    if (!client) return;
+    abortRuntimeSync();
+    lastRuntimeSyncedServerId = serverId;
+    const controller = new AbortController();
+    activeRuntimeAbort = controller;
+    syncDesktopRuntimeExtensions(kernel, getDesktopHostHttpForClient(client), {
+      signal: controller.signal,
+    })
+      .catch(() => {
+        // Ignore servers that do not expose `/api/plugins/runtime` or transient offline errors.
+      })
+      .finally(() => {
+        if (activeRuntimeAbort === controller) {
+          activeRuntimeAbort = null;
+        }
+      });
+  };
+
   const syncPluginsIfReady = (state: WorkspaceState): void => {
     if (state.pluginsLoaded || state.plugins.length > 0) {
       kernel.syncServerPlugins(state.plugins);
     }
+    maybeSyncRuntimeExtensions(state);
   };
 
   const readNetwork = (state: WorkspaceState, forceOffline = false): { online: boolean; link: ClientNetworkLinkKind } => {
@@ -821,8 +917,30 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
   }
 
   const unsubStore = store.subscribe((now, before) => {
+    const nextServerId = activeServerId(now);
+    let serverChanged = false;
+    if (before.connectionMode !== "signed_out" && now.connectionMode === "signed_out") {
+      const previousServerId = lastServerId ?? activeServerId(before);
+      lastServerId = null;
+      lastRuntimeSyncedServerId = null;
+      abortRuntimeSync();
+      clearDesktopRuntimeExtensions(kernel);
+      emit({ type: "sign_out", previousServerId });
+      serverChanged = true;
+    } else if (nextServerId !== lastServerId) {
+      const previousServerId = lastServerId;
+      lastServerId = nextServerId;
+      lastRuntimeSyncedServerId = null;
+      abortRuntimeSync();
+      clearDesktopRuntimeExtensions(kernel);
+      emit({ type: "server_change", previousServerId, serverId: nextServerId });
+      serverChanged = true;
+    }
+
     if (now.plugins !== before.plugins || now.pluginsLoaded !== before.pluginsLoaded) {
       syncPluginsIfReady(now);
+    } else if (serverChanged && nextServerId) {
+      maybeSyncRuntimeExtensions(now, true);
     }
 
     if (now.pluginEvents !== lastPluginEvents) {
@@ -853,16 +971,6 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
       }
     }
 
-    const nextServerId = activeServerId(now);
-    if (before.connectionMode !== "signed_out" && now.connectionMode === "signed_out") {
-      const previousServerId = lastServerId ?? activeServerId(before);
-      lastServerId = null;
-      emit({ type: "sign_out", previousServerId });
-    } else if (nextServerId !== lastServerId) {
-      const previousServerId = lastServerId;
-      lastServerId = nextServerId;
-      emit({ type: "server_change", previousServerId, serverId: nextServerId });
-    }
     checkNetwork(now);
   });
 
@@ -879,6 +987,8 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
   doc?.addEventListener("visibilitychange", onVisibilityChange);
 
   return () => {
+    disposed = true;
+    abortRuntimeSync();
     unmarkBound();
     unsubStore();
     win?.removeEventListener("online", onOnline);

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { isValidElement, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import type {
   AgentRow,
@@ -18,6 +18,8 @@ import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { CHAT_THUMB_WIDTH_SINGLE } from "@/features/files/serverImageLoader";
+import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary";
+import { resolveMobileKernelMessageBlockRenderer } from "@/plugins/kernel";
 import { useTheme, type CastRole } from "@/theme";
 import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
 import { buildMarkdownCacheKey, getCachedBlocks, type Block } from "@/ui/markdownParse";
@@ -72,6 +74,14 @@ export function registerMobileMessageBlockRenderer(kind: string, renderer: Mobil
       mobileMessageBlockRenderers.delete(kind);
     }
   };
+}
+
+function isRenderableReactNode(value: unknown): value is ReactNode {
+  if (value === null || value === undefined || typeof value === "boolean" || typeof value === "string" || typeof value === "number") {
+    return true;
+  }
+  if (isValidElement(value)) return true;
+  return Array.isArray(value) && value.every(isRenderableReactNode);
 }
 
 /** Returns the registered pluggable renderer for a message block `kind` on Mobile, if any. */
@@ -461,7 +471,7 @@ export const AssistantBubble = memo(function AssistantBubble({
       (blocks ?? []).some(
         (b) =>
           (b.kind === "issue_card" || b.kind === "issue_list" || b.kind === "issue_duplicate") &&
-          Boolean(getMobileMessageBlockRenderer(b.kind)),
+          Boolean(getMobileMessageBlockRenderer(b.kind) ?? resolveMobileKernelMessageBlockRenderer(b.kind)),
       ),
     [blocks],
   );
@@ -603,21 +613,41 @@ export const AssistantBubble = memo(function AssistantBubble({
       {blocks && blocks.length > 0
         ? blocks.map((block, idx) => {
             if (block.kind === "incident_report") return null;
+            const ctx: MobileMessageBlockRendererContext = {
+              block,
+              index: idx,
+              messageId,
+              agents,
+              onOpenThread,
+              onCancelDelegation,
+              onOpenIssueThread,
+              onPickIssueDecision,
+              onResolveDuplicate,
+              onJumpToRoomMessage,
+              onReportAgainFromCard,
+            };
             const registered = getMobileMessageBlockRenderer(block.kind);
             if (registered) {
-              return registered({
-                block,
-                index: idx,
-                messageId,
-                agents,
-                onOpenThread,
-                onCancelDelegation,
-                onOpenIssueThread,
-                onPickIssueDecision,
-                onResolveDuplicate,
-                onJumpToRoomMessage,
-                onReportAgainFromCard,
-              });
+              return registered(ctx);
+            }
+            const kernelRenderer = resolveMobileKernelMessageBlockRenderer(block.kind);
+            if (kernelRenderer) {
+              try {
+                const rendered = kernelRenderer(block, ctx);
+                if (!isRenderableReactNode(rendered)) return null;
+                return (
+                  <PluginErrorBoundary
+                    key={`${block.kind}-${idx}`}
+                    pluginId={block.kind}
+                    pluginName={block.kind}
+                    slotId={`message-block-${idx}`}
+                  >
+                    {rendered}
+                  </PluginErrorBoundary>
+                );
+              } catch {
+                return null;
+              }
             }
             if (block.kind === "delegation_group") {
               return (

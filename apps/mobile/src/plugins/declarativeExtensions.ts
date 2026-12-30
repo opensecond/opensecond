@@ -5,7 +5,10 @@ import {
   type ClientKernel,
   type ClientPlugin,
   type ClientPluginManifest,
+  type ClientSlotLoader,
+  type DeclarativeViewProvider,
   type HostHttpClient,
+  type RuntimeExtensionEntry,
   type SyncRuntimeExtensionsOptions,
   type SyncRuntimeExtensionsResult,
 } from "@opensecond/client-kernel";
@@ -19,7 +22,7 @@ import { ROUTINES_PLUGIN_ID, createRoutinesManifest } from "@opensecond/ext-rout
 import { TASKS_PLUGIN_ID, createTasksManifest } from "@opensecond/ext-tasks/manifest";
 import { THEME_PLUGIN_ID, createThemeManifest } from "@opensecond/ext-theme/manifest";
 import { WAKE_PLUGIN_ID, createWakeManifest } from "@opensecond/ext-wake/manifest";
-import type { MobilePluginRouteComponent } from "./tokens";
+import type { MobilePluginRouteComponent, MobilePluginSlotComponent } from "./tokens";
 
 interface DeclarativeMobileExtensionEntry {
   readonly pluginId: string;
@@ -276,6 +279,44 @@ const DECLARATIVE_MOBILE_EXTENSIONS: readonly DeclarativeMobileExtensionEntry[] 
 
 const runtimeExtensionIdsByKernel = new WeakMap<ClientKernel, Set<string>>();
 
+const createDefaultMobileRuntimeSlotLoader = (
+  provider: DeclarativeViewProvider,
+  entry: RuntimeExtensionEntry,
+): ClientSlotLoader<MobilePluginSlotComponent> => {
+  return async () => {
+    const [{ createElement, useEffect }, { DeclarativeExtensionView }] = await Promise.all([
+      import("react"),
+      import("./DeclarativeExtensionView"),
+    ]);
+    const RuntimeExtensionSlotView: MobilePluginSlotComponent = () => {
+      useEffect(() => {
+        if (entry.hasView && "refresh" in provider && typeof provider.refresh === "function") {
+          void (provider as { refresh: () => Promise<void> }).refresh().catch(() => undefined);
+        }
+      }, []);
+      return createElement(DeclarativeExtensionView, {
+        provider,
+        testID: `runtime-ext-${entry.id}`,
+      });
+    };
+    return { default: RuntimeExtensionSlotView };
+  };
+};
+
+/** Unregisters all tracked drop-in runtime extensions from a Mobile kernel. */
+export function clearMobileRuntimeExtensions(kernel: ClientKernel): readonly string[] {
+  const trackedIds = runtimeExtensionIdsByKernel.get(kernel);
+  if (!trackedIds || trackedIds.size === 0) return [];
+  const removed: string[] = [];
+  for (const id of [...trackedIds]) {
+    trackedIds.delete(id);
+    if (kernel.unregisterPlugin(id)) {
+      removed.push(id);
+    }
+  }
+  return removed;
+}
+
 /** Fetches `/api/plugins/runtime` and synchronizes drop-in runtime extensions onto a Mobile kernel. */
 export function syncMobileRuntimeExtensions(
   kernel: ClientKernel,
@@ -287,7 +328,11 @@ export function syncMobileRuntimeExtensions(
   if (!options.trackedIds && !existing) {
     runtimeExtensionIdsByKernel.set(kernel, trackedIds);
   }
-  return syncRuntimeExtensions(kernel, createRuntimeExtensionClient(http), { ...options, trackedIds });
+  return syncRuntimeExtensions(kernel, createRuntimeExtensionClient(http), {
+    createSlotLoader: createDefaultMobileRuntimeSlotLoader,
+    ...options,
+    trackedIds,
+  });
 }
 
 /** Registers all 10 Tier-1 + Tasks declarative Mobile extensions lazily on `kernel`. */

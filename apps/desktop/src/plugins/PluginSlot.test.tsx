@@ -1,8 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
+import type { HostHttpClient } from "@opensecond/client-kernel";
+import type { MessageBlock, PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
+import { MessageBlocks } from "@/features/chat/MessageBlocks.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
+import {
+  HOST_MESSAGE_BLOCKS_TOKEN,
+  bindDesktopKernelLifecycle,
+  clearDesktopRuntimeExtensions,
+  createDesktopKernel,
+  resetDesktopKernelForTests,
+  syncDesktopRuntimeExtensions,
+} from "./kernel.ts";
+import { resolveDesktopKernelMessageBlockRenderer, setDesktopKernel } from "./kernelRef.ts";
 import { PluginSlot } from "./PluginSlot.tsx";
 import { clearPluginSlotRegistry, registerPluginSlotComponent, type PluginSlotComponentProps } from "./registry.ts";
 
@@ -161,5 +172,156 @@ describe("PluginSlot", () => {
       expect(screen.getByTestId("slot-flaky-ok")).toBeInTheDocument();
     });
     expect(screen.queryByTestId("plugin-slot-error-flaky-flaky-rail")).not.toBeInTheDocument();
+  });
+
+  it("renders drop-in runtime extensions synced via syncDesktopRuntimeExtensions even when state.plugins is empty", async () => {
+    const kernel = createDesktopKernel({ plugins: [] });
+    setDesktopKernel(kernel);
+    try {
+      const http: HostHttpClient = {
+        get: <T,>(path: string): Promise<T> => {
+          if (path === "/api/plugins/runtime") {
+            return Promise.resolve({
+              directory: "/tmp/ext",
+              extensions: [
+                {
+                  id: "hello-runtime",
+                  name: "Hello Runtime",
+                  version: "1.0.0",
+                  description: "Drop-in runtime extension",
+                  source: "runtime",
+                  enabled: true,
+                  capabilities: ["ui_slots"],
+                  uiSlots: [
+                    {
+                      slot: "sidebar_section",
+                      slotId: "hello-sidebar",
+                      title: "Hello Runtime",
+                      priority: 25,
+                    },
+                  ],
+                  hasView: true,
+                  healthStatus: "healthy",
+                },
+              ],
+            } as T);
+          }
+          if (path === "/api/plugins/runtime/hello-runtime/view") {
+            return Promise.resolve({
+              id: "hello-runtime",
+              title: "Hello Runtime",
+              nodes: [{ kind: "notice", id: "hello-notice", tone: "success", title: "Live Drop-In", body: "Rendered without recompile." }],
+            } as T);
+          }
+          return Promise.reject(new Error(`unexpected path: ${path}`));
+        },
+        post: () => Promise.reject(new Error("unexpected post")),
+        put: () => Promise.reject(new Error("unexpected put")),
+        patch: () => Promise.reject(new Error("unexpected patch")),
+        delete: () => Promise.reject(new Error("unexpected delete")),
+      };
+
+      const synced = await syncDesktopRuntimeExtensions(kernel, http);
+      expect(synced.registered).toEqual(["hello-runtime"]);
+
+      const store = createWorkspaceStore({ demoMode: null });
+      store.setState({ plugins: [] });
+
+      render(
+        <WorkspaceStoreProvider value={store}>
+          <PluginSlot slot="sidebar.section" />
+        </WorkspaceStoreProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("runtime-ext-hello-runtime")).toBeInTheDocument();
+        expect(screen.getByText("Live Drop-In")).toBeInTheDocument();
+        expect(screen.getByText("Rendered without recompile.")).toBeInTheDocument();
+      });
+
+      expect(clearDesktopRuntimeExtensions(kernel)).toEqual(["hello-runtime"]);
+      await waitFor(() => {
+        expect(screen.queryByTestId("runtime-ext-hello-runtime")).not.toBeInTheDocument();
+      });
+    } finally {
+      setDesktopKernel(null);
+    }
+  });
+
+  it("renders plugin message blocks registered via HOST_MESSAGE_BLOCKS_TOKEN and unregisters on plugin removal", () => {
+    const kernel = resetDesktopKernelForTests({ plugins: [] });
+    try {
+      kernel.registerPlugin({
+        manifest: {
+          id: "demo-blocks",
+          name: "Demo Blocks",
+          version: "1.0.0",
+          description: "Registers custom message block",
+          platforms: ["desktop"],
+          capabilities: ["services"],
+          defaultEnabled: true,
+        },
+        setup(ctx) {
+          ctx.requireService(HOST_MESSAGE_BLOCKS_TOKEN).register(
+            "demo.card",
+            (block) => {
+              const typed = block as { payload?: { title?: string } };
+              return <div data-testid="kernel-custom-block">{typed.payload?.title ?? "missing"}</div>;
+            },
+            "demo-blocks",
+          );
+        },
+      });
+
+      const store = createWorkspaceStore({ demoMode: null });
+      const blocks = [{ kind: "demo.card", payload: { title: "From Kernel Registry" } }] as unknown as MessageBlock[];
+      const { rerender } = render(
+        <WorkspaceStoreProvider value={store}>
+          <MessageBlocks blocks={blocks} roomId={1} onNavigate={vi.fn()} onOpenExternal={vi.fn()} />
+        </WorkspaceStoreProvider>,
+      );
+
+      expect(screen.getByTestId("kernel-custom-block")).toHaveTextContent("From Kernel Registry");
+
+      expect(kernel.unregisterPlugin("demo-blocks")).toBe(true);
+      rerender(
+        <WorkspaceStoreProvider value={store}>
+          <MessageBlocks blocks={blocks} roomId={1} onNavigate={vi.fn()} onOpenExternal={vi.fn()} />
+        </WorkspaceStoreProvider>,
+      );
+      expect(screen.queryByTestId("kernel-custom-block")).not.toBeInTheDocument();
+
+      // Fault isolation: throwing renderers and invalid non-ReactNode returns must not crash MessageBlocks.
+      kernel.requireService(HOST_MESSAGE_BLOCKS_TOKEN).register(
+        "demo.throws",
+        () => {
+          throw new Error("boom");
+        },
+        "demo-faulty",
+      );
+      kernel.requireService(HOST_MESSAGE_BLOCKS_TOKEN).register("demo.bad_obj", () => ({ notReactNode: true }), "demo-faulty");
+      const faultyBlocks = [
+        { kind: "demo.throws", payload: {} },
+        { kind: "demo.bad_obj", payload: {} },
+      ] as unknown as MessageBlock[];
+      rerender(
+        <WorkspaceStoreProvider value={store}>
+          <MessageBlocks blocks={faultyBlocks} roomId={1} onNavigate={vi.fn()} onOpenExternal={vi.fn()} />
+        </WorkspaceStoreProvider>,
+      );
+      expect(screen.getByTestId("message-blocks")).toBeInTheDocument();
+
+      // Replacing active kernel clears the stale resolver; bindDesktopKernelLifecycle restores it.
+      setDesktopKernel(createDesktopKernel({ plugins: [] }));
+      expect(resolveDesktopKernelMessageBlockRenderer("demo.throws")).toBeUndefined();
+      const unbind = bindDesktopKernelLifecycle(store, { emitBoot: false });
+      try {
+        expect(resolveDesktopKernelMessageBlockRenderer("demo.throws")).toBeTypeOf("function");
+      } finally {
+        unbind();
+      }
+    } finally {
+      setDesktopKernel(null);
+    }
   });
 });

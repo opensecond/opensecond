@@ -1,5 +1,6 @@
 import {
   HOST_HTTP_TOKEN,
+  HOST_MESSAGE_BLOCKS_TOKEN,
   HOST_NAVIGATION_TOKEN,
   HOST_STORAGE_TOKEN,
   HOST_UI_TOKEN,
@@ -7,6 +8,7 @@ import {
   type ClientKernel,
   type ClientPluginManifest,
   type ClientUiSlotDecl,
+  type MessageBlockRegistry,
 } from "@opensecond/client-kernel";
 import type { ClientRouteDecl, HostHttpClient, HostNavigation, HostStorage, HostUiBridge } from "@opensecond/client-kernel/host";
 import type { ComponentType } from "react";
@@ -33,6 +35,7 @@ export interface MobileServices {
   readonly hostStorage?: HostStorage;
   readonly hostNavigation?: HostNavigation;
   readonly hostUi?: HostUiBridge;
+  readonly messageBlocks?: MessageBlockRegistry;
   readonly syncEngine: SyncEngine;
   readonly session: StoreApi<SessionState>;
   readonly connection: StoreApi<ConnectionState>;
@@ -43,7 +46,7 @@ export interface MobileServices {
   readonly liveActivities: MobileLiveActivitiesService;
 }
 
-export { HOST_HTTP_TOKEN, HOST_NAVIGATION_TOKEN, HOST_STORAGE_TOKEN, HOST_UI_TOKEN };
+export { HOST_HTTP_TOKEN, HOST_MESSAGE_BLOCKS_TOKEN, HOST_NAVIGATION_TOKEN, HOST_STORAGE_TOKEN, HOST_UI_TOKEN };
 
 export const MOBILE_API_TOKEN = createServiceToken<OpenSecondApi>("mobile.api");
 export const MOBILE_SYNC_ENGINE_TOKEN = createServiceToken<SyncEngine>("mobile.syncEngine");

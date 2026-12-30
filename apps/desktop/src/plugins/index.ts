@@ -3,7 +3,9 @@ export { PluginSlot, type PluginSlotProps } from "./PluginSlot.tsx";
 export {
   DESKTOP_PERF_TOKEN,
   DESKTOP_STORE_TOKEN,
+  HOST_MESSAGE_BLOCKS_TOKEN,
   bindDesktopKernelLifecycle,
+  clearDesktopRuntimeExtensions,
   createDesktopHostHttp,
   createDesktopHostNavigation,
   createDesktopHostStorage,
@@ -13,6 +15,7 @@ export {
   getDesktopHostHttpForClient,
   registerDesktopExtensions,
   resetDesktopKernelForTests,
+  syncDesktopRuntimeExtensions,
   toDesktopNetworkLink,
   type BindDesktopKernelLifecycleOptions,
   type CreateDesktopKernelOptions,
@@ -25,7 +28,9 @@ export {
   isDesktopKernelBoundToStore,
   markDesktopKernelBoundStore,
   notifyDesktopKernelChange,
+  resolveDesktopKernelMessageBlockRenderer,
   setDesktopKernel,
+  setDesktopMessageBlockResolver,
   subscribeDesktopKernel,
 } from "./kernelRef.ts";
 export {

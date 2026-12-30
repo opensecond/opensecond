@@ -361,4 +361,48 @@ describe("syncRuntimeExtensions", () => {
     expect(kernel.resolveSlots("settings_panel")).toHaveLength(1);
     expect(kernel.listPlugins().find((r) => r.manifest.id === "weather-widget")?.manifest.version).toBe("2.0.0");
   });
+
+  it("ignores aborted sync responses so stale requests cannot mutate or wipe newer extensions", async () => {
+    const kernel = createClientKernel({ platform: "desktop" });
+    const trackedIds = new Set<string>();
+    const controller = new AbortController();
+    let resolveSlowList!: (page: RuntimeExtensionsPage) => void;
+    const slowPromise = new Promise<RuntimeExtensionsPage>((resolve) => {
+      resolveSlowList = resolve;
+    });
+
+    const slowClient: RuntimeExtensionClient = {
+      list: () => slowPromise,
+      reload: () => slowPromise,
+      getView: () => Promise.reject(new Error("unused")),
+    };
+    const fastClient: RuntimeExtensionClient = {
+      list: () =>
+        Promise.resolve({
+          directory: "/srv-b/ext",
+          extensions: [
+            makeRuntimeEntry({
+              id: "server-b-ext",
+              name: "Server B",
+              uiSlots: [{ slot: "sidebar_section", slotId: "b-sec", title: "B", priority: 10 }],
+            }),
+          ],
+        }),
+      reload: () => Promise.reject(new Error("unused")),
+      getView: () => Promise.reject(new Error("unused")),
+    };
+
+    const slowRun = syncRuntimeExtensions(kernel, slowClient, { trackedIds, signal: controller.signal });
+    controller.abort();
+    const fastResult = await syncRuntimeExtensions(kernel, fastClient, { trackedIds });
+    expect(fastResult.registered).toEqual(["server-b-ext"]);
+
+    resolveSlowList({
+      directory: "/srv-a/ext",
+      extensions: [makeRuntimeEntry({ id: "server-a-ext", name: "Server A" })],
+    });
+    const slowResult = await slowRun;
+    expect(slowResult).toEqual({ registered: [], unregistered: [], skipped: [] });
+    expect(kernel.listPlugins().map((r) => r.manifest.id)).toEqual(["server-b-ext"]);
+  });
 });
