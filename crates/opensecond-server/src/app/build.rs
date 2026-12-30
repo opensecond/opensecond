@@ -118,6 +118,7 @@ pub(super) struct UiServices {
     pub(super) hands: HandsService,
     pub(super) threads: ThreadService,
     pub(super) stopping: CancellationToken,
+    pub(super) quiet: crate::services::quiet::QuietService,
     pub(super) routines: crate::services::routines::RoutineService,
     pub(super) notes: crate::services::notes::NoteService,
     pub(super) memory_plugin: Option<opensecond_plugin_memory::MemoryPlugin>,
@@ -283,7 +284,7 @@ fn build_exec_and_urls(db: &Database, deps: &mut Dependencies) -> ExecAndUrls {
     let direct_scheme = direct_scheme(&public_url);
     let configured_public_url = deps.approvals.public_url.clone();
     let mut provider_store = ProviderStore::new(
-        crate::services::messaging::secrets::Secrets::new(secrets_dir),
+        opensecond_plugin_sdk::secrets::Secrets::new(secrets_dir),
         db.settings(),
     );
     if let Some(access) = deps.agent_bridge.take() {
@@ -605,6 +606,11 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
         Arc::clone(&deps.coding_app),
     );
     let stopping = CancellationToken::new();
+    let quiet = crate::services::quiet::QuietService::new(
+        db.settings(),
+        Arc::clone(clock),
+        deps.zone.clone(),
+    );
     let routines = crate::services::routines::build_routine_service(
         db.settings(),
         db.events(),
@@ -666,6 +672,7 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
         hands,
         threads,
         stopping,
+        quiet,
         routines,
         notes,
         memory_plugin,
@@ -692,7 +699,7 @@ fn build_talk_and_wake(
         stopping: ui.stopping.clone(),
         push: ui.push.clone(),
         tokens: f.core.execution_tokens.clone(),
-        routines: ui.routines.clone(),
+        quiet: ui.quiet.clone(),
         activity: f.core.activity.clone(),
         refs: db.message_refs(),
         traces: db.message_traces(),
@@ -723,15 +730,17 @@ fn build_talk_and_wake(
         rooms: db.rooms(),
         talk: talk.clone(),
         threads: ui.threads.clone(),
-        routines: ui.routines.clone(),
-        room_service: rooms.clone(),
+        quiet: ui.quiet.clone(),
+        periodic: Some(Arc::new(
+            crate::services::routines::RoutinePeriodicTick::new(ui.routines.clone(), rooms.clone()),
+        )),
         activity: f.core.activity.clone(),
         clock: Arc::clone(clock),
     });
     let agent_conversations = AgentConversations::new(ConversationParts {
         agents: db.agents(),
         messages: db.messages(),
-        secrets: crate::services::messaging::secrets::Secrets::new(
+        secrets: opensecond_plugin_sdk::secrets::Secrets::new(
             f.core.secrets_dir_for_messaging.clone(),
         ),
         slack: Arc::clone(&deps.agent_slack),

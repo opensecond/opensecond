@@ -15,10 +15,10 @@ import {
 } from "@/features/teammates/spaceTeammates.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { AppTile } from "./AppsBrowse.tsx";
-import { W7_LOCAL_ONLY, W7_SPACES, type W7SpaceAccount } from "./appsW7Demo.ts";
-import { markForConnector } from "./connectorMarks.ts";
-import "./apps7.css";
+import { AppTile } from "@/features/connections/AppsBrowse.tsx";
+import { W7_LOCAL_ONLY, W7_SPACES, type W7SpaceAccount } from "@/features/connections/appsW7Demo.ts";
+import { markForConnector } from "@/features/connections/connectorMarks.ts";
+import "@/features/connections/apps7.css";
 
 const LazyCreateSpaceDialog = lazy(() => import("@/features/shell/CreateSpaceDialog.tsx").then((m) => ({ default: m.CreateSpaceDialog })));
 

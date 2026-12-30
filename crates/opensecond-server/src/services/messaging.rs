@@ -835,7 +835,7 @@ struct KernelIntakeRoutingStorage(Database);
 impl IntakeRoutingStorage for KernelIntakeRoutingStorage {
     fn load_snapshot(&self) -> BoxFuture<'_, Result<IntakeSnapshotData, MessagingStorageError>> {
         let privacy_key: SettingKey<Value> =
-            SettingKey::new(opensecond_plugin_messaging::router::INTAKE_PRIVACY.name());
+            SettingKey::new(opensecond_plugin_sdk::intake_privacy::INTAKE_PRIVACY_SETTING_KEY);
         Box::pin(async move {
             let err_map = |err: opensecond_db::DbError| MessagingStorageError(err.to_string());
             let privacy_json = self
@@ -1483,7 +1483,7 @@ pub mod router {
 
     /// Setting key storing per-chat/per-source privacy classifications and explicit room overrides.
     pub const INTAKE_PRIVACY: SettingKey<IntakePrivacyConfig> =
-        SettingKey::new(opensecond_plugin_messaging::router::INTAKE_PRIVACY.name());
+        SettingKey::new(opensecond_plugin_sdk::intake_privacy::INTAKE_PRIVACY_SETTING_KEY);
 
     /// Loads [`IntakeRoutingSnapshot`] from the server database and builds [`IntakeRouteEngine`]s.
     #[derive(Clone, Debug)]

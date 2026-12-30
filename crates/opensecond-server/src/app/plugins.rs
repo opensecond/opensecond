@@ -346,14 +346,7 @@ fn bind_ops_and_host_plugins(ctx: &BindContext<'_>, services: &mut PluginService
         plugin.bind_service(mc.connections.clone());
         services.insert(mc.connections.clone());
     }
-    if let Some(plugin) = f
-        .plugins
-        .plugin_as::<opensecond_plugin_workspace_transfer::WorkspaceTransferPlugin>(
-            opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID,
-        )
-    {
-        plugin.bind_service(sb.workspace_transfer.clone());
-    }
+    services.insert(sb.workspace_transfer.clone());
     if let Some(plugin) = f
         .plugins
         .plugin_as::<opensecond_plugin_provisioning::ProvisioningPlugin>(

@@ -47,7 +47,6 @@ opensecond-plugin-sdk = { path = "crates/opensecond-plugin-sdk" }
 opensecond-plugin-theme = { path = "plugins/theme" }
 opensecond-plugin-voice = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
 opensecond-plugin-wake = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-workspace-transfer = { path = "plugins/workspace-transfer" }
 opensecond-sealed = { path = "crates/opensecond-sealed" }
 
 opensecond-ground = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }

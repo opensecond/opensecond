@@ -15,7 +15,7 @@ futures-util = { workspace = true, features = ["alloc"] }
 garde = { workspace = true, features = ["derive"] }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 opensecond-api = { workspace = true, features = ["openapi", "validate"] }
-opensecond-core = { workspace = true }
+opensecond-core = { workspace = true, features = ["serde"] }
 opensecond-plugin-sdk = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

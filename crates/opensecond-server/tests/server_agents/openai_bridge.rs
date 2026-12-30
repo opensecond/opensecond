@@ -26,9 +26,9 @@ use opensecond_server::app::Dependencies;
 use opensecond_server::services::agent_provider::HttpProviderApi;
 use opensecond_server::services::agent_provider::bridge::{BridgeParts, OpenAiBridge};
 use opensecond_server::services::claude::{ClaudeAssistant, Launch};
-use opensecond_server::services::messaging::web::WebClient;
 use opensecond_server::services::routines::Routine;
 use opensecond_server::services::talk::Assistant;
+use opensecond_server::services::web_client::WebClient;
 use serde_json::{Value, json};
 
 use crate::agent_provider::{TOKEN, echoing, provider_item, put, store_of, talk};

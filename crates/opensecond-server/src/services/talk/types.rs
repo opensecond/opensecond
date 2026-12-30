@@ -25,7 +25,7 @@ use crate::services::live_steps::RecordedTrace;
 use crate::services::notes::NoteService;
 use crate::services::private::PrivatePaths;
 use crate::services::push::PushService;
-use crate::services::routines::RoutineService;
+use crate::services::quiet::QuietService;
 use crate::services::turn_timing::TurnTiming;
 use crate::services::uploads::{Attachment, UploadService};
 
@@ -472,9 +472,6 @@ pub enum TalkError {
     /// The database failed.
     #[error("database error")]
     Database(#[from] DbError),
-    /// The routine service failed.
-    #[error("routines failed: {0}")]
-    Routines(#[from] crate::services::routines::RoutineStorageError),
 }
 
 /// What became of a message the person sent.
@@ -535,7 +532,7 @@ pub struct TalkParts {
     /// Scoped execution token registry issuing per-agent MCP tokens.
     pub tokens: ExecutionTokenRegistry,
     /// The quiet hours.
-    pub routines: RoutineService,
+    pub quiet: QuietService,
     /// The activity log.
     pub activity: ActivityLog,
     /// The answers' chips.

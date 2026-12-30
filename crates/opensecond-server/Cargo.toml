@@ -35,7 +35,7 @@ qrcode = { workspace = true, features = ["svg"] }
 regex = { workspace = true, features = ["perf", "std", "unicode"] }
 ring = { workspace = true }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
-reqwest = { workspace = true, features = ["http2", "rustls-no-provider", "stream"] }
+reqwest = { workspace = true, features = ["http2", "json", "rustls-no-provider", "stream"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -109,7 +109,6 @@ opensecond-plugin-screen = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
 opensecond-plugin-theme = { workspace = true }
 opensecond-plugin-voice = { workspace = true }
-opensecond-plugin-workspace-transfer = { workspace = true }
 opensecond-sealed = { workspace = true }
 opensecond-identity = { workspace = true }
 zeroize = { workspace = true }

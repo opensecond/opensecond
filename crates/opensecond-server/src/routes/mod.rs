@@ -78,6 +78,7 @@ mod trace;
 mod uploads;
 mod waitlist;
 mod work_items;
+mod workspace_transfer;
 
 /// The name of the bearer security scheme the protected routes name.
 const BEARER: &str = "bearer";
@@ -605,10 +606,6 @@ fn is_custom_auth_plugin_route(plugin_id: &str, path: &str) -> bool {
         opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
             path == opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
         }
-        opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID => matches!(
-            path,
-            opensecond_api::paths::WORKSPACE_EXPORT | opensecond_api::paths::WORKSPACE_HANDOVER
-        ),
         _ => false,
     }
 }
@@ -623,8 +620,7 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
         opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
             path != opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
         }
-        opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID
-        | opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
+        opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
         | opensecond_plugin_screen::SCREEN_PLUGIN_ID
         | opensecond_plugin_ops::OPS_PLUGIN_ID => true,
         _ => false,
@@ -644,16 +640,6 @@ async fn plugin_route_auth(
 ) -> Response {
     let method = request.method();
     let path = request.uri().path();
-    if plugin_id == opensecond_plugin_workspace_transfer::WORKSPACE_TRANSFER_PLUGIN_ID
-        && path == opensecond_api::paths::WORKSPACE_EXPORT
-    {
-        let (mut parts, body) = request.into_parts();
-        let is_signed_in = acting(SignedIn::from_request_parts(&mut parts, &app).await).is_ok();
-        parts
-            .extensions
-            .insert(opensecond_plugin_workspace_transfer::ExportAuth { is_signed_in });
-        return next.run(Request::from_parts(parts, body)).await;
-    }
     if plugin_id == opensecond_plugin_ops::OPS_PLUGIN_ID {
         let (mut parts, body) = request.into_parts();
         if let Err(resp) = crate::extract::reject_execution_token(&parts.headers, &parts.uri, &app)
@@ -692,7 +678,17 @@ async fn plugin_route_auth(
 
 fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
     let mut router = api();
+    let mut workspace_mounted = false;
     for mounted in state.plugins().mounted_routes() {
+        // Keep `/api/workspace/*` core routes in their published OpenAPI path position
+        // (immediately before provisioning) while mounting unconditionally even if plugins
+        // are disabled.
+        if !workspace_mounted
+            && mounted.plugin_id == opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
+        {
+            router = router.merge(workspace_transfer::router());
+            workspace_mounted = true;
+        }
         let guarded = mounted
             .router
             .route_layer(axum::middleware::from_fn_with_state(
@@ -705,6 +701,9 @@ fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
         } else {
             router.merge(guarded)
         };
+    }
+    if !workspace_mounted {
+        router = router.merge(workspace_transfer::router());
     }
     router
 }
@@ -719,7 +718,14 @@ pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
 #[must_use]
 pub fn openapi() -> Document {
     let mut router = api();
+    let mut workspace_mounted = false;
     for plugin in crate::plugins::builtin_plugins() {
+        if !workspace_mounted
+            && plugin.manifest().id == opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
+        {
+            router = router.merge(workspace_transfer::router());
+            workspace_mounted = true;
+        }
         let sub = plugin.register_routes(opensecond_plugin_sdk::PluginRouter::new());
         if !sub.is_empty() {
             let sub_router = sub.into_inner().with_state::<AppState>(());
@@ -730,6 +736,9 @@ pub fn openapi() -> Document {
                 router = router.nest(&format!("/api/plugins/{id}"), sub_router);
             }
         }
+    }
+    if !workspace_mounted {
+        router = router.merge(workspace_transfer::router());
     }
     router.split_for_parts().1
 }

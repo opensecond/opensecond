@@ -13,7 +13,7 @@ use opensecond_core::approvals::{Sha256Digest, SlackPost};
 use serde_json::{Value, json};
 
 use super::ChannelError;
-use crate::services::messaging::web::{WebClient, WebRequest};
+use crate::services::web_client::{WebClient, WebRequest};
 
 /// How long a call to Slack may take.
 const CALL_WAIT: Duration = Duration::from_secs(20);

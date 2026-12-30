@@ -53,6 +53,7 @@ pub mod plan;
 pub mod private_network;
 pub mod providers;
 pub mod push;
+pub mod quiet;
 mod random;
 pub mod rebac;
 pub mod refs;

@@ -9,7 +9,7 @@ type WorkspaceStore = ReturnType<typeof createWorkspaceStore>;
 import { AppAccountsPage } from "./AppAccountsPage.tsx";
 import { AppConnectFlow } from "./AppConnectFlow.tsx";
 import { ConnectionsPage } from "./ConnectionsPage.tsx";
-import { SpacePage } from "./SpacePage.tsx";
+import { SpacePage } from "@/features/spaces/SpacePage.tsx";
 
 afterEach(() => {
   cleanup();

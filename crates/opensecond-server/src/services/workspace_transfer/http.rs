@@ -8,7 +8,7 @@ use reqwest::{Client, Response};
 /// Why the HTTP client could not be constructed.
 #[derive(Debug, thiserror::Error)]
 #[error("the workspace transfer HTTP client could not be made")]
-pub(crate) enum ClientError {
+pub(super) enum ClientError {
     #[error("TLS could not be set up")]
     Tls(#[source] rustls::Error),
     #[error("the HTTP client could not be built")]
@@ -17,18 +17,18 @@ pub(crate) enum ClientError {
 
 /// Bounded response body.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Body {
-    pub(crate) bytes: Vec<u8>,
+pub(super) struct Body {
+    pub(super) bytes: Vec<u8>,
 }
 
 impl Body {
-    pub(crate) fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         String::from_utf8_lossy(&self.bytes).into_owned()
     }
 }
 
 /// Builds a reqwest client with ring/rustls, Mozilla roots, no redirects, and no proxy.
-pub(crate) fn shared_client() -> Result<Client, ClientError> {
+pub(super) fn shared_client() -> Result<Client, ClientError> {
     #[expect(
         deprecated,
         reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
@@ -52,7 +52,7 @@ pub(crate) fn shared_client() -> Result<Client, ClientError> {
 }
 
 /// Reads `response`'s body up to `limit` bytes.
-pub(crate) async fn read_body(
+pub(super) async fn read_body(
     mut response: Response,
     limit: usize,
 ) -> Result<Body, reqwest::Error> {

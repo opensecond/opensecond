@@ -70,7 +70,7 @@ use crate::services::live::LiveHub;
 use crate::services::notes::NoteService;
 use crate::services::private::PrivatePaths;
 use crate::services::push::PushService;
-use crate::services::routines::RoutineService;
+use crate::services::quiet::QuietService;
 use crate::services::uploads::{Attachment, UploadService};
 
 /// Stores what the person says, runs the assistant's turns, and marks rooms seen.
@@ -94,7 +94,7 @@ pub(super) struct Inner {
     pub(super) draining: CancellationToken,
     pub(super) push: PushService,
     pub(super) tokens: ExecutionTokenRegistry,
-    pub(super) routines: RoutineService,
+    pub(super) quiet: QuietService,
     pub(super) activity: ActivityLog,
     pub(super) refs: MessageRefStore,
     pub(super) traces: MessageTraceStore,
@@ -384,7 +384,7 @@ impl TalkService {
             stopping,
             push,
             tokens,
-            routines,
+            quiet,
             activity,
             refs,
             traces,
@@ -413,7 +413,7 @@ impl TalkService {
                 stopping,
                 push,
                 tokens,
-                routines,
+                quiet,
                 activity,
                 refs,
                 traces,

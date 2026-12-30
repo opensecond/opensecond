@@ -1,22 +1,30 @@
-//! Thin kernel adapter bridging `opensecond-plugin-workspace-transfer` to `opensecond-db`
-//! (`BackupStore`, `SettingStore`, integrity verification) and `crate::identity::Machine`.
+//! Core sealed workspace transfer infrastructure: `OSWT` AEAD export/restore archives,
+//! single-use transfer codes, signed primary handover, streaming SSE migration jobs, and the
+//! `opensecond-db` adapter (`BackupStore`, `SettingStore`, integrity verification) bridging to
+//! `crate::identity::Machine`.
+
+pub mod archive;
+pub mod crypto;
+pub mod host;
+mod http;
+pub mod service;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
 use futures_util::future::BoxFuture;
+pub use host::{
+    ExportAuth, NoWorkspaceHooks, NoWorkspaceStorage, WorkspaceHooks, WorkspaceIdentity,
+    WorkspaceStorage, WorkspaceStorageError,
+};
 use opensecond_core::{Clock, RandomSource};
 use opensecond_db::{
     BackupStore, Database, DatabaseUrl, MACHINE_ID, PRIMARY_MACHINE_ID, SettingStore,
     WORKSPACE_ROLE,
 };
 use opensecond_identity::{MachineId, MachineName, RelayDomain, SecretKey};
-use opensecond_plugin_workspace_transfer::{
-    JoinPrimaryParams, WorkspaceHooks, WorkspaceIdentity, WorkspaceStorage, WorkspaceStorageError,
-    WorkspaceTransferDeps,
-};
-pub use opensecond_plugin_workspace_transfer::{
-    WorkspaceTransferError, WorkspaceTransferService, archive, crypto,
+pub use service::{
+    JoinPrimaryParams, WorkspaceTransferDeps, WorkspaceTransferError, WorkspaceTransferService,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -241,7 +249,7 @@ impl WorkspaceStorage for KernelWorkspaceStorage {
 }
 
 /// Bootstraps a fresh or replacement server via `--join-primary <CODE>` BEFORE `serve()` opens
-/// SQLite connections, delegating to [`opensecond_plugin_workspace_transfer::run_join_primary`].
+/// SQLite connections, delegating to [`service::run_join_primary`].
 ///
 /// # Errors
 ///
@@ -272,7 +280,7 @@ pub async fn run_join_primary(config: &ServeConfig) -> Result<(), String> {
         backups: None,
         settings: None,
     };
-    opensecond_plugin_workspace_transfer::run_join_primary(
+    service::run_join_primary(
         JoinPrimaryParams {
             join_spec: raw_spec.to_owned(),
             fallback_source_url: config.primary_url.clone(),

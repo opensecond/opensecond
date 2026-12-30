@@ -9,7 +9,7 @@ import type {
 } from "@/api/types.ts";
 import { Badge, Button, Checkbox, Dialog, Icon, Input, SegmentedControl, Switch, cn, useToast } from "@/design-system/index.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
-import { SpaceChips } from "./SpaceChips.tsx";
+import { SpaceChips } from "@/features/spaces/SpaceChips.tsx";
 
 const PREVIEW_RESOURCE = "https://example.local/mcp/external";
 const DEFAULT_MEMORY_CONFIG: InboundMemoryConfig = {

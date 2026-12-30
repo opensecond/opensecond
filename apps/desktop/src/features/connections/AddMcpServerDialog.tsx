@@ -7,7 +7,7 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PERMISSIONS, PermissionRow, permissionLabel } from "./PermissionRow.tsx";
 import { knownServer, type ToolPermission } from "./serverStubs.ts";
-import { SpaceChips } from "./SpaceChips.tsx";
+import { SpaceChips } from "@/features/spaces/SpaceChips.tsx";
 
 type SignIn = "oauth" | "key" | "none";
 const FLOW_POLL_MS = 1_500;

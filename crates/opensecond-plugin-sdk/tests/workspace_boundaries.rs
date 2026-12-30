@@ -542,7 +542,6 @@ fn workspace_plugin_boundaries_hold() {
         "onboarding",
         "routines",
         "theme",
-        "workspace-transfer",
     ] {
         assert!(
             layout.plugin_dirs.contains(plugin),

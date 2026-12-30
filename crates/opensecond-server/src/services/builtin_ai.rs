@@ -19,13 +19,13 @@ use opensecond_api::builtin_ai::{
     BuiltinAiMode, BuiltinAiTestResult, BuiltinAiUpdate, BuiltinAiView,
 };
 use opensecond_db::{SettingKey, SettingStore};
+use opensecond_plugin_sdk::secrets::Secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::{FOCUS_EXTRACTOR_KEY, FocusExtractorConfig};
 use crate::services::agent_turns::FocusSignalFeed;
 use crate::services::ember_lite::{EmberLite, LiteError, content_of};
-use crate::services::messaging::secrets::Secrets;
 
 /// Readiness probe and optional focus signal feed for an on-device model.
 pub trait LocalAiReadiness: fmt::Debug + Send + Sync {

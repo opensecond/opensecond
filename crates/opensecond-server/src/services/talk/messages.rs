@@ -280,7 +280,7 @@ impl TalkService {
                 Some(crate::convert::message_to_api(answer.id)),
             );
         }
-        if start.from_owner || !self.inner.routines.is_quiet().await? {
+        if start.from_owner || !self.inner.quiet.is_quiet().await? {
             let body = if text.is_empty() {
                 sent_files(&sent)
             } else {

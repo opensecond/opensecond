@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use opensecond_core::approvals::webhook::{SIGNATURE_HEADER, TIMESTAMP_HEADER};
 
 use super::ChannelError;
-use crate::services::messaging::web::{WebClient, WebRequest};
+use crate::services::web_client::{WebClient, WebRequest};
 
 /// How long the approver's app may take to take a request.
 const CALL_WAIT: Duration = Duration::from_secs(15);

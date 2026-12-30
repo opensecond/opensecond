@@ -20,9 +20,10 @@ use opensecond_core::task::{AskId, TaskChange, TaskId, Who};
 use opensecond_db::SettingKey;
 use serde::{Deserialize, Serialize};
 
+use opensecond_plugin_sdk::send_oks::{self, ChatOk, SendOks, TextOk};
+
 use super::{Guard, GuardError};
 use crate::services::messaging::guard::{Card, CardAnswer};
-use crate::services::messaging::hooks::{self, ChatOk, SendOks, TextOk};
 
 /// What the owner's tap came to, as the app shows it on the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,12 +260,12 @@ impl GuardOks {
     }
 }
 
-fn task_id(task: hooks::TaskId) -> TaskId {
+fn task_id(task: send_oks::TaskId) -> TaskId {
     TaskId::new(task)
 }
 
 impl SendOks for GuardOks {
-    fn tapped(&self, task: hooks::TaskId, asked: Timestamp) -> BoxFuture<'_, bool> {
+    fn tapped(&self, task: send_oks::TaskId, asked: Timestamp) -> BoxFuture<'_, bool> {
         Box::pin(
             async move { self.guard.take_tap(task, asked) || self.also.tapped(task, asked).await },
         )
@@ -310,7 +311,11 @@ impl SendOks for GuardOks {
         })
     }
 
-    fn text_ok<'a>(&'a self, task: hooks::TaskId, text: &'a str) -> BoxFuture<'a, Option<TextOk>> {
+    fn text_ok<'a>(
+        &'a self,
+        task: send_oks::TaskId,
+        text: &'a str,
+    ) -> BoxFuture<'a, Option<TextOk>> {
         Box::pin(async move {
             match self.guard.text_ok(task_id(task), text).await {
                 Ok(Some(ok)) => Some(TextOk { how: ok.how }),
@@ -332,7 +337,12 @@ impl SendOks for GuardOks {
         })
     }
 
-    fn sent<'a>(&'a self, task: hooks::TaskId, text: &'a str, via: &'a str) -> BoxFuture<'a, ()> {
+    fn sent<'a>(
+        &'a self,
+        task: send_oks::TaskId,
+        text: &'a str,
+        via: &'a str,
+    ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             if let Err(error) = self.guard.sent_text(task_id(task), text, via).await {
                 tracing::warn!(%error, "a sent text's OK wasn't spent");
@@ -341,7 +351,7 @@ impl SendOks for GuardOks {
         })
     }
 
-    fn close_card<'a>(&'a self, task: hooks::TaskId, question: &'a str) -> BoxFuture<'a, ()> {
+    fn close_card<'a>(&'a self, task: send_oks::TaskId, question: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             if let Err(error) = self.guard.close_card(task_id(task), question).await {
                 tracing::warn!(%error, "a card answered another way didn't close");
