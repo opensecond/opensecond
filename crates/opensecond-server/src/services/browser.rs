@@ -147,3 +147,294 @@ pub fn build_browser_service(
         chrome,
     })
 }
+
+/// The tasks, as the browser and the Mac tools reach them: the server's own.
+#[derive(Clone, Debug)]
+pub struct GuardDesk(pub crate::services::guard::Guard);
+
+impl GuardDesk {
+    /// Whether a Go ahead card is open on the task now.
+    async fn gate_shown(&self, task: opensecond_core::task::TaskId) -> bool {
+        match self.0.gate_wait(task).await {
+            Ok(Some(wait)) => self
+                .0
+                .card_open(task, Some(&wait.question))
+                .await
+                .unwrap_or(false),
+            Ok(None) => false,
+            Err(error) => {
+                tracing::warn!(%error, "a task's pending Go ahead wasn't read");
+                false
+            }
+        }
+    }
+}
+
+fn warn_on<E: std::fmt::Display>(what: &'static str, result: Result<impl Sized, E>) {
+    if let Err(error) = result {
+        tracing::warn!(%error, "{what}");
+    }
+}
+
+impl TaskDesk for GuardDesk {
+    fn exists(&self, task: i64) -> BoxFuture<'_, bool> {
+        use opensecond_core::task::TaskId;
+        Box::pin(async move {
+            match self.0.task(TaskId::new(task)).await {
+                Ok(found) => found.is_some(),
+                Err(error) => {
+                    tracing::warn!(%error, "a task wasn't read");
+                    false
+                }
+            }
+        })
+    }
+
+    fn note(&self, task: i64, by: desk::NoteBy, line: String) -> BoxFuture<'_, ()> {
+        use opensecond_core::task::{TaskId, Who};
+        Box::pin(async move {
+            let who = match by {
+                desk::NoteBy::Assistant => Who::Assistant,
+                desk::NoteBy::Worker => Who::Worker,
+            };
+            warn_on(
+                "a browser line wasn't noted on its task",
+                self.0
+                    .tasks()
+                    .note(TaskId::new(task), who, &line, false)
+                    .await,
+            );
+        })
+    }
+
+    fn set_action(&self, task: i64, action: Option<String>) -> BoxFuture<'_, ()> {
+        use opensecond_core::task::{Status, TaskChange, TaskId, Who};
+        Box::pin(async move {
+            let id = TaskId::new(task);
+            let tasks = self.0.tasks();
+            match action {
+                // A Go ahead card stays on top: the other line goes under it, in the history.
+                Some(line) if self.gate_shown(id).await => warn_on(
+                    "a Needs you line wasn't noted",
+                    tasks
+                        .note(
+                            id,
+                            Who::Assistant,
+                            &format!("Also for the owner: {line}"),
+                            false,
+                        )
+                        .await,
+                ),
+                Some(line) => {
+                    let change = TaskChange {
+                        action: Some(Some(line)),
+                        status: Some(Status::Waiting),
+                        ..TaskChange::default()
+                    };
+                    warn_on(
+                        "a task's Needs you line wasn't set",
+                        tasks.update(id, change, Who::Assistant, None).await,
+                    );
+                }
+                None => {
+                    if !self.gate_shown(id).await {
+                        warn_on(
+                            "a task's Needs you line wasn't cleared",
+                            tasks
+                                .update(
+                                    id,
+                                    TaskChange {
+                                        action: Some(None),
+                                        ..TaskChange::default()
+                                    },
+                                    Who::Assistant,
+                                    None,
+                                )
+                                .await,
+                        );
+                    }
+                }
+            }
+        })
+    }
+
+    fn clear_action(&self, task: i64, prefix: String) -> BoxFuture<'_, ()> {
+        use opensecond_core::task::{Owner, Status, TaskChange, TaskId, Who};
+        Box::pin(async move {
+            let id = TaskId::new(task);
+            let Ok(Some(t)) = self.0.task(id).await else {
+                return;
+            };
+            // A card's ask is taken down only by its answer: this clears a hand-off's line.
+            if t.decision.is_some() || !t.action.as_deref().is_some_and(|a| a.starts_with(&prefix))
+            {
+                return;
+            }
+            let status = if t.status != Status::Waiting {
+                None
+            } else if t.owner == Owner::Assistant {
+                Some(Status::Working)
+            } else {
+                Some(Status::Todo)
+            };
+            let change = TaskChange {
+                action: Some(None),
+                status,
+                ..TaskChange::default()
+            };
+            warn_on(
+                "a task's Needs you line wasn't cleared",
+                self.0
+                    .tasks()
+                    .update(id, change, Who::Assistant, None)
+                    .await,
+            );
+        })
+    }
+
+    fn ask(&self, task: i64, card: desk::Card) -> BoxFuture<'_, ()> {
+        use opensecond_core::task::ask::OptionIn;
+        use opensecond_core::task::{TaskId, Who};
+        Box::pin(async move {
+            let input = crate::services::tasks::AskInput {
+                question: card.question,
+                options: card.options.into_iter().map(OptionIn::Plain).collect(),
+                action: Some(card.action).filter(|a| !a.is_empty()),
+                kind: Some(card.kind.to_owned()),
+                brief: Some(card.brief).filter(|b| !b.is_empty()),
+                ..crate::services::tasks::AskInput::default()
+            };
+            warn_on(
+                "the owner wasn't asked on the task",
+                self.0
+                    .tasks()
+                    .ask(TaskId::new(task), input, Who::Assistant)
+                    .await,
+            );
+        })
+    }
+
+    fn chose_since(&self, task: i64, at: jiff::Timestamp) -> BoxFuture<'_, Option<String>> {
+        use opensecond_core::guard::go_ahead::is_choice;
+        use opensecond_core::task::{TaskId, Who};
+        Box::pin(async move {
+            let history = match self.0.tasks().history_of(TaskId::new(task)).await {
+                Ok(history) => history,
+                Err(error) => {
+                    tracing::warn!(%error, "a task's history wasn't read");
+                    return None;
+                }
+            };
+            history
+                .into_iter()
+                .find(|h| h.who == Who::Person && h.at > at && is_choice(&h.text))
+                .and_then(|h| h.text.strip_prefix("Chose: ").map(str::to_owned))
+        })
+    }
+
+    fn attach(&self, task: i64, path: String, _title: String) -> BoxFuture<'_, ()> {
+        use opensecond_core::task::TaskId;
+        Box::pin(async move {
+            warn_on(
+                "a browser file wasn't attached to its task",
+                self.0.tasks().attach(TaskId::new(task), &[path]).await,
+            );
+        })
+    }
+
+    fn wake(&self, kind: &'static str, text: String, task: Option<i64>) -> BoxFuture<'_, ()> {
+        use opensecond_core::RoomId;
+        use opensecond_core::event::NewEvent;
+        use opensecond_core::task::TaskId;
+        Box::pin(async move {
+            let room = match task {
+                Some(id) => self.0.room_of(TaskId::new(id)).await,
+                None => RoomId::MAIN,
+            };
+            let now = self.0.now();
+            warn_on(
+                "the assistant wasn't told",
+                self.0
+                    .events()
+                    .add(NewEvent::new(room, kind, text), now)
+                    .await,
+            );
+        })
+    }
+
+    fn wake_task(&self, task: i64, text: String) -> BoxFuture<'_, bool> {
+        use opensecond_core::task::TaskId;
+        Box::pin(async move {
+            match self.0.tasks().wake_worker(TaskId::new(task), &text).await {
+                Ok(woke) => woke,
+                Err(error) => {
+                    tracing::warn!(%error, task, "a task's worker was not woken");
+                    false
+                }
+            }
+        })
+    }
+}
+
+/// The final-step gate of the browser and the Mac tools:
+/// [`crate::services::guard::Guard::step_gate`], [`crate::services::guard::Guard::plan_job`]
+/// and the job's grant.
+#[derive(Clone, Debug)]
+pub struct GuardGate(pub crate::services::guard::Guard);
+
+impl StepGate for GuardGate {
+    fn step(&self, step: desk::Step) -> BoxFuture<'_, desk::Gated> {
+        use crate::services::guard::go_ahead::{GateCard, GateResult};
+        use opensecond_core::task::TaskId;
+        Box::pin(async move {
+            let card = GateCard {
+                question: step.question,
+                action: step.action,
+                brief: step.brief,
+            };
+            let composed = step.composed.unwrap_or_default();
+            match self
+                .0
+                .step_gate(
+                    TaskId::new(step.task),
+                    &step.what,
+                    &step.page,
+                    &card,
+                    &composed,
+                )
+                .await
+            {
+                Ok(GateResult::By(by)) => desk::Gated::Through(by),
+                Ok(GateResult::Text(text)) => desk::Gated::Wait(text),
+                Err(error) => desk::Gated::Wait(format!(
+                    "The owner's OK couldn't be checked ({error}): \"{}\" was not done. Try it \
+                     again in a moment.",
+                    step.what
+                )),
+            }
+        })
+    }
+
+    fn plan(&self, task: i64, job: String, steps: Vec<String>) -> BoxFuture<'_, String> {
+        use opensecond_core::task::TaskId;
+        Box::pin(async move {
+            self.0
+                .plan_job(TaskId::new(task), &job, &steps)
+                .await
+                .unwrap_or_else(|error| format!("Not planned: {error}"))
+        })
+    }
+
+    fn job_grant(&self, task: i64) -> BoxFuture<'_, Option<String>> {
+        use opensecond_core::task::TaskId;
+        Box::pin(async move {
+            self.0
+                .job_grant(TaskId::new(task))
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "a job's grant wasn't read");
+                    None
+                })
+        })
+    }
+}

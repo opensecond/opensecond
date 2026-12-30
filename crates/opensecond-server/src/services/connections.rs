@@ -1,6 +1,6 @@
 //! Kernel adapter bridging `opensecond-plugin-connections` to `opensecond-db`, sibling
-//! plugin capabilities (`JisrPlugin`), and kernel services (`providers`, `pools`, `chrome`,
-//! `mac`, `messaging`, `switches`, `routines`, `tasks`, `onboarding`).
+//! plugin capabilities (via `ConnectorBridgeHandle`), and kernel services (`providers`, `pools`,
+//! `chrome`, `mac`, `messaging`, `switches`, `routines`, `tasks`, `onboarding`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock, Weak};
@@ -28,13 +28,13 @@ pub use opensecond_plugin_connections::{
     calendar, catalog, dependencies, gate, gdrive, imap, inbound, library, lifecycle, mcp, routing,
     vault,
 };
-use opensecond_plugin_connectors::{JISR_PLUGIN_ID, JisrPlugin};
 use opensecond_plugin_sdk::{Capability, SkippedSource};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{AppState, Inner};
 use crate::mcp::tools::ToolContext;
+use crate::plugins::ConnectorBridgeHandle;
 
 const GMAIL_ACCOUNTS: SettingKey<BTreeMap<String, LegacyMailAccount>> = SettingKey::new("gmail");
 
@@ -252,10 +252,10 @@ impl ConnectionHost for KernelConnectionHost {
             let Some(app) = self.app() else {
                 return Vec::new();
             };
-            let Some(plugin) = app.plugins().plugin_as::<JisrPlugin>(JISR_PLUGIN_ID) else {
+            let Some(bridge) = app.plugins().service::<ConnectorBridgeHandle>() else {
                 return Vec::new();
             };
-            plugin
+            bridge
                 .connections()
                 .await
                 .into_iter()
@@ -277,10 +277,10 @@ impl ConnectionHost for KernelConnectionHost {
             let Some(app) = self.app() else {
                 return Ok(false);
             };
-            let Some(plugin) = app.plugins().plugin_as::<JisrPlugin>(JISR_PLUGIN_ID) else {
+            let Some(bridge) = app.plugins().service::<ConnectorBridgeHandle>() else {
                 return Ok(false);
             };
-            Ok(plugin
+            Ok(bridge
                 .update_connection(connection, update)
                 .await
                 .map_err(|e| e.to_string())?
@@ -296,10 +296,10 @@ impl ConnectionHost for KernelConnectionHost {
             let Some(app) = self.app() else {
                 return Ok(false);
             };
-            let Some(plugin) = app.plugins().plugin_as::<JisrPlugin>(JISR_PLUGIN_ID) else {
+            let Some(bridge) = app.plugins().service::<ConnectorBridgeHandle>() else {
                 return Ok(false);
             };
-            plugin
+            bridge
                 .remove_connection(connection)
                 .await
                 .map_err(|e| e.to_string())

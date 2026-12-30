@@ -16,9 +16,11 @@
 //! same prefix ledger lane as before Scopes had rosters). Every other Agent runs on its own lane.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
 use opensecond_agent_turn as turns;
 use opensecond_core::agents::turn_taking::{self, ChannelContext, ChannelMember, SliceLine};
 use opensecond_core::agents::{Agent, AgentId, DEFAULT_NAME};
@@ -29,7 +31,6 @@ use opensecond_core::scope::{
 };
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
 use opensecond_db::{AgentStore, Database, DbError, MessageStore};
-use opensecond_plugin_perceive::{PerceiveFocusFeed, PerceiveFocusSignal, PerceiveFocusVerdict};
 
 pub use opensecond_core::agents::turn_taking::{SMART_THRESHOLD, mentions};
 
@@ -50,10 +51,41 @@ pub const fn direct_dm_lane(room: RoomId, agent: AgentId) -> ExecutionLaneKey {
     }
 }
 
-fn smart_signal(signal: &PerceiveFocusSignal) -> turn_taking::SmartSignal<'_> {
+/// Owned focus signal handed to the `listen` relevance gate without coupling to a plugin crate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SmartFocusSignal {
+    /// Whether the classifier accepted the turn.
+    pub accepted: bool,
+    /// Calibrated confidence score in `0.0..=1.0`.
+    pub confidence: f64,
+    /// Optional dialogue act label.
+    pub dialogue_act: Option<String>,
+    /// Topic cues extracted from the turn.
+    pub topic_cues: Vec<String>,
+}
+
+/// Read-only signal source supplying [`SmartFocusSignal`] readings for `listen` Agents.
+pub trait FocusSignalFeed: fmt::Debug + Send + Sync {
+    /// Returns an already-computed signal for `message`, if available.
+    fn peek(&self, message: MessageId) -> Option<SmartFocusSignal>;
+
+    /// Whether this feed can actively observe an unseen message.
+    fn can_observe(&self) -> bool;
+
+    /// Requests observation of `message` in `room` and waits up to `timeout` for a signal.
+    fn observe_and_wait(
+        &self,
+        room: RoomId,
+        message: MessageId,
+        created_at: jiff::Timestamp,
+        timeout: Duration,
+    ) -> BoxFuture<'_, Option<SmartFocusSignal>>;
+}
+
+fn smart_signal(signal: &SmartFocusSignal) -> turn_taking::SmartSignal<'_> {
     turn_taking::SmartSignal {
-        accepted: signal.verdict == PerceiveFocusVerdict::Accept,
-        confidence: signal.calibrated_confidence,
+        accepted: signal.accepted,
+        confidence: signal.confidence,
         dialogue_act: signal.dialogue_act.as_deref(),
         topic_cues: &signal.topic_cues,
     }
@@ -65,7 +97,7 @@ fn smart_signal(signal: &PerceiveFocusSignal) -> turn_taking::SmartSignal<'_> {
 pub fn smart_verdict(
     agent: &Agent,
     text: &str,
-    signal: Option<&PerceiveFocusSignal>,
+    signal: Option<&SmartFocusSignal>,
 ) -> turns::ListenVerdict {
     let smart = signal.map(smart_signal);
     if turn_taking::is_smart_relevant(agent, text, smart.as_ref()) {
@@ -177,7 +209,7 @@ struct Inner {
     scopes: ScopeService,
     messages: MessageStore,
     agents: AgentStore,
-    perceive: OnceLock<PerceiveFocusFeed>,
+    perceive: OnceLock<Arc<dyn FocusSignalFeed>>,
     clock: Arc<dyn Clock>,
 }
 
@@ -215,8 +247,8 @@ impl AgentTurns {
         }
     }
 
-    /// Reads `listen` verdicts from Perceive's feed (without taking signals off it).
-    pub fn use_perceive(&self, feed: PerceiveFocusFeed) {
+    /// Reads `listen` verdicts from a focus signal feed (without taking signals off it).
+    pub fn use_perceive(&self, feed: Arc<dyn FocusSignalFeed>) {
         drop(self.inner.perceive.set(feed));
     }
 
@@ -536,13 +568,8 @@ impl AgentTurns {
         let signal = if let Some(existing) = feed.peek(trigger.id) {
             Some(existing)
         } else if feed.can_observe() {
-            if let Err(err) = feed
-                .observe_message(room, trigger.id, trigger.created_at)
+            feed.observe_and_wait(room, trigger.id, trigger.created_at, LISTEN_WAIT)
                 .await
-            {
-                tracing::debug!(%room, message = %trigger.id, %err, "immediate Perceive observation failed");
-            }
-            feed.observe(trigger.id, LISTEN_WAIT).await
         } else {
             None
         };
@@ -1376,15 +1403,11 @@ mod tests {
             smart_verdict(&billing, "what's for lunch?", None),
             turns::ListenVerdict::Quiet
         );
-        let read = |confidence, cue: &str| PerceiveFocusSignal {
-            room: RoomId::new(2),
-            message_id: MessageId::new(5),
-            verdict: PerceiveFocusVerdict::Accept,
+        let read = |confidence, cue: &str| SmartFocusSignal {
+            accepted: true,
+            confidence,
             dialogue_act: Some("request".to_owned()),
             topic_cues: vec![cue.to_owned()],
-            step_completion_cue: false,
-            interruption_cue: false,
-            calibrated_confidence: confidence,
         };
         assert_eq!(
             smart_verdict(
@@ -1413,20 +1436,12 @@ mod tests {
         );
     }
 
-    fn focus_signal(
-        verdict: PerceiveFocusVerdict,
-        confidence: f64,
-        cues: &[&str],
-    ) -> PerceiveFocusSignal {
-        PerceiveFocusSignal {
-            room: RoomId::new(2),
-            message_id: MessageId::new(5),
-            verdict,
+    fn focus_signal(accepted: bool, confidence: f64, cues: &[&str]) -> SmartFocusSignal {
+        SmartFocusSignal {
+            accepted,
+            confidence,
             dialogue_act: Some("request".to_owned()),
             topic_cues: cues.iter().map(|s| (*s).to_owned()).collect(),
-            step_completion_cue: false,
-            interruption_cue: false,
-            calibrated_confidence: confidence,
         }
     }
 
@@ -1454,7 +1469,7 @@ mod tests {
     fn listen_ignores_stop_word_only_overlap() {
         let (architect, designer) = sample_agents();
         let stop_only = focus_signal(
-            PerceiveFocusVerdict::Accept,
+            true,
             0.95,
             &[
                 "with the team",
@@ -1475,11 +1490,7 @@ mod tests {
     fn listen_matches_domain_cues_and_stems_without_false_prefixes() {
         let (architect, designer) = sample_agents();
 
-        let microkernel = focus_signal(
-            PerceiveFocusVerdict::Accept,
-            0.85,
-            &["microkernel boundary"],
-        );
+        let microkernel = focus_signal(true, 0.85, &["microkernel boundary"]);
         assert_eq!(
             smart_verdict(&architect, "let's split this module", Some(&microkernel)),
             turns::ListenVerdict::Respond
@@ -1489,7 +1500,7 @@ mod tests {
             turns::ListenVerdict::Quiet
         );
 
-        let migration = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["database migration"]);
+        let migration = focus_signal(true, 0.85, &["database migration"]);
         assert_eq!(
             smart_verdict(&architect, "schema rollout", Some(&migration)),
             turns::ListenVerdict::Respond
@@ -1499,7 +1510,7 @@ mod tests {
             turns::ListenVerdict::Quiet
         );
 
-        let frames = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["doop design frames"]);
+        let frames = focus_signal(true, 0.85, &["doop design frames"]);
         assert_eq!(
             smart_verdict(&designer, "can we tweak this layout?", Some(&frames)),
             turns::ListenVerdict::Respond
@@ -1509,7 +1520,7 @@ mod tests {
             turns::ListenVerdict::Quiet
         );
 
-        let security = focus_signal(PerceiveFocusVerdict::Accept, 0.85, &["security audit"]);
+        let security = focus_signal(true, 0.85, &["security audit"]);
         assert_eq!(
             smart_verdict(&architect, "review auth flow", Some(&security)),
             turns::ListenVerdict::Respond
@@ -1520,8 +1531,7 @@ mod tests {
         );
 
         // Non-inflectional prefix pairs must not match.
-        let false_prefixes =
-            focus_signal(PerceiveFocusVerdict::Accept, 0.9, &["statement checkout"]);
+        let false_prefixes = focus_signal(true, 0.9, &["statement checkout"]);
         assert_eq!(
             smart_verdict(&architect, "monthly review", Some(&false_prefixes)),
             turns::ListenVerdict::Quiet
@@ -1552,26 +1562,16 @@ mod tests {
     #[test]
     fn listen_stays_quiet_below_threshold_or_on_non_accept_verdict() {
         let (architect, _) = sample_agents();
-        let low_confidence = focus_signal(
-            PerceiveFocusVerdict::Accept,
-            0.59,
-            &["microkernel boundary"],
-        );
+        let low_confidence = focus_signal(true, 0.59, &["microkernel boundary"]);
         assert_eq!(
             smart_verdict(&architect, "split module", Some(&low_confidence)),
             turns::ListenVerdict::Quiet
         );
-        for verdict in [
-            PerceiveFocusVerdict::Abstain,
-            PerceiveFocusVerdict::Escalate,
-            PerceiveFocusVerdict::Unavailable,
-        ] {
-            let signal = focus_signal(verdict, 0.99, &["microkernel boundary"]);
-            assert_eq!(
-                smart_verdict(&architect, "split module", Some(&signal)),
-                turns::ListenVerdict::Quiet
-            );
-        }
+        let rejected = focus_signal(false, 0.99, &["microkernel boundary"]);
+        assert_eq!(
+            smart_verdict(&architect, "split module", Some(&rejected)),
+            turns::ListenVerdict::Quiet
+        );
     }
 
     fn message(id: i64, author: Author, text: &str) -> Message {

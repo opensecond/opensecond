@@ -36,9 +36,9 @@ pub enum SetupError {
     /// A table couldn't be read.
     #[error(transparent)]
     Database(#[from] DbError),
-    /// A hands/Chrome store couldn't be read.
-    #[error(transparent)]
-    Hands(#[from] opensecond_plugin_hands::HandsStorageError),
+    /// A storage backend couldn't be read.
+    #[error("{0}")]
+    Storage(String),
 }
 
 /// What the checklist is read from.
@@ -399,7 +399,12 @@ impl SetupService {
     }
 
     async fn chrome(&self) -> Result<SetupItem, SetupError> {
-        let profiles = self.parts.chrome.summary().await?;
+        let profiles = self
+            .parts
+            .chrome
+            .summary()
+            .await
+            .map_err(|err| SetupError::Storage(err.to_string()))?;
         let online = profiles.iter().filter(|profile| profile.connected).count();
         Ok(if profiles.is_empty() {
             SetupItem::new(Id::Chrome, State::Missing, "No Chrome profile is paired.")

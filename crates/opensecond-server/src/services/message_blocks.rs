@@ -459,3 +459,59 @@ pub async fn hydrate_issue_blocks(
     }
     Ok(())
 }
+
+#[derive(serde::Deserialize)]
+struct StoredProposalBody {
+    kind: String,
+    title: String,
+    summary: String,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    eta: Option<String>,
+    state: String,
+    #[serde(default)]
+    task: Option<i64>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    room: Option<i64>,
+}
+
+/// Applies pre-fetched message proposals onto `lines`.
+pub(crate) fn apply_proposals(
+    mut kept: std::collections::BTreeMap<MessageId, Vec<opensecond_db::StoredProposal>>,
+    lines: &mut [ChatMessage],
+) {
+    if kept.is_empty() {
+        return;
+    }
+    for line in lines {
+        if let Some(found) = kept.remove(&message_from_api(line.id)) {
+            line.proposals = found
+                .iter()
+                .filter_map(|stored| {
+                    let body: StoredProposalBody = match serde_json::from_str(&stored.body) {
+                        Ok(body) => body,
+                        Err(error) => {
+                            tracing::warn!(%error, id = stored.id, "a proposal could not be read");
+                            return None;
+                        }
+                    };
+                    Some(api::proposals::TaskProposal {
+                        id: api::ids::ProposalId::new(stored.id),
+                        kind: api::proposals::ProposalKind::from(body.kind.as_str()),
+                        title: body.title,
+                        summary: body.summary,
+                        scope: body.scope,
+                        eta: body.eta,
+                        state: api::proposals::ProposalState::from(body.state.as_str()),
+                        task_id: body.task.map(api::ids::TaskId::new),
+                        task_key: body.key,
+                        thread_room: body.room.map(api::ids::RoomId::new),
+                    })
+                })
+                .collect();
+        }
+    }
+}
