@@ -17,7 +17,11 @@ use opensecond_core::execution_gate::{
 };
 use opensecond_db::{AgentStore, BudgetLedgerStore, DbError, TaskStore};
 
-use crate::mcp::execution_tokens::{ExecutionTokenRegistry, RegisteredGrant};
+use crate::execution_tokens::{ExecutionTokenRegistry, RegisteredGrant};
+
+fn empty_agent_base_tools() -> &'static [String] {
+    &[]
+}
 
 /// Hook notified when active execution leases must be terminated or slept (for example, Cloud VMs)
 /// because an Agent was disabled or a Thread's fence token advanced.
@@ -79,6 +83,7 @@ pub struct ExecutionGateService {
     budget_ledger: Option<BudgetLedgerStore>,
     tokens: ExecutionTokenRegistry,
     revokers: Arc<Mutex<Vec<Arc<dyn LeaseRevoker>>>>,
+    agent_base_tools: fn() -> &'static [String],
 }
 
 impl ExecutionGateService {
@@ -91,6 +96,7 @@ impl ExecutionGateService {
             budget_ledger: None,
             tokens,
             revokers: Arc::default(),
+            agent_base_tools: empty_agent_base_tools,
         }
     }
 
@@ -98,6 +104,14 @@ impl ExecutionGateService {
     #[must_use]
     pub fn with_budget_ledger(mut self, ledger: BudgetLedgerStore) -> Self {
         self.budget_ledger = Some(ledger);
+        self
+    }
+
+    /// Attaches the provider returning baseline tool names granted to every configured agent
+    /// room.
+    #[must_use]
+    pub fn with_agent_base_tools(mut self, provider: fn() -> &'static [String]) -> Self {
+        self.agent_base_tools = provider;
         self
     }
 
@@ -148,10 +162,7 @@ impl ExecutionGateService {
             }
             set
         } else {
-            let mut set: BTreeSet<String> = crate::plugins::ToolRegistry::core_agent_base_names()
-                .iter()
-                .cloned()
-                .collect();
+            let mut set: BTreeSet<String> = (self.agent_base_tools)().iter().cloned().collect();
             for baseline in policy_tools(identity.policy, identity.runtime_kind) {
                 set.insert(baseline);
             }

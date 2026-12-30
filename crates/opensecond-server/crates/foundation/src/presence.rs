@@ -1,6 +1,5 @@
 //! Which rooms the person has on screen right now ([`opensecond_api::headers::LOOKING`]), so that replies
-//! in a room being read are not pushed to the phones
-//! ([`PushService::reply`](crate::services::push::PushService::reply)).
+//! in a room being read are not pushed to the phones (`PushService::reply`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};

@@ -14,7 +14,7 @@ use reqwest::{Client, Response};
 
 /// How a client speaks HTTP.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Protocol {
+pub enum Protocol {
     /// HTTP/2 only, as Apple's push service requires.
     Http2Only,
     /// HTTP/2 or HTTP/1.1, whichever the other end offers.
@@ -23,7 +23,7 @@ pub(crate) enum Protocol {
 
 /// Why a client could not be made.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ClientError {
+pub enum ClientError {
     /// TLS could not be set up.
     #[error("TLS could not be set up")]
     Tls(#[source] rustls::Error),
@@ -38,18 +38,22 @@ pub(crate) enum ClientError {
 pub struct HttpSetupError(#[source] ClientError);
 
 /// The client the server's services share for HTTP/2 or HTTP/1.1 (a pool clones cheaply): the
-/// one [`serve`](crate::serve) makes and hands to each service it builds.
+/// one the server makes and hands to each service it builds.
 ///
 /// # Errors
 ///
 /// [`HttpSetupError`] when TLS or the client cannot be set up.
-pub(crate) fn shared_client() -> Result<Client, HttpSetupError> {
+pub fn shared_client() -> Result<Client, HttpSetupError> {
     client(Protocol::Any).map_err(HttpSetupError)
 }
 
 /// A pooled client speaking `protocol`. Plain `http://` is taken too: the Mac helper and the
 /// coding-thread app are on the person's own network, and tests use stand-ins on loopback.
-pub(crate) fn client(protocol: Protocol) -> Result<Client, ClientError> {
+///
+/// # Errors
+///
+/// [`ClientError`] when TLS or the client cannot be set up.
+pub fn client(protocol: Protocol) -> Result<Client, ClientError> {
     let mut tls = tls_config().map_err(ClientError::Tls)?;
     // A configuration given ready-made is used as it is, so it names the protocols itself.
     tls.alpn_protocols = match protocol {
@@ -73,7 +77,7 @@ pub(crate) fn client(protocol: Protocol) -> Result<Client, ClientError> {
 /// # Errors
 ///
 /// [`rustls::Error`] when the provider takes none of the safe protocol versions.
-pub(crate) fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
+pub fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
     #[expect(
         deprecated,
         reason = "ring stays the workspace TLS provider for static musl and cross-OS builds without CMake/NASM"
@@ -90,26 +94,28 @@ pub(crate) fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
 
 /// An answer's body, read up to `limit` bytes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Body {
+pub struct Body {
     /// What was read: all of it, or the first `limit` bytes.
-    pub(crate) bytes: Vec<u8>,
+    pub bytes: Vec<u8>,
     /// The body went on past `limit`; the rest was not read.
-    pub(crate) cut: bool,
+    pub cut: bool,
 }
 
 impl Body {
     /// The body as text, any bytes that aren't UTF-8 replaced.
-    pub(crate) fn text(&self) -> String {
+    #[must_use]
+    pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.bytes).into_owned()
     }
 }
 
 /// Reads `response`'s body, stopping after `limit` bytes, so a misbehaving service cannot make
 /// the server hold an answer of any size.
-pub(crate) async fn read_body(
-    mut response: Response,
-    limit: usize,
-) -> Result<Body, reqwest::Error> {
+///
+/// # Errors
+///
+/// [`reqwest::Error`] when reading a chunk from the response body fails.
+pub async fn read_body(mut response: Response, limit: usize) -> Result<Body, reqwest::Error> {
     let mut body = Body::default();
     while let Some(chunk) = response.chunk().await? {
         let room = limit - body.bytes.len();

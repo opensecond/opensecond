@@ -9,6 +9,15 @@ use opensecond_core::session::{
 use opensecond_core::{Clock, DeviceDetails, DeviceId, RandomError, RandomSource, SecretHash};
 use opensecond_db::{DbError, SessionStore};
 
+/// Minutes a device's "last seen" is given in: one in use is seen again every minute.
+pub const SEEN_MINUTES: i64 = 10;
+
+/// The last whole `minutes` minutes at or before `at`.
+fn whole_minutes(at: jiff::Timestamp, minutes: i64) -> jiff::Timestamp {
+    let second = at.as_second();
+    jiff::Timestamp::from_second(second - second.rem_euclid(minutes * 60)).unwrap_or(at)
+}
+
 /// Why a session could not be opened or renewed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -175,13 +184,8 @@ impl AuthService {
             return Ok(None);
         }
         if record.seen_is_stale(now) {
-            let bucket_changed = crate::services::state::whole_minutes(
-                record.device_seen_at,
-                crate::services::state::SEEN_MINUTES,
-            ) != crate::services::state::whole_minutes(
-                now,
-                crate::services::state::SEEN_MINUTES,
-            );
+            let bucket_changed = whole_minutes(record.device_seen_at, SEEN_MINUTES)
+                != whole_minutes(now, SEEN_MINUTES);
             if bucket_changed {
                 self.sessions.mark_seen(record.device, now).await?;
             } else {

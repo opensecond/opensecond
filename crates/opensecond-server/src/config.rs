@@ -1088,42 +1088,7 @@ pub const DARK_MODEL_KEY: &str = "dark-model-key";
 /// The off-the-record room's local model key, in the secrets directory.
 pub const DARK_LOCAL_KEY: &str = "dark-local-key";
 
-/// One machine's coding-thread app: the name the server gives the machine, and the app's MCP
-/// endpoint there.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CodingAppMachine {
-    /// The machine's name: letters, digits, `-` and `_`.
-    pub name: String,
-    /// The app's MCP endpoint, `http://` or `https://`.
-    pub url: String,
-}
-
-impl FromStr for CodingAppMachine {
-    type Err = InvalidCodingApp;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let (name, url) = text.split_once('=').ok_or(InvalidCodingApp)?;
-        let (name, url) = (name.trim(), url.trim());
-        let named = !name.is_empty()
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        let web = url.starts_with("http://") || url.starts_with("https://");
-        if named && web {
-            Ok(Self {
-                name: name.to_owned(),
-                url: url.to_owned(),
-            })
-        } else {
-            Err(InvalidCodingApp)
-        }
-    }
-}
-
-/// Not a `NAME=URL` pair.
-#[derive(Debug, thiserror::Error)]
-#[error("not NAME=URL (a name of letters, digits, - and _; an http:// or https:// URL)")]
-pub struct InvalidCodingApp;
+pub use opensecond_server_infra::coding_app::{CodingAppMachine, InvalidCodingApp};
 
 /// Where the helper on the owner's Mac is, if there is one: without it, the Mac shows as
 /// offline and "Lock now" says no helper is set up.

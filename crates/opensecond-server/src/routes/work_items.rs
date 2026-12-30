@@ -53,10 +53,10 @@ fn gate_error_response(error: &ExecutionGateError) -> Response {
     let status = match error {
         ExecutionGateError::StaleFence(_) => StatusCode::CONFLICT,
         ExecutionGateError::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
-        ExecutionGateError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
         ExecutionGateError::AgentDisabled(_) | ExecutionGateError::ToolDenied(_) => {
             StatusCode::FORBIDDEN
         }
+        ExecutionGateError::Db(_) | _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (
         status,

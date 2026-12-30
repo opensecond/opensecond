@@ -11,6 +11,7 @@ use opensecond_plugin_hands::browser::surface::Kit;
 pub use opensecond_plugin_hands::hands::*;
 use opensecond_plugin_hands::host::BrowserGateControl;
 use opensecond_plugin_hands::mac::MacHelper;
+pub use opensecond_plugin_hands::mac::MacService;
 
 use crate::services::browser::KernelHandsSettings;
 use crate::services::guard::Guard;

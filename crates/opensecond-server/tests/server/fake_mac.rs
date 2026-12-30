@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use opensecond_api::mac::ExtensionFolder;
-use opensecond_server::services::mac::{MacError, MacHealth, MacHelper};
+use opensecond_plugin_hands::mac::{MacError, MacHealth, MacHelper};
 use serde_json::Value;
 use tokio::sync::Notify;
 

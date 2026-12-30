@@ -38,7 +38,7 @@ use zeroize::Zeroizing;
 use super::http::{HttpClient, HttpError, to_axum_request};
 use super::keys::{KeyError, KeyFile, RingJwtSigner, key_error_from_signing};
 use super::{ApnsSender, Delivery, from_push_delivery, to_push_alert, to_push_env, unix_secs};
-use crate::http::Protocol;
+use opensecond_server_foundation::http::Protocol;
 
 /// The key's file name in the secrets directory.
 pub const KEY_FILE: &str = "apns-key.p8";

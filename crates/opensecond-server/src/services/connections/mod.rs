@@ -447,7 +447,7 @@ impl ConnectionHost for KernelConnectionHost {
                 return HostMacHealth::NotSetUp;
             };
             match mac.helper().health().await {
-                Err(crate::services::mac::MacError::NotSetUp) => HostMacHealth::NotSetUp,
+                Err(opensecond_plugin_hands::mac::MacError::NotSetUp) => HostMacHealth::NotSetUp,
                 Ok(_) => HostMacHealth::Online,
                 Err(_) => HostMacHealth::Offline,
             }

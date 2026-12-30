@@ -21,10 +21,6 @@ use crate::services::calls::{
     NoTranscriber, build_call_service, build_live_call_service,
 };
 use crate::services::health_data::{HealthDataService, WalkTasks, build_health_data_service};
-use crate::services::live_call::{
-    Copilot, LiveCallService, LiveTranscriber, NoCopilot, NoLiveTranscriber,
-};
-use crate::services::mac::{MacHelper, MacService};
 use crate::services::personal_tasks::PersonalTasks;
 use crate::services::tasks::TaskService;
 use crate::services::uploads::UploadService;
@@ -32,6 +28,10 @@ use crate::services::voice::{
     NoVoice, RealtimeVoice, SpeechToText, VoiceConfig, VoiceParts, VoiceService,
     build_voice_service,
 };
+use opensecond_plugin_calls::live_call::{
+    Copilot, LiveCallService, LiveTranscriber, NoCopilot, NoLiveTranscriber,
+};
+use opensecond_plugin_hands::mac::{MacHelper, MacService};
 
 /// The providers the personal services are built from; a test swaps any of them.
 #[derive(Clone, Debug)]

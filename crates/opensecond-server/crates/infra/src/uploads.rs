@@ -26,7 +26,7 @@ use opensecond_core::{Clock, RandomError, RandomSource};
 use opensecond_db::{DbError, FileStore};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use crate::services::private::PrivatePaths;
+use opensecond_server_foundation::private::PrivatePaths;
 
 /// The folder of the chat's files, beside the database file.
 pub const FOLDER: &str = "uploads";
@@ -156,7 +156,7 @@ impl UploadService {
 
     /// Underlying file metadata store.
     #[must_use]
-    pub(crate) fn store(&self) -> &FileStore {
+    pub fn store(&self) -> &FileStore {
         &self.inner.files
     }
 
@@ -253,7 +253,7 @@ impl UploadService {
     }
 
     /// Registers a file already pulled into the uploads folder (`stored_name`, e.g. from
-    /// [`crate::services::transfer::TransferService::pull`]), verifying it stays inside uploads,
+    /// `TransferService::pull`), verifying it stays inside uploads,
     /// is not private, fits [`MAX_SIZE`], and notes it in [`FileStore`].
     ///
     /// # Errors

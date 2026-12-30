@@ -82,6 +82,10 @@ impl From<AgentPermissionsError> for PermissionsFailure {
                 tracing::error!(error = %CauseChain(&db), "agent permissions could not be saved");
                 Self::Api(ApiError::Internal)
             }
+            _ => {
+                tracing::error!(%error, "agent permissions could not be saved");
+                Self::Api(ApiError::Internal)
+            }
         }
     }
 }

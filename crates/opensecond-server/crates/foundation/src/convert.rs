@@ -8,57 +8,68 @@ use jiff::Timestamp;
 use opensecond_api as api;
 
 /// The contract's room id for a domain one.
-pub(crate) fn room_to_api(room: opensecond_core::RoomId) -> api::ids::RoomId {
+#[must_use]
+pub fn room_to_api(room: opensecond_core::RoomId) -> api::ids::RoomId {
     api::ids::RoomId::from(i64::from(room))
 }
 
 /// The domain's room id for a contract one.
-pub(crate) fn room_from_api(room: api::ids::RoomId) -> opensecond_core::RoomId {
+#[must_use]
+pub fn room_from_api(room: api::ids::RoomId) -> opensecond_core::RoomId {
     opensecond_core::RoomId::from(i64::from(room))
 }
 
 /// The contract's message id for a domain one.
-pub(crate) fn message_to_api(message: opensecond_core::MessageId) -> api::ids::MessageId {
+#[must_use]
+pub fn message_to_api(message: opensecond_core::MessageId) -> api::ids::MessageId {
     api::ids::MessageId::from(i64::from(message))
 }
 
 /// The domain's message id for a contract one.
-pub(crate) fn message_from_api(message: api::ids::MessageId) -> opensecond_core::MessageId {
+#[must_use]
+pub fn message_from_api(message: api::ids::MessageId) -> opensecond_core::MessageId {
     opensecond_core::MessageId::from(i64::from(message))
 }
 
 /// The contract's queued message id for a domain one.
-pub(crate) fn queued_to_api(queued: opensecond_core::QueuedId) -> api::ids::QueuedId {
+#[must_use]
+pub fn queued_to_api(queued: opensecond_core::QueuedId) -> api::ids::QueuedId {
     api::ids::QueuedId::from(i64::from(queued))
 }
 
 /// The domain's queued message id for a contract one.
-pub(crate) fn queued_from_api(queued: api::ids::QueuedId) -> opensecond_core::QueuedId {
+#[must_use]
+pub fn queued_from_api(queued: api::ids::QueuedId) -> opensecond_core::QueuedId {
     opensecond_core::QueuedId::from(i64::from(queued))
 }
 
 /// The contract's device id for a domain one.
-pub(crate) fn device_to_api(device: opensecond_core::DeviceId) -> api::ids::DeviceId {
+#[must_use]
+pub fn device_to_api(device: opensecond_core::DeviceId) -> api::ids::DeviceId {
     api::ids::DeviceId::from(i64::from(device))
 }
 
 /// The contract's task id for a domain one.
-pub(crate) fn task_to_api(task: opensecond_core::task::TaskId) -> api::ids::TaskId {
+#[must_use]
+pub fn task_to_api(task: opensecond_core::task::TaskId) -> api::ids::TaskId {
     api::ids::TaskId::new(task.get())
 }
 
 /// The contract's project id for a domain one.
-pub(crate) fn project_to_api(project: opensecond_core::task::ProjectId) -> api::ids::ProjectId {
+#[must_use]
+pub fn project_to_api(project: opensecond_core::task::ProjectId) -> api::ids::ProjectId {
     api::ids::ProjectId::new(project.get())
 }
 
 /// The domain's task id for a contract one.
-pub(crate) fn task_from_api(task: api::ids::TaskId) -> opensecond_core::task::TaskId {
+#[must_use]
+pub fn task_from_api(task: api::ids::TaskId) -> opensecond_core::task::TaskId {
     opensecond_core::task::TaskId::new(task.get())
 }
 
 /// An instant as the contract writes it: `2026-11-24T21:57:53.410Z`.
-pub(crate) fn timestamp_to_api(instant: Timestamp) -> api::time::Timestamp {
+#[must_use]
+pub fn timestamp_to_api(instant: Timestamp) -> api::time::Timestamp {
     api::time::Timestamp::new(instant.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
 }
 

@@ -3,29 +3,18 @@
 //! `opensecond-db` adapter (`BackupStore`, `SettingStore`, integrity verification) bridging to
 //! `crate::identity::Machine`.
 
-pub mod archive;
-pub mod crypto;
-pub mod host;
-mod http;
-pub mod service;
+pub use opensecond_server_infra::workspace_transfer::*;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
 use futures_util::future::BoxFuture;
-pub use host::{
-    ExportAuth, NoWorkspaceHooks, NoWorkspaceStorage, WorkspaceHooks, WorkspaceIdentity,
-    WorkspaceStorage, WorkspaceStorageError,
-};
 use opensecond_core::{Clock, RandomSource};
 use opensecond_db::{
     BackupStore, Database, DatabaseUrl, MACHINE_ID, PRIMARY_MACHINE_ID, SettingStore,
     WORKSPACE_ROLE,
 };
 use opensecond_identity::{MachineId, MachineName, RelayDomain, SecretKey};
-pub use service::{
-    JoinPrimaryParams, WorkspaceTransferDeps, WorkspaceTransferError, WorkspaceTransferService,
-};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{RelayUplink, ServeConfig};

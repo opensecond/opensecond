@@ -30,7 +30,6 @@ use crate::services::family::{FamilyDirectory, FamilyService, RoomReminders};
 use crate::services::guard::Guard;
 use crate::services::jobs::JobService;
 use crate::services::live::LiveHub;
-use crate::services::mac::MacHelper;
 use crate::services::machines::MachineService;
 use crate::services::paired_runners::PairedRunners;
 use crate::services::plan::PlanService;
@@ -47,6 +46,7 @@ use crate::services::theme::ThemeService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::{Roots, TransferParts, TransferService};
 use crate::services::workers_view::AssistantTasks;
+use opensecond_plugin_hands::mac::MacHelper;
 
 pub(super) struct BindContext<'a> {
     pub(super) db: &'a Database,

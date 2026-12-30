@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/hands", "crates/*", "plugins/*", "xtask"]
+members = ["apps/hands", "crates/*", "crates/opensecond-server/crates/*", "plugins/*", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -48,6 +48,9 @@ opensecond-plugin-theme = { path = "plugins/theme" }
 opensecond-plugin-voice = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
 opensecond-plugin-wake = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
 opensecond-sealed = { path = "crates/opensecond-sealed" }
+opensecond-server-foundation = { path = "crates/opensecond-server/crates/foundation" }
+opensecond-server-infra = { path = "crates/opensecond-server/crates/infra" }
+opensecond-server-security = { path = "crates/opensecond-server/crates/security" }
 
 opensecond-ground = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-revision = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }

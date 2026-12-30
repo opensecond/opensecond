@@ -17,7 +17,6 @@ use crate::services::coding_app::{CodingThreadApp, NoCodingApp};
 use crate::services::dark::DarkModels;
 use crate::services::family::{FamilyDirectory, NoFamily, NoReminders, RoomReminders};
 use crate::services::guard::{GuardConfig, Judge, NoJudge, RepoRemotes};
-use crate::services::mac::{MacHelper, NoMacHelper};
 use crate::services::messaging::MessagingDeps;
 use crate::services::personal::PersonalDependencies;
 use crate::services::push::PushSenders;
@@ -27,6 +26,7 @@ use crate::services::scheduled::ScheduleSource;
 use crate::services::talk::{Assistant, Silent};
 use crate::services::tasks::{Ffmpeg, TaskWorkers, Thumbnailer};
 use crate::services::workers_view::{AssistantTasks, NoWorkers as NoWorkerViews, WorkerSessions};
+use opensecond_plugin_hands::mac::{MacHelper, NoMacHelper};
 
 /// What the services are built from, besides the database: the dependencies a test swaps.
 #[derive(Clone, Debug)]

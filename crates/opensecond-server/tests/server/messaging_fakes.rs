@@ -16,8 +16,8 @@ use axum::body::Bytes;
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::RoomId;
+use opensecond_plugin_hands::mac::MacError;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::mac::MacError;
 use opensecond_server::services::messaging::MessagingDeps;
 use opensecond_server::services::messaging::gmail::{GoogleAnswer, GoogleApi};
 use opensecond_server::services::messaging::hooks::{

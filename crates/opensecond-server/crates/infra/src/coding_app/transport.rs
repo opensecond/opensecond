@@ -13,9 +13,8 @@ use opensecond_mcp_client::{
 use reqwest::{Client, Method};
 use serde::Deserialize;
 
-use super::CodingAppError;
-use crate::config::CodingAppMachine;
-use crate::http::{ClientError, Protocol, client, read_body};
+use super::{CodingAppError, CodingAppMachine};
+use opensecond_server_foundation::http::{ClientError, Protocol, client, read_body};
 
 /// How long the session's opening may take.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -51,10 +50,9 @@ impl McpHttpTransport for ReqwestTransport {
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
-        let response = builder
-            .send()
-            .await
-            .map_err(|error| TransportError::new(crate::error::chain(&error)))?;
+        let response = builder.send().await.map_err(|error| {
+            TransportError::new(opensecond_server_foundation::error_chain(&error))
+        })?;
         let status = response.status().as_u16();
         let headers = response
             .headers()
@@ -66,9 +64,9 @@ impl McpHttpTransport for ReqwestTransport {
                     .map(|val| (name.as_str().to_owned(), val.to_owned()))
             })
             .collect::<Vec<_>>();
-        let body = read_body(response, ANSWER_LIMIT)
-            .await
-            .map_err(|error| TransportError::new(crate::error::chain(&error)))?;
+        let body = read_body(response, ANSWER_LIMIT).await.map_err(|error| {
+            TransportError::new(opensecond_server_foundation::error_chain(&error))
+        })?;
         if body.cut {
             return Err(TransportError::new(format!(
                 "an answer over {ANSWER_LIMIT} bytes"

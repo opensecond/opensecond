@@ -13,19 +13,18 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use http::HttpSetupError;
 use opensecond_core::{OsRandom, SystemClock};
 use opensecond_db::{Database, DbError};
+pub use opensecond_server_foundation::http::HttpSetupError;
+pub use opensecond_server_foundation::{convert, http};
 use tokio::net::TcpListener;
 
 pub mod app;
 pub mod archive_imports;
 pub mod close_stale;
 pub mod config;
-mod convert;
 pub mod error;
 mod extract;
-mod http;
 pub mod identity;
 pub mod link;
 pub mod mcp;
@@ -55,14 +54,14 @@ use config::{
     VoiceSettings,
 };
 use identity::{KeyFileError, Machine};
+use opensecond_plugin_calls::live_call::{LiveTranscriber, NoLiveTranscriber, ResidentTranscriber};
+use opensecond_plugin_hands::mac::{HttpMacHelper, MacHelper, NoMacHelper};
 use services::calendar::{CalendarProvider, HttpMacCalendar, NoCalendar};
 use services::calls::{CallTranscriber, CallsConfig, CommandTranscriber, NoTranscriber};
 use services::coding_app::McpCodingApp;
 use services::dark::DarkModels;
 use services::dark::chat_model::{ChatModel, NoChatModel, OpenAiChat};
 use services::family::{HttpFamilyDirectory, NoFamily};
-use services::live_call::{LiveTranscriber, NoLiveTranscriber, ResidentTranscriber};
-use services::mac::{HttpMacHelper, MacHelper, NoMacHelper};
 use services::pairing::{CodeMaker, IssuedCode, PairingError, PairingService};
 use services::personal::PersonalDependencies;
 use services::push::PushSenders;
@@ -147,7 +146,7 @@ pub enum RunError {
     CodingApp(#[from] services::coding_app::CodingAppSetupError),
     /// The Mac helper's client could not be made.
     #[error("cannot set up the Mac helper")]
-    MacHelper(#[from] services::mac::MacSetupError),
+    MacHelper(#[from] opensecond_plugin_hands::mac::MacSetupError),
     /// The HTTP client the services share could not be made.
     #[error("cannot set up the HTTP client")]
     Http(#[from] HttpSetupError),
