@@ -1,4 +1,4 @@
-import { createScreenSessionClient } from "@opensecond/ext-cloud-vm/api";
+import { createScreenSessionClient } from "@opensecond/ext-screen/api";
 import type { OpenSecondHttp } from "../http";
 import type { ScreenSessionsPage } from "../types";
 import { toHostHttp } from "./hostHttp";

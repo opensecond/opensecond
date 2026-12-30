@@ -177,7 +177,7 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginSe
         db,
         clock,
         &ui.stopping,
-        &ui.theme,
+        ui.theme.as_ref(),
         SideParts {
             dark: deps.dark.clone(),
             family_directory: Arc::clone(&deps.family_directory),
@@ -280,9 +280,10 @@ fn bind_ui_appearance_plugins(f: &Foundation, ui: &UiServices, services: &mut Pl
     if let Some(plugin) = f
         .plugins
         .plugin_as::<opensecond_plugin_theme::ThemePlugin>(opensecond_plugin_theme::THEME_PLUGIN_ID)
+        && let Some(theme) = ui.theme.as_ref()
     {
-        plugin.bind_service(ui.theme.clone());
-        services.insert(ui.theme.clone());
+        plugin.bind_service(theme.clone());
+        services.insert(theme.clone());
     }
     if let Some(plugin) = f
         .plugins
@@ -635,7 +636,7 @@ fn side_apps(
     db: &Database,
     clock: &Arc<dyn Clock>,
     stopping: &CancellationToken,
-    theme: &ThemeService,
+    theme: Option<&ThemeService>,
     parts: SideParts,
     dark_plugin: Option<&opensecond_plugin_dark::DarkPlugin>,
 ) -> (DarkService, FamilyService) {
@@ -652,7 +653,7 @@ fn side_apps(
         Arc::clone(clock),
         parts.family_directory,
         parts.room_reminders,
-        theme.clone(),
+        theme.cloned(),
     );
     (dark, family)
 }

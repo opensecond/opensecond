@@ -3,7 +3,6 @@ import { CloudVmCard, LiveScreenModal } from "@opensecond/ext-cloud-vm/desktop";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudVmSnapshot, CreateScreenSessionResponse, ScreenSessionSnapshot } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
-import { getDesktopHostHttpForClient } from "@/plugins/hostHttp.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
@@ -173,14 +172,23 @@ describe("LiveScreenModal", () => {
     const store = createWorkspaceStore({ fetchImpl: wrappedFetch, demoMode: null });
     await store.getState().connect({ primaryUrl: "http://127.0.0.1:18990", accessToken: "test-access-token" });
     const client = store.getState().getClient();
-    const http = client ? getDesktopHostHttpForClient(client) : null;
+    expect(client).not.toBeNull();
 
     const onOpenChange = vi.fn();
     render(
       <ThemeProvider>
         <ToastProvider>
           <WorkspaceStoreProvider value={store}>
-            <LiveScreenModal open vm={SAMPLE_VM} http={http} onOpenChange={onOpenChange} />
+            <LiveScreenModal
+              open
+              vm={SAMPLE_VM}
+              createScreenSession={(req) => client!.createScreenSession(req)}
+              sendScreenSignal={(id, req) => client!.sendScreenSignal(id, req)}
+              takeoverScreenSession={(id, req) => client!.takeoverScreenSession(id, req)}
+              handbackScreenSession={(id, req) => client!.handbackScreenSession(id, req)}
+              closeScreenSession={(id) => client!.closeScreenSession(id)}
+              onOpenChange={onOpenChange}
+            />
           </WorkspaceStoreProvider>
         </ToastProvider>
       </ThemeProvider>,

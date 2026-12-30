@@ -34,6 +34,24 @@ export function DesktopCalendarPage() {
     store.getState().navigate({ kind: "connections" });
   }, [store]);
 
+  const listScheduled = useCallback(
+    (signal?: AbortSignal) => {
+      const client = store.getState().getClient();
+      if (!client) return Promise.resolve({ items: [] });
+      return client.listScheduled(signal);
+    },
+    [store],
+  );
+
+  const sendPrompt = useCallback(
+    (room: number, text: string) => {
+      const client = store.getState().getClient();
+      if (!client) return Promise.reject(new Error("Assistant is not connected"));
+      return client.postTalk({ room, text, files: [] });
+    },
+    [store],
+  );
+
   return (
     <CalendarPage
       http={http}
@@ -42,6 +60,8 @@ export function DesktopCalendarPage() {
       demo={demo}
       previewPage={PREVIEW_CALENDAR}
       previewScheduled={PREVIEW_SCHEDULED.items}
+      listScheduled={isPreview ? undefined : listScheduled}
+      sendPrompt={isPreview ? undefined : sendPrompt}
       onOpenTask={handleOpenTask}
       onOpenProject={handleOpenProject}
       onOpenConnections={handleOpenConnections}

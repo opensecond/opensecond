@@ -21,32 +21,32 @@ opensecond-client = { path = "crates/opensecond-client" }
 opensecond-core = { path = "crates/opensecond-core" }
 opensecond-db = { path = "crates/opensecond-db" }
 opensecond-identity = { path = "crates/opensecond-identity" }
-opensecond-plugin-beliefs = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-briefings = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-calendar = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-calls = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-compact = { path = "plugins/compact" }
-opensecond-plugin-connections = { path = "plugins/connections" }
-opensecond-plugin-connectors = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-dark = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-family = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-focus = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-hands = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-health = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
+opensecond-plugin-beliefs = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-briefings = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-calendar = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-calls = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-compact = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-connections = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-connectors = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-dark = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-family = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-focus = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-hands = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-health = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
 opensecond-plugin-lab = { path = "plugins/lab" }
 opensecond-plugin-memory = { path = "plugins/memory" }
-opensecond-plugin-messaging = { path = "plugins/messaging" }
-opensecond-plugin-notes = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-onboarding = { path = "plugins/onboarding" }
-opensecond-plugin-ops = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-perceive = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-provisioning = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-routines = { path = "plugins/routines" }
-opensecond-plugin-screen = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
+opensecond-plugin-messaging = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-notes = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-onboarding = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-ops = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-perceive = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-provisioning = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-routines = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-screen = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
 opensecond-plugin-sdk = { path = "crates/opensecond-plugin-sdk" }
-opensecond-plugin-theme = { path = "plugins/theme" }
-opensecond-plugin-voice = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
-opensecond-plugin-wake = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
+opensecond-plugin-theme = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-voice = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
+opensecond-plugin-wake = { git = "https://github.com/opensecond/extensions", rev = "cf67467d11b385c012038988b72fa5b568e208df", default-features = false }
 opensecond-sealed = { path = "crates/opensecond-sealed" }
 opensecond-server-agents = { path = "crates/opensecond-server/crates/agents" }
 opensecond-server-chat = { path = "crates/opensecond-server/crates/chat" }
@@ -59,12 +59,10 @@ opensecond-ground = { git = "https://github.com/opensecond/cognition", rev = "f8
 opensecond-revision = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-focus = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-perceive = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
-opensecond-compact = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-mnemonic = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-scope = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-route = { git = "https://github.com/opensecond/cognition", rev = "f8e8d9055512360217135c0fa2eee64f79186150", default-features = false }
 opensecond-connector-core = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
-opensecond-connector-github = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
 opensecond-connector-mcp = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
 opensecond-connector-oauth = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
 opensecond-connector-gmail = { git = "https://github.com/opensecond/connectors", rev = "7efce1da3d4c7ec8b4ed754b5c1d61480ea6da08", default-features = false }
@@ -244,4 +242,5 @@ strip = true
 [patch."https://github.com/opensecond/opensecond"]
 opensecond-api = { path = "crates/opensecond-api" }
 opensecond-core = { path = "crates/opensecond-core" }
+opensecond-identity = { path = "crates/opensecond-identity" }
 opensecond-plugin-sdk = { path = "crates/opensecond-plugin-sdk" }

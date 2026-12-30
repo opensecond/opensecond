@@ -105,7 +105,7 @@ pub(super) struct Foundation {
 pub(super) struct UiServices {
     pub(super) room_context: crate::services::room_context::RoomContextService,
     pub(super) display: DisplayService,
-    pub(super) theme: ThemeService,
+    pub(super) theme: Option<ThemeService>,
     pub(super) ember_name: EmberNameService,
     pub(super) agent_permissions: AgentPermissionsService,
     pub(super) ember_models: crate::services::ember_model::EmberModels,
@@ -163,7 +163,7 @@ struct ExecAndUrls {
 struct DisplayAndPush {
     room_context: crate::services::room_context::RoomContextService,
     display: DisplayService,
-    theme: ThemeService,
+    theme: Option<ThemeService>,
     ember_name: EmberNameService,
     agent_permissions: AgentPermissionsService,
     ember_models: crate::services::ember_model::EmberModels,
@@ -538,8 +538,12 @@ fn build_display_and_push(
     .with_turn_log(db.turn_usage());
     let display = DisplayService::new(db.settings(), db.log(), Arc::clone(clock))
         .with_task_plans(deps.task_plans);
-    let theme =
-        crate::services::theme::build_theme_service(db.settings(), db.log(), Arc::clone(clock));
+    let theme = f
+        .plugins
+        .has_plugin(opensecond_plugin_theme::THEME_PLUGIN_ID)
+        .then(|| {
+            crate::services::theme::build_theme_service(db.settings(), db.log(), Arc::clone(clock))
+        });
     let ember_name = EmberNameService::new(db.settings(), db.log(), Arc::clone(clock));
     let agent_permissions = AgentPermissionsService::new(
         db.settings(),

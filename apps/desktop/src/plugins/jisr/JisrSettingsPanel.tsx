@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { createJisrDeclarativeViewProvider } from "@opensecond/ext-jisr/view";
+import { createJisrDeclarativeViewProvider } from "@opensecond/ext-connectors/view";
 import { DeclarativeExtensionView } from "@/plugins/DeclarativeExtensionView.tsx";
 import { getDesktopHostHttpForClient } from "@/plugins/hostHttp.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
