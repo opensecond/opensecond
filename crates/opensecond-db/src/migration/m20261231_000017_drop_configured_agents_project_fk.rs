@@ -83,6 +83,14 @@ const AGENT_SELECT_PASS1: &str = "\
     visibility_mode, escalation_policy, escalation_note, max_concurrent_threads, \
     role, notification_mode";
 
+const AGENT_SELECT_PASS1_RESTORE_FK: &str = "\
+    id, name, persona, principal, dm_room_id, \
+    CASE WHEN project_id IN (SELECT id FROM projects) THEN project_id ELSE NULL END, \
+    spend_cap_cents, spend_currency, enabled, worker_shell, created_at, updated_at, \
+    session_scope, home_space, principal_kind, NULL, budget_limit_cents, budget_spent_cents, \
+    visibility_mode, escalation_policy, escalation_note, max_concurrent_threads, \
+    role, notification_mode";
+
 fn sql(text: impl Into<String>) -> Statement {
     Statement::from_string(DbBackend::Sqlite, text.into())
 }
@@ -420,9 +428,14 @@ async fn rebuild_configured_agents(
     .await?;
 
     // Pass 1: insert every row with reports_to = NULL for order-independent self-FK safety.
+    let select_pass1 = if keep_projects_fk {
+        AGENT_SELECT_PASS1_RESTORE_FK
+    } else {
+        AGENT_SELECT_PASS1
+    };
     conn.execute_raw(sql(format!(
         "INSERT INTO configured_agents_new ({AGENT_COLUMNS}) \
-         SELECT {AGENT_SELECT_PASS1} FROM configured_agents"
+         SELECT {select_pass1} FROM configured_agents"
     )))
     .await?;
 

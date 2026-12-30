@@ -190,6 +190,7 @@ pub(crate) struct Inner {
     pub(super) execution: ExecutionKernel,
     pub(super) runners: RunnerKernel,
     pub(super) plugins: PluginRegistry,
+    pub(super) runtime_extensions: crate::plugins::RuntimeExtensionLoader,
 }
 
 #[derive(Clone, Debug)]

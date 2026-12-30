@@ -582,4 +582,25 @@ describe("PluginSlot and PluginRouteScreen lazy activationEvents", () => {
       for (const effect of hookCtx.effects) effect();
     }).not.toThrow();
   });
+
+  it("ignores Object.prototype icon names like toString and constructor safely", () => {
+    const provider: DeclarativeViewProvider = {
+      subscribe: () => () => undefined,
+      getDocument: () => ({
+        id: "proto-icon-doc",
+        title: "Proto Test",
+        nodes: [
+          { kind: "list_row", id: "r1", title: "Row 1", icon: "toString" },
+          { kind: "list_row", id: "r2", title: "Row 2", icon: "constructor" },
+          { kind: "list_row", id: "r3", title: "Row 3", icon: "__proto__" },
+        ],
+      }),
+    };
+    const html = render(<DeclarativeExtensionView provider={provider} />);
+    expect(html).toContain("Row 1");
+    expect(html).toContain("Row 2");
+    expect(html).toContain("Row 3");
+    expect(html).not.toContain('data-icon="toString"');
+    expect(html).not.toContain('data-icon="constructor"');
+  });
 });

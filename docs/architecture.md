@@ -31,9 +31,10 @@ opensecond/
 │   ├── mobile/           React Native app, iOS and Android
 │   └── web/              web app, TypeScript and React
 ├── crates/
-│   ├── opensecond-server/      the server: an axum binary, and the OpenAPI document it serves
+│   ├── opensecond-server/      the server microkernel shell: routes, MCP tools, plugin wiring, OpenAPI
+│   │   └── crates/             6 strict-DAG internal server crates (foundation, security, infra, chat, tasks, agents)
 │   ├── opensecond-core/        domain logic, no I/O
-│   ├── opensecond-db/          SeaORM entities and migrations
+│   ├── opensecond-db/          SeaORM entities and migrations (zero Core->Plugin SQL FKs or JOINs)
 │   ├── opensecond-api/         request and response types, the OpenAPI schemas
 │   ├── opensecond-client/      blocking Rust HTTP client for the CLI and tests
 │   ├── opensecond-cli/         the `opensecond` command line, on opensecond-client
@@ -42,28 +43,10 @@ opensecond/
 │   ├── opensecond-sealed/      sealed sessions: the Noise handshake, records and CPace pairing, no I/O
 │   ├── opensecond-runner/      the runner: runs coding-agent sessions on each machine for the server
 │   ├── opensecond-acp/         one Agent Client Protocol client: an agent process over stdio
-│   └── opensecond-plugin-sdk/  narrow SDK contracts between the server microkernel and built-in plugins
-├── plugins/                    built-in microkernel plugins (opensecond-plugin-*, workspace glob plugins/*)
-│   ├── beliefs/                grounding and belief revision plugin
-│   ├── briefings/              meeting prep, nightly rollups, and report digests
-│   ├── calendar/               calendar day/week/month view, reminders, and cloud/Mac bridge
-│   ├── calls/                  recorded-call pipelines, live rolling transcripts, and copilot hints
-│   ├── compact/                observation masking and session compaction trigger
-│   ├── connectors/             inbound external connector bridge
-│   ├── dark/                   off-the-record room orchestration and routing policy
-│   ├── family/                 shared-home member directory, room reminders, and family endpoints
-│   ├── focus/                  attention stack, turn routing, and task-plan DAG
-│   ├── hands/                  browser CDP/desk automation, Chrome relay, and Mac helper integration
-│   ├── health/                 health and screen-time ingestion and cues
-│   ├── memory/                 retrieval, profile synthesis, and learning observations
-│   ├── messaging/              Slack, Gmail, IMAP, WhatsApp, voice notes, routing, and send guardrails
-│   ├── notes/                  owner quick notes, daily diary entries, and diary search bridge
-│   ├── onboarding/             guided First Steps checklist and cards
-│   ├── perceive/               local/hosted relevance perception gate
-│   ├── routines/               daily/weekly routines, quiet hours, and schedule-source projection
-│   ├── theme/                  cross-device colour/typography theme preferences and contrast checks
-│   ├── voice/                  realtime voice calls, voice asks, and dictation transcription
-│   └── wake/                   Value of Computation gate on event wakes
+│   └── opensecond-plugin-sdk/  narrow SDK contracts & generic sockets between Core and plugins
+├── plugins/                    in-tree microkernel plugins (currently only `lab` & `memory`; 24 extracted plugins live in `opensecond/extensions`)
+│   ├── lab/                    offline evaluation and calibration inspection plugin
+│   └── memory/                 retrieval, profile synthesis, and learning observations
 ├── packages/             TypeScript packages, one pnpm workspace
 │   ├── api-types/        TS schemas generated from the server's OpenAPI document
 │   ├── client-api/       shared HTTP/SSE transport and REST endpoint facades
@@ -194,53 +177,38 @@ must be named `opensecond-plugin-<short-name>`, and neither the SDK nor any plug
 directly, transitively, in dev-dependencies, or in build-dependencies on `opensecond-server`,
 `opensecond-db`, or sibling plugins.
 
-### Microkernel Core (`crates/opensecond-server`)
+### Microkernel Core (`crates/opensecond-server` & `crates/opensecond-server/crates/*`)
 
-- **Context Nodes, Rooms, and Scopes:** room lifecycle, conversation tree, Space ownership, pins,
-  uploads, and per-room context tracking.
-- **Actors, Auth, ReBAC, and Guardrails:** device pairing, sessions, agent permissions, approval
-  gates, outward-action guardrails, and secret links.
-- **Work Contracts, Tasks, Threads, Runners, and Workers:** task board/plans, task threads, runner
-  pairing/links, worker orchestration, and coding-agent session transport.
-- **Compute, Providers, and Pools:** provider instances, failover pools, routing policies, and
-  built-in AI switching.
-- **Event Bus, Live, and State:** `LiveHub` SSE, `GET /api/state`, `POST /api/settings`, activity
-  log, and durable scheduling seams.
-- **Plugin Host:** `PluginRegistry`, `HookBus`, `ToolRegistry`, `KernelEventBus`, isolated
-  `plugin_<id>_*` SQLite storage handles, and external plugin adapter.
-- **Sealed Relay Uplink & Connections Gate:** `uplink/`, `sealed/`, OAuth/vault token handling,
-  Space-scoped connection routing, and dependency outage tracking.
+`crates/opensecond-server` is partitioned into a thin assembly shell plus 6 strict-DAG internal crates
+(`foundation` L0, `security` L1, `infra` L1, `chat` L2, `tasks` L2, `agents` L2), locked permanently
+by `internal_server_crates_follow_strict_dag` and `workspace_dependency_graph_is_acyclic` in
+`crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs`:
 
-### Built-in Plugins (`plugins/*`, 20 crates)
+- **Context Nodes, Spaces, Rooms, Threads & Generic Message Blocks:** Space isolation (`/api/spaces/*`),
+  room lifecycle, conversation tree, pins, uploads, and plugin-registered message block renderers.
+- **Security, Identity, Vault, ReBAC & Guardrails:** device pairing, sessions, agent permissions,
+  vault/OAuth broker, approval gates, outward-action guardrails, inbound MCP auth, and secret links.
+- **Generic Agent Runs, Compute, Backup & Quiet Policy:** `CoreRunService`, runner pairing/registry,
+  provider failover pools, workspace export/restore/join-primary, and quiet-hours policy.
+- **Extension Host Sockets & Runtime Loader:** `PluginRegistry`, `HookBus` (`Run*`, `RoomDeleted`,
+  `SpaceDeleted`), dynamic `ToolRegistry`, `PluginServiceMap`, `PluginStateRegistry`, FTS5
+  `search_docs`, `room_badges`, `NeedsYouContributor`, isolated `plugin_<id>_*` SQLite storage,
+  and the zero-recompile runtime directory loader (`~/.opensecond/extensions/<name>/`,
+  `/api/plugins/runtime{,/reload,/{id}/view}` + `syncRuntimeExtensions` in `@opensecond/client-kernel`).
+- **CI Deletion Test (`crates/opensecond-server/tests/plugin_deletion.rs`):** proves deleting
+  `tasks` (or all optional plugins) leaves Core compiling, migrating, booting, chatting, and running
+  background agents cleanly with zero errors.
 
-| Plugin | Crate | Owned Domain | Route Prefix / Surface |
-| --- | --- | --- | --- |
-| `beliefs` | `opensecond-plugin-beliefs` | Grounding and belief revision | `/api/plugins/beliefs` |
-| `briefings` | `opensecond-plugin-briefings` | Meeting prep, nightly rollups, report digests | `/api/plugins/briefings`, hooks, MCP tools |
-| `calendar` | `opensecond-plugin-calendar` | Calendar day/week/month view, reminders, focus blocks, cloud/Mac bridge | `/api/calendar`, MCP tools (`calendar`, `reminders`, `add_event`, `add_reminder`) |
-| `calls` | `opensecond-plugin-calls` | Recorded-call pipelines, live rolling transcripts, copilot hints, transcript parsing | `/api/calls` (`/api/calls/*`), MCP tools (`mac_record`, `call_transcribe`) |
-| `compact` | `opensecond-plugin-compact` | Observation masking and session compaction trigger | `/api/plugins/compact`, `before_turn_compact` |
-| `connectors` | `opensecond-plugin-connectors` | Inbound external connector bridge | `/api/plugins/jisr`, webhooks, MCP tools |
-| `dark` | `opensecond-plugin-dark` | Off-the-record room orchestration and routing policy | `/api/plugins/dark` (zero tools/hooks) |
-| `family` | `opensecond-plugin-family` | Shared-home member directory, room reminders, family endpoints | `/family` (`/family/*`, currently `501` while gated off) |
-| `focus` | `opensecond-plugin-focus` | Attention stack, turn routing, task-plan DAG | `/api/plugins/focus`, hooks, MCP tools |
-| `hands` | `opensecond-plugin-hands` | CDP/desk browser automation, Chrome profile discovery and relay, Mac helper | `/api/browser` (`/api/browser/*`, `/api/chrome/*`, `/chrome/*`, `/api/mac/*`), 25 `browser_*`/`chrome_pair`/`mac_*` MCP tools |
-| `health` | `opensecond-plugin-health` | Health and screen-time ingestion and cues | `/api/plugins/health`, hooks, MCP tools |
-| `memory` | `opensecond-plugin-memory` | Retrieval, profile synthesis, learning observations | `/api/plugins/memory`, hooks, MCP tools |
-| `messaging` | `opensecond-plugin-messaging` | Slack, Gmail, IMAP, WhatsApp, voice notes, intake routing, send guardrails | `/api/whatsapp` (`/api/whatsapp`, `/api/whatsapp/in`, `/wa/{token}`, `/gmail/callback`), 18 messaging MCP tools |
-| `notes` | `opensecond-plugin-notes` | Owner quick notes, daily diary entries, note search bridge | `/api/notes`, MCP tools (`notes`, `note_search`, `diary_write`) |
-| `onboarding` | `opensecond-plugin-onboarding` | Guided First Steps checklist and chat cards | `/api/onboarding`, hooks, `show_onboarding_card` |
-| `perceive` | `opensecond-plugin-perceive` | Local/hosted relevance perception gate | `/api/plugins/perceive`, hooks, MCP tools |
-| `routines` | `opensecond-plugin-routines` | Daily/weekly routine schedules, quiet hours, schedule-source projection | MCP tool (`set_routines`), `AssistantSchedule` |
-| `theme` | `opensecond-plugin-theme` | Cross-device colour/typography theme preferences, contrast validation | `/api/theme`, MCP tool (`theme`) |
-| `voice` | `opensecond-plugin-voice` | Realtime voice calls, voice asks, streaming dictation transcription | `/api/voice` (`/api/voice/*`, `/api/transcribe`) |
-| `wake` | `opensecond-plugin-wake` | Value of Computation gate on event wakes | `/api/plugins/wake`, `wake_gate` |
+### Extracted & In-Tree Plugins (`24` in `opensecond/extensions` + `2` in-tree)
 
-### Vertical Extraction Roadmap Status
-
-Complete: all 20 built-in microkernel plugins live in isolated crates under `plugins/*` with zero
-dependency on `opensecond-server`, `opensecond-db`, or sibling plugins. `crates/opensecond-server`
-now acts strictly as a thin microkernel host and adapter layer for every vertical domain.
+24 optional server plugins (`beliefs`, `briefings`, `calendar`, `calls`, `compact`, `connections`,
+`connectors`, `dark`, `family`, `focus`, `hands`, `health`, `messaging`, `notes`, `onboarding`,
+`ops`, `perceive`, `provisioning`, `routines`, `screen`, `tasks`, `theme`, `voice`, `wake`) live
+in [`opensecond/extensions`](https://github.com/opensecond/extensions) alongside 19 client extension
+packages (`@opensecond/ext-*`, wired into Desktop and Mobile with Tier-1 declarative JSON parity).
+Only `plugins/lab` and `plugins/memory` remain in-tree. All plugins compile with zero dependency on
+`opensecond-server`, `opensecond-db`, or sibling plugins, and Core `opensecond-db` has zero
+Core-to-Plugin SQL FKs, zero SQL `JOIN`s into `thread_work`, and zero `plugin_*` queries.
 
 ## Status
 

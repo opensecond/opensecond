@@ -1,4 +1,14 @@
-import type { ClientActivationEvent, ClientKernel, ClientPlugin, ClientPluginManifest } from "@opensecond/client-kernel";
+import {
+  createRuntimeExtensionClient,
+  syncRuntimeExtensions,
+  type ClientActivationEvent,
+  type ClientKernel,
+  type ClientPlugin,
+  type ClientPluginManifest,
+  type HostHttpClient,
+  type SyncRuntimeExtensionsOptions,
+  type SyncRuntimeExtensionsResult,
+} from "@opensecond/client-kernel";
 import { BRIEFINGS_PLUGIN_ID, createBriefingsManifest } from "@opensecond/ext-briefings/manifest";
 import { COMPACT_PLUGIN_ID, createCompactManifest } from "@opensecond/ext-compact/manifest";
 import { JISR_PLUGIN_ID, createJisrManifest } from "@opensecond/ext-connectors/manifest";
@@ -263,6 +273,22 @@ const DECLARATIVE_MOBILE_EXTENSIONS: readonly DeclarativeMobileExtensionEntry[] 
     },
   },
 ];
+
+const runtimeExtensionIdsByKernel = new WeakMap<ClientKernel, Set<string>>();
+
+/** Fetches `/api/plugins/runtime` and synchronizes drop-in runtime extensions onto a Mobile kernel. */
+export function syncMobileRuntimeExtensions(
+  kernel: ClientKernel,
+  http: HostHttpClient,
+  options: SyncRuntimeExtensionsOptions = {},
+): Promise<SyncRuntimeExtensionsResult> {
+  const existing = runtimeExtensionIdsByKernel.get(kernel);
+  const trackedIds = options.trackedIds ?? existing ?? new Set<string>();
+  if (!options.trackedIds && !existing) {
+    runtimeExtensionIdsByKernel.set(kernel, trackedIds);
+  }
+  return syncRuntimeExtensions(kernel, createRuntimeExtensionClient(http), { ...options, trackedIds });
+}
 
 /** Registers all 10 Tier-1 + Tasks declarative Mobile extensions lazily on `kernel`. */
 export function registerLazyMobileDeclarativeExtensions(kernel: ClientKernel): void {

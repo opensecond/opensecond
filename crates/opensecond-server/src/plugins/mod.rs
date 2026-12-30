@@ -11,6 +11,7 @@ pub mod health;
 pub mod hook_bus;
 pub mod ops_host;
 pub mod readers;
+pub mod runtime_loader;
 pub mod sockets;
 pub mod tool_registry;
 pub mod work_evidence;
@@ -55,6 +56,7 @@ pub use readers::{
     KernelMemoryReader, KernelOnboardingHost, KernelRoomReader, KernelTaskReader, KernelTurnReader,
     KernelWorkspaceReadinessReader,
 };
+pub use runtime_loader::RuntimeExtensionLoader;
 pub use sockets::{
     KernelCoreRunService, KernelRoomBadges, KernelSearchIndex, NoopCoreRunService,
     PluginStateRegistry,

@@ -55,6 +55,7 @@ mod picker;
 mod pins;
 mod plugins;
 mod plugins_external;
+mod plugins_runtime;
 mod pools;
 mod proposals;
 mod providers;
@@ -203,6 +204,10 @@ const BEARER: &str = "bearer";
         opensecond_api::builds::RecordBuildProvenanceRequest,
         opensecond_api::builds::ReleaseBuildView,
         opensecond_api::builds::RecordBuildProvenanceResponse,
+        crate::plugins::runtime_loader::RuntimeUiSlotDecl,
+        crate::plugins::runtime_loader::RuntimeExtensionManifest,
+        crate::plugins::runtime_loader::RuntimeExtensionEntry,
+        crate::plugins::runtime_loader::RuntimeExtensionsPage,
     )),
     tags(
         (name = "auth", description = "Pairing a device and renewing its session"),
@@ -554,6 +559,9 @@ fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(plugins_external::update, plugins_external::remove))
         .routes(routes!(plugins_external::probe))
         .routes(routes!(plugins_external::proxy))
+        .routes(routes!(plugins_runtime::list))
+        .routes(routes!(plugins_runtime::reload))
+        .routes(routes!(plugins_runtime::view))
 }
 
 /// The signed-in device behind a request that acts for the owner (runs something, spends

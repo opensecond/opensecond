@@ -5,7 +5,9 @@ import {
   HOST_STORAGE_TOKEN,
   HOST_UI_TOKEN,
   createClientKernel,
+  createRuntimeExtensionClient,
   createServiceToken,
+  syncRuntimeExtensions,
   type ClientActivationEvent,
   type ClientKernel,
   type ClientLifecycleEvent,
@@ -21,6 +23,8 @@ import {
   type HostStorage,
   type HostUiBridge,
   type LifecycleDispatchResult,
+  type SyncRuntimeExtensionsOptions,
+  type SyncRuntimeExtensionsResult,
 } from "@opensecond/client-kernel";
 import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import {
@@ -203,6 +207,21 @@ const JISR_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settin
 
 const defaultHostHttpByKernel = new WeakMap<ClientKernel, HostHttpClient>();
 const slotOverridesByKernel = new WeakMap<ClientKernel, Map<string, ClientSlotLoader<DesktopSlotComponent>>>();
+const runtimeExtensionIdsByKernel = new WeakMap<ClientKernel, Set<string>>();
+
+/** Fetches `/api/plugins/runtime` and synchronizes drop-in runtime extensions onto a Desktop kernel. */
+export function syncDesktopRuntimeExtensions(
+  kernel: ClientKernel,
+  http: HostHttpClient,
+  options: SyncRuntimeExtensionsOptions = {},
+): Promise<SyncRuntimeExtensionsResult> {
+  const existing = runtimeExtensionIdsByKernel.get(kernel);
+  const trackedIds = options.trackedIds ?? existing ?? new Set<string>();
+  if (!options.trackedIds && !existing) {
+    runtimeExtensionIdsByKernel.set(kernel, trackedIds);
+  }
+  return syncRuntimeExtensions(kernel, createRuntimeExtensionClient(http), { ...options, trackedIds });
+}
 
 function resolveLazySlotLoaders<T extends { readonly slotId: string; readonly loader: ClientSlotLoader<DesktopSlotComponent> }>(
   kernel: ClientKernel,

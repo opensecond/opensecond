@@ -246,6 +246,7 @@ pub(crate) enum OpenApiShard {
     PluginTasks,
     PluginOnboarding,
     PluginExternal,
+    PluginRuntime,
 }
 
 /// Maps a documented `OpenAPI` path to the test binary that covers its statuses.
@@ -283,6 +284,8 @@ pub(crate) fn shard_for_path(path: &str) -> OpenApiShard {
         OpenApiShard::PluginOnboarding
     } else if path == paths::EXTERNAL_PLUGINS || path.starts_with("/api/plugins/external/") {
         OpenApiShard::PluginExternal
+    } else if path == "/api/plugins/runtime" || path.starts_with("/api/plugins/runtime/") {
+        OpenApiShard::PluginRuntime
     } else if AGENTS_SHARD_PATHS.contains(&path) {
         OpenApiShard::Agents
     } else if ROUTES_SHARD_PATHS.contains(&path) {

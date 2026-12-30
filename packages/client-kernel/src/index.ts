@@ -98,3 +98,20 @@ export {
   type ExtensionViewToggleRowNode,
   type ExtensionViewTone,
 } from "./ui";
+export {
+  createRuntimeExtensionClient,
+  createRuntimeExtensionPlugin,
+  createRuntimeExtensionViewProvider,
+  isClientCapability,
+  isClientSlotKind,
+  syncRuntimeExtensions,
+  type CreateRuntimeExtensionPluginOptions,
+  type RuntimeExtensionClient,
+  type RuntimeExtensionEntry,
+  type RuntimeExtensionSlotLoaderFactory,
+  type RuntimeExtensionViewProvider,
+  type RuntimeExtensionsPage,
+  type RuntimeUiSlotDecl,
+  type SyncRuntimeExtensionsOptions,
+  type SyncRuntimeExtensionsResult,
+} from "./runtimeExtensions";

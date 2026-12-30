@@ -51,11 +51,11 @@ const ICON_ALIASES: Readonly<Record<string, IconName>> = {
 };
 
 function resolveOptionalIcon(name: string | undefined): IconName | undefined {
-  if (!name) return undefined;
+  if (typeof name !== "string") return undefined;
   const trimmed = name.trim();
   if (trimmed === "") return undefined;
-  if (trimmed in ICON_MAP) return trimmed as IconName;
-  return ICON_ALIASES[trimmed];
+  if (Object.prototype.hasOwnProperty.call(ICON_MAP, trimmed)) return trimmed as IconName;
+  return Object.prototype.hasOwnProperty.call(ICON_ALIASES, trimmed) ? ICON_ALIASES[trimmed] : undefined;
 }
 
 function mapActionVariant(variant: ExtensionViewAction["variant"]): ButtonVariant {
