@@ -331,43 +331,43 @@ async fn restore_all(
     }
 
     if snapshot.has_thread_work {
-        conn.execute_raw(sql(
-            "UPDATE thread_work \
-             SET owner = (SELECT s.owner FROM temp._dpfk_thread_work s WHERE s.room_id = thread_work.room_id), \
-                 assignee_kind = (SELECT s.assignee_kind FROM temp._dpfk_thread_work s WHERE s.room_id = thread_work.room_id), \
-                 assignee_agent_id = (SELECT s.assignee_agent_id FROM temp._dpfk_thread_work s WHERE s.room_id = thread_work.room_id), \
-                 delegated_by_agent_id = (SELECT s.delegated_by_agent_id FROM temp._dpfk_thread_work s WHERE s.room_id = thread_work.room_id), \
-                 fanout_group_id = (SELECT s.fanout_group_id FROM temp._dpfk_thread_work s WHERE s.room_id = thread_work.room_id) \
-             WHERE EXISTS (SELECT 1 FROM temp._dpfk_thread_work s WHERE s.room_id = thread_work.room_id)",
-        ))
-        .await?;
+        conn.execute_raw(sql("UPDATE thread_work \
+             SET owner = s.owner, \
+                 assignee_kind = s.assignee_kind, \
+                 assignee_agent_id = s.assignee_agent_id, \
+                 delegated_by_agent_id = s.delegated_by_agent_id, \
+                 fanout_group_id = s.fanout_group_id \
+             FROM temp._dpfk_thread_work AS s \
+             WHERE s.room_id = thread_work.room_id"))
+            .await?;
         conn.execute_raw(sql("DROP TABLE temp._dpfk_thread_work"))
             .await?;
     }
 
     if snapshot.has_messages {
-        conn.execute_raw(sql(
-            "UPDATE messages \
-             SET author_agent_id = (SELECT s.author_agent_id FROM temp._dpfk_messages s WHERE s.id = messages.id) \
-             WHERE EXISTS (SELECT 1 FROM temp._dpfk_messages s WHERE s.id = messages.id)",
-        ))
-        .await?;
+        conn.execute_raw(sql("UPDATE messages \
+             SET author_agent_id = s.author_agent_id \
+             FROM temp._dpfk_messages AS s \
+             WHERE s.id = messages.id"))
+            .await?;
         conn.execute_raw(sql("DROP TABLE temp._dpfk_messages"))
             .await?;
     }
 
     if snapshot.has_runs {
         conn.execute_raw(sql("UPDATE runs \
-             SET agent_id = (SELECT s.agent_id FROM temp._dpfk_runs s WHERE s.id = runs.id) \
-             WHERE EXISTS (SELECT 1 FROM temp._dpfk_runs s WHERE s.id = runs.id)"))
+             SET agent_id = s.agent_id \
+             FROM temp._dpfk_runs AS s \
+             WHERE s.id = runs.id"))
             .await?;
         conn.execute_raw(sql("DROP TABLE temp._dpfk_runs")).await?;
     }
 
     if snapshot.has_threads {
         conn.execute_raw(sql("UPDATE threads \
-             SET agent_id = (SELECT s.agent_id FROM temp._dpfk_threads s WHERE s.id = threads.id) \
-             WHERE EXISTS (SELECT 1 FROM temp._dpfk_threads s WHERE s.id = threads.id)"))
+             SET agent_id = s.agent_id \
+             FROM temp._dpfk_threads AS s \
+             WHERE s.id = threads.id"))
             .await?;
         conn.execute_raw(sql("DROP TABLE temp._dpfk_threads"))
             .await?;
