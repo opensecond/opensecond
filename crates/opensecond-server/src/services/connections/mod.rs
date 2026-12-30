@@ -1,13 +1,37 @@
-//! Kernel adapter bridging `opensecond-plugin-connections` to `opensecond-db`, sibling
-//! plugin capabilities (via `ConnectorBridgeHandle`), and kernel services (`providers`, `pools`,
-//! `chrome`, `mac`, `messaging`, `switches`, `routines`, `tasks`, `onboarding`).
+//! Core Connections & Spaces service, owning composite views, Space isolation (`access`),
+//! action gate (`gate`), encrypted vault (`vault`), OAuth broker (`auth`), generic MCP client
+//! host (`mcp`), inbound `/mcp/external` auth (`inbound`), dependency links, lifecycle
+//! reconciliation, and multi-account routing.
+
+pub mod access;
+pub mod apps;
+pub mod auth;
+pub mod catalog;
+pub mod dependencies;
+pub mod gate;
+pub mod host;
+mod http;
+pub mod inbound;
+pub mod library;
+pub mod lifecycle;
+pub mod mcp;
+mod migrate;
+pub mod routing;
+pub mod service;
+pub mod vault;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock, Weak};
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
+use opensecond_api::connection_catalog::{CatalogPage, CatalogQuery};
+use opensecond_api::connections::{
+    ConnectionDiscovery, ConnectionEvent, ConnectionView, GroupPolicy, ImapConnectRequest,
+    StarterRulePreset,
+};
 use opensecond_api::providers::ProviderPatch;
+pub use opensecond_connector_core::ConnectionMeta;
 use opensecond_core::briefs;
 use opensecond_core::memory::external::ExternalMemorySettings;
 use opensecond_core::scope::ScopeMeta;
@@ -16,17 +40,20 @@ use opensecond_core::task::plan::StepId;
 use opensecond_core::task::{Owner, Status, TaskChange, TaskId, Who};
 use opensecond_core::{RoomId, SpaceId};
 use opensecond_db::{Database, DbError, DependencyStore, NewTask, SettingKey};
-pub use opensecond_plugin_connections::{
-    Added, Admission, AlertTaskSpec, AlertTaskUpdate, ConnectionDeps, ConnectionError,
-    ConnectionHost, ConnectionMeta, ConnectionOutage, ConnectionParts, ConnectionService,
-    ConnectionStorage, ConnectionStorageError, ConnectorRequest, DependencyLink, HostChromeProfile,
+
+pub use self::host::{
+    AlertTaskSpec, AlertTaskUpdate, ConnectionHost, ConnectionOutage, ConnectionStorage,
+    ConnectionStorageError, ConnectorRequest, DependencyLink, HostChromeProfile,
     HostJisrConnection, HostMacHealth, HostPool, HostProviderInstance, HostSwitchMcpServer,
     HostWhatsAppConnection, InboundClient, LedgerCounts, LedgerEntry, LedgerRow, LegacyMailAccount,
-    LinkOrigin, NewConnectorRequest, NewInboundClient, NewSpace, Pass, PlanStepRecord, SpaceChange,
-    SpaceError, SpaceRemoval, StoredConnectionState, StoredConnector, StoredConnectorRouting,
-    StoredPolicy, SubjectKind, TaskPlanRecord, TaskSummaryRecord, access, apps, auth, browse,
-    calendar, catalog, dependencies, gate, gdrive, imap, inbound, library, lifecycle, mcp, routing,
-    vault,
+    LinkOrigin, NewConnectorRequest, NewInboundClient, NewSpace, PlanStepRecord, SpaceChange,
+    SpaceRemoval, StoredConnectionState, StoredConnector, StoredConnectorRouting, StoredPolicy,
+    SubjectKind, TaskPlanRecord, TaskSummaryRecord,
+};
+pub use self::library::Added;
+pub use self::service::{
+    Admission, ConnectionDeps, ConnectionError, ConnectionParts, ConnectionService, Pass,
+    SpaceError,
 };
 use opensecond_plugin_sdk::{Capability, SkippedSource};
 use serde_json::Value;
@@ -1678,6 +1705,782 @@ impl ConnectionStorage for KernelConnectionStorage {
                 .set_external_memory_settings(settings)
                 .await
                 .map_err(db_err)
+        })
+    }
+}
+
+/// Event input passed to [`ExternalConnectors::calendar_add`].
+#[derive(Clone, Debug, Default)]
+pub struct ExternalCalendarEvent {
+    /// Event title.
+    pub title: String,
+    /// Start instant (RFC 3339 with offset).
+    pub start: String,
+    /// End instant (RFC 3339 with offset).
+    pub end: String,
+    /// Optional location.
+    pub location: Option<String>,
+    /// Optional notes.
+    pub notes: Option<String>,
+}
+
+/// Optional callback trait bridging Core [`ConnectionService`] and Core routes/services to the
+/// slim `opensecond-plugin-connections` plugin (App Browse, Google Drive, IMAP/SMTP, cloud
+/// calendar).
+pub trait ExternalConnectors: Send + Sync + std::fmt::Debug + 'static {
+    /// Queries the App Browse catalog.
+    fn catalog<'a>(
+        &'a self,
+        query: &'a CatalogQuery,
+    ) -> BoxFuture<'a, Result<CatalogPage, ConnectionError>>;
+
+    /// Validates and connects an `IMAP`/`SMTP` mailbox.
+    fn connect_imap<'a>(
+        &'a self,
+        request: &'a ImapConnectRequest,
+    ) -> BoxFuture<'a, Result<ConnectionView, ConnectionError>>;
+
+    /// Runs read-only `IMAP` folder discovery for `stored`.
+    fn discover_imap<'a>(
+        &'a self,
+        stored: &'a StoredConnector,
+        paused: bool,
+    ) -> BoxFuture<'a, (Option<ConnectionDiscovery>, bool)>;
+
+    /// Validates an `IMAP` folder `scope` JSON value.
+    ///
+    /// # Errors
+    ///
+    /// Error description if invalid.
+    fn validate_imap_scope(&self, scope: &Value) -> Result<(), String>;
+
+    /// Resolves which `IMAP` connection id a tool call targets.
+    fn resolve_imap<'a>(
+        &'a self,
+        explicit: Option<&'a str>,
+        space: SpaceId,
+    ) -> BoxFuture<'a, Option<String>>;
+
+    /// Lists `IMAP` folders with message and unread counts.
+    fn imap_list_folders<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Reads recent `IMAP` messages from `folder`.
+    fn imap_read<'a>(
+        &'a self,
+        id: &'a str,
+        folder: Option<&'a str>,
+        limit: Option<u32>,
+    ) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Searches messages in a scoped `IMAP` folder.
+    fn imap_search<'a>(
+        &'a self,
+        id: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Saves a draft message to the connection's drafts folder.
+    fn imap_draft<'a>(
+        &'a self,
+        id: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Sends an email over `SMTP`.
+    fn imap_send<'a>(
+        &'a self,
+        id: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Runs read-only Google Drive folder discovery for `stored`.
+    fn discover_gdrive<'a>(
+        &'a self,
+        stored: &'a StoredConnector,
+        paused: bool,
+    ) -> BoxFuture<'a, (Option<ConnectionDiscovery>, bool)>;
+
+    /// Validates a Google Drive folder `scope` JSON value.
+    ///
+    /// # Errors
+    ///
+    /// Error description if invalid.
+    fn validate_gdrive_scope(&self, scope: &Value) -> Result<(), String>;
+
+    /// Resolves which Google Drive connection id a tool call targets.
+    fn resolve_gdrive<'a>(
+        &'a self,
+        explicit: Option<&'a str>,
+        space: SpaceId,
+    ) -> BoxFuture<'a, Option<String>>;
+
+    /// Returns the first usable cloud calendar connection for `space`.
+    fn cloud_calendar(&self, space: SpaceId) -> BoxFuture<'_, Option<StoredConnector>>;
+
+    /// Lists upcoming events from `stored` for the next `days`.
+    fn calendar_upcoming<'a>(
+        &'a self,
+        stored: &'a StoredConnector,
+        days: u32,
+    ) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Adds `event` to `stored`.
+    fn calendar_add<'a>(
+        &'a self,
+        stored: &'a StoredConnector,
+        event: &'a ExternalCalendarEvent,
+    ) -> BoxFuture<'a, Result<String, String>>;
+}
+
+fn to_port_connector(c: &StoredConnector) -> opensecond_plugin_connections::PortStoredConnector {
+    opensecond_plugin_connections::PortStoredConnector {
+        id: c.id.clone(),
+        connector: c.connector.clone(),
+        account: c.account.clone(),
+        label: c.label.clone(),
+        config: c.config.clone(),
+        auth: c.auth.clone(),
+        tools_hash: c.tools_hash.clone(),
+        tool_groups: c.tool_groups.clone(),
+        last_ok_at: c.last_ok_at,
+        failures: c.failures,
+        last_error: c.last_error.clone(),
+        created_at: c.created_at,
+    }
+}
+
+fn from_port_connector(c: opensecond_plugin_connections::PortStoredConnector) -> StoredConnector {
+    StoredConnector {
+        id: c.id,
+        connector: c.connector,
+        account: c.account,
+        label: c.label,
+        config: c.config,
+        auth: c.auth,
+        tools_hash: c.tools_hash,
+        tool_groups: c.tool_groups,
+        last_ok_at: c.last_ok_at,
+        failures: c.failures,
+        last_error: c.last_error,
+        created_at: c.created_at,
+    }
+}
+
+fn to_port_state(
+    s: &StoredConnectionState,
+) -> opensecond_plugin_connections::PortStoredConnectionState {
+    opensecond_plugin_connections::PortStoredConnectionState {
+        connection_id: s.connection_id.clone(),
+        label: s.label.clone(),
+        paused_at: s.paused_at,
+        paused_by: s.paused_by.clone(),
+        snoozed_until: s.snoozed_until,
+        scope: s.scope.clone(),
+    }
+}
+
+fn from_port_state(
+    s: opensecond_plugin_connections::PortStoredConnectionState,
+) -> StoredConnectionState {
+    StoredConnectionState {
+        connection_id: s.connection_id,
+        label: s.label,
+        paused_at: s.paused_at,
+        paused_by: s.paused_by,
+        snoozed_until: s.snoozed_until,
+        scope: s.scope,
+    }
+}
+
+fn to_port_error(err: ConnectionError) -> opensecond_plugin_connections::PortError {
+    use opensecond_plugin_connections::{PortError, PortStorageError};
+    match err {
+        ConnectionError::NotFound => PortError::NotFound,
+        ConnectionError::Invalid(s) => PortError::Invalid(s),
+        ConnectionError::FixedCore(s) => PortError::FixedCore(s),
+        ConnectionError::UnknownGroup(s) => PortError::UnknownGroup(s),
+        ConnectionError::Conflict(s) => PortError::Conflict(s),
+        ConnectionError::Refused(s) => PortError::Refused(s),
+        ConnectionError::NeedsOk(s) => PortError::NeedsOk(s),
+        ConnectionError::Upstream(s) => PortError::Upstream(s),
+        ConnectionError::Store(s) => PortError::Store(s),
+        ConnectionError::Database(e) => PortError::Database(PortStorageError(e.0)),
+    }
+}
+
+fn from_port_error(err: opensecond_plugin_connections::PortError) -> ConnectionError {
+    use opensecond_plugin_connections::PortError;
+    match err {
+        PortError::NotFound => ConnectionError::NotFound,
+        PortError::Invalid(s) => ConnectionError::Invalid(s),
+        PortError::FixedCore(s) => ConnectionError::FixedCore(s),
+        PortError::UnknownGroup(s) => ConnectionError::UnknownGroup(s),
+        PortError::Conflict(s) => ConnectionError::Conflict(s),
+        PortError::Refused(s) => ConnectionError::Refused(s),
+        PortError::NeedsOk(s) => ConnectionError::NeedsOk(s),
+        PortError::Upstream(s) => ConnectionError::Upstream(s),
+        PortError::Store(s) => ConnectionError::Store(s),
+        PortError::Database(e) => ConnectionError::Database(ConnectionStorageError(e.0)),
+        _ => ConnectionError::Store(err.to_string()),
+    }
+}
+
+fn to_port_storage_err(
+    err: ConnectionStorageError,
+) -> opensecond_plugin_connections::PortStorageError {
+    opensecond_plugin_connections::PortStorageError(err.0)
+}
+
+/// Adapts Core [`ConnectionService`] to [`opensecond_plugin_connections::ConnectionsCorePort`].
+#[derive(Clone, Debug)]
+pub struct KernelConnectionsCorePort(pub ConnectionService);
+
+impl opensecond_plugin_connections::ConnectionsCorePort for KernelConnectionsCorePort {
+    fn now(&self) -> Timestamp {
+        self.0.now()
+    }
+
+    fn next_idempotency_suffix(&self) -> String {
+        self.0.next_idempotency_suffix()
+    }
+
+    fn endpoints(&self) -> opensecond_plugin_connections::PortEndpoints {
+        let ep = self.0.broker().endpoints();
+        opensecond_plugin_connections::PortEndpoints {
+            calendar_api: ep.calendar_api.clone(),
+            drive_api: ep.drive_api.clone(),
+            drive_upload_api: ep.drive_upload_api.clone(),
+            graph_api: ep.graph_api.clone(),
+        }
+    }
+
+    fn mail_transport(&self) -> Option<Arc<dyn opensecond_connector_imap::MailTransport>> {
+        self.0.inner.mail_transport.clone()
+    }
+
+    fn token_secrets(&self) -> Arc<dyn opensecond_connector_core::SecretStore> {
+        Arc::new(self.0.token_secrets())
+    }
+
+    fn vault_put<'a>(
+        &'a self,
+        id: &'a str,
+        key: &'a str,
+        value: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.0
+                .broker()
+                .vault()
+                .put(id, key, value)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn mark_auth<'a>(
+        &'a self,
+        stored: &'a opensecond_plugin_connections::PortStoredConnector,
+        state: &'a str,
+        error: Option<String>,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let core_stored = from_port_connector(stored.clone());
+            self.0.broker().mark(&core_stored, state, error).await;
+        })
+    }
+
+    fn connector_get<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<
+        'a,
+        Result<
+            Option<opensecond_plugin_connections::PortStoredConnector>,
+            opensecond_plugin_connections::PortStorageError,
+        >,
+    > {
+        Box::pin(async move {
+            self.0
+                .inner
+                .storage
+                .connector_get(id)
+                .await
+                .map(|opt| opt.as_ref().map(to_port_connector))
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn connector_list(
+        &self,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            Vec<opensecond_plugin_connections::PortStoredConnector>,
+            opensecond_plugin_connections::PortStorageError,
+        >,
+    > {
+        Box::pin(async move {
+            self.0
+                .inner
+                .storage
+                .connector_list()
+                .await
+                .map(|rows| rows.iter().map(to_port_connector).collect())
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn connector_put<'a>(
+        &'a self,
+        stored: &'a opensecond_plugin_connections::PortStoredConnector,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), opensecond_plugin_connections::PortStorageError>> {
+        Box::pin(async move {
+            let core_stored = from_port_connector(stored.clone());
+            self.0
+                .inner
+                .storage
+                .connector_put(&core_stored, at)
+                .await
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn state<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<
+        'a,
+        Result<
+            Option<opensecond_plugin_connections::PortStoredConnectionState>,
+            opensecond_plugin_connections::PortStorageError,
+        >,
+    > {
+        Box::pin(async move {
+            self.0
+                .inner
+                .storage
+                .state(id)
+                .await
+                .map(|opt| opt.as_ref().map(to_port_state))
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn put_state<'a>(
+        &'a self,
+        state: &'a opensecond_plugin_connections::PortStoredConnectionState,
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), opensecond_plugin_connections::PortStorageError>> {
+        Box::pin(async move {
+            let core_state = from_port_state(state.clone());
+            self.0
+                .inner
+                .storage
+                .put_state(&core_state, at)
+                .await
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn object_id_for(&self, id: &str) -> Option<String> {
+        catalog::Source::of(id).map(|s| s.object())
+    }
+
+    fn set_bindings<'a>(
+        &'a self,
+        object_id: &'a str,
+        spaces: &'a [SpaceId],
+        at: Timestamp,
+    ) -> BoxFuture<'a, Result<(), opensecond_plugin_connections::PortStorageError>> {
+        Box::pin(async move {
+            self.0
+                .inner
+                .storage
+                .set_bindings(object_id, spaces, at)
+                .await
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn usable<'a>(
+        &'a self,
+        connection_id: &'a str,
+        space: SpaceId,
+    ) -> BoxFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let Some(source) = catalog::Source::of(connection_id) else {
+                return Ok(false);
+            };
+            self.0.usable(&source, space).await
+        })
+    }
+
+    fn caller_space(
+        &self,
+        room: RoomId,
+        worker: Option<TaskId>,
+        inbound_space: Option<SpaceId>,
+    ) -> BoxFuture<'_, SpaceId> {
+        Box::pin(async move {
+            gate::caller_space(&self.0, room, worker, inbound_space)
+                .await
+                .0
+        })
+    }
+
+    fn spaces_named<'a>(
+        &'a self,
+        names: Option<&'a Vec<i64>>,
+    ) -> BoxFuture<'a, Result<Option<Vec<SpaceId>>, opensecond_plugin_connections::PortError>> {
+        Box::pin(async move { self.0.spaces_named(names).await.map_err(to_port_error) })
+    }
+
+    fn unknown_spaces<'a>(
+        &'a self,
+        ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<Vec<i64>, opensecond_plugin_connections::PortStorageError>> {
+        Box::pin(async move {
+            self.0
+                .unknown_spaces(ids)
+                .await
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn room_names_in(
+        &self,
+        space: SpaceId,
+    ) -> BoxFuture<'_, Result<Vec<String>, opensecond_plugin_connections::PortStorageError>> {
+        Box::pin(async move {
+            self.0
+                .inner
+                .storage
+                .room_names_in(space)
+                .await
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn decisions_in_space<'a>(
+        &'a self,
+        space: &'a str,
+        since: Timestamp,
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, opensecond_plugin_connections::PortStorageError>>
+    {
+        Box::pin(async move {
+            self.0
+                .inner
+                .storage
+                .decisions_in_space(space, since)
+                .await
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn request_list(
+        &self,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            Vec<opensecond_plugin_connections::PortConnectorRequest>,
+            opensecond_plugin_connections::PortStorageError,
+        >,
+    > {
+        Box::pin(async move {
+            self.0
+                .inner
+                .storage
+                .request_list()
+                .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|r| opensecond_plugin_connections::PortConnectorRequest {
+                            id: r.id,
+                            name: r.name,
+                            url: r.url,
+                            notes: r.notes,
+                            category: r.category,
+                            status: r.status,
+                            created_at: r.created_at,
+                            updated_at: r.updated_at,
+                        })
+                        .collect()
+                })
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn request_create<'a>(
+        &'a self,
+        new: &'a opensecond_plugin_connections::PortNewConnectorRequest,
+        at: Timestamp,
+    ) -> BoxFuture<
+        'a,
+        Result<
+            opensecond_plugin_connections::PortConnectorRequest,
+            opensecond_plugin_connections::PortStorageError,
+        >,
+    > {
+        Box::pin(async move {
+            let core_new = NewConnectorRequest {
+                name: new.name.clone(),
+                url: new.url.clone(),
+                notes: new.notes.clone(),
+                category: new.category.clone(),
+            };
+            self.0
+                .inner
+                .storage
+                .request_create(&core_new, at)
+                .await
+                .map(|r| opensecond_plugin_connections::PortConnectorRequest {
+                    id: r.id,
+                    name: r.name,
+                    url: r.url,
+                    notes: r.notes,
+                    category: r.category,
+                    status: r.status,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                })
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn request_delete(
+        &self,
+        id: i64,
+    ) -> BoxFuture<'_, Result<bool, opensecond_plugin_connections::PortStorageError>> {
+        Box::pin(async move {
+            self.0
+                .inner
+                .storage
+                .request_delete(id)
+                .await
+                .map_err(to_port_storage_err)
+        })
+    }
+
+    fn views(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<ConnectionView>, opensecond_plugin_connections::PortError>> {
+        Box::pin(async move { self.0.views().await.map_err(to_port_error) })
+    }
+
+    fn get_view<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<ConnectionView, opensecond_plugin_connections::PortError>> {
+        Box::pin(async move { self.0.get(id).await.map_err(to_port_error) })
+    }
+
+    fn detail<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<ConnectionView, opensecond_plugin_connections::PortError>> {
+        Box::pin(async move { self.0.detail(id).await.map_err(to_port_error) })
+    }
+
+    fn resolve_starter_policies<'a>(
+        &'a self,
+        connector: &'a str,
+        starter_rules: Option<StarterRulePreset>,
+        copy_from: Option<&'a str>,
+    ) -> BoxFuture<
+        'a,
+        Result<(Vec<(String, GroupPolicy)>, bool), opensecond_plugin_connections::PortError>,
+    > {
+        Box::pin(async move {
+            let (policies, send) = self
+                .0
+                .resolve_starter_policies(connector, starter_rules, copy_from)
+                .await
+                .map_err(to_port_error)?;
+            Ok((
+                policies.into_iter().map(|(k, p)| (k, p.to_api())).collect(),
+                send,
+            ))
+        })
+    }
+
+    fn apply_starter_rules_and_projects<'a>(
+        &'a self,
+        connector: &'a str,
+        id: &'a str,
+        starter_rules: Option<StarterRulePreset>,
+        copied: &'a [(String, GroupPolicy)],
+        projects: Option<&'a [String]>,
+    ) -> BoxFuture<'a, Result<(), opensecond_plugin_connections::PortError>> {
+        Box::pin(async move {
+            let mapped: Vec<(String, catalog::Policy)> = copied
+                .iter()
+                .filter_map(|(k, p)| catalog::Policy::from_api(p).map(|pol| (k.clone(), pol)))
+                .collect();
+            self.0
+                .apply_starter_rules_and_projects(connector, id, starter_rules, &mapped, projects)
+                .await
+                .map_err(to_port_error)
+        })
+    }
+
+    fn emit_connection_changed(&self, view: ConnectionView) {
+        self.0.tell(ConnectionEvent {
+            id: view.id.clone(),
+            connection: Some(view),
+            flow: None,
+            lifecycle: None,
+            routing: None,
+        });
+    }
+
+    fn reconcile(&self) -> BoxFuture<'_, Result<(), opensecond_plugin_connections::PortError>> {
+        Box::pin(async move {
+            Box::pin(self.0.reconcile())
+                .await
+                .map(drop)
+                .map_err(to_port_error)
+        })
+    }
+
+    fn notify_onboarding_changed(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move { self.0.notify_onboarding_changed().await })
+    }
+}
+
+/// Adapts [`opensecond_plugin_connections::ConnectionsPluginHandle`] to [`ExternalConnectors`].
+#[derive(Clone, Debug)]
+pub struct KernelExternalConnectors(pub opensecond_plugin_connections::ConnectionsPluginHandle);
+
+impl ExternalConnectors for KernelExternalConnectors {
+    fn catalog<'a>(
+        &'a self,
+        query: &'a CatalogQuery,
+    ) -> BoxFuture<'a, Result<CatalogPage, ConnectionError>> {
+        Box::pin(async move { self.0.catalog(query).await.map_err(from_port_error) })
+    }
+
+    fn connect_imap<'a>(
+        &'a self,
+        request: &'a ImapConnectRequest,
+    ) -> BoxFuture<'a, Result<ConnectionView, ConnectionError>> {
+        Box::pin(async move { self.0.connect_imap(request).await.map_err(from_port_error) })
+    }
+
+    fn discover_imap<'a>(
+        &'a self,
+        stored: &'a StoredConnector,
+        paused: bool,
+    ) -> BoxFuture<'a, (Option<ConnectionDiscovery>, bool)> {
+        Box::pin(async move {
+            let port_stored = to_port_connector(stored);
+            self.0.discover_imap(&port_stored, paused).await
+        })
+    }
+
+    fn validate_imap_scope(&self, scope: &Value) -> Result<(), String> {
+        self.0.validate_imap_scope(scope)
+    }
+
+    fn resolve_imap<'a>(
+        &'a self,
+        explicit: Option<&'a str>,
+        space: SpaceId,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move { self.0.resolve_imap(explicit, space).await })
+    }
+
+    fn imap_list_folders<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move { self.0.imap_list_folders(id).await })
+    }
+
+    fn imap_read<'a>(
+        &'a self,
+        id: &'a str,
+        folder: Option<&'a str>,
+        limit: Option<u32>,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move { self.0.imap_read(id, folder, limit).await })
+    }
+
+    fn imap_search<'a>(
+        &'a self,
+        id: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move { self.0.imap_search(id, payload).await })
+    }
+
+    fn imap_draft<'a>(
+        &'a self,
+        id: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move { self.0.imap_draft(id, payload).await })
+    }
+
+    fn imap_send<'a>(
+        &'a self,
+        id: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move { self.0.imap_send(id, payload).await })
+    }
+
+    fn discover_gdrive<'a>(
+        &'a self,
+        stored: &'a StoredConnector,
+        paused: bool,
+    ) -> BoxFuture<'a, (Option<ConnectionDiscovery>, bool)> {
+        Box::pin(async move {
+            let port_stored = to_port_connector(stored);
+            self.0.discover_gdrive(&port_stored, paused).await
+        })
+    }
+
+    fn validate_gdrive_scope(&self, scope: &Value) -> Result<(), String> {
+        self.0.validate_gdrive_scope(scope)
+    }
+
+    fn resolve_gdrive<'a>(
+        &'a self,
+        explicit: Option<&'a str>,
+        space: SpaceId,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move { self.0.resolve_gdrive(explicit, space).await })
+    }
+
+    fn cloud_calendar(&self, space: SpaceId) -> BoxFuture<'_, Option<StoredConnector>> {
+        Box::pin(async move { self.0.cloud_calendar(space).await.map(from_port_connector) })
+    }
+
+    fn calendar_upcoming<'a>(
+        &'a self,
+        stored: &'a StoredConnector,
+        days: u32,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let port_stored = to_port_connector(stored);
+            self.0.calendar_upcoming(&port_stored, days).await
+        })
+    }
+
+    fn calendar_add<'a>(
+        &'a self,
+        stored: &'a StoredConnector,
+        event: &'a ExternalCalendarEvent,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let port_stored = to_port_connector(stored);
+            let mapped = opensecond_plugin_connections::NewEvent {
+                title: event.title.clone(),
+                start: event.start.clone(),
+                end: event.end.clone(),
+                location: event.location.clone(),
+                notes: event.notes.clone(),
+            };
+            self.0.calendar_add(&port_stored, &mapped).await
         })
     }
 }

@@ -1,8 +1,8 @@
-//! HTTP routes owned by `opensecond-plugin-connections`: `/api/connections/*` and `/api/spaces/*`.
+//! HTTP routes owned by `opensecond-plugin-connections`: the App Browse catalog,
+//! suggestions, and owner requests (`/api/connections/catalog`, `/api/connections/suggestions`,
+//! `/api/connections/requests`, `/api/connections/requests/{id}`).
 
 mod browse;
-mod connections;
-mod spaces;
 
 use axum::Json;
 use axum::body::Bytes;
@@ -16,9 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::ConnectionsPluginState;
-use crate::service::ConnectionError;
-
-pub use self::connections::callback_page;
+use crate::port::PortError;
 
 /// Builds a JSON error response with `status` and `error` message.
 #[must_use]
@@ -33,24 +31,22 @@ pub(crate) fn internal_error() -> Response {
     )
 }
 
-/// Maps a [`ConnectionError`] to its HTTP status and JSON error response.
-pub fn failure(error: &ConnectionError) -> Response {
+/// Maps a [`PortError`] to its HTTP status and JSON error response.
+pub fn failure(error: &PortError) -> Response {
     let status = match error {
-        ConnectionError::NotFound => StatusCode::NOT_FOUND,
-        ConnectionError::Invalid(_) => StatusCode::BAD_REQUEST,
-        ConnectionError::FixedCore(_)
-        | ConnectionError::Conflict(_)
-        | ConnectionError::NeedsOk(_) => StatusCode::CONFLICT,
-        ConnectionError::UnknownGroup(_) | ConnectionError::Refused(_) => {
-            StatusCode::UNPROCESSABLE_ENTITY
+        PortError::NotFound => StatusCode::NOT_FOUND,
+        PortError::Invalid(_) => StatusCode::BAD_REQUEST,
+        PortError::FixedCore(_) | PortError::Conflict(_) | PortError::NeedsOk(_) => {
+            StatusCode::CONFLICT
         }
-        ConnectionError::Upstream(_) => StatusCode::BAD_GATEWAY,
-        ConnectionError::Store(why) => {
-            tracing::error!(error = %why, "a connections request failed in the vault");
+        PortError::UnknownGroup(_) | PortError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        PortError::Upstream(_) => StatusCode::BAD_GATEWAY,
+        PortError::Store(why) => {
+            tracing::error!(error = %why, "a connections browse request failed in the vault");
             return internal_error();
         }
-        ConnectionError::Database(err) => {
-            tracing::error!(error = %err, "a connections request failed");
+        PortError::Database(err) => {
+            tracing::error!(error = %err, "a connections browse request failed");
             return internal_error();
         }
     };
@@ -103,29 +99,6 @@ where
 
 pub(crate) fn router(state: ConnectionsPluginState) -> OpenApiRouter<()> {
     OpenApiRouter::new()
-        .routes(routes!(spaces::list, spaces::create))
-        .routes(routes!(spaces::update, spaces::delete))
-        .routes(routes!(connections::list))
-        .routes(routes!(connections::events))
-        .routes(routes!(
-            connections::get,
-            connections::patch,
-            connections::delete
-        ))
-        .routes(routes!(connections::activity))
-        .routes(routes!(connections::dependencies))
-        .routes(routes!(connections::reauth))
-        .routes(routes!(connections::oauth_start))
-        .routes(routes!(connections::oauth_callback))
-        .routes(routes!(connections::flow))
-        .routes(routes!(connections::mcp_probe))
-        .routes(routes!(connections::mcp_add))
-        .routes(routes!(connections::imap_connect))
-        .routes(routes!(
-            connections::get_routing,
-            connections::put_routing,
-            connections::patch_routing
-        ))
         .routes(routes!(browse::catalog))
         .routes(routes!(browse::suggestions))
         .routes(routes!(browse::requests, browse::request))

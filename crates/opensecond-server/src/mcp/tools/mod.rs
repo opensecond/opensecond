@@ -34,6 +34,7 @@ mod delegation;
 mod external_memory;
 mod facts;
 mod files;
+mod mcp_proxy;
 mod nodes;
 mod plan;
 mod proposals;
@@ -116,6 +117,7 @@ pub(crate) fn register_core_tools(reg: &mut crate::plugins::tool_registry::CoreT
     agent_memory::register(reg);
     agent_tasks::register(reg);
     external_memory::register(reg);
+    mcp_proxy::register(reg);
 }
 
 /// What a tool call runs with: the server's services, and the room whose session called.

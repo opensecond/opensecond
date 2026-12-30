@@ -9,15 +9,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::host::{StoredConnectorRouting, StoredPolicy};
+use super::host::{StoredConnectorRouting, StoredPolicy};
 use opensecond_api::connections::{
     ConnectionEvent, ConnectorRoutingPatch, ConnectorRoutingView, ConnectorRoutingWrite,
     StarterRulePreset, WhenUnsurePolicy,
 };
 
-use crate::catalog::{Policy, Source};
-use crate::gate::{scoped_rule, stored_policy};
-use crate::service::{ConnectionError, ConnectionService};
+use super::catalog::{Policy, Source};
+use super::gate::{scoped_rule, stored_policy};
+use super::service::{ConnectionError, ConnectionService};
 use opensecond_plugin_sdk::timestamp_to_api;
 
 /// Context passed into [`resolve_connector_account`].

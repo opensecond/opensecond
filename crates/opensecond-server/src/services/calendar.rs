@@ -180,9 +180,10 @@ impl CloudCalendarBridge for KernelCloudCalendar {
     ) -> BoxFuture<'_, Option<Result<String, String>>> {
         Box::pin(async move {
             let space = self.caller_space(room, worker).await;
-            let cloud = self.connections.cloud_calendar(space).await?;
+            let external = self.connections.external_connectors()?;
+            let cloud = external.cloud_calendar(space).await?;
             Some(
-                self.connections
+                external
                     .calendar_upcoming(&cloud, days)
                     .await
                     .map_err(|why| format!("{}: {why}", cloud.id)),
@@ -198,8 +199,9 @@ impl CloudCalendarBridge for KernelCloudCalendar {
     ) -> BoxFuture<'_, Option<Result<String, String>>> {
         Box::pin(async move {
             let space = self.caller_space(room, worker).await;
-            let cloud = self.connections.cloud_calendar(space).await?;
-            let mapped = crate::services::connections::calendar::NewEvent {
+            let external = self.connections.external_connectors()?;
+            let cloud = external.cloud_calendar(space).await?;
+            let mapped = crate::services::connections::ExternalCalendarEvent {
                 title: event.title,
                 start: event.start,
                 end: event.end,
@@ -207,7 +209,7 @@ impl CloudCalendarBridge for KernelCloudCalendar {
                 notes: event.notes,
             };
             Some(
-                self.connections
+                external
                     .calendar_add(&cloud, &mapped)
                     .await
                     .map_err(|why| format!("{}: {why}", cloud.id)),

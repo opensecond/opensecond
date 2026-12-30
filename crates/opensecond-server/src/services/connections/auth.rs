@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::host::{ConnectionStorage, StoredConnector};
+use super::host::{ConnectionStorage, StoredConnector};
 use jiff::{SignedDuration, Timestamp};
 use opensecond_api::connections::{
     ConnectionDiscovery, ConnectionEvent, ConnectionFlow, FlowState, OAuthCallbackQuery,
@@ -33,9 +33,9 @@ use opensecond_core::{Clock, RandomSource};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::apps::{self, Endpoints};
-use crate::secrets::Secrets;
-use crate::vault::{ConnectionVault, OAUTH_RECORD};
+use super::apps::{self, Endpoints};
+use super::vault::{ConnectionVault, OAUTH_RECORD};
+use opensecond_plugin_sdk::secrets::Secrets;
 use opensecond_plugin_sdk::timestamp_to_api;
 
 /// How long a sign-in flow waits for the owner.

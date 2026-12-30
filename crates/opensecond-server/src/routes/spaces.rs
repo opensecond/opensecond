@@ -8,10 +8,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::spaces::{SpacePatch, SpaceView, SpaceWrite, SpacesPage};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-use super::{internal_error, parse_valid_body, refusal};
-use crate::ConnectionsPluginState;
-use crate::service::SpaceError;
+use super::connections::{internal_error, parse_valid_body, refusal};
+use crate::app::AppState;
+use crate::error::ApiError;
+use crate::extract::SignedIn;
+use crate::services::connections::SpaceError;
 
 /// Every Space, the Personal Space first.
 #[utoipa::path(
@@ -24,9 +28,15 @@ use crate::service::SpaceError;
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
     )
 )]
-pub(crate) async fn list(State(state): State<ConnectionsPluginState>) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+pub(crate) async fn list(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+) -> Response {
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("spaces route called before connections service initialization");
         return internal_error();
     };
     match service.spaces().await {
@@ -49,11 +59,15 @@ pub(crate) async fn list(State(state): State<ConnectionsPluginState>) -> Respons
     )
 )]
 pub(crate) async fn create(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("spaces route called before connections service initialization");
         return internal_error();
     };
     let write = match parse_valid_body(raw) {
@@ -85,12 +99,16 @@ pub(crate) async fn create(
     )
 )]
 pub(crate) async fn update(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<i64>, PathRejection>,
     raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("spaces route called before connections service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -122,11 +140,15 @@ pub(crate) async fn update(
     )
 )]
 pub(crate) async fn delete(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<i64>, PathRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("spaces route called before connections service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -154,4 +176,11 @@ fn failure(error: &SpaceError) -> Response {
         }
     };
     refusal(status, &error.to_string())
+}
+
+/// Core `/api/spaces` router.
+pub(super) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list, create))
+        .routes(routes!(update, delete))
 }

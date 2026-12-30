@@ -263,7 +263,7 @@ pub trait ConnectorBridge: Send + Sync {
     fn update_connection<'a>(
         &'a self,
         connection_id: &'a str,
-        update: &'a (dyn Fn(&mut opensecond_plugin_connections::ConnectionMeta) + Send + Sync),
+        update: &'a (dyn Fn(&mut crate::services::connections::ConnectionMeta) + Send + Sync),
     ) -> BoxFuture<
         'a,
         Result<Option<opensecond_plugin_connectors::dto::ConnectorConnection>, PluginError>,
@@ -315,7 +315,7 @@ impl ConnectorBridgeHandle {
     pub async fn update_connection(
         &self,
         connection_id: &str,
-        update: &(dyn Fn(&mut opensecond_plugin_connections::ConnectionMeta) + Send + Sync),
+        update: &(dyn Fn(&mut crate::services::connections::ConnectionMeta) + Send + Sync),
     ) -> Result<Option<opensecond_plugin_connectors::dto::ConnectorConnection>, PluginError> {
         self.0.update_connection(connection_id, update).await
     }
@@ -356,7 +356,7 @@ impl ConnectorBridge for opensecond_plugin_connectors::JisrPlugin {
     fn update_connection<'a>(
         &'a self,
         connection_id: &'a str,
-        update: &'a (dyn Fn(&mut opensecond_plugin_connections::ConnectionMeta) + Send + Sync),
+        update: &'a (dyn Fn(&mut crate::services::connections::ConnectionMeta) + Send + Sync),
     ) -> BoxFuture<
         'a,
         Result<Option<opensecond_plugin_connectors::dto::ConnectorConnection>, PluginError>,

@@ -1,40 +1,37 @@
-//! MCP tools owned by `opensecond-plugin-connections`: 7 Google Drive tools and `mcp_tools` /
-//! `mcp_call`.
-
-use std::collections::BTreeMap;
+//! MCP tools owned by `opensecond-plugin-connections`: the 7 Google Drive tools.
+//! Generic `mcp_tools` and `mcp_call` live in core (`opensecond-server`).
 
 use futures_util::future::BoxFuture;
 use opensecond_plugin_sdk::{
-    NoPluginArgs, PluginError, PluginTool, PluginToolContext, PluginToolOutput, PluginToolRegistrar,
+    PluginError, PluginTool, PluginToolContext, PluginToolOutput, PluginToolRegistrar,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::ConnectionsPluginState;
-use crate::gate;
+use crate::gdrive;
+use crate::port::ConnectionsCorePort;
 
-fn require_service(
-    state: &ConnectionsPluginState,
-) -> Result<&crate::ConnectionService, PluginError> {
+fn require_port(state: &ConnectionsPluginState) -> Result<&dyn ConnectionsCorePort, PluginError> {
     state
-        .service()
+        .port()
         .ok_or_else(|| PluginError::Internal("connections plugin is not bound".to_owned()))
 }
 
 async fn resolve_gdrive_id(
-    service: &crate::ConnectionService,
+    port: &dyn ConnectionsCorePort,
     ctx: &PluginToolContext,
     explicit: Option<&str>,
 ) -> Result<String, PluginToolOutput> {
-    let (space, _) = gate::caller_space(service, ctx.room, ctx.worker, ctx.inbound_space).await;
-    service
-        .resolve_gdrive(explicit, space)
+    let space = port
+        .caller_space(ctx.room, ctx.worker, ctx.inbound_space)
+        .await;
+    gdrive::resolve_gdrive(port, explicit, space)
         .await
-        .map(|source| source.id())
         .ok_or_else(|| PluginToolOutput::error("No Google Drive account is connected."))
 }
 
-/// Registers all 9 connections MCP tools on `registrar`.
+/// Registers the 7 Google Drive MCP tools on `registrar`.
 pub(crate) fn register(
     registrar: &mut PluginToolRegistrar<'_>,
     state: &ConnectionsPluginState,
@@ -46,8 +43,6 @@ pub(crate) fn register(
     registrar.register_room_tool(GdriveUpdateDoc(state.clone()))?;
     registrar.register_room_tool(GdriveShare(state.clone()))?;
     registrar.register_room_tool(GdriveTrash(state.clone()))?;
-    registrar.register_room_tool(McpTools(state.clone()))?;
-    registrar.register_room_tool(McpCall(state.clone()))?;
     Ok(())
 }
 
@@ -92,8 +87,8 @@ impl PluginTool for GdriveList {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let _ = args.task_id;
-            let service = require_service(&self.0)?;
-            let id = match resolve_gdrive_id(service, ctx, args.connection.as_deref()).await {
+            let port = require_port(&self.0)?;
+            let id = match resolve_gdrive_id(port, ctx, args.connection.as_deref()).await {
                 Ok(id) => id,
                 Err(out) => return Ok(out),
             };
@@ -114,9 +109,7 @@ impl PluginTool for GdriveList {
                 payload.insert("page_token".to_owned(), Value::String(page_token));
             }
             Ok(
-                match service
-                    .gdrive_execute(&id, "list_files", Value::Object(payload))
-                    .await
+                match gdrive::gdrive_execute(port, &id, "list_files", Value::Object(payload)).await
                 {
                     Ok(text) => PluginToolOutput::text(text),
                     Err(why) => PluginToolOutput::error(format!("{id}: {why}")),
@@ -165,8 +158,8 @@ impl PluginTool for GdriveSearch {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let _ = args.task_id;
-            let service = require_service(&self.0)?;
-            let id = match resolve_gdrive_id(service, ctx, args.connection.as_deref()).await {
+            let port = require_port(&self.0)?;
+            let id = match resolve_gdrive_id(port, ctx, args.connection.as_deref()).await {
                 Ok(id) => id,
                 Err(out) => return Ok(out),
             };
@@ -184,7 +177,7 @@ impl PluginTool for GdriveSearch {
                 payload["page_token"] = Value::String(page_token);
             }
             Ok(
-                match service.gdrive_execute(&id, "search_files", payload).await {
+                match gdrive::gdrive_execute(port, &id, "search_files", payload).await {
                     Ok(text) => PluginToolOutput::text(text),
                     Err(why) => PluginToolOutput::error(format!("{id}: {why}")),
                 },
@@ -226,8 +219,8 @@ impl PluginTool for GdriveRead {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let _ = args.task_id;
-            let service = require_service(&self.0)?;
-            let id = match resolve_gdrive_id(service, ctx, args.connection.as_deref()).await {
+            let port = require_port(&self.0)?;
+            let id = match resolve_gdrive_id(port, ctx, args.connection.as_deref()).await {
                 Ok(id) => id,
                 Err(out) => return Ok(out),
             };
@@ -236,7 +229,7 @@ impl PluginTool for GdriveRead {
                 payload["export_mime_type"] = Value::String(export);
             }
             Ok(
-                match service.gdrive_execute(&id, "read_file", payload).await {
+                match gdrive::gdrive_execute(port, &id, "read_file", payload).await {
                     Ok(text) => PluginToolOutput::text(text),
                     Err(why) => PluginToolOutput::error(format!("{id}: {why}")),
                 },
@@ -286,8 +279,8 @@ impl PluginTool for GdriveCreateDoc {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let _ = args.task_id;
-            let service = require_service(&self.0)?;
-            let id = match resolve_gdrive_id(service, ctx, args.connection.as_deref()).await {
+            let port = require_port(&self.0)?;
+            let id = match resolve_gdrive_id(port, ctx, args.connection.as_deref()).await {
                 Ok(id) => id,
                 Err(out) => return Ok(out),
             };
@@ -308,7 +301,7 @@ impl PluginTool for GdriveCreateDoc {
                 payload["convert"] = Value::Bool(convert);
             }
             Ok(
-                match service.gdrive_execute(&id, "create_doc", payload).await {
+                match gdrive::gdrive_execute(port, &id, "create_doc", payload).await {
                     Ok(text) => PluginToolOutput::text(text),
                     Err(why) => PluginToolOutput::error(format!("{id}: {why}")),
                 },
@@ -356,8 +349,8 @@ impl PluginTool for GdriveUpdateDoc {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let _ = args.task_id;
-            let service = require_service(&self.0)?;
-            let id = match resolve_gdrive_id(service, ctx, args.connection.as_deref()).await {
+            let port = require_port(&self.0)?;
+            let id = match resolve_gdrive_id(port, ctx, args.connection.as_deref()).await {
                 Ok(id) => id,
                 Err(out) => return Ok(out),
             };
@@ -375,7 +368,7 @@ impl PluginTool for GdriveUpdateDoc {
                 payload["content_mime_type"] = Value::String(mime);
             }
             Ok(
-                match service.gdrive_execute(&id, "update_doc", payload).await {
+                match gdrive::gdrive_execute(port, &id, "update_doc", payload).await {
                     Ok(text) => PluginToolOutput::text(text),
                     Err(why) => PluginToolOutput::error(format!("{id}: {why}")),
                 },
@@ -423,8 +416,8 @@ impl PluginTool for GdriveShare {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let _ = args.task_id;
-            let service = require_service(&self.0)?;
-            let id = match resolve_gdrive_id(service, ctx, args.connection.as_deref()).await {
+            let port = require_port(&self.0)?;
+            let id = match resolve_gdrive_id(port, ctx, args.connection.as_deref()).await {
                 Ok(id) => id,
                 Err(out) => return Ok(out),
             };
@@ -442,7 +435,7 @@ impl PluginTool for GdriveShare {
                 payload["message"] = Value::String(msg);
             }
             Ok(
-                match service.gdrive_execute(&id, "share_file", payload).await {
+                match gdrive::gdrive_execute(port, &id, "share_file", payload).await {
                     Ok(text) => PluginToolOutput::text(text),
                     Err(why) => PluginToolOutput::error(format!("{id}: {why}")),
                 },
@@ -482,134 +475,18 @@ impl PluginTool for GdriveTrash {
     ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
         Box::pin(async move {
             let _ = args.task_id;
-            let service = require_service(&self.0)?;
-            let id = match resolve_gdrive_id(service, ctx, args.connection.as_deref()).await {
+            let port = require_port(&self.0)?;
+            let id = match resolve_gdrive_id(port, ctx, args.connection.as_deref()).await {
                 Ok(id) => id,
                 Err(out) => return Ok(out),
             };
             let payload = json!({ "file_id": args.file_id });
             Ok(
-                match service.gdrive_execute(&id, "trash_file", payload).await {
+                match gdrive::gdrive_execute(port, &id, "trash_file", payload).await {
                     Ok(text) => PluginToolOutput::text(text),
                     Err(why) => PluginToolOutput::error(format!("{id}: {why}")),
                 },
             )
-        })
-    }
-}
-
-// ── Added MCP server tools ───────────────────────────────────────────────────
-
-#[derive(Clone, Debug)]
-struct McpTools(ConnectionsPluginState);
-
-impl PluginTool for McpTools {
-    type Args = NoPluginArgs;
-
-    fn name(&self) -> &'static str {
-        "mcp_tools"
-    }
-
-    fn description(&self) -> &'static str {
-        "The MCP servers the user added in Connections that this room's Space may use, with each \
-         tool's name, what it does, its group (read, change or delete: changing and deleting ask \
-         the user unless they allowed them) and its input schema. Call one with mcp_call."
-    }
-
-    fn call<'a>(
-        &'a self,
-        ctx: &'a PluginToolContext,
-        _: NoPluginArgs,
-    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
-        Box::pin(async move {
-            let service = require_service(&self.0)?;
-            let (space, _) =
-                gate::caller_space(service, ctx.room, ctx.worker, ctx.inbound_space).await;
-            let servers = service
-                .mcp_servers(space)
-                .await
-                .map_err(|err| PluginError::ToolFailed(err.to_string()))?;
-            if servers.is_empty() {
-                return Ok(PluginToolOutput::text(
-                    "No MCP server is usable from this room's Space. The user adds them (and picks \
-                     their Spaces) in Connections.",
-                ));
-            }
-            let listed: Vec<Value> = servers
-                .into_iter()
-                .map(|(server, tools)| {
-                    json!({
-                        "server": server.id,
-                        "label": server.label,
-                        "tools": tools
-                            .iter()
-                            .map(|t| json!({
-                                "name": t.name,
-                                "group": t.group,
-                                "description": t.description,
-                                "inputSchema": t.input_schema,
-                            }))
-                            .collect::<Vec<_>>(),
-                    })
-                })
-                .collect();
-            PluginToolOutput::json(&listed)
-        })
-    }
-}
-
-#[derive(Clone, Debug)]
-struct McpCall(ConnectionsPluginState);
-
-#[derive(Clone, Debug, Deserialize, utoipa::ToSchema, garde::Validate)]
-struct McpCallArgs {
-    #[garde(length(min = 1, max = 120))]
-    server: String,
-    #[garde(length(min = 1, max = 200))]
-    tool: String,
-    #[serde(default)]
-    #[garde(skip)]
-    #[schema(value_type = Object)]
-    arguments: BTreeMap<String, Value>,
-    #[serde(default)]
-    #[garde(skip)]
-    #[expect(
-        dead_code,
-        reason = "the connection gate reads it from the call's arguments"
-    )]
-    task_id: Option<i64>,
-}
-
-impl PluginTool for McpCall {
-    type Args = McpCallArgs;
-
-    fn name(&self) -> &'static str {
-        "mcp_call"
-    }
-
-    fn description(&self) -> &'static str {
-        "Call one tool of an MCP server the user added in Connections (mcp_tools lists them and \
-         their schemas). server: its id; tool: the tool's name; arguments: as its schema says. \
-         What it may do is the user's call: a read runs, a change or a delete runs only when the \
-         user allowed that group, a paused server or one outside this room's Space is refused, \
-         and every call is logged. Never work around a refusal."
-    }
-
-    fn call<'a>(
-        &'a self,
-        _ctx: &'a PluginToolContext,
-        args: McpCallArgs,
-    ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
-        Box::pin(async move {
-            let service = require_service(&self.0)?;
-            let id = gate::mcp_server_id(&args.server);
-            let arguments = Value::Object(args.arguments.into_iter().collect());
-            match service.mcp_call(&id, args.tool.trim(), arguments).await {
-                Ok(result) => Ok(PluginToolOutput::text(
-                    serde_json::to_string(&result).unwrap_or_default(),
-                )),
-                Err(why) => Ok(PluginToolOutput::error(format!("{id}: {why}"))),
-            }
         })
     }
 }

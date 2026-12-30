@@ -11,7 +11,7 @@
 //!
 //! A connection the store has already is left as it is, so running it again changes nothing.
 
-use crate::host::StoredConnector;
+use super::host::StoredConnector;
 use jiff::Timestamp;
 use opensecond_connector_core::{BoxFuture, TenantKey};
 use opensecond_connector_gmail::GmailCursor;
@@ -21,11 +21,11 @@ use opensecond_connector_oauth::{
 use opensecond_core::messaging::mail::{account_of_secret, refresh_secret};
 use opensecond_core::messaging::slack::{user_token_secret, workspace_of_secret};
 
-use crate::apps::GMAIL;
-use crate::auth::ConnectorConfig;
-use crate::host::LegacyMailAccount as MailAccount;
-use crate::secrets::Secrets;
-use crate::service::ConnectionService;
+use super::apps::GMAIL;
+use super::auth::ConnectorConfig;
+use super::host::LegacyMailAccount as MailAccount;
+use super::service::ConnectionService;
+use opensecond_plugin_sdk::secrets::Secrets;
 
 impl ConnectionService {
     /// Moves the messaging area's own sign-ins into the vault, once per start.

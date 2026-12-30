@@ -1056,11 +1056,17 @@ async fn read_connections(
             .count(),
     );
 
-    let catalog = connections
-        .catalog(&CatalogQuery::default())
-        .await
-        .map_err(|err| PluginError::Internal(err.to_string()))?;
-    let catalog_total_count = saturating_u32(catalog.entries.len());
+    let catalog_entries = match connections.external_connectors() {
+        Some(external) => {
+            external
+                .catalog(&CatalogQuery::default())
+                .await
+                .map_err(|err| PluginError::Internal(err.to_string()))?
+                .entries
+        }
+        None => Vec::new(),
+    };
+    let catalog_total_count = saturating_u32(catalog_entries.len());
 
     let featured_specs = [
         (
@@ -1087,7 +1093,7 @@ async fn read_connections(
 
     let mut featured = Vec::with_capacity(featured_specs.len());
     for (id, default_title, default_desc) in featured_specs {
-        if let Some(entry) = catalog.entries.iter().find(|e| e.id == id) {
+        if let Some(entry) = catalog_entries.iter().find(|e| e.id == id) {
             featured.push(featured_from_entry(entry));
         } else {
             let matching_ids: Vec<String> = views

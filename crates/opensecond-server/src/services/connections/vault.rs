@@ -20,7 +20,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::host::ConnectionStorage;
+use super::host::ConnectionStorage;
 use opensecond_connector_core::{BoxFuture, SecretError, SecretStore, TenantKey};
 use opensecond_connector_oauth::{
     OAuthError, OAuthTokenStore, RefreshLock, SealedEnvelope, SecretCipher, StoredOAuthRecord,
@@ -34,7 +34,7 @@ use opensecond_core::vault::{
 use tokio::sync::OnceCell;
 use zeroize::Zeroizing;
 
-use crate::secrets::Secrets;
+use opensecond_plugin_sdk::secrets::Secrets;
 
 /// The file in the secrets directory that holds the host key-encryption key (hex).
 pub const KEY_FILE: &str = "connections-vault-key";

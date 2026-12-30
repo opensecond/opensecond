@@ -24,7 +24,7 @@ use opensecond_core::task::TaskId;
 use opensecond_core::{RoomId, SpaceId};
 use serde_json::Value;
 
-use crate::catalog::{GroupSpec, Policy, Source, resource_key};
+use super::catalog::{GroupSpec, Policy, Source, resource_key};
 
 /// One tool call, as the gate sees it.
 #[derive(Clone, Debug)]
@@ -287,7 +287,7 @@ pub const GATED: [&str; 14] = [
 /// touches one.
 #[expect(clippy::too_many_lines, reason = "every bound tool, in one match")]
 pub async fn bind(
-    service: &crate::ConnectionService,
+    service: &super::ConnectionService,
     tool: &str,
     args: &Value,
     ctx: &ToolCallContext,
@@ -334,7 +334,11 @@ pub async fn bind(
                 let (space, _) =
                     caller_space(service, ctx.room, ctx.worker, ctx.inbound_space).await;
                 let group = if tool == "calendar" { "read" } else { "change" };
-                match Box::pin(service.cloud_calendar(space)).await {
+                let cloud = match service.external_connectors() {
+                    Some(ext) => Box::pin(ext.cloud_calendar(space)).await,
+                    None => None,
+                };
+                match cloud {
                     Some(cloud) => (Source::of(&cloud.id).unwrap_or(Source::Hands), group, false),
                     None => (Source::Hands, group, false),
                 }
@@ -382,7 +386,9 @@ pub async fn bind(
             "imap_list_folders" | "imap_read" | "imap_search" | "imap_draft" | "imap_send" => {
                 let (space, _) =
                     caller_space(service, ctx.room, ctx.worker, ctx.inbound_space).await;
-                let source = Box::pin(service.resolve_imap(text("connection"), space)).await?;
+                let ext = service.external_connectors()?;
+                let id = Box::pin(ext.resolve_imap(text("connection"), space)).await?;
+                let source = Source::of(&id)?;
                 let group = match tool {
                     "imap_draft" => "change",
                     "imap_send" => "send",
@@ -394,7 +400,9 @@ pub async fn bind(
             | "gdrive_update_doc" | "gdrive_share" | "gdrive_trash" => {
                 let (space, _) =
                     caller_space(service, ctx.room, ctx.worker, ctx.inbound_space).await;
-                let source = Box::pin(service.resolve_gdrive(text("connection"), space)).await?;
+                let ext = service.external_connectors()?;
+                let id = Box::pin(ext.resolve_gdrive(text("connection"), space)).await?;
+                let source = Source::of(&id)?;
                 let group = match tool {
                     "gdrive_create_doc" | "gdrive_update_doc" => "change",
                     "gdrive_share" => "share",
@@ -426,7 +434,7 @@ pub async fn bind(
 /// The calling Scope and its Space: a worker's task's Scope, else the calling room; the
 /// Personal Space when the database doesn't say.
 pub async fn caller_space(
-    service: &crate::ConnectionService,
+    service: &super::ConnectionService,
     room: RoomId,
     worker: Option<TaskId>,
     inbound_space: Option<SpaceId>,

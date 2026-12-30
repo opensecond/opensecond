@@ -35,7 +35,7 @@ use opensecond_connector_oauth::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::auth::{CLIENT_ID, CLIENT_SECRET, ConnectorConfig, OAuthEndpoints};
+use super::auth::{CLIENT_ID, CLIENT_SECRET, ConnectorConfig, OAuthEndpoints};
 
 /// The vault key of an MCP server's API key.
 pub const API_KEY: &str = "api-key";

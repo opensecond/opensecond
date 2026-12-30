@@ -33,6 +33,7 @@ mod builtin_ai;
 mod canonical_threads;
 mod compute;
 mod connect;
+pub(crate) mod connections;
 mod delegation;
 mod document;
 mod ember_name;
@@ -67,6 +68,7 @@ mod secret_links;
 mod settings;
 mod settings_pages;
 mod setup;
+mod spaces;
 mod state;
 mod sync;
 mod talk;
@@ -603,9 +605,6 @@ fn is_custom_auth_plugin_route(plugin_id: &str, path: &str) -> bool {
         opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => {
             matches!(path, "/api/whatsapp/in" | "/gmail/callback") || path.starts_with("/wa/")
         }
-        opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
-            path == opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
-        }
         _ => false,
     }
 }
@@ -617,10 +616,8 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
         }
         opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => path == "/api/whatsapp",
         opensecond_plugin_memory::MEMORY_PLUGIN_ID => path == opensecond_api::paths::MEMORY_EXPORT,
-        opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID => {
-            path != opensecond_api::paths::CONNECTION_OAUTH_CALLBACK
-        }
-        opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
+        opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID
+        | opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
         | opensecond_plugin_screen::SCREEN_PLUGIN_ID
         | opensecond_plugin_ops::OPS_PLUGIN_ID => true,
         _ => false,
@@ -678,8 +675,18 @@ async fn plugin_route_auth(
 
 fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
     let mut router = api();
+    let mut connections_core_mounted = false;
     let mut workspace_mounted = false;
     for mounted in state.plugins().mounted_routes() {
+        // Keep `/api/spaces*` and core `/api/connections/*` routes in their published OpenAPI
+        // path position (immediately before the connections browse plugin) while mounting
+        // unconditionally even if plugins are disabled.
+        if !connections_core_mounted
+            && mounted.plugin_id == opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID
+        {
+            router = router.merge(spaces::router()).merge(connections::router());
+            connections_core_mounted = true;
+        }
         // Keep `/api/workspace/*` core routes in their published OpenAPI path position
         // (immediately before provisioning) while mounting unconditionally even if plugins
         // are disabled.
@@ -702,6 +709,9 @@ fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
             router.merge(guarded)
         };
     }
+    if !connections_core_mounted {
+        router = router.merge(spaces::router()).merge(connections::router());
+    }
     if !workspace_mounted {
         router = router.merge(workspace_transfer::router());
     }
@@ -718,8 +728,15 @@ pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
 #[must_use]
 pub fn openapi() -> Document {
     let mut router = api();
+    let mut connections_core_mounted = false;
     let mut workspace_mounted = false;
     for plugin in crate::plugins::builtin_plugins() {
+        if !connections_core_mounted
+            && plugin.manifest().id == opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID
+        {
+            router = router.merge(spaces::router()).merge(connections::router());
+            connections_core_mounted = true;
+        }
         if !workspace_mounted
             && plugin.manifest().id == opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
         {
@@ -736,6 +753,9 @@ pub fn openapi() -> Document {
                 router = router.nest(&format!("/api/plugins/{id}"), sub_router);
             }
         }
+    }
+    if !connections_core_mounted {
+        router = router.merge(spaces::router()).merge(connections::router());
     }
     if !workspace_mounted {
         router = router.merge(workspace_transfer::router());

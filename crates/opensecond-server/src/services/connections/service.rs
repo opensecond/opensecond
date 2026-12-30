@@ -9,23 +9,21 @@
 //! action ledger.
 //!
 //! - [`catalog`]: ids, kinds, groups and their defaults.
-//! - [`crate::access`]: Space isolation.
+//! - [`super::access`]: Space isolation.
 //! - [`gate`]: lifecycle → Space → policy → execute → ledger.
-//! - [`crate::vault`]: every connection secret, sealed by `opensecond-vault`.
-//! - [`crate::auth`]: the auth broker: sign-in flows, tokens, revocation.
-//! - [`crate::apps`]: the apps signed in through OAuth (Gmail, Google Calendar, Outlook, Slack).
-//! - [`imap`]: app-password `IMAP`/`SMTP` mailboxes.
-//! - [`crate::mcp`]: the MCP client host.
+//! - [`super::vault`]: every connection secret, sealed by `opensecond-vault`.
+//! - [`super::auth`]: the auth broker: sign-in flows, tokens, revocation.
+//! - [`super::apps`]: the apps signed in through OAuth (Gmail, Google Calendar, Outlook, Slack).
+//! - [`super::mcp`]: the MCP client host.
 //! - [`dependencies`]: what waits on which connection (`dependency_links`).
 //! - [`lifecycle`]: a connection going out and coming back: steps blocked and resumed, its
 //!   Needs-you item raised and withdrawn.
-//! - [`crate::browse`]: the Browse catalog, the suggestions for a Space and the owner's requests.
 //! - [`inbound`]: the `/mcp/external` gateway's callers: client grants and account tokens.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::host::{
+use super::host::{
     ConnectionHost, ConnectionStorage, ConnectionStorageError, HostMacHealth, LedgerEntry,
     NewSpace, SpaceChange, SpaceRemoval, StoredConnectionState, StoredPolicy,
 };
@@ -45,18 +43,16 @@ use opensecond_core::{Clock, SpaceId};
 use serde_json::Value;
 use tokio::sync::broadcast;
 
-use crate::access::SpaceAccess;
-use crate::apps::Endpoints;
-use crate::auth::{AuthBroker, TokenSecrets};
-use crate::catalog::{self, Kind, Policy, Source};
-use crate::dependencies;
-use crate::gate::{self, GateCall, Verdict};
-use crate::gdrive;
-use crate::imap;
-use crate::inbound;
-use crate::lifecycle;
-use crate::mcp::{LocalLauncher, McpHost, ProcessLauncher};
-use crate::vault::ConnectionVault;
+use super::access::SpaceAccess;
+use super::apps::Endpoints;
+use super::auth::{AuthBroker, TokenSecrets};
+use super::catalog::{self, Kind, Policy, Source};
+use super::dependencies;
+use super::gate::{self, GateCall, Verdict};
+use super::inbound;
+use super::lifecycle;
+use super::mcp::{LocalLauncher, McpHost, ProcessLauncher};
+use super::vault::ConnectionVault;
 use opensecond_plugin_sdk::timestamp_to_api;
 
 /// How many events a slow `/api/connections/events` subscriber may fall behind.
@@ -102,7 +98,7 @@ pub enum ConnectionError {
     Database(#[from] ConnectionStorageError),
 }
 
-pub use crate::library::Added;
+pub use super::library::Added;
 
 /// Why a Space request was refused.
 #[derive(Debug, thiserror::Error)]
@@ -230,6 +226,8 @@ pub(crate) struct Inner {
     pub(crate) inbound: inbound::InboundAuth,
     /// Optional custom mail transport (`MockMailTransport` in tests; `None` uses TLS sockets).
     pub(crate) mail_transport: Option<Arc<dyn opensecond_connector_imap::MailTransport>>,
+    /// Optional external `SaaS` connectors + browse catalog plugin bridge.
+    pub(crate) external: Arc<std::sync::OnceLock<Arc<dyn super::ExternalConnectors>>>,
 }
 
 /// What connections reach outside the server, and how: what a test swaps.
@@ -309,7 +307,7 @@ impl ConnectionService {
         );
         let broker = AuthBroker::new(
             vault,
-            crate::secrets::Secrets::new(parts.secrets_dir.clone()),
+            opensecond_plugin_sdk::secrets::Secrets::new(parts.secrets_dir.clone()),
             parts.deps.endpoints,
             format!(
                 "{}{}",
@@ -350,6 +348,7 @@ impl ConnectionService {
                 random: parts.random,
                 inbound: inbound::InboundAuth::new(&parts.public_url, parts.deps.inbound_issuer),
                 mail_transport: parts.deps.mail_transport,
+                external: Arc::new(std::sync::OnceLock::new()),
             }),
         }
     }
@@ -370,6 +369,28 @@ impl ConnectionService {
     #[must_use]
     pub fn token_secrets(&self) -> TokenSecrets {
         TokenSecrets::new(self.inner.broker.clone())
+    }
+
+    /// Binds the external `SaaS` connectors + App Browse plugin bridge.
+    pub fn bind_external_connectors(&self, bridge: Arc<dyn super::ExternalConnectors>) {
+        drop(self.inner.external.set(bridge));
+    }
+
+    /// Returns the bound external `SaaS` connectors + App Browse plugin bridge, if enabled.
+    #[must_use]
+    pub fn external_connectors(&self) -> Option<&Arc<dyn super::ExternalConnectors>> {
+        self.inner.external.get()
+    }
+
+    /// Generates a short random suffix for connector idempotency keys.
+    #[must_use]
+    pub fn next_idempotency_suffix(&self) -> String {
+        let mut bytes = [0_u8; 8];
+        if self.inner.random.fill(&mut bytes).is_ok() {
+            super::vault::hex(&bytes)
+        } else {
+            self.now().as_nanosecond().to_string()
+        }
     }
 
     /// The kernel host port used for cross-service and sibling-plugin calls.
@@ -612,9 +633,12 @@ impl ConnectionService {
         let Ok(Some(stored)) = self.inner.storage.connector_get(id).await else {
             return (None, false);
         };
+        let Some(external) = self.external_connectors() else {
+            return (None, false);
+        };
         match stored.connector.as_str() {
-            "imap" => self.discover_imap(&stored, paused).await,
-            "google-drive" => self.discover_gdrive(&stored, paused).await,
+            "imap" => external.discover_imap(&stored, paused).await,
+            "google-drive" => external.discover_gdrive(&stored, paused).await,
             _ => (None, false),
         }
     }
@@ -676,11 +700,17 @@ impl ConnectionService {
             })?)),
         };
         let label = patch.label.as_deref().map(|l| nonempty(Some(l)));
-        if let Some(scope) = &patch.scope {
+        if let Some(scope) = &patch.scope
+            && let Some(external) = self.external_connectors()
+        {
             if matches!(source, Source::Imap(_)) {
-                imap::validate_imap_scope(scope)?;
+                external
+                    .validate_imap_scope(scope)
+                    .map_err(ConnectionError::Invalid)?;
             } else if matches!(source, Source::GoogleDrive(_)) {
-                gdrive::validate_gdrive_scope(scope)?;
+                external
+                    .validate_gdrive_scope(scope)
+                    .map_err(ConnectionError::Invalid)?;
             }
         }
 
@@ -1720,24 +1750,4 @@ fn checked_failed(error: &impl std::fmt::Display) -> String {
     format!(
         "connection_check_failed: the connection couldn't be checked ({error}); nothing was done."
     )
-}
-
-pub(crate) fn discovery_to_api(
-    summary: opensecond_connector_core::DiscoverySummary,
-) -> opensecond_api::connections::ConnectionDiscovery {
-    opensecond_api::connections::ConnectionDiscovery {
-        summary: summary.summary,
-        counts: summary.counts,
-        items: summary
-            .items
-            .into_iter()
-            .map(|item| opensecond_api::connections::DiscoveredResourceView {
-                kind: item.kind,
-                id: item.external_id,
-                title: item.title,
-                description: item.description,
-                metadata: item.metadata,
-            })
-            .collect(),
-    }
 }

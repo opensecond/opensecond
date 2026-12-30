@@ -1,12 +1,14 @@
 //! `/api/connections` (ADR 0046): every connection in one list with the week's numbers, one
 //! connection with what waits on it, its change and disconnect, its action ledger and its
-//! dependency links, and the live `connection.*` events. A signed-in device only.
+//! dependency links, OAuth sign-in flows, generic MCP server setup, multi-account routing,
+//! IMAP connect delegation, and the live `connection.*` events.
 
 use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderName, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -22,16 +24,101 @@ use opensecond_api::connections::{
 };
 use opensecond_api::error::ErrorBody;
 use opensecond_api::live::PING_INTERVAL_SECS;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-use super::{failure, internal_error, parse_valid_body, refusal};
-use crate::ConnectionsPluginState;
-use crate::library::Added;
-use crate::service::ConnectionError;
+use crate::app::AppState;
+use crate::error::ApiError;
+use crate::extract::SignedIn;
+use crate::services::connections::{Added, ConnectionError, ConnectionService};
 
 /// Asks proxies (nginx) not to buffer the stream.
 const NO_BUFFERING: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffering"), "no");
+
+/// Builds a JSON error response with `status` and `error` message.
+#[must_use]
+pub(crate) fn refusal(status: StatusCode, error: &str) -> Response {
+    (status, Json(ErrorBody::new(error))).into_response()
+}
+
+pub(crate) fn internal_error() -> Response {
+    refusal(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Something went wrong on the server.",
+    )
+}
+
+/// Maps a [`ConnectionError`] to its HTTP status and JSON error response.
+pub(crate) fn failure(error: &ConnectionError) -> Response {
+    let status = match error {
+        ConnectionError::NotFound => StatusCode::NOT_FOUND,
+        ConnectionError::Invalid(_) => StatusCode::BAD_REQUEST,
+        ConnectionError::FixedCore(_)
+        | ConnectionError::Conflict(_)
+        | ConnectionError::NeedsOk(_) => StatusCode::CONFLICT,
+        ConnectionError::UnknownGroup(_) | ConnectionError::Refused(_) => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        ConnectionError::Upstream(_) => StatusCode::BAD_GATEWAY,
+        ConnectionError::Store(why) => {
+            tracing::error!(error = %why, "a connections request failed in the vault");
+            return internal_error();
+        }
+        ConnectionError::Database(err) => {
+            tracing::error!(error = %err, "a connections request failed");
+            return internal_error();
+        }
+    };
+    refusal(status, &error.to_string())
+}
+
+pub(crate) fn parse_valid_body<T>(raw: Result<Bytes, BytesRejection>) -> Result<T, Box<Response>>
+where
+    T: DeserializeOwned + garde::Validate<Context = ()>,
+{
+    let bytes = raw.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            Box::new(refusal(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The request is too large.",
+            ))
+        } else {
+            Box::new(refusal(
+                StatusCode::BAD_REQUEST,
+                "The request body could not be read.",
+            ))
+        }
+    })?;
+    let value = if bytes.iter().all(u8::is_ascii_whitespace) {
+        Value::Object(Map::new())
+    } else {
+        serde_json::from_slice(&bytes).map_err(|err| {
+            Box::new(refusal(
+                StatusCode::BAD_REQUEST,
+                &format!("Not a request this route takes: {err}"),
+            ))
+        })?
+    };
+    let parsed: T = serde_json::from_value(value).map_err(|err| {
+        Box::new(refusal(
+            StatusCode::BAD_REQUEST,
+            &format!("Not a request this route takes: {err}"),
+        ))
+    })?;
+    if let Err(report) = parsed.validate() {
+        let message = report
+            .iter()
+            .map(|(path, err)| format!("{path}: {err}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(Box::new(refusal(StatusCode::BAD_REQUEST, &message)));
+    }
+    Ok(parsed)
+}
 
 /// Every connection (apps, MCP servers, AI accounts and pools, devices) with its state, health,
 /// Spaces, group policies and actions this week, and the week's numbers from the action ledger.
@@ -48,11 +135,15 @@ const NO_BUFFERING: (HeaderName, &str) = (HeaderName::from_static("x-accel-buffe
     )
 )]
 pub(crate) async fn list(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     query: Result<Query<ConnectionsQuery>, QueryRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Query(query)) = query else {
@@ -82,11 +173,15 @@ pub(crate) async fn list(
     )
 )]
 pub(crate) async fn get(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -117,12 +212,16 @@ pub(crate) async fn get(
     )
 )]
 pub(crate) async fn patch(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
-    raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+    raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -154,11 +253,15 @@ pub(crate) async fn patch(
     )
 )]
 pub(crate) async fn delete(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -188,11 +291,15 @@ pub(crate) async fn delete(
     )
 )]
 pub(crate) async fn dependencies(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -218,12 +325,16 @@ pub(crate) async fn dependencies(
     )
 )]
 pub(crate) async fn activity(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
     query: Result<Query<ConnectionActivityQuery>, QueryRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -257,9 +368,15 @@ pub(crate) async fn activity(
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
     )
 )]
-pub(crate) async fn events(State(state): State<ConnectionsPluginState>) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+pub(crate) async fn events(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+) -> Response {
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let keep_alive = KeepAlive::new()
@@ -324,11 +441,15 @@ fn changes(
     )
 )]
 pub(crate) async fn reauth(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -353,11 +474,15 @@ pub(crate) async fn reauth(
     )
 )]
 pub(crate) async fn oauth_start(
-    State(state): State<ConnectionsPluginState>,
-    raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let start = match parse_valid_body(raw) {
@@ -383,11 +508,11 @@ pub(crate) async fn oauth_start(
     )
 )]
 pub(crate) async fn oauth_callback(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
     query: Result<Query<OAuthCallbackQuery>, QueryRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let query = query.map_or_default(|Query(q)| q);
@@ -395,8 +520,8 @@ pub(crate) async fn oauth_callback(
 }
 
 /// The page the owner's browser lands on after a provider's consent screen.
-pub async fn callback_page(
-    service: &crate::ConnectionService,
+pub(crate) async fn callback_page(
+    service: &ConnectionService,
     query: &OAuthCallbackQuery,
 ) -> Response {
     match service.callback(query).await {
@@ -479,11 +604,15 @@ fn escape(text: &str) -> String {
     )
 )]
 pub(crate) async fn flow(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(id)) = path else {
@@ -510,11 +639,15 @@ pub(crate) async fn flow(
     )
 )]
 pub(crate) async fn mcp_probe(
-    State(state): State<ConnectionsPluginState>,
-    raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let request = match parse_valid_body(raw) {
@@ -544,11 +677,15 @@ pub(crate) async fn mcp_probe(
     )
 )]
 pub(crate) async fn mcp_add(
-    State(state): State<ConnectionsPluginState>,
-    raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let request = match parse_valid_body(raw) {
@@ -581,18 +718,28 @@ pub(crate) async fn mcp_add(
     )
 )]
 pub(crate) async fn imap_connect(
-    State(state): State<ConnectionsPluginState>,
-    raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
+    };
+    let Some(external) = service.external_connectors() else {
+        return refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The connections plugin is disabled.",
+        );
     };
     let request = match parse_valid_body(raw) {
         Ok(v) => v,
         Err(response) => return *response,
     };
-    match service.connect_imap(&request).await {
+    match external.connect_imap(&request).await {
         Ok(view) => {
             service.notify_onboarding_changed().await;
             (StatusCode::CREATED, Json(view)).into_response()
@@ -615,11 +762,15 @@ pub(crate) async fn imap_connect(
     )
 )]
 pub(crate) async fn get_routing(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(connector)) = path else {
@@ -646,12 +797,16 @@ pub(crate) async fn get_routing(
     )
 )]
 pub(crate) async fn put_routing(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
-    raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+    raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(connector)) = path else {
@@ -683,12 +838,16 @@ pub(crate) async fn put_routing(
     )
 )]
 pub(crate) async fn patch_routing(
-    State(state): State<ConnectionsPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
-    raw: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+    raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let Some(service) = state.service() else {
-        tracing::error!("connections plugin route called before service binding");
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let Some(service) = app.connections() else {
+        tracing::error!("connections route called before service initialization");
         return internal_error();
     };
     let Ok(Path(connector)) = path else {
@@ -702,4 +861,22 @@ pub(crate) async fn patch_routing(
         Ok(view) => Json(view).into_response(),
         Err(error) => failure(&error),
     }
+}
+
+/// Core `/api/connections/*` router (excluding the plugin-owned browse endpoints).
+pub(super) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list))
+        .routes(routes!(events))
+        .routes(routes!(get, patch, delete))
+        .routes(routes!(activity))
+        .routes(routes!(dependencies))
+        .routes(routes!(reauth))
+        .routes(routes!(oauth_start))
+        .routes(routes!(oauth_callback))
+        .routes(routes!(flow))
+        .routes(routes!(mcp_probe))
+        .routes(routes!(mcp_add))
+        .routes(routes!(imap_connect))
+        .routes(routes!(get_routing, put_routing, patch_routing))
 }

@@ -343,9 +343,18 @@ fn bind_ops_and_host_plugins(ctx: &BindContext<'_>, services: &mut PluginService
             opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID,
         )
     {
-        plugin.bind_service(mc.connections.clone());
-        services.insert(mc.connections.clone());
+        let port = Arc::new(crate::services::connections::KernelConnectionsCorePort(
+            mc.connections.clone(),
+        ));
+        plugin.bind_port(port);
+        if let Some(handle) = plugin.handle() {
+            mc.connections.bind_external_connectors(Arc::new(
+                crate::services::connections::KernelExternalConnectors(handle.clone()),
+            ));
+            services.insert(handle);
+        }
     }
+    services.insert(mc.connections.clone());
     services.insert(sb.workspace_transfer.clone());
     if let Some(plugin) = f
         .plugins

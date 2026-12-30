@@ -13,6 +13,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, OnceLock, Weak};
 
+use crate::services::connections::catalog::Source as ConnectionSource;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use opensecond_api::work_items::{
@@ -28,7 +29,6 @@ use opensecond_db::{
     Database, RecordBuildProvenanceInput, RecordEvidenceInput as DbRecordEvidenceInput,
     ReleaseBuildPlatform, WorkItemStoreError,
 };
-use opensecond_plugin_connections::catalog::Source as ConnectionSource;
 use opensecond_plugin_sdk::{
     ActivePrBinding, PluginError, PrBindingLookup, RecordEvidenceInput, RecordReleaseBuildInput,
     RecordedEvidenceResult, RevertCommitEvidenceInput, WorkEvidenceSink,
