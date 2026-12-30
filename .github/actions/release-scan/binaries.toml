@@ -100,3 +100,11 @@ condition = "AND"
 paths = ['''\.strings\.txt$''']
 regexTarget = "line"
 regexes = [''' -- -H  -X  -d  -s token[=]api_key[=]curl ''']
+
+[[allowlists]]
+description = "Concatenated Windows PE .rdata literal (`restoreMachineKe` + `.key`) preceded by machine-code bytes in opensecond-server.exe, which gitleaks email-address misreads as an address"
+targetRules = ["email-address"]
+condition = "AND"
+paths = ['''\.strings\.txt$''']
+regexTarget = "match"
+regexes = ['''@restoreMachineKe\.key$''']
