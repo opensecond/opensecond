@@ -13,9 +13,11 @@ import {
   type SyncRuntimeExtensionsResult,
 } from "@opensecond/client-kernel";
 import { BRIEFINGS_PLUGIN_ID, createBriefingsManifest } from "@opensecond/ext-briefings/manifest";
+import { CALENDAR_PLUGIN_ID, createCalendarManifest } from "@opensecond/ext-calendar/manifest";
 import { COMPACT_PLUGIN_ID, createCompactManifest } from "@opensecond/ext-compact/manifest";
 import { JISR_PLUGIN_ID, createJisrManifest } from "@opensecond/ext-connectors/manifest";
 import { DARK_PLUGIN_ID, createDarkManifest } from "@opensecond/ext-dark/manifest";
+import { MEMORY_PLUGIN_ID, createMemoryManifest } from "@opensecond/ext-memory/manifest";
 import { ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "@opensecond/ext-onboarding/manifest";
 import { PERCEIVE_PLUGIN_ID, createPerceiveManifest } from "@opensecond/ext-perceive/manifest";
 import { ROUTINES_PLUGIN_ID, createRoutinesManifest } from "@opensecond/ext-routines/manifest";
@@ -66,12 +68,16 @@ function wrapWithDeclarativeRoute(
   };
 }
 
-/** Canonical dynamic route IDs exposed by the lazy Tier-1 + Tasks declarative Mobile extensions. */
+const CALENDAR_DEFAULT_RANGE_DAYS = 7;
+
+/** Canonical dynamic route IDs exposed by the lazy declarative Mobile extensions. */
 export const MOBILE_DECLARATIVE_EXTENSION_ROUTES = {
   briefings: "BriefingsDetails",
+  calendar: "CalendarDetails",
   compact: "CompactDetails",
   connectors: "ConnectorsDetails",
   dark: "DarkDetails",
+  memory: "MemoryDetails",
   onboarding: "OnboardingDetails",
   perceive: "PerceiveDetails",
   routines: "RoutinesDetails",
@@ -97,6 +103,46 @@ const DECLARATIVE_MOBILE_EXTENSIONS: readonly DeclarativeMobileExtensionEntry[] 
       return {
         default: createDeclarativeExtensionRoute("briefings", createBriefingsSummaryStore, (store, getHttp) =>
           createBriefingsDeclarativeViewProvider({ store, surface: "settings", getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: CALENDAR_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.calendar,
+    title: "Calendar",
+    createManifest: createCalendarManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-calendar")).createCalendarExtension({ manifest }),
+    loadRoute: async () => {
+      const [
+        { createDeclarativeExtensionRoute },
+        { addDays, formatIsoDay },
+        { createCalendarStore },
+        { createCalendarDeclarativeViewProvider },
+      ] = await Promise.all([
+        import("./DeclarativeExtensionRoute"),
+        import("@opensecond/ext-calendar/model"),
+        import("@opensecond/ext-calendar/store"),
+        import("@opensecond/ext-calendar/view"),
+      ]);
+      const createRefreshableCalendarStore = (getHttp: () => HostHttpClient | undefined) => {
+        const inner = createCalendarStore();
+        return {
+          inner,
+          shouldFetch: () => !inner.getState().loading && inner.getState().page === null,
+          refresh: async (httpOverride?: HostHttpClient) => {
+            const http = httpOverride ?? getHttp();
+            if (!http) return;
+            const anchor = new Date();
+            const from = formatIsoDay(anchor);
+            const to = formatIsoDay(addDays(anchor, CALENDAR_DEFAULT_RANGE_DAYS - 1));
+            await inner.refresh(http, from, to);
+          },
+        };
+      };
+      return {
+        default: createDeclarativeExtensionRoute("calendar", createRefreshableCalendarStore, (store, getHttp) =>
+          createCalendarDeclarativeViewProvider({ store: store.inner, getHttp }),
         ),
       };
     },
@@ -155,6 +201,26 @@ const DECLARATIVE_MOBILE_EXTENSIONS: readonly DeclarativeMobileExtensionEntry[] 
       return {
         default: createDeclarativeExtensionRoute("dark", createDarkSummaryStore, (store, getHttp) =>
           createDarkDeclarativeViewProvider({ store, getHttp }),
+        ),
+      };
+    },
+  },
+  {
+    pluginId: MEMORY_PLUGIN_ID,
+    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.memory,
+    title: "Memory",
+    createManifest: createMemoryManifest,
+    loadPlugin: async (manifest) => (await import("@opensecond/ext-memory")).createMemoryExtension({ manifest }),
+    loadRoute: async () => {
+      const [{ createDeclarativeExtensionRoute }, { createMemorySummaryStore }, { createMemoryDeclarativeViewProvider }] =
+        await Promise.all([
+          import("./DeclarativeExtensionRoute"),
+          import("@opensecond/ext-memory/store"),
+          import("@opensecond/ext-memory/view"),
+        ]);
+      return {
+        default: createDeclarativeExtensionRoute("memory", createMemorySummaryStore, (store, getHttp) =>
+          createMemoryDeclarativeViewProvider({ store, getHttp }),
         ),
       };
     },
@@ -335,7 +401,7 @@ export function syncMobileRuntimeExtensions(
   });
 }
 
-/** Registers all 10 Tier-1 + Tasks declarative Mobile extensions lazily on `kernel`. */
+/** Registers all 12 lazy declarative Mobile extensions on `kernel`. */
 export function registerLazyMobileDeclarativeExtensions(kernel: ClientKernel): void {
   const existing = new Set(kernel.listPlugins().map((entry) => entry.manifest.id));
   for (const entry of DECLARATIVE_MOBILE_EXTENSIONS) {

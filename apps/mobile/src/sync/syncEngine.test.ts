@@ -1855,4 +1855,115 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     h.engine.dispose();
     h.adapter.closeSync();
   });
+
+  it("routes report_ops through pluggable outboxHandlers without mutating deps.api", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const http = new OpenSecondHttp({
+      baseUrl: () => "https://home.example.com",
+      fetch: () => Promise.resolve(jsonRes(404, { error: "not found" })),
+    });
+    const api = createApi(http);
+    const chatStore = createChatStore(api);
+    const draftStore = createSqliteDraftStore({ mirror, debounceMs: 0 });
+    const receipt = {
+      ok: true,
+      alreadyReported: false,
+      reportId: 91,
+      targetRoomId: 9,
+      targetRoomName: "ops",
+      reportMessageId: 501,
+      sourceRoomId: 1,
+      sourceMessageId: 77,
+      receipt: {
+        reportId: 91,
+        targetRoomId: 9,
+        targetRoomName: "ops",
+        reportMessageId: 501,
+        reportedAt: "2026-12-30T10:00:00Z",
+        status: "open" as const,
+      },
+      incident: {} as never,
+    };
+
+    const createReportSpy = vi.spyOn(api.ops, "createReport").mockResolvedValue(receipt);
+    const engine = createSyncEngine({
+      mirror,
+      api,
+      queryClient,
+      chatStore,
+      draftStore: {
+        hydrateServer: (sid) => draftStore.hydrateServer(sid),
+        clearDraft: (sid, roomId) => draftStore.getState().clearDraft(sid, roomId),
+        clearServerDrafts: (sid) => draftStore.getState().clearServerDrafts(sid),
+      },
+      isForeground: () => true,
+      canNetwork: () => true,
+    });
+
+    expect(api.ops).toBeDefined();
+    const sid = "machine:mobile-ops-default";
+    engine.hydrateSync(sid, 1);
+    engine.outbox.enqueueOpsReport(sid, {
+      roomId: 1,
+      messageId: 77,
+      note: "Broken reply",
+      includeContext: false,
+      digestVersion: 1,
+      previewDigest: "ab".repeat(32),
+      clientReportId: "rep-default-1",
+      clientReportedAt: "2026-12-30T10:00:00Z",
+    });
+
+    await vi.waitFor(() => {
+      expect(createReportSpy).toHaveBeenCalledWith({
+        messageId: 77,
+        note: "Broken reply",
+        includeContext: false,
+        digestVersion: 1,
+        previewDigest: "ab".repeat(32),
+        clientReportId: "rep-default-1",
+        clientReportedAt: "2026-12-30T10:00:00Z",
+      });
+    });
+
+    engine.dispose();
+    createReportSpy.mockClear();
+    const customHandler = vi.fn().mockResolvedValue({ opsReportResponse: receipt });
+    const overrideEngine = createSyncEngine({
+      mirror,
+      api,
+      queryClient,
+      chatStore,
+      draftStore: {
+        hydrateServer: (id) => draftStore.hydrateServer(id),
+        clearDraft: (id, roomId) => draftStore.getState().clearDraft(id, roomId),
+        clearServerDrafts: (id) => draftStore.getState().clearServerDrafts(id),
+      },
+      outboxHandlers: { report_ops: customHandler },
+      isForeground: () => true,
+      canNetwork: () => true,
+    });
+
+    const overrideSid = "machine:mobile-ops-override";
+    overrideEngine.hydrateSync(overrideSid, 1);
+    overrideEngine.outbox.enqueueOpsReport(overrideSid, {
+      roomId: 1,
+      messageId: 78,
+      includeContext: false,
+      digestVersion: 1,
+      previewDigest: "cd".repeat(32),
+      clientReportId: "rep-override-1",
+      clientReportedAt: "2026-12-30T10:01:00Z",
+    });
+
+    await vi.waitFor(() => {
+      expect(customHandler).toHaveBeenCalledTimes(1);
+    });
+    expect(createReportSpy).not.toHaveBeenCalled();
+
+    overrideEngine.dispose();
+    adapter.closeSync();
+  });
 });

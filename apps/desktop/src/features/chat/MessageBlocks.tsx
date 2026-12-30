@@ -662,6 +662,29 @@ export function getDesktopMessageBlockRenderer(kind: string): DesktopMessageBloc
   return desktopMessageBlockRenderers.get(kind);
 }
 
+registerDesktopMessageBlockRenderer("first_steps", ({ block, index, roomId }) => (
+  <FirstStepsCard key={`${block.kind}-${index}`} block={block.payload as FirstStepsBlock} roomId={roomId} />
+));
+registerDesktopMessageBlockRenderer("connect_apps", ({ block, index, onNavigate }) => (
+  <ConnectAppsCard key={`${block.kind}-${index}`} block={block.payload as ConnectAppsBlock} onNavigate={onNavigate} />
+));
+registerDesktopMessageBlockRenderer("agents_intro", ({ block, index, onNavigate }) => (
+  <AgentsIntroCard key={`${block.kind}-${index}`} block={block.payload as AgentsIntroBlock} onNavigate={onNavigate} />
+));
+registerDesktopMessageBlockRenderer("memory_intro", ({ block, index, onNavigate }) => (
+  <MemoryIntroCard key={`${block.kind}-${index}`} block={block.payload as MemoryIntroBlock} onNavigate={onNavigate} />
+));
+registerDesktopMessageBlockRenderer("hosting_choices", ({ block, index, onNavigate, onOpenExternal }) => (
+  <HostingChoicesCard
+    key={`${block.kind}-${index}`}
+    block={block.payload as HostingChoicesBlock}
+    onNavigate={onNavigate}
+    onOpenExternal={onOpenExternal}
+  />
+));
+registerDesktopMessageBlockRenderer("phone_pair_qr", ({ block, index, roomId, onNavigate }) => (
+  <PhonePairQrCard key={`${block.kind}-${index}`} block={block.payload as PhonePairQrBlock} roomId={roomId} onNavigate={onNavigate} />
+));
 registerDesktopMessageBlockRenderer("how_tasks_work", ({ block, index, roomId }) => (
   <HowTasksWorkCard key={`${block.kind}-${index}`} block={block.payload as HowTasksWorkBlock} roomId={roomId} />
 ));
@@ -754,32 +777,6 @@ export function MessageBlocks({
           }
         }
         switch (block.kind) {
-          case "first_steps":
-            return <FirstStepsCard key={`${block.kind}-${idx}`} block={block.payload as FirstStepsBlock} roomId={roomId} />;
-          case "connect_apps":
-            return <ConnectAppsCard key={`${block.kind}-${idx}`} block={block.payload as ConnectAppsBlock} onNavigate={onNavigate} />;
-          case "agents_intro":
-            return <AgentsIntroCard key={`${block.kind}-${idx}`} block={block.payload as AgentsIntroBlock} onNavigate={onNavigate} />;
-          case "memory_intro":
-            return <MemoryIntroCard key={`${block.kind}-${idx}`} block={block.payload as MemoryIntroBlock} onNavigate={onNavigate} />;
-          case "hosting_choices":
-            return (
-              <HostingChoicesCard
-                key={`${block.kind}-${idx}`}
-                block={block.payload as HostingChoicesBlock}
-                onNavigate={onNavigate}
-                onOpenExternal={onOpenExternal}
-              />
-            );
-          case "phone_pair_qr":
-            return (
-              <PhonePairQrCard
-                key={`${block.kind}-${idx}`}
-                block={block.payload as PhonePairQrBlock}
-                roomId={roomId}
-                onNavigate={onNavigate}
-              />
-            );
           case "account_picker":
             return <AccountPickerCard key={`${block.kind}-${idx}`} block={block.payload as AccountPickerBlock} />;
           case "decision":

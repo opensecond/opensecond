@@ -44,6 +44,7 @@ export {
   type SyncFetchResult,
 } from "./syncEndpoint";
 export {
+  createOpsReportOutboxHandler,
   createReactQuerySyncBridge,
   createSyncEngine,
   type CachedRoomChat,

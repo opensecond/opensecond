@@ -1,10 +1,12 @@
 import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import type { QueryClient } from "@tanstack/react-query";
+import type { OpsReportOutboxPayload } from "@opensecond/client-sync/outbox";
 import {
   createSyncEngine as createCoreSyncEngine,
   type CachedRoomChat,
   type LegacySnapshotAdapter,
   type MirrorStoreState,
+  type OutboxHandler,
   type SyncEngine,
   type SyncEngineDeps as CoreSyncEngineDeps,
   type SyncEngineDraftTarget,
@@ -62,11 +64,45 @@ export function createReactQuerySyncBridge(queryClient: QueryClient): SyncQueryB
   };
 }
 
+/** Adapts the ops reports API to the pluggable `OutboxHandler` contract for `"report_ops"` mutations. */
+export function createOpsReportOutboxHandler(ops: NonNullable<CoreSyncEngineDeps["api"]["ops"]>): OutboxHandler {
+  return async (_serverId, item) => {
+    const payload = JSON.parse(item.payloadJson) as OpsReportOutboxPayload;
+    const res = await ops.createReport({
+      messageId: payload.messageId,
+      ...(payload.note ? { note: payload.note } : {}),
+      includeContext: payload.includeContext,
+      digestVersion: payload.digestVersion,
+      previewDigest: payload.previewDigest,
+      ...(payload.excerptDigest ? { excerptDigest: payload.excerptDigest } : {}),
+      clientReportId: payload.clientReportId,
+      clientReportedAt: payload.clientReportedAt,
+      ...(payload.previousReportId != null ? { previousReportId: payload.previousReportId } : {}),
+      ...(payload.telemetry ? { telemetry: payload.telemetry } : {}),
+    });
+    return { opsReportResponse: res };
+  };
+}
+
 /** Thin Mobile adapter binding `@opensecond/client-sync`'s `createSyncEngine` to React Query, native Zstd, and push pre-hydration. */
 export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
-  const { queryClient, queryBridge, pushPreHydrationStorage, decompressZstd, perf = mobilePerf, ...rest } = deps;
+  const { queryClient, queryBridge, pushPreHydrationStorage, decompressZstd, perf = mobilePerf, outboxHandlers, api, ...rest } = deps;
+  const resolvedOutboxHandlers: Record<string, OutboxHandler> | undefined =
+    outboxHandlers?.report_ops || !api.ops
+      ? outboxHandlers
+        ? { ...outboxHandlers }
+        : undefined
+      : {
+          ...outboxHandlers,
+          report_ops: createOpsReportOutboxHandler(api.ops),
+        };
+  // Strip deprecated `api.ops` when `"report_ops"` is routed through `outboxHandlers`.
+  const { ops: legacyOps, ...apiWithoutOps } = api;
+  const coreApi = legacyOps && resolvedOutboxHandlers?.report_ops ? apiWithoutOps : api;
   const engine = createCoreSyncEngine<DrainPushPreHydrationResult>({
     ...rest,
+    api: coreApi,
+    ...(resolvedOutboxHandlers ? { outboxHandlers: resolvedOutboxHandlers } : {}),
     queryBridge: queryBridge ?? createReactQuerySyncBridge(queryClient),
     decompressZstd: decompressZstd ?? ((data) => getNativeCryptoBackend().decompressZstd(data)),
     drainPushPreHydration: pushPreHydrationStorage
