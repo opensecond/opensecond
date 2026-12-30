@@ -5,7 +5,8 @@ use std::sync::{Arc, OnceLock};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::briefs::{self, DEFAULT_ROUTINES};
-use opensecond_core::wake::{QuietHours, hour_minute, routine_due, weekday_of};
+pub use opensecond_core::quiet::{QUIET_KEY, Quiet};
+use opensecond_core::wake::{hour_minute, routine_due, weekday_of};
 use opensecond_core::{Clock, RoomId};
 use opensecond_plugin_sdk::{KernelEventPublisher, SignalEvent, SignalUrgency};
 use serde::{Deserialize, Serialize};
@@ -18,8 +19,6 @@ use crate::storage::{
 
 /// Setting key storing the owner's routines.
 pub const ROUTINES_KEY: &str = "routines";
-/// Setting key storing the owner's quiet hours.
-pub const QUIET_KEY: &str = "quiet";
 
 /// A routine: at its time (`HH:MM`), on its weekday or every day, the assistant does `what`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -31,15 +30,6 @@ pub struct Routine {
     /// Its weekday, 0 Sunday to 6 Saturday; none: every day.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub day: Option<u8>,
-}
-
-/// Quiet hours: from `from` up to `to` (`HH:MM`, possibly past midnight).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct Quiet {
-    /// When they start.
-    pub from: String,
-    /// When they end.
-    pub to: String,
 }
 
 /// Keeps the routines and quiet hours, and says which routines are due.
@@ -143,11 +133,7 @@ impl RoutineService {
         let Some(quiet) = self.quiet().await? else {
             return Ok(false);
         };
-        let (Some(from), Some(to)) = (hour_minute(&quiet.from), hour_minute(&quiet.to)) else {
-            return Ok(false);
-        };
-        let now = self.clock.now().to_zoned_datetime(self.zone.clone()).time();
-        Ok(QuietHours { from, to }.contains(now))
+        Ok(quiet.is_active_at(self.clock.now(), &self.zone))
     }
 
     /// Fires each due routine that has not already run today in Main (once per day and time);

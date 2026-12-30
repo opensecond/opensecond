@@ -57,10 +57,11 @@ pub use env::{MODEL_VARS, OLLAMA_TOKEN, ProviderEnv};
 pub use opensecond_model_gateway::ANTHROPIC_KEY_PREFIX;
 pub use thinks::{Heard, ThinksWith};
 
+use opensecond_plugin_sdk::secrets::Secrets;
+
 use self::bridge::BridgeAccess;
 use crate::convert::timestamp_to_api;
 use crate::services::claude::AgentAccount;
-use crate::services::messaging::secrets::Secrets;
 
 /// What is saved besides the key.
 const SAVED: SettingKey<Saved> = SettingKey::new("agentProvider");

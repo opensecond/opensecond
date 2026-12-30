@@ -19,12 +19,15 @@ pub mod error;
 pub mod events;
 pub mod grounding;
 pub mod hooks;
+pub mod intake_privacy;
 pub mod mac;
 pub mod manifest;
 pub mod ops;
 pub mod plugin;
 pub mod readers;
 pub mod router;
+pub mod secrets;
+pub mod send_oks;
 pub mod storage;
 pub mod tools;
 pub mod work_evidence;
@@ -48,6 +51,7 @@ pub use hooks::{
     SignalUrgency, TaskLifecycleEvent, TaskLifecycleKind, TurnCompletedEvent, TurnContextInput,
     TurnOutcome, WakeGateAction, WakeGateEvent, WakeGateHook, WakeGateInput, WakePostedEvent,
 };
+pub use intake_privacy::{INTAKE_PRIVACY_SETTING_KEY, IntakePrivacyConfig};
 pub use mac::{MacError, MacHealth, RecorderCommand};
 pub use manifest::{
     Capability, HookKind, MAX_PLUGIN_ID_LEN, MigrationMeta, PluginHealth, PluginHealthStatus,
@@ -68,6 +72,8 @@ pub use readers::{
     WorkspaceReadinessSnapshot,
 };
 pub use router::PluginRouter;
+pub use secrets::Secrets;
+pub use send_oks::{CardOnly, ChatOk, SendOks, TextOk};
 pub use storage::{PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow};
 pub use tools::{
     AnyPluginTool, NoPluginArgs, PluginTool, PluginToolContext, PluginToolOutput,

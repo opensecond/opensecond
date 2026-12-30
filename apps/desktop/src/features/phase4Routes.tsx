@@ -22,7 +22,7 @@ const MemoryPage = lazy(() => import("./memory/MemoryPage.tsx").then((m) => ({ d
 const TeammatesPage = lazy(() => import("./teammates/TeammatesPage.tsx").then((m) => ({ default: m.TeammatesPage })));
 const AppConnectPage = lazy(() => import("./connections/AppConnectPage.tsx").then((m) => ({ default: m.AppConnectPage })));
 const AppAccountsPage = lazy(() => import("./connections/AppAccountsPage.tsx").then((m) => ({ default: m.AppAccountsPage })));
-const SpacePage = lazy(() => import("./connections/SpacePage.tsx").then((m) => ({ default: m.SpacePage })));
+const SpacePage = lazy(() => import("./spaces/SpacePage.tsx").then((m) => ({ default: m.SpacePage })));
 
 export interface Phase4RouteContext {
   isMac: boolean;

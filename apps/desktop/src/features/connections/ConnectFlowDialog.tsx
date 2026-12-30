@@ -7,7 +7,7 @@ import { markForConnector } from "./connectorMarks.ts";
 import type { DirectoryEntry } from "./directory.ts";
 import { PermissionRow, permissionLabel } from "./PermissionRow.tsx";
 import { connectPlan, type ToolPermission } from "./serverStubs.ts";
-import { SpaceChips } from "./SpaceChips.tsx";
+import { SpaceChips } from "@/features/spaces/SpaceChips.tsx";
 
 const LazyEngineSignInPanel = lazy(() => import("./EngineSignInPanel.tsx").then((m) => ({ default: m.EngineSignInPanel })));
 

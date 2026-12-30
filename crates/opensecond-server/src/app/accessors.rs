@@ -466,6 +466,16 @@ impl AppState {
         &self.inner.core.backups
     }
 
+    /// Sealed workspace export, atomic restore, primary handover, and migration jobs.
+    #[must_use]
+    pub fn workspace_transfer(
+        &self,
+    ) -> Option<&crate::services::workspace_transfer::WorkspaceTransferService> {
+        self.inner
+            .plugins
+            .service::<crate::services::workspace_transfer::WorkspaceTransferService>()
+    }
+
     /// The newest builds of the app.
     #[must_use]
     pub fn builds(&self) -> &BuildService {

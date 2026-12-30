@@ -22,6 +22,7 @@ use opensecond_api::setup::{SetupItemId, SetupPage, SetupState};
 use opensecond_core::RoomId;
 use opensecond_core::session::Session;
 use opensecond_db::Database;
+use opensecond_plugin_sdk::secrets::Secrets;
 use opensecond_server::app::Dependencies;
 use opensecond_server::services::agent_provider::{
     ClaudeCliProbe, ClaudeProbeRequest, HttpProviderApi, OLLAMA_TOKEN, ProviderStore,
@@ -29,9 +30,8 @@ use opensecond_server::services::agent_provider::{
 use opensecond_server::services::claude::judge::CliJudge;
 use opensecond_server::services::claude::{ClaudeAssistant, Launch};
 use opensecond_server::services::guard::Judge as _;
-use opensecond_server::services::messaging::secrets::Secrets;
-use opensecond_server::services::messaging::web::WebClient;
 use opensecond_server::services::talk::Assistant;
+use opensecond_server::services::web_client::WebClient;
 use serde_json::{Value, json};
 
 use crate::common::{Answer, Call, TestApp, http_client};

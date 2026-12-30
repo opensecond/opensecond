@@ -668,11 +668,11 @@ async fn dependencies(
         ),
         approvals: approval_deps(config, &http),
         agent_slack: Arc::new(services::agents::slack::HttpAgentSlack::new(
-            services::messaging::web::WebClient::new(http.clone()),
+            services::web_client::WebClient::new(http.clone()),
             &config.messaging.slack_api,
         )),
         provider_api: Arc::new(services::agent_provider::HttpProviderApi::new(
-            services::messaging::web::WebClient::new(http.clone()),
+            services::web_client::WebClient::new(http.clone()),
             &config.agent.anthropic_url,
         )),
         claude_probe: Arc::new(services::agent_provider::SystemClaudeProbe::new(
@@ -718,7 +718,7 @@ fn approval_deps(
     http: &reqwest::Client,
 ) -> services::approvals::channels::ApprovalDeps {
     use services::approvals::channels::{ApprovalDeps, HttpSlackDm, HttpWebhook};
-    let web = services::messaging::web::WebClient::new(http.clone());
+    let web = services::web_client::WebClient::new(http.clone());
     ApprovalDeps {
         slack: Arc::new(HttpSlackDm::new(web.clone(), &config.messaging.slack_api)),
         webhook: Arc::new(HttpWebhook::new(web)),
@@ -738,7 +738,7 @@ fn agent_provider(
     bridge: Option<&services::agent_provider::bridge::BridgeAccess>,
 ) -> services::agent_provider::ProviderStore {
     let store = services::agent_provider::ProviderStore::new(
-        services::messaging::secrets::Secrets::new(config.secrets_dir.clone()),
+        opensecond_plugin_sdk::secrets::Secrets::new(config.secrets_dir.clone()),
         db.settings(),
     );
     match bridge {
@@ -1146,13 +1146,14 @@ fn time_zone(name: Option<&str>) -> jiff::tz::TimeZone {
 /// The messaging services `config` sets up: Slack's and Google's APIs, speech to text, the
 /// Mac helper's message routes and the WhatsApp daemon, each over HTTPS. The tasks are the
 /// server's own, and the guard rails' OKs take the place of the `SendOks` stand-in (see
-/// `services::messaging::hooks`).
+/// `opensecond_plugin_sdk::send_oks`).
 fn messaging(
     config: &ServeConfig,
     http: reqwest::Client,
 ) -> Result<services::messaging::MessagingDeps, RunError> {
+    use opensecond_plugin_sdk::secrets::Secrets;
     use services::messaging::{
-        MessagingDeps, gmail::HttpGoogle, mac::HttpMacMessages, secrets::Secrets, slack::HttpSlack,
+        MessagingDeps, gmail::HttpGoogle, mac::HttpMacMessages, slack::HttpSlack,
         voice_notes::OpenAiTranscriber, whatsapp::HttpWaDaemon,
     };
     let settings = &config.messaging;

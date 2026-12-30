@@ -11,9 +11,12 @@ use opensecond_api::intake_privacy::{
     IntakePrivacyUpdate, IntakePrivacyView, MAX_ENTRIES, MAX_KEY_CHARS,
 };
 use opensecond_core::RoomId;
-use opensecond_db::{DbError, RoomStore, SettingStore};
+use opensecond_db::{DbError, RoomStore, SettingKey, SettingStore};
+pub use opensecond_plugin_sdk::intake_privacy::{INTAKE_PRIVACY_SETTING_KEY, IntakePrivacyConfig};
 
-use crate::services::messaging::router::{INTAKE_PRIVACY, IntakePrivacyConfig};
+/// Setting key storing per-chat/per-source privacy classifications and explicit room overrides.
+pub const INTAKE_PRIVACY: SettingKey<IntakePrivacyConfig> =
+    SettingKey::new(INTAKE_PRIVACY_SETTING_KEY);
 
 /// Why a change to the intake privacy policy was refused or failed.
 #[derive(Debug, thiserror::Error)]

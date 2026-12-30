@@ -9,7 +9,7 @@ import { CATEGORIES, type DirectoryEntry } from "./directory.ts";
 import { LocalOnlyRow, LocalOnlyStatus } from "@/features/privacy/LocalOnly.tsx";
 import { PermissionRow } from "./PermissionRow.tsx";
 import { attentionDetails, type ToolPermission } from "./serverStubs.ts";
-import { SpaceChips } from "./SpaceChips.tsx";
+import { SpaceChips } from "@/features/spaces/SpaceChips.tsx";
 
 const FLOW_POLL_MS = 1_500;
 const LEDGER_PAGE_SIZE = 20;

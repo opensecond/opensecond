@@ -46,7 +46,7 @@ import { ConnectionDetail } from "./ConnectionDetail.tsx";
 import { ConnectorMultiAccountView, type MultiAccountCardModel } from "./ConnectorMultiAccountView.tsx";
 import { markForConnector } from "./connectorMarks.ts";
 import { CATEGORIES, buildDirectory, matchesEntry, yoursOf, type CategoryId, type DirectoryEntry, type Mark } from "./directory.ts";
-import { EditSpaceDialog } from "./EditSpaceDialog.tsx";
+import { EditSpaceDialog } from "@/features/spaces/EditSpaceDialog.tsx";
 import {
   disconnectPreviewAccount,
   reorderPreviewAccounts,
@@ -55,7 +55,7 @@ import {
   usePreviewMultiAccount,
 } from "./previewMultiAccount.ts";
 import { spaceOf, weeklyStats, withStubs } from "./serverStubs.ts";
-import { SpaceChips } from "./SpaceChips.tsx";
+import { SpaceChips } from "@/features/spaces/SpaceChips.tsx";
 import { AppsW1Page } from "./AppsW1Page.tsx";
 import { AppsHeader, AppsTopBar, BrowseMain, BrowseRail, type BrowseAiItem } from "./AppsBrowse.tsx";
 import { W7_BROWSE } from "./appsW7Demo.ts";

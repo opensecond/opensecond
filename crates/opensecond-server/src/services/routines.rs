@@ -19,6 +19,7 @@ use crate::plugins::HookBus;
 use crate::services::activity::ActivityLog;
 use crate::services::meeting_prep::MeetingPrep;
 use crate::services::messaging::news::NEWS_WAKES;
+use crate::services::quiet::{PeriodicTickError, PeriodicTickSource};
 use crate::services::rooms::RoomsService;
 
 /// Builds a [`RoutineService`] backed by kernel settings, events, and dependency stores.
@@ -44,6 +45,33 @@ pub fn build_routine_service(
 /// Attaches the kernel [`HookBus`] as the routine signal sink.
 pub fn attach_hooks(routines: &RoutineService, hooks: HookBus) {
     routines.use_signal_sink(Arc::new(KernelRoutineSignals(hooks)));
+}
+
+/// Adapts [`RoutineService`] and [`RoomsService`] to [`PeriodicTickSource`] so wake scheduling
+/// can poll due routines without depending on the routines plugin directly.
+#[derive(Clone, Debug)]
+pub struct RoutinePeriodicTick {
+    routines: RoutineService,
+    rooms: RoomsService,
+}
+
+impl RoutinePeriodicTick {
+    /// Creates a periodic tick adapter driving `routines` with conversation context from `rooms`.
+    #[must_use]
+    pub fn new(routines: RoutineService, rooms: RoomsService) -> Self {
+        Self { routines, rooms }
+    }
+}
+
+impl PeriodicTickSource for RoutinePeriodicTick {
+    fn tick(&self) -> BoxFuture<'_, Result<usize, PeriodicTickError>> {
+        Box::pin(async move {
+            self.routines
+                .tick(&self.rooms)
+                .await
+                .map_err(|err| PeriodicTickError(err.to_string()))
+        })
+    }
 }
 
 #[derive(Clone, Debug)]

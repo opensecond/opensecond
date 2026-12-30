@@ -938,8 +938,8 @@ mod tests {
     use futures_util::future::BoxFuture;
     use opensecond_core::OsRandom;
 
+    use super::super::host::{NoWorkspaceStorage, WorkspaceStorageError};
     use super::*;
-    use crate::host::{NoWorkspaceStorage, WorkspaceStorageError};
 
     #[derive(Debug)]
     struct AcceptAnyStorage;

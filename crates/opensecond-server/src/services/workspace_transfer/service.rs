@@ -1,9 +1,6 @@
 //! Sealed workspace export, single-use transfer ticket registry, atomic restore with rollback,
 //! streaming SSE migration progress, and pre-boot `--join-primary` bootstrap.
 
-//! Sealed workspace export, single-use transfer ticket registry, atomic restore with rollback,
-//! streaming SSE migration progress, and pre-boot `--join-primary` bootstrap.
-
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -35,12 +32,12 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{Mutex, Semaphore, broadcast};
 use tokio_util::sync::CancellationToken;
 
-use crate::archive::{
+use super::archive::{
     ArchiveError, IdentityEnvelope, PendingSwap, SealedArchiveSpec, WorkspacePaths,
     stage_and_verify, write_sealed_archive,
 };
-use crate::crypto;
-use crate::host::{WorkspaceHooks, WorkspaceIdentity, WorkspaceStorage};
+use super::crypto;
+use super::host::{WorkspaceHooks, WorkspaceIdentity, WorkspaceStorage};
 
 const TRANSFER_PROGRESS_EMIT_BYTES: u64 = 256 * 1024;
 const MAX_CIPHERTEXT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -757,7 +754,7 @@ pub async fn run_join_primary(
         key: Box::new(params.machine_key),
     };
 
-    let http = crate::http::shared_client().map_err(|err| err.to_string())?;
+    let http = super::http::shared_client().map_err(|err| err.to_string())?;
     let directory_url = params
         .directory_url
         .as_deref()
@@ -1400,7 +1397,7 @@ async fn pull_export_to_file(
     })?;
     if !response.status().is_success() {
         let status = response.status();
-        let err_body = crate::http::read_body(response, 4096)
+        let err_body = super::http::read_body(response, 4096)
             .await
             .map_or_else(|_| String::new(), |b| b.text());
         return Err(WorkspaceTransferError::Upstream(format!(
@@ -1510,7 +1507,7 @@ async fn execute_cutover(
         })?;
     if !sign_resp.status().is_success() {
         let status = sign_resp.status();
-        let body = crate::http::read_body(sign_resp, 4096)
+        let body = super::http::read_body(sign_resp, 4096)
             .await
             .map_or_else(|_| String::new(), |b| b.text());
         return Err(WorkspaceTransferError::Upstream(format!(
@@ -1561,7 +1558,7 @@ async fn execute_cutover(
         })?;
         if !promote_resp.status().is_success() {
             let status = promote_resp.status();
-            let body = crate::http::read_body(promote_resp, 4096)
+            let body = super::http::read_body(promote_resp, 4096)
                 .await
                 .map_or_else(|_| String::new(), |b| b.text());
             return Err(WorkspaceTransferError::PrimaryConflict(format!(

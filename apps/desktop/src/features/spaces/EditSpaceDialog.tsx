@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SpaceView } from "@/api/types.ts";
 import { Button, Dialog, DialogBody, Input, Textarea, useToast } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { updatePreviewSpace } from "./previewMultiAccount.ts";
+import { updatePreviewSpace } from "@/features/connections/previewMultiAccount.ts";
 
 function toSpaceSlug(raw: string): string {
   return raw

@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -26,9 +26,10 @@ use serde_json::{Map, Value};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::WorkspaceTransferPluginState;
-use crate::host::ExportAuth;
-use crate::service::{WorkspaceTransferError, WorkspaceTransferService};
+use crate::app::AppState;
+use crate::error::ApiError;
+use crate::extract::SignedIn;
+use crate::services::workspace_transfer::{WorkspaceTransferError, WorkspaceTransferService};
 
 const NO_BUFFERING: (&str, &str) = ("x-accel-buffering", "no");
 const PING_INTERVAL_SECS: u64 = 15;
@@ -44,11 +45,9 @@ fn internal_error() -> Response {
     )
 }
 
-fn service_or_500(
-    state: &WorkspaceTransferPluginState,
-) -> Result<&WorkspaceTransferService, Box<Response>> {
-    state.service().ok_or_else(|| {
-        tracing::error!("workspace-transfer plugin route called before service binding");
+fn service_or_500(app: &AppState) -> Result<&WorkspaceTransferService, Box<Response>> {
+    app.workspace_transfer().ok_or_else(|| {
+        tracing::error!("workspace transfer route called before service initialization");
         Box::new(internal_error())
     })
 }
@@ -134,10 +133,14 @@ where
     )
 )]
 async fn transfer_code(
-    State(state): State<WorkspaceTransferPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let service = match service_or_500(&state) {
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let service = match service_or_500(&app) {
         Ok(svc) => svc,
         Err(resp) => return *resp,
     };
@@ -179,15 +182,15 @@ async fn transfer_code(
     )
 )]
 async fn export(
-    State(state): State<WorkspaceTransferPluginState>,
-    auth: Option<Extension<ExportAuth>>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let service = match service_or_500(&state) {
+    let service = match service_or_500(&app) {
         Ok(svc) => svc,
         Err(resp) => return *resp,
     };
-    let is_signed_in = auth.is_some_and(|Extension(a)| a.is_signed_in);
+    let is_signed_in = crate::routes::acting(device).is_ok();
     let request: WorkspaceExportRequest = match parse_valid_body(raw) {
         Ok(req) => req,
         Err(resp) => return *resp,
@@ -227,11 +230,15 @@ async fn export(
     )
 )]
 async fn restore(
-    State(state): State<WorkspaceTransferPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let service = match service_or_500(&state) {
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let service = match service_or_500(&app) {
         Ok(svc) => svc,
         Err(resp) => return *resp,
     };
@@ -282,11 +289,8 @@ async fn restore(
         (status = 409, description = "Token already redeemed or server already demoted", body = ErrorBody),
     )
 )]
-async fn handover(
-    State(state): State<WorkspaceTransferPluginState>,
-    raw: Result<Bytes, BytesRejection>,
-) -> Response {
-    let service = match service_or_500(&state) {
+async fn handover(State(app): State<AppState>, raw: Result<Bytes, BytesRejection>) -> Response {
+    let service = match service_or_500(&app) {
         Ok(svc) => svc,
         Err(resp) => return *resp,
     };
@@ -318,10 +322,14 @@ async fn handover(
     )
 )]
 async fn start_migration(
-    State(state): State<WorkspaceTransferPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     raw: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let service = match service_or_500(&state) {
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let service = match service_or_500(&app) {
         Ok(svc) => svc,
         Err(resp) => return *resp,
     };
@@ -356,10 +364,14 @@ async fn start_migration(
     )
 )]
 async fn get_migration(
-    State(state): State<WorkspaceTransferPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     Path(id): Path<String>,
 ) -> Response {
-    let service = match service_or_500(&state) {
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let service = match service_or_500(&app) {
         Ok(svc) => svc,
         Err(resp) => return *resp,
     };
@@ -389,10 +401,14 @@ async fn get_migration(
     )
 )]
 async fn migration_events(
-    State(state): State<WorkspaceTransferPluginState>,
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
     Path(id): Path<String>,
 ) -> Response {
-    let service = match service_or_500(&state) {
+    if let Err(err) = crate::routes::acting(device) {
+        return err.into_response();
+    }
+    let service = match service_or_500(&app) {
         Ok(svc) => svc,
         Err(resp) => return *resp,
     };
@@ -465,7 +481,7 @@ fn to_sse_event(ev: &WorkspaceMigrationEvent) -> Event {
         .data(json)
 }
 
-pub(crate) fn router(state: WorkspaceTransferPluginState) -> OpenApiRouter<()> {
+pub(super) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(transfer_code))
         .routes(routes!(export))
@@ -474,5 +490,26 @@ pub(crate) fn router(state: WorkspaceTransferPluginState) -> OpenApiRouter<()> {
         .routes(routes!(start_migration))
         .routes(routes!(get_migration))
         .routes(routes!(migration_events))
-        .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registers_all_seven_workspace_routes() {
+        let doc = router().into_openapi();
+        assert_eq!(doc.paths.paths.len(), 7);
+        for path in [
+            "/api/workspace/transfer-code",
+            "/api/workspace/export",
+            "/api/workspace/restore",
+            "/api/workspace/handover",
+            "/api/workspace/migrations",
+            "/api/workspace/migrations/{id}",
+            "/api/workspace/migrations/{id}/events",
+        ] {
+            assert!(doc.paths.paths.contains_key(path), "missing route {path}");
+        }
+    }
 }

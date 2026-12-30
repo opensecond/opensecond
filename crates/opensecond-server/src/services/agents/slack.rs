@@ -12,7 +12,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::services::approvals::channels::{ChannelError, DmFile};
-use crate::services::messaging::web::{WebClient, WebRequest};
+use crate::services::web_client::{WebClient, WebRequest};
 
 /// How long a call to Slack may take.
 const CALL_WAIT: Duration = Duration::from_secs(20);

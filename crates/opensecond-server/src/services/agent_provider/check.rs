@@ -28,7 +28,7 @@ pub use opensecond_model_gateway::{ANTHROPIC_VERSION, OLLAMA_SINCE};
 
 use super::{ApiKey, Provider};
 use crate::error::chain;
-use crate::services::messaging::web::{WebAnswer, WebClient, WebRequest};
+use crate::services::web_client::{WebAnswer, WebClient, WebRequest};
 
 /// How long a check may take.
 const CHECK_WAIT: Duration = Duration::from_secs(PROBE_TIMEOUT_SECS);

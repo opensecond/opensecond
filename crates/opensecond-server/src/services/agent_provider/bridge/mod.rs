@@ -751,10 +751,10 @@ mod tests {
     use axum::http::Request as HttpRequest;
     use http_body_util::BodyExt as _;
     use opensecond_core::OsRandom;
+    use opensecond_plugin_sdk::secrets::Secrets;
     use tower::ServiceExt as _;
 
     use super::*;
-    use crate::services::messaging::secrets::Secrets;
 
     async fn bridge(dir: &tempfile::TempDir) -> OpenAiBridge {
         let url: opensecond_db::DatabaseUrl =

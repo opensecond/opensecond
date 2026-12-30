@@ -21,7 +21,7 @@ import { routeKey, routeTitle } from "./routes.ts";
 
 // The Import teammate window loads the first time it opens (from a website link or the workspace menu).
 const LazyImportTeammateDialog = lazy(() =>
-  import("@/features/connections/ImportTeammateDialog.tsx").then((m) => ({ default: m.ImportTeammateDialog })),
+  import("@/features/teammates/ImportTeammateDialog.tsx").then((m) => ({ default: m.ImportTeammateDialog })),
 );
 // The folded sidebar's rail and its Peek (W5.2) load the first time the sidebar folds away.
 const LazyCollapsedSidebarRail = lazy(() =>

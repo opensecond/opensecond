@@ -34,9 +34,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::convert::{room_from_api, room_to_api, timestamp_to_api};
 use crate::services::activity::ActivityLog;
+use crate::services::quiet::{PeriodicTickSource, QuietService};
 use crate::services::room_target::RoomTargetService;
-use crate::services::rooms::RoomsService;
-use crate::services::routines::RoutineService;
 use crate::services::talk::{TalkError, TalkService};
 use crate::services::threads::ThreadService;
 
@@ -92,9 +91,9 @@ pub enum WakeError {
     /// The coding threads could not be looked at.
     #[error("the coding threads could not be looked at")]
     Threads(#[source] crate::services::threads::ThreadError),
-    /// The routine service failed.
-    #[error("routines failed: {0}")]
-    Routines(#[from] crate::services::routines::RoutineStorageError),
+    /// A periodic tick source failed.
+    #[error("periodic tick failed: {0}")]
+    Periodic(#[from] crate::services::quiet::PeriodicTickError),
 }
 
 /// A new watch: what to keep an eye on, how often, for how long.
@@ -127,8 +126,8 @@ struct Inner {
     rooms: RoomStore,
     talk: TalkService,
     threads: ThreadService,
-    routines: RoutineService,
-    room_service: RoomsService,
+    quiet: QuietService,
+    periodic: Option<Arc<dyn PeriodicTickSource>>,
     activity: ActivityLog,
     clock: Arc<dyn Clock>,
     budget: Mutex<WakeBudget>,
@@ -154,10 +153,10 @@ pub struct WakeParts {
     pub talk: TalkService,
     /// The coding threads a watch may be on.
     pub threads: ThreadService,
-    /// The routines.
-    pub routines: RoutineService,
-    /// The rooms as the assistant sees them.
-    pub room_service: RoomsService,
+    /// The quiet hours.
+    pub quiet: QuietService,
+    /// Optional periodic background tick source (for example, routines).
+    pub periodic: Option<Arc<dyn PeriodicTickSource>>,
     /// The activity log.
     pub activity: ActivityLog,
     /// What time it is.
@@ -174,8 +173,8 @@ impl WakeService {
             rooms,
             talk,
             threads,
-            routines,
-            room_service,
+            quiet,
+            periodic,
             activity,
             clock,
         } = parts;
@@ -186,8 +185,8 @@ impl WakeService {
                 rooms,
                 talk,
                 threads,
-                routines,
-                room_service,
+                quiet,
+                periodic,
                 activity,
                 clock,
                 budget: Mutex::default(),
@@ -503,7 +502,9 @@ impl WakeService {
             tracing::debug!("the assistant has nothing to think with: nothing wakes it");
             return Ok(());
         }
-        self.inner.routines.tick(&self.inner.room_service).await?;
+        if let Some(periodic) = &self.inner.periodic {
+            periodic.tick().await?;
+        }
         self.checkins_due().await?;
         let mut rooms = self.inner.rooms.list().await?;
         let oldest: HashMap<RoomId, EventId> = self
@@ -779,15 +780,10 @@ impl WakeService {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .room_wakes(room, now);
-        let quiet = self
-            .inner
-            .routines
-            .is_quiet()
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "wake gate: quiet hours could not be read");
-                false
-            });
+        let quiet = self.inner.quiet.is_quiet().await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "wake gate: quiet hours could not be read");
+            false
+        });
         let input = WakeGateInput {
             room,
             events: waiting

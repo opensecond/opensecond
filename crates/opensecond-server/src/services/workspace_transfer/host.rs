@@ -1,4 +1,4 @@
-//! Kernel boundary traits for `opensecond-plugin-workspace-transfer`.
+//! Persistence and identity boundary traits for sealed workspace transfer.
 
 use std::fmt;
 use std::path::Path;

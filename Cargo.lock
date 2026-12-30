@@ -4401,38 +4401,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "opensecond-plugin-workspace-transfer"
-version = "0.1.0"
-dependencies = [
- "axum",
- "flate2",
- "futures-util",
- "garde",
- "jiff",
- "opensecond-api",
- "opensecond-core",
- "opensecond-identity",
- "opensecond-plugin-sdk",
- "reqwest",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tar",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
- "utoipa",
- "utoipa-axum",
- "webpki-roots",
- "zeroize",
-]
-
-[[package]]
 name = "opensecond-provisioner"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1#4c941104d1561df266c0380bb4489c5a896f87e1"
@@ -4686,7 +4654,6 @@ dependencies = [
  "opensecond-plugin-theme",
  "opensecond-plugin-voice",
  "opensecond-plugin-wake",
- "opensecond-plugin-workspace-transfer",
  "opensecond-provisioner",
  "opensecond-push",
  "opensecond-relay",

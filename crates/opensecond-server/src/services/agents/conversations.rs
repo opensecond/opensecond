@@ -13,12 +13,12 @@ use std::sync::Arc;
 use opensecond_core::agents::{Agent, AgentId, Channel, ChannelKind, plain};
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{AgentStore, DbError, MessageStore, ThreadPlace};
+use opensecond_plugin_sdk::secrets::Secrets;
 
 use super::scope::AgentRoots;
 use super::slack::{AgentSlack, Place, ThreadMessage};
 use crate::services::approvals::channels::{ChannelError, DmFile};
 use crate::services::approvals::files::{self, FileRefused};
-use crate::services::messaging::secrets::Secrets;
 use crate::services::private::PrivatePaths;
 use crate::services::talk::TalkService;
 use crate::services::wake::WakeService;

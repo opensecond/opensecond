@@ -3,7 +3,7 @@ import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { EngineSetupErrorCode, EngineSetupJob, EngineSetupStep, RunnerRow, SpaceView } from "@/api/types.ts";
 import { Badge, Button, Icon, Select, cn, useToast, type IconName } from "@/design-system/index.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
-import { SpaceChips } from "./SpaceChips.tsx";
+import { SpaceChips } from "@/features/spaces/SpaceChips.tsx";
 
 const POLL_MS = 1_200;
 const MAX_POLL_FAILURES = 5;
