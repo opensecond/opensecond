@@ -158,10 +158,7 @@ pub use inbound::{
     ConnectorRequest, ConnectorRequestStore, InboundClient, InboundClientStore,
     NewConnectorRequest, NewInboundClient, REQUEST_STATUSES,
 };
-pub use lab::{
-    BeliefsReceiptRow, CompactTurnRow, FocusEventRow, LabLabel, LabStore, MAX_LAB_LABELS,
-    PerceiveDecisionRow, WakeCounts, WakeReceiptRow,
-};
+pub use lab::{LabLabel, LabStore, MAX_LAB_LABELS, WakeCounts};
 pub use links::{Link, LinkStore};
 pub use live_activities::{LiveActivityDevice, LiveActivityStore};
 pub use log_lines::LogStore;

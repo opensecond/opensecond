@@ -1,5 +1,6 @@
-//! The Lab's store against a real SQLite database: labels are kept one per receipt and
-//! replaced, and a plugin whose tables were never made reads as having kept nothing.
+//! The Lab's core store against a real SQLite database: labels are kept one per receipt and
+//! replaced, core wake counts reflect event messages and quiet-turn log lines, and
+//! `LabStore::plugin_store` returns a namespace-isolated store.
 
 use opensecond_db::SqlValue;
 
@@ -40,43 +41,47 @@ async fn a_label_is_kept_once_per_receipt_and_replaced() {
 }
 
 #[tokio::test]
-async fn receipts_read_through_each_plugin_s_store_and_missing_tables_read_as_none() {
+async fn wake_counts_and_plugin_store_isolation() {
     let (_dir, db) = database().await;
     let lab = db.lab();
-    // No plugin has made its tables yet.
-    assert_eq!(lab.perceive_decisions(0, 10).await.unwrap(), Vec::new());
-    assert_eq!(lab.focus_events(0, 10).await.unwrap(), Vec::new());
-    assert_eq!(lab.beliefs_receipts(0, 10).await.unwrap(), Vec::new());
-    assert_eq!(lab.beliefs_state().await.unwrap(), None);
-    assert_eq!(lab.perceive_snapshot().await.unwrap(), None);
 
-    let beliefs = db.plugin_store("beliefs").unwrap();
-    beliefs
+    let counts = lab.wake_counts(at(0), "Checked").await.unwrap();
+    assert_eq!((counts.event_turns, counts.quiet_turns), (0, 0));
+
+    db.log().add("Checked", at(10)).await.unwrap();
+    let counts = lab.wake_counts(at(5), "Checked").await.unwrap();
+    assert_eq!((counts.event_turns, counts.quiet_turns), (0, 1));
+    let later = lab.wake_counts(at(11), "Checked").await.unwrap();
+    assert_eq!((later.event_turns, later.quiet_turns), (0, 0));
+
+    let store = lab.plugin_store("sample").unwrap();
+    assert_eq!(store.plugin_id(), "sample");
+    assert_eq!(store.table_prefix(), "plugin_sample_");
+    store
         .execute(
-            "CREATE TABLE plugin_beliefs_receipts (event_id TEXT PRIMARY KEY NOT NULL, \
-             task_id INTEGER NOT NULL, outcome TEXT NOT NULL, label TEXT NOT NULL, \
-             note TEXT NOT NULL, at_secs INTEGER NOT NULL)",
+            "CREATE TABLE plugin_sample_rows (id INTEGER PRIMARY KEY NOT NULL, note TEXT NOT NULL)",
             Vec::new(),
         )
         .await
         .unwrap();
-    for (id, at_secs) in [("old", 10), ("new", 30), ("mid", 20)] {
-        beliefs
-            .execute(
-                "INSERT INTO plugin_beliefs_receipts VALUES (?, 4, 'withdrawn', 'Ship?', '', ?)",
-                vec![SqlValue::Text(id.to_owned()), SqlValue::Integer(at_secs)],
-            )
-            .await
-            .unwrap();
-    }
-    let rows = lab.beliefs_receipts(15, 10).await.unwrap();
+    store
+        .execute(
+            "INSERT INTO plugin_sample_rows VALUES (1, ?)",
+            vec![SqlValue::Text("ok".to_owned())],
+        )
+        .await
+        .unwrap();
+    let rows = store
+        .query(
+            "SELECT note FROM plugin_sample_rows WHERE id = 1",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
     assert_eq!(
-        rows.iter().map(|r| r.event_id.as_str()).collect::<Vec<_>>(),
-        ["new", "mid"]
+        rows[0].get("note").and_then(serde_json::Value::as_str),
+        Some("ok")
     );
-    assert_eq!(rows[0].task_id, 4);
-    assert_eq!(lab.beliefs_receipts(0, 1).await.unwrap().len(), 1);
-
-    let counts = lab.wake_counts(at(0), "Checked").await.unwrap();
-    assert_eq!((counts.event_turns, counts.quiet_turns), (0, 0));
+    assert!(lab.plugin_store("BAD!ID").is_err());
 }

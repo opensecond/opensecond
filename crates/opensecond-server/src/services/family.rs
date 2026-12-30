@@ -32,21 +32,25 @@ use crate::services::presence::Presence;
 use crate::services::talk::{Said, TalkError, TalkService};
 use crate::services::theme::{ThemeError, ThemeService, page as theme_page};
 
-/// Builds a [`FamilyService`] backed by kernel `FamilyStore` and `ThemeService` adapters.
+/// Builds a [`FamilyService`] backed by kernel `FamilyStore` and optional `ThemeService` adapters.
 #[must_use]
 pub fn build_family_service(
     store: FamilyStore,
     clock: Arc<dyn Clock>,
     directory: Arc<dyn FamilyDirectory>,
     reminders: Arc<dyn RoomReminders>,
-    theme: ThemeService,
+    theme: Option<ThemeService>,
 ) -> FamilyService {
+    let theme_port: Arc<dyn FamilyThemePort> = match theme {
+        Some(theme) => Arc::new(KernelFamilyTheme { theme }),
+        None => Arc::new(NoFamilyTheme),
+    };
     FamilyService::new(
         Arc::new(KernelFamilyStorage { store }),
         clock,
         directory,
         reminders,
-        Arc::new(KernelFamilyTheme { theme }),
+        theme_port,
     )
 }
 

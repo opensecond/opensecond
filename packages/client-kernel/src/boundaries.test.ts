@@ -85,7 +85,10 @@ const WAVE_SHARED_SUBPATHS = [
 
 const REQUIRED_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./store", "./plugin"] as const;
 
-const DECLARATIVE_VIEW_EXT_PACKAGES = ["ext-health", "ext-briefings", "ext-perceive", "ext-wake", "ext-jisr", "ext-dark"] as const;
+const API_ONLY_EXT_PACKAGES = ["ext-screen"] as const;
+const API_ONLY_EXT_EXPORTS = [".", "./manifest", "./api"] as const;
+
+const DECLARATIVE_VIEW_EXT_PACKAGES = ["ext-health", "ext-briefings", "ext-perceive", "ext-wake", "ext-connectors", "ext-dark"] as const;
 
 const RICH_EXT_PACKAGES = ["browser", "calendar", "cloud-vm", "diary", "focus", "memory", "ops"] as const;
 
@@ -781,7 +784,7 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
 });
 
 describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 0051)", () => {
-  it("consumes all 13 built-in extensions from SHA-pinned opensecond/extensions with zero in-tree packages/ext-* dirs", () => {
+  it("consumes all 14 built-in extensions from SHA-pinned opensecond/extensions with zero in-tree packages/ext-* dirs", () => {
     const packagesRoot = path.join(REPO_ROOT, "packages");
     const inTreeExtDirs = readdirSync(packagesRoot).filter(
       (name) => name.startsWith("ext-") && statSync(path.join(packagesRoot, name)).isDirectory(),
@@ -804,17 +807,18 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       "browser",
       "calendar",
       "cloud-vm",
+      "connectors",
       "dark",
       "diary",
       "focus",
       "health",
-      "jisr",
       "memory",
       "ops",
       "perceive",
+      "screen",
       "wake",
     ] as const;
-    const expectedMobile = ["browser", "cloud-vm", "diary", "focus", "health", "ops"] as const;
+    const expectedMobile = ["browser", "cloud-vm", "diary", "focus", "health", "ops", "screen"] as const;
     const pinRe = /^github:opensecond\/extensions#([0-9a-f]{40})&path:extensions\/([a-z0-9-]+)\/client$/;
     const seenShas = new Set<string>();
     const violations: string[] = [];
@@ -840,9 +844,11 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       const installedPkg = JSON.parse(readFileSync(installedPkgPath, "utf8")) as {
         exports?: Record<string, { types?: string; import?: string }>;
       };
-      const requiredExports = (DECLARATIVE_VIEW_EXT_PACKAGES as readonly string[]).includes(`ext-${name}`)
-        ? [...REQUIRED_EXT_EXPORTS, "./view"]
-        : [...REQUIRED_EXT_EXPORTS];
+      const requiredExports = (API_ONLY_EXT_PACKAGES as readonly string[]).includes(`ext-${name}`)
+        ? [...API_ONLY_EXT_EXPORTS]
+        : (DECLARATIVE_VIEW_EXT_PACKAGES as readonly string[]).includes(`ext-${name}`)
+          ? [...REQUIRED_EXT_EXPORTS, "./view"]
+          : [...REQUIRED_EXT_EXPORTS];
 
       for (const subpath of requiredExports) {
         const entry = installedPkg.exports?.[subpath];

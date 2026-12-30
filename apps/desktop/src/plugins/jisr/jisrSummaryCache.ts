@@ -1,4 +1,4 @@
-import { createJisrStatusStore, type JisrStatusSnapshot, type JisrStatusStore } from "@opensecond/ext-jisr/store";
+import { createJisrStatusStore, type JisrStatusSnapshot, type JisrStatusStore } from "@opensecond/ext-connectors/store";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { JisrConfigView, PluginLiveEvent } from "@/api/types.ts";
 import { getDesktopHostHttpForClient } from "@/plugins/hostHttp.ts";
@@ -6,7 +6,7 @@ import { useExtensionSummaryStore } from "@/plugins/useExtensionSummaryStore.ts"
 
 export type { JisrStatusSnapshot, JisrStatusStore };
 
-/** Shared singleton backing Jisr settings and `@opensecond/ext-jisr` live refreshes. */
+/** Shared singleton backing Jisr settings and `@opensecond/ext-connectors` live refreshes. */
 export const desktopJisrStatusStore: JisrStatusStore = createJisrStatusStore();
 
 /** Clears cached Jisr status state (for test isolation). */

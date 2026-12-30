@@ -37,7 +37,7 @@ import {
   createHealthManifest,
   type HealthExtensionSlotRegistration,
 } from "@opensecond/ext-health";
-import { JISR_PLUGIN_ID, createJisrExtension, createJisrManifest, type JisrExtensionSlotRegistration } from "@opensecond/ext-jisr";
+import { JISR_PLUGIN_ID, createJisrExtension, createJisrManifest, type JisrExtensionSlotRegistration } from "@opensecond/ext-connectors";
 import { MEMORY_PLUGIN_ID, createMemoryExtension, type MemoryExtensionSlotRegistration } from "@opensecond/ext-memory";
 import {
   PERCEIVE_PLUGIN_ID,

@@ -92,8 +92,8 @@ impl StateError {
 pub struct Sections {
     /// `ui`: what the app hides.
     pub display: DisplayService,
-    /// `theme`: the theme choice.
-    pub theme: ThemeService,
+    /// `theme`: the theme choice (defaults when the `theme` plugin is absent).
+    pub theme: Option<ThemeService>,
     /// `emberName`: what the owner calls their ember.
     pub ember_name: EmberNameService,
     /// The ember's model, for internal resolution.
@@ -622,7 +622,12 @@ impl StateService {
                     self.sections.wake.is_on(),
                     self.sections.wake.pending(),
                     async { Vec::<api::runner::agents::AgentNow>::new() },
-                    self.sections.theme.choice(),
+                    async {
+                        match &self.sections.theme {
+                            Some(theme) => theme.choice().await,
+                            None => Ok(api::theme::ThemeChoice::default()),
+                        }
+                    },
                     self.sections.ember_name.name(),
                     self.sections.room_targets.badge(room),
                     self.sections.display.ui(),

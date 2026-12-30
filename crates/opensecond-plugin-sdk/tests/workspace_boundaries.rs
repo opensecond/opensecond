@@ -64,17 +64,23 @@ const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
     "opensecond-plugin-briefings",
     "opensecond-plugin-calendar",
     "opensecond-plugin-calls",
+    "opensecond-plugin-compact",
+    "opensecond-plugin-connections",
     "opensecond-plugin-connectors",
     "opensecond-plugin-dark",
     "opensecond-plugin-family",
     "opensecond-plugin-focus",
     "opensecond-plugin-hands",
     "opensecond-plugin-health",
+    "opensecond-plugin-messaging",
     "opensecond-plugin-notes",
+    "opensecond-plugin-onboarding",
     "opensecond-plugin-ops",
     "opensecond-plugin-perceive",
     "opensecond-plugin-provisioning",
+    "opensecond-plugin-routines",
     "opensecond-plugin-screen",
+    "opensecond-plugin-theme",
     "opensecond-plugin-voice",
     "opensecond-plugin-wake",
 ];
@@ -566,21 +572,12 @@ fn workspace_plugin_boundaries_hold() {
         "unexpected layout violations: {layout_violations:?}"
     );
 
-    for plugin in [
-        "compact",
-        "connections",
-        "lab",
-        "memory",
-        "messaging",
-        "onboarding",
-        "routines",
-        "theme",
-    ] {
-        assert!(
-            layout.plugin_dirs.contains(plugin),
-            "expected `plugins/{plugin}` to be discovered as a workspace plugin"
-        );
-    }
+    let expected_dirs: BTreeSet<String> =
+        ["lab", "memory"].into_iter().map(str::to_owned).collect();
+    assert_eq!(
+        layout.plugin_dirs, expected_dirs,
+        "expected only `plugins/lab` and `plugins/memory` to remain in-tree"
+    );
     println!(
         "verified {} plugin crates under plugins/ and opensecond-plugin-sdk under crates/: zero forbidden dependencies",
         layout.plugin_dirs.len()

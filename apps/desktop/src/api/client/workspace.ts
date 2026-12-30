@@ -1,5 +1,6 @@
 import { createWorkspaceClient } from "@opensecond/client-api/endpoints/workspace";
-import type { CloudVmClient, ScreenSessionClient } from "@opensecond/ext-cloud-vm/api";
+import type { CloudVmClient } from "@opensecond/ext-cloud-vm/api";
+import type { ScreenSessionClient } from "@opensecond/ext-screen/api";
 import { decodeProvisionProgressEvent, decodeWorkspaceMigrationEvent } from "../sse.ts";
 import type {
   CloudVmActivityRequest,
@@ -32,10 +33,12 @@ export function createWorkspaceEndpoints(t: ApiTransport) {
   const loadExt = () => {
     if (!extClientsPromise) {
       const http = toHostHttp(t);
-      extClientsPromise = import("@opensecond/ext-cloud-vm/api").then(({ createCloudVmClient, createScreenSessionClient }) => ({
-        cloudVm: createCloudVmClient(http),
-        screen: createScreenSessionClient(http),
-      }));
+      extClientsPromise = Promise.all([import("@opensecond/ext-cloud-vm/api"), import("@opensecond/ext-screen/api")]).then(
+        ([{ createCloudVmClient }, { createScreenSessionClient }]) => ({
+          cloudVm: createCloudVmClient(http),
+          screen: createScreenSessionClient(http),
+        }),
+      );
     }
     return extClientsPromise;
   };
