@@ -27,15 +27,15 @@ use opensecond_core::pairing::{
 use opensecond_core::{Clock, RandomError, RandomSource, Token};
 use opensecond_db::{DbError, PairedRunner, RunnerPairing, RunnerRedemption};
 
-use crate::services::paired_runners::PairedRunners;
-use crate::services::pairing::{CodeMaker, IssuedCode};
-use crate::services::runner_api::RunnerApi;
-use crate::services::runner_install::{AddressSources, ServerAddress, pick_server};
-use crate::services::runner_links::RunnerLinks;
+use opensecond_server_security::pairing::{CodeMaker, IssuedCode};
+
+use crate::paired_runners::PairedRunners;
+use crate::runner_api::RunnerApi;
+use crate::runner_install::{AddressSources, ServerAddress, pick_server};
+use crate::runner_links::RunnerLinks;
 
 /// Why a runner was not paired or forgotten, or a code could not be made.
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum RunnerPairingError {
     /// The code does not work (see [`PairingRefusal`]).
     #[error(transparent)]
@@ -114,7 +114,7 @@ pub struct RunnerPairingParts {
     /// Where codes and tokens get their randomness.
     pub random: Arc<dyn RandomSource>,
     /// The server's configured addresses another machine can reach, best first for a runner
-    /// ([`crate::services::advertise::runner_routes`]).
+    /// (the server's `runner_routes` helper).
     pub advertised: Vec<String>,
     /// The server's own address, its links' base.
     pub own: String,
@@ -125,7 +125,8 @@ pub struct RunnerPairingParts {
 pub struct RunnerPairingService {
     parts: RunnerPairingParts,
     brake: Mutex<WrongCodeBrake>,
-    execution_tokens: std::sync::OnceLock<crate::mcp::execution_tokens::ExecutionTokenRegistry>,
+    execution_tokens:
+        std::sync::OnceLock<opensecond_server_security::execution_tokens::ExecutionTokenRegistry>,
     /// Held while a runner is paired or forgotten, so the rows kept in memory follow the
     /// database's changes in the order they were made.
     writing: tokio::sync::Mutex<()>,
@@ -143,11 +144,11 @@ impl RunnerPairingService {
         }
     }
 
-    /// Binds [`crate::mcp::execution_tokens::ExecutionTokenRegistry`] so forgetting a paired runner
+    /// Binds [`opensecond_server_security::execution_tokens::ExecutionTokenRegistry`] so forgetting a paired runner
     /// immediately revokes its execution tokens.
     pub fn use_execution_tokens(
         &self,
-        tokens: crate::mcp::execution_tokens::ExecutionTokenRegistry,
+        tokens: opensecond_server_security::execution_tokens::ExecutionTokenRegistry,
     ) {
         drop(self.execution_tokens.set(tokens));
     }

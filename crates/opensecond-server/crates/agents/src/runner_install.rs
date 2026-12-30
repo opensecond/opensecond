@@ -4,18 +4,16 @@
 //!
 //! The address is the one a runner on another machine can reach, best first: the one the app
 //! sent (it reached the server there), the server's public URL or the address it listens on
-//! when another machine can reach them ([`advertise::runner_routes`]), the address the request
+//! when another machine can reach them (the server's `runner_routes` helper), the address the request
 //! came in on over the server's own listener when that isn't loopback. Failing all of them it
 //! is the server's own address, and the answer says it is not reachable from elsewhere. A
 //! relayed request's address is never used: a runner's token never goes through the relay
 //! (ADR 0017).
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use opensecond_api::runner::pairing::RunnerInstall;
 use opensecond_identity::Scheme;
-
-use crate::services::advertise;
 
 /// Where the releases' files are, one folder per release (`v<version>/`).
 pub const RELEASES: &str = "https://github.com/opensecond/opensecond/releases/download";
@@ -56,12 +54,39 @@ pub struct AddressSources<'a> {
     pub own: &'a str,
 }
 
+/// Whether another device can reach this computer at `ip`.
+#[must_use]
+pub fn reachable(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => !(ip.is_loopback() || ip.is_unspecified() || ip.is_link_local()),
+        IpAddr::V6(ip) => !(ip.is_loopback() || ip.is_unspecified() || ip.is_unicast_link_local()),
+    }
+}
+
+/// Whether another device can reach the host of `url`: not an address [`reachable`] refuses,
+/// and not `localhost` or a name under it.
+#[must_use]
+pub fn reachable_host(url: &str) -> bool {
+    match url::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host().map(|host| host.to_owned()))
+    {
+        Some(url::Host::Ipv4(ip)) => reachable(ip.into()),
+        Some(url::Host::Ipv6(ip)) => reachable(ip.into()),
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name != "localhost" && !name.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
 /// The address a new runner is to use, from `sources` (see the module's documentation).
 #[must_use]
 pub fn pick_server(sources: AddressSources<'_>) -> ServerAddress {
     let address = |url: &str| ServerAddress {
         url: url.trim_end_matches('/').to_owned(),
-        reachable: advertise::reachable_host(url),
+        reachable: reachable_host(url),
     };
     if let Some(asked) = sources.asked {
         return address(asked);

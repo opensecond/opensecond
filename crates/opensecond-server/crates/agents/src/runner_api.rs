@@ -42,8 +42,9 @@ use futures_util::stream::BoxStream;
 use serde_json::{Map, Value};
 use tokio::io::AsyncWriteExt as _;
 
-use crate::http::read_body;
-use crate::services::runner_links::{RunnerLink, RunnerLinks};
+use opensecond_server_foundation::http::read_body;
+
+use crate::runner_links::{RunnerLink, RunnerLinks};
 
 /// How long a call to a runner may take.
 pub const CALL_WAIT: Duration = Duration::from_secs(30);
@@ -788,7 +789,7 @@ mod tests {
     use super::*;
 
     fn client() -> reqwest::Client {
-        crate::http::shared_client().unwrap()
+        opensecond_server_foundation::http::shared_client().unwrap()
     }
 
     #[test]

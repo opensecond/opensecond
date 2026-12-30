@@ -6,7 +6,8 @@ use std::sync::{Arc, OnceLock};
 use opensecond_api::plugins::PluginLiveEvent;
 use opensecond_core::Clock;
 use opensecond_plugin_sdk::{
-    EventPublisher, KernelEventPublisher, PluginError, PluginEvent, PluginHealth, SignalEvent,
+    EventPublisher, KernelEventPublisher, PluginError, PluginEvent, PluginHealth,
+    PluginStateChangedEvent, RoomDeletedEvent, RunLifecycleEvent, SignalEvent, SpaceDeletedEvent,
     TaskLifecycleEvent, TurnCompletedEvent,
 };
 use tokio::sync::broadcast;
@@ -26,6 +27,14 @@ pub enum KernelEvent {
     TurnCompleted(TurnCompletedEvent),
     /// Inbound normalized signal.
     Signal(SignalEvent),
+    /// Post-commit core run lifecycle transition.
+    RunLifecycle(RunLifecycleEvent),
+    /// Post-commit room deletion.
+    RoomDeleted(RoomDeletedEvent),
+    /// Post-commit Space deletion.
+    SpaceDeleted(SpaceDeletedEvent),
+    /// Plugin aggregated state slice changed.
+    PluginStateChanged(PluginStateChangedEvent),
     /// Plugin health transitioned or tripped circuit breaker.
     PluginHealthChanged {
         /// Affected plugin identifier.

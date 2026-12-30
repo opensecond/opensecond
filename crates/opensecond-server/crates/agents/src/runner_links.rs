@@ -6,7 +6,7 @@
 //! [`opensecond_api::runner::link`]'s frames: the very requests the server makes of a runner's
 //! HTTP API, answered as that API answers them. Many run at once on one connection, each
 //! under its own id. Which way a call goes, over the connection or to the runner's address, is
-//! [`crate::services::runner_api::LinkedRunners`]' choice.
+//! [`crate::runner_api::LinkedRunners`]' choice.
 //!
 //! A new connection from a runner replaces its old one. When a connection is replaced, drops
 //! or is silent for [`SILENT_SECS`] seconds, every request still on it fails at once with
@@ -35,7 +35,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use crate::services::runner_api::{
+use crate::runner_api::{
     ANSWER_LIMIT, ByteStream, CALL_WAIT, FILE_WAIT, HEALTH_WAIT, REFUSAL_LIMIT, RunnerError, Verb,
     answer_of, refusal,
 };
@@ -65,7 +65,8 @@ pub struct RunnerLinks {
     links: Arc<Mutex<HashMap<String, Arc<Link>>>>,
     generation: Arc<AtomicU64>,
     connected_tx: broadcast::Sender<String>,
-    versioner: Arc<std::sync::OnceLock<crate::services::state_version::StateVersioner>>,
+    versioner:
+        Arc<std::sync::OnceLock<opensecond_server_foundation::state_version::StateVersioner>>,
 }
 
 impl Default for RunnerLinks {
@@ -87,9 +88,12 @@ impl RunnerLinks {
         Self::default()
     }
 
-    /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) bumped on
+    /// Attaches the [`StateVersioner`](opensecond_server_foundation::state_version::StateVersioner) bumped on
     /// runner link connect/disconnect changes.
-    pub fn use_versioner(&self, versioner: crate::services::state_version::StateVersioner) {
+    pub fn use_versioner(
+        &self,
+        versioner: opensecond_server_foundation::state_version::StateVersioner,
+    ) {
         drop(self.versioner.set(versioner));
     }
 

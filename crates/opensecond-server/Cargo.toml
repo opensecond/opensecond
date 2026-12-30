@@ -21,6 +21,7 @@ base64 = { workspace = true }
 opensecond-agent-turn = { workspace = true }
 opensecond-fleet = { workspace = true }
 opensecond-model-gateway = { workspace = true }
+opensecond-server-agents = { workspace = true }
 opensecond-server-chat = { workspace = true }
 opensecond-server-foundation = { workspace = true }
 opensecond-server-infra = { workspace = true }

@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::error::PluginError;
 use crate::manifest::{Capability, HookKind, PluginManifest};
+use crate::sockets::{RoomDeletedHook, RunEventHook, SpaceDeletedHook};
 
 /// Input passed to `before_turn_context` hooks prior to prompt dispatch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -324,6 +325,12 @@ pub struct HookRegistrations {
     pub wake_gate: Vec<Arc<dyn WakeGateHook>>,
     /// Registered `before_turn_compact` handlers.
     pub before_turn_compact: Vec<Arc<dyn BeforeTurnCompactHook>>,
+    /// Registered `on_run_event` handlers.
+    pub on_run_event: Vec<Arc<dyn RunEventHook>>,
+    /// Registered `on_room_deleted` handlers.
+    pub on_room_deleted: Vec<Arc<dyn RoomDeletedHook>>,
+    /// Registered `on_space_deleted` handlers.
+    pub on_space_deleted: Vec<Arc<dyn SpaceDeletedHook>>,
 }
 
 /// Capability- and manifest-checked registrar passed to [`crate::plugin::OpenSecondPlugin::register_hooks`].
@@ -434,6 +441,42 @@ impl<'a> HookRegistrar<'a> {
     ) -> Result<(), PluginError> {
         self.require(HookKind::BeforeTurnCompact, Capability::CompactSessions)?;
         self.registrations.before_turn_compact.push(hook);
+        Ok(())
+    }
+
+    /// Registers an `on_run_event` hook (requires [`HookKind::OnRunEvent`] and
+    /// [`Capability::ReadRooms`]).
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::HookNotDeclared`] or [`PluginError::CapabilityDenied`].
+    pub fn on_run_event(&mut self, hook: Arc<dyn RunEventHook>) -> Result<(), PluginError> {
+        self.require(HookKind::OnRunEvent, Capability::ReadRooms)?;
+        self.registrations.on_run_event.push(hook);
+        Ok(())
+    }
+
+    /// Registers an `on_room_deleted` hook (requires [`HookKind::OnRoomDeleted`] and
+    /// [`Capability::ReadRooms`]).
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::HookNotDeclared`] or [`PluginError::CapabilityDenied`].
+    pub fn on_room_deleted(&mut self, hook: Arc<dyn RoomDeletedHook>) -> Result<(), PluginError> {
+        self.require(HookKind::OnRoomDeleted, Capability::ReadRooms)?;
+        self.registrations.on_room_deleted.push(hook);
+        Ok(())
+    }
+
+    /// Registers an `on_space_deleted` hook (requires [`HookKind::OnSpaceDeleted`] and
+    /// [`Capability::ReadRooms`]).
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::HookNotDeclared`] or [`PluginError::CapabilityDenied`].
+    pub fn on_space_deleted(&mut self, hook: Arc<dyn SpaceDeletedHook>) -> Result<(), PluginError> {
+        self.require(HookKind::OnSpaceDeleted, Capability::ReadRooms)?;
+        self.registrations.on_space_deleted.push(hook);
         Ok(())
     }
 

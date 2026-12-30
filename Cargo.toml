@@ -48,6 +48,7 @@ opensecond-plugin-theme = { path = "plugins/theme" }
 opensecond-plugin-voice = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
 opensecond-plugin-wake = { git = "https://github.com/opensecond/extensions", rev = "f1bf50ece5e9282c13e399ee88290ba0637e5012", default-features = false }
 opensecond-sealed = { path = "crates/opensecond-sealed" }
+opensecond-server-agents = { path = "crates/opensecond-server/crates/agents" }
 opensecond-server-chat = { path = "crates/opensecond-server/crates/chat" }
 opensecond-server-foundation = { path = "crates/opensecond-server/crates/foundation" }
 opensecond-server-infra = { path = "crates/opensecond-server/crates/infra" }

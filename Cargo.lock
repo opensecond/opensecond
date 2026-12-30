@@ -4651,6 +4651,7 @@ dependencies = [
  "opensecond-route",
  "opensecond-runner",
  "opensecond-sealed",
+ "opensecond-server-agents",
  "opensecond-server-chat",
  "opensecond-server-foundation",
  "opensecond-server-infra",
@@ -4687,6 +4688,31 @@ dependencies = [
  "zeroize",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "opensecond-server-agents"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "jiff",
+ "opensecond-agent-turn",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-db",
+ "opensecond-identity",
+ "opensecond-server-chat",
+ "opensecond-server-foundation",
+ "opensecond-server-security",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
 ]
 
 [[package]]

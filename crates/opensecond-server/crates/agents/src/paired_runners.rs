@@ -14,7 +14,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use futures_util::future::BoxFuture;
 use opensecond_db::{DbError, PairedRunner, PairedRunnerStore};
 
-use crate::services::runner_api::RunnerBook;
+use crate::runner_api::RunnerBook;
 
 /// The paired runners, from the database, kept in memory. Cheap to clone: clones share the
 /// copy.

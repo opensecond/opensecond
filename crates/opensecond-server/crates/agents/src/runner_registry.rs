@@ -17,7 +17,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
-use crate::services::runner_api::{ByteStream, RunnerApi, RunnerError, Verb};
+use crate::runner_api::{ByteStream, RunnerApi, RunnerError, Verb};
 
 /// The configured runners and the paired ones, as one.
 #[derive(Debug)]

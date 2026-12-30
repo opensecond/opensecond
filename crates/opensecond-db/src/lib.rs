@@ -70,6 +70,7 @@ mod notes;
 mod paired_runners;
 mod pairing;
 mod pinned_messages;
+pub mod plugin_sockets;
 mod plugins;
 mod pools;
 mod prefix_ledger;
@@ -176,6 +177,9 @@ pub use notes::{NoteStore, OwnerNote};
 pub use paired_runners::{PairedRunner, PairedRunnerStore, RunnerPairing, RunnerRedemption};
 pub use pairing::{PairingStore, Redemption};
 pub use pinned_messages::{PinError, PinnedMessageStore};
+pub use plugin_sockets::{
+    RoomBadgeRow, RoomBadgeStore, SearchDocHit, SearchDocQuery, SearchDocRow, SearchDocStore,
+};
 pub use plugins::{
     AppliedPluginMigration, PluginMigrationInput, PluginStore, PluginStoreError, SettingNamespace,
     SqlValue, validate_plugin_sql,
@@ -1026,6 +1030,18 @@ impl Database {
         PluginStore::new(self.conn.clone(), plugin_id)
     }
 
+    /// Generic plugin-owned FTS5 document store (`search_docs` / `search_docs_fts`).
+    #[must_use]
+    pub fn search_docs(&self) -> SearchDocStore {
+        SearchDocStore::new(self.conn.clone(), self.read_conn.clone())
+    }
+
+    /// Generic room badge store (`room_badges`).
+    #[must_use]
+    pub fn room_badges(&self) -> RoomBadgeStore {
+        RoomBadgeStore::new(self.conn.clone(), self.read_conn.clone())
+    }
+
     /// Store of installed out-of-process external plugins and explicit capability approvals.
     #[must_use]
     pub fn external_plugins(&self) -> ExternalPluginStore {
@@ -1072,7 +1088,7 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(14))
+    migration::Migrator::down(&txn, Some(15))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1092,7 +1108,7 @@ pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), D
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(13))
+    migration::Migrator::down(&txn, Some(14))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1125,7 +1141,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
 pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
     let conn = open(url, true, Timing::SERVER).await?;
     let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(13))
+    migration::Migrator::down(&txn, Some(14))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;

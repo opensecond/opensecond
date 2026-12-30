@@ -74,7 +74,9 @@ impl fmt::Debug for EmberLite {
 
 impl Default for EmberLite {
     fn default() -> Self {
-        Self::new(reqwest::Client::new(), DEFAULT_LITE_URL)
+        let client = opensecond_server_foundation::http::shared_client()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self::new(client, DEFAULT_LITE_URL)
     }
 }
 
@@ -230,7 +232,12 @@ impl EmberLite {
 }
 
 /// The first choice's message content of a chat completions answer.
-pub(crate) fn content_of(bytes: &[u8]) -> Result<String, LiteError> {
+///
+/// # Errors
+///
+/// [`LiteError::Malformed`] when the response body is not valid JSON or lacks
+/// `/choices/0/message/content`.
+pub fn content_of(bytes: &[u8]) -> Result<String, LiteError> {
     let value: Value =
         serde_json::from_slice(bytes).map_err(|err| LiteError::Malformed(err.to_string()))?;
     value
@@ -275,7 +282,8 @@ mod tests {
 
     #[tokio::test]
     async fn without_a_sign_in_it_abstains() {
-        let lite = EmberLite::new(reqwest::Client::new(), "http://127.0.0.1:9/v1");
+        let client = opensecond_server_foundation::http::shared_client().unwrap();
+        let lite = EmberLite::new(client, "http://127.0.0.1:9/v1");
         assert!(!lite.signed_in());
         let err = lite
             .complete("focus", json!([]), 10, true, Duration::from_secs(1))
@@ -286,7 +294,8 @@ mod tests {
 
     #[tokio::test]
     async fn answers_with_the_purpose_and_the_held_token() {
-        let lite = EmberLite::new(reqwest::Client::new(), &serve(200).await);
+        let client = opensecond_server_foundation::http::shared_client().unwrap();
+        let lite = EmberLite::new(client, &serve(200).await);
         assert!(lite.set_token(Some(" tok-1 ")));
         let text = lite
             .complete("focus", json!([]), 10, true, Duration::from_secs(5))
@@ -298,7 +307,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_token_is_forgotten() {
-        let lite = EmberLite::new(reqwest::Client::new(), &serve(401).await);
+        let client = opensecond_server_foundation::http::shared_client().unwrap();
+        let lite = EmberLite::new(client, &serve(401).await);
         lite.set_token(Some("tok-1"));
         let err = lite
             .complete("focus", json!([]), 10, true, Duration::from_secs(5))

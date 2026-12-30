@@ -14,6 +14,7 @@ use crate::readers::{
     CalendarReader, DarkStatusReader, HealthReader, MemoryReader, OnboardingHost, OutageReader,
     RoomReader, TaskReader, TurnReader, WorkspaceReadinessReader,
 };
+use crate::sockets::{CoreRunService, RoomBadgePort, SearchIndexPort};
 use crate::storage::PluginStoreHandle;
 use crate::work_evidence::WorkEvidenceSink;
 
@@ -39,6 +40,9 @@ pub struct PluginContext {
     ops_host: Option<Arc<dyn OpsReportHost>>,
     work_evidence_sink: Option<Arc<dyn WorkEvidenceSink>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
+    core_runs: Option<Arc<dyn CoreRunService>>,
+    search_index: Option<Arc<dyn SearchIndexPort>>,
+    room_badges: Option<Arc<dyn RoomBadgePort>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
 }
@@ -382,6 +386,42 @@ impl PluginContext {
             PluginError::Internal("event publisher not configured by kernel".to_owned())
         })
     }
+
+    /// Returns the optional core background run service socket, if provided by the host.
+    #[must_use]
+    pub fn core_runs(&self) -> Option<&dyn CoreRunService> {
+        self.core_runs.as_deref()
+    }
+
+    /// Returns a shared handle to the core background run service socket, if provided.
+    #[must_use]
+    pub fn core_runs_arc(&self) -> Option<Arc<dyn CoreRunService>> {
+        self.core_runs.clone()
+    }
+
+    /// Returns the optional shared FTS5 search index socket, if provided by the host.
+    #[must_use]
+    pub fn search_index(&self) -> Option<&dyn SearchIndexPort> {
+        self.search_index.as_deref()
+    }
+
+    /// Returns a shared handle to the FTS5 search index socket, if provided.
+    #[must_use]
+    pub fn search_index_arc(&self) -> Option<Arc<dyn SearchIndexPort>> {
+        self.search_index.clone()
+    }
+
+    /// Returns the optional room badge storage socket, if provided by the host.
+    #[must_use]
+    pub fn room_badges(&self) -> Option<&dyn RoomBadgePort> {
+        self.room_badges.as_deref()
+    }
+
+    /// Returns a shared handle to the room badge storage socket, if provided.
+    #[must_use]
+    pub fn room_badges_arc(&self) -> Option<Arc<dyn RoomBadgePort>> {
+        self.room_badges.clone()
+    }
 }
 
 /// Kernel builder for [`PluginContext`] that automatically drops capabilities omitted from the
@@ -404,6 +444,9 @@ pub struct PluginContextBuilder {
     ops_host: Option<Arc<dyn OpsReportHost>>,
     work_evidence_sink: Option<Arc<dyn WorkEvidenceSink>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
+    core_runs: Option<Arc<dyn CoreRunService>>,
+    search_index: Option<Arc<dyn SearchIndexPort>>,
+    room_badges: Option<Arc<dyn RoomBadgePort>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
 }
@@ -429,6 +472,9 @@ impl PluginContextBuilder {
             ops_host: None,
             work_evidence_sink: None,
             ask_resolver: None,
+            core_runs: None,
+            search_index: None,
+            room_badges: None,
             plugin_store: None,
             event_publisher: None,
         }
@@ -580,6 +626,27 @@ impl PluginContextBuilder {
         self
     }
 
+    /// Supplies the optional core background run service socket.
+    #[must_use]
+    pub fn with_core_runs(mut self, service: Arc<dyn CoreRunService>) -> Self {
+        self.core_runs = Some(service);
+        self
+    }
+
+    /// Supplies the optional shared FTS5 search index socket.
+    #[must_use]
+    pub fn with_search_index(mut self, index: Arc<dyn SearchIndexPort>) -> Self {
+        self.search_index = Some(index);
+        self
+    }
+
+    /// Supplies the optional room badge storage socket.
+    #[must_use]
+    pub fn with_room_badges(mut self, badges: Arc<dyn RoomBadgePort>) -> Self {
+        self.room_badges = Some(badges);
+        self
+    }
+
     /// Builds the capability-filtered [`PluginContext`].
     #[must_use]
     pub fn build(self) -> PluginContext {
@@ -600,6 +667,9 @@ impl PluginContextBuilder {
             ops_host: self.ops_host,
             work_evidence_sink: self.work_evidence_sink,
             ask_resolver: self.ask_resolver,
+            core_runs: self.core_runs,
+            search_index: self.search_index,
+            room_badges: self.room_badges,
             plugin_store: self.plugin_store,
             event_publisher: self.event_publisher,
         }

@@ -3,7 +3,7 @@
 //! answering each other.
 //!
 //! The router itself (`opensecond_agent_turn::TurnRouter`) is zero-I/O. This service feeds it what it
-//! reads: the Scope ([`super::scopes`]), its effective roster (with each configured Agent's
+//! reads: the Scope ([`opensecond_server_chat::scopes`]), its effective roster (with each configured Agent's
 //! session scope), the message log with who wrote what at which hop (`message_hops`) and whom
 //! each message `@mention`s, and the `listen` verdicts. It keeps the read cursors in
 //! `agent_cursors` (restored into the router on first use, so a restart loses nothing: a turn
@@ -34,7 +34,7 @@ use opensecond_db::{AgentStore, Database, DbError, MessageStore};
 
 pub use opensecond_core::agents::turn_taking::{SMART_THRESHOLD, mentions};
 
-use super::scopes::{ScopeService, ScopeSnapshot};
+use opensecond_server_chat::scopes::{ScopeService, ScopeSnapshot};
 
 /// The person every person's message is from, as the router names them.
 const OWNER_PERSON: &str = "owner";
