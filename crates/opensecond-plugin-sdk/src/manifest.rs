@@ -190,6 +190,12 @@ pub enum HookKind {
     /// Pre-turn compaction gate deciding whether to resume or start a fresh checkpointed session
     /// (`150 ms` per plugin, fail-open, built-in plugins only).
     BeforeTurnCompact,
+    /// Post-commit core run lifecycle event hook.
+    OnRunEvent,
+    /// Post-commit room deletion lifecycle hook.
+    OnRoomDeleted,
+    /// Post-commit Space deletion lifecycle hook.
+    OnSpaceDeleted,
 }
 
 impl HookKind {
@@ -203,6 +209,9 @@ impl HookKind {
             Self::OnSignalEvent => "on_signal_event",
             Self::WakeGate => "wake_gate",
             Self::BeforeTurnCompact => "before_turn_compact",
+            Self::OnRunEvent => "on_run_event",
+            Self::OnRoomDeleted => "on_room_deleted",
+            Self::OnSpaceDeleted => "on_space_deleted",
         }
     }
 
@@ -216,6 +225,9 @@ impl HookKind {
             "on_signal_event" => Some(Self::OnSignalEvent),
             "wake_gate" => Some(Self::WakeGate),
             "before_turn_compact" => Some(Self::BeforeTurnCompact),
+            "on_run_event" => Some(Self::OnRunEvent),
+            "on_room_deleted" => Some(Self::OnRoomDeleted),
+            "on_space_deleted" => Some(Self::OnSpaceDeleted),
             _ => None,
         }
     }
@@ -230,6 +242,7 @@ impl HookKind {
             Self::OnSignalEvent => Capability::ReadSignals,
             Self::WakeGate => Capability::GateWakes,
             Self::BeforeTurnCompact => Capability::CompactSessions,
+            Self::OnRunEvent | Self::OnRoomDeleted | Self::OnSpaceDeleted => Capability::ReadRooms,
         }
     }
 }

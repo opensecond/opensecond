@@ -238,7 +238,11 @@ impl OpenSecondPlugin for ExternalPluginAdapter {
                     hooks.on_signal_event(Arc::clone(&bridge) as Arc<dyn OnSignalEventHook>)?;
                 }
                 // Gating wakes and compacting sessions need answers within milliseconds: built-in plugins only.
-                HookKind::WakeGate | HookKind::BeforeTurnCompact => {}
+                HookKind::WakeGate
+                | HookKind::BeforeTurnCompact
+                | HookKind::OnRunEvent
+                | HookKind::OnRoomDeleted
+                | HookKind::OnSpaceDeleted => {}
             }
         }
         Ok(())

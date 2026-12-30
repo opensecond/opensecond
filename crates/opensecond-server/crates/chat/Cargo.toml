@@ -1,0 +1,33 @@
+[package]
+name = "opensecond-server-chat"
+description = "Layer 2 chat, messaging, scopes, nodes, coding threads, and agent-wire services for opensecond-server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff = { workspace = true, features = ["std"] }
+opensecond-api = { workspace = true }
+opensecond-core = { workspace = true }
+opensecond-db = { workspace = true }
+opensecond-server-foundation = { workspace = true }
+opensecond-server-infra = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "macros", "sync", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true, features = ["std"] }
+url = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

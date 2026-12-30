@@ -43,7 +43,7 @@ pub mod grants;
 pub mod outward;
 pub mod send_tap;
 
-pub use ask_guard::{Judge, NoJudge};
+pub use opensecond_server_tasks::tasks::{Judge, NoJudge};
 pub use outward::{GitRemotes, RepoRemotes};
 
 /// Why a guard rail could not answer.

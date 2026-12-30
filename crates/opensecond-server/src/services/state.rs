@@ -162,6 +162,111 @@ pub struct Sections {
     pub ops_host: Arc<crate::plugins::KernelOpsHost>,
 }
 
+/// Snapshot context passed to a [`PluginStateContributor`] when building `GET /api/state`.
+#[derive(Clone, Copy, Debug)]
+pub struct PluginStateContext {
+    /// The room whose state is being built.
+    pub room: RoomId,
+    /// When the state snapshot is evaluated.
+    pub now: jiff::Timestamp,
+    /// Whether the response uses the compact `slim` shape.
+    pub slim: bool,
+}
+
+/// Extension seam allowing plugins to contribute sections and runtime fingerprints to
+/// `GET /api/state` without adding concrete plugin service fields to [`Sections`].
+pub trait PluginStateContributor: std::fmt::Debug + Send + Sync {
+    /// Stable identifier for this contributor (typically the plugin ID).
+    fn id(&self) -> &str;
+
+    /// Runtime-only fingerprint affecting `GET /api/state` for `304`/`ETag` stamps.
+    fn runtime_fingerprint(&self, _now: jiff::Timestamp) -> u64 {
+        0
+    }
+
+    /// Populates plugin-owned fields on `state`.
+    fn apply<'a>(
+        &'a self,
+        ctx: PluginStateContext,
+        state: &'a mut State,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), StateError>>;
+}
+
+/// Ordered registry of [`PluginStateContributor`]s attached to [`StateService`].
+#[derive(Clone, Default)]
+pub struct PluginStateRegistry {
+    contributors: Vec<Arc<dyn PluginStateContributor>>,
+}
+
+impl std::fmt::Debug for PluginStateRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ids: Vec<&str> = self.contributors.iter().map(|c| c.id()).collect();
+        f.debug_struct("PluginStateRegistry")
+            .field("contributors", &ids)
+            .finish()
+    }
+}
+
+impl PluginStateRegistry {
+    /// Creates an empty registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a plugin state contributor to run after core state assembly.
+    pub fn register(&mut self, contributor: Arc<dyn PluginStateContributor>) {
+        self.contributors.push(contributor);
+    }
+
+    /// Whether no plugin state contributors are registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.contributors.is_empty()
+    }
+
+    /// Number of registered plugin state contributors.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.contributors.len()
+    }
+
+    /// Identifiers of registered contributors in execution order.
+    #[must_use]
+    pub fn ids(&self) -> Vec<&str> {
+        self.contributors.iter().map(|c| c.id()).collect()
+    }
+
+    /// Combined runtime fingerprint across all registered contributors.
+    #[must_use]
+    pub fn runtime_fingerprint(&self, now: jiff::Timestamp) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for contributor in &self.contributors {
+            contributor.id().hash(&mut hasher);
+            contributor.runtime_fingerprint(now).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Applies every registered contributor to `state` in registration order.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`StateError`] reported by a contributor.
+    pub async fn apply_all(
+        &self,
+        ctx: PluginStateContext,
+        state: &mut State,
+    ) -> Result<(), StateError> {
+        for contributor in &self.contributors {
+            contributor.apply(ctx, state).await?;
+        }
+        Ok(())
+    }
+}
+
 /// Builds the state.
 #[derive(Clone, Debug)]
 pub struct StateService {
@@ -173,6 +278,7 @@ pub struct StateService {
     clock: Arc<dyn Clock>,
     sections: Sections,
     push: Option<PushService>,
+    plugin_states: PluginStateRegistry,
     versioner: crate::services::state_version::StateVersioner,
 }
 
@@ -198,6 +304,7 @@ impl StateService {
             clock,
             sections,
             push: None,
+            plugin_states: PluginStateRegistry::default(),
             versioner: crate::services::state_version::StateVersioner::new(),
         }
     }
@@ -207,6 +314,20 @@ impl StateService {
     pub fn with_push(mut self, push: PushService) -> Self {
         self.push = Some(push);
         self
+    }
+
+    /// Attaches a [`PluginStateRegistry`] so plugins can contribute state sections and runtime
+    /// fingerprints without modifying [`Sections`] or [`Self::new`].
+    #[must_use]
+    pub fn with_plugin_state_registry(mut self, plugin_states: PluginStateRegistry) -> Self {
+        self.plugin_states = plugin_states;
+        self
+    }
+
+    /// The registered plugin state contributors.
+    #[must_use]
+    pub fn plugin_state_registry(&self) -> &PluginStateRegistry {
+        &self.plugin_states
     }
 
     /// Attaches the [`StateVersioner`](crate::services::state_version::StateVersioner) backing
@@ -311,6 +432,11 @@ impl StateService {
             now.as_second().hash(&mut hasher);
         } else {
             0_i64.hash(&mut hasher);
+        }
+        if !self.plugin_states.is_empty() {
+            self.plugin_states
+                .runtime_fingerprint(now)
+                .hash(&mut hasher);
         }
         hasher.finish()
     }
@@ -814,7 +940,7 @@ impl StateService {
             cloud_vms_res,
             live_screen_summary,
         ) = meta_res;
-        Ok(State {
+        let mut state = State {
             room: room_to_api(room),
             rooms: rows,
             starred,
@@ -896,7 +1022,11 @@ impl StateService {
             api_version: api::compat::API_VERSION,
             min_api_version: api::compat::MIN_CLIENT_API_VERSION,
             features: api::compat::features(),
-        })
+        };
+        self.plugin_states
+            .apply_all(PluginStateContext { room, now, slim }, &mut state)
+            .await?;
+        Ok(state)
     }
 
     async fn load_chat(
@@ -1485,5 +1615,85 @@ mod tests {
         sort_rooms(&mut rows);
         let ids: Vec<i64> = rows.iter().map(|r| r.id.get()).collect();
         assert_eq!(ids, [1, 3, 2, 5, 4]);
+    }
+
+    #[derive(Debug)]
+    struct TestStateContributor {
+        id: &'static str,
+        fingerprint: u64,
+        mark_voice: bool,
+    }
+
+    impl PluginStateContributor for TestStateContributor {
+        fn id(&self) -> &str {
+            self.id
+        }
+
+        fn runtime_fingerprint(&self, _now: jiff::Timestamp) -> u64 {
+            self.fingerprint
+        }
+
+        fn apply<'a>(
+            &'a self,
+            ctx: PluginStateContext,
+            state: &'a mut State,
+        ) -> futures_util::future::BoxFuture<'a, Result<(), StateError>> {
+            let mark_voice = self.mark_voice;
+            Box::pin(async move {
+                if mark_voice {
+                    state.voice = ctx.slim;
+                }
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn plugin_state_registry_orders_fingerprints_and_applies() {
+        let mut registry = PluginStateRegistry::new();
+        assert!(registry.is_empty());
+        registry.register(Arc::new(TestStateContributor {
+            id: "alpha",
+            fingerprint: 7,
+            mark_voice: false,
+        }));
+        registry.register(Arc::new(TestStateContributor {
+            id: "beta",
+            fingerprint: 42,
+            mark_voice: true,
+        }));
+        assert_eq!(registry.len(), 2);
+        assert_eq!(registry.ids(), vec!["alpha", "beta"]);
+
+        let now = "2026-11-24T10:00:00Z".parse::<jiff::Timestamp>().unwrap();
+        let fp1 = registry.runtime_fingerprint(now);
+        let fp2 = registry.runtime_fingerprint(now);
+        assert_eq!(fp1, fp2);
+
+        let mut state: State = serde_json::from_value(serde_json::json!({
+            "room": 1,
+            "rooms": [],
+            "on": true,
+            "busy": false,
+            "live": null,
+            "unread": false,
+            "pending": 0,
+            "chat": [],
+            "earlier": false
+        }))
+        .unwrap();
+        assert!(!state.voice);
+        registry
+            .apply_all(
+                PluginStateContext {
+                    room: RoomId::MAIN,
+                    now,
+                    slim: true,
+                },
+                &mut state,
+            )
+            .await
+            .unwrap();
+        assert!(state.voice);
     }
 }

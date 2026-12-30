@@ -19,7 +19,40 @@ use serde::Deserialize;
 const PLUGIN_PREFIX: &str = "opensecond-plugin-";
 const SDK_PACKAGE: &str = "opensecond-plugin-sdk";
 const RUNNER_PACKAGE: &str = "opensecond-runner";
+const SERVER_PACKAGE: &str = "opensecond-server";
+const INTERNAL_SERVER_PREFIX: &str = "opensecond-server-";
 const FORBIDDEN_CORE_CRATES: &[&str] = &["opensecond-server", "opensecond-db"];
+const INTERNAL_SERVER_DAG: &[(&str, &[&str])] = &[
+    ("foundation", &[]),
+    ("security", &["opensecond-server-foundation"]),
+    ("infra", &["opensecond-server-foundation"]),
+    (
+        "chat",
+        &[
+            "opensecond-server-foundation",
+            "opensecond-server-infra",
+            "opensecond-server-security",
+        ],
+    ),
+    (
+        "agents",
+        &[
+            "opensecond-server-foundation",
+            "opensecond-server-infra",
+            "opensecond-server-security",
+            "opensecond-server-chat",
+        ],
+    ),
+    (
+        "tasks",
+        &[
+            "opensecond-server-foundation",
+            "opensecond-server-infra",
+            "opensecond-server-security",
+            "opensecond-server-chat",
+        ],
+    ),
+];
 const ALLOWED_PLUGIN_AS_FILES: &[&str] = &[
     "crates/opensecond-server/src/app/plugins.rs",
     "crates/opensecond-server/src/app/build.rs",
@@ -640,6 +673,265 @@ fn check_server_plugin_as_downcasts(workspace_root: &Path) -> Vec<String> {
     violations
 }
 
+fn allowed_internal_server_deps(crate_name: &str) -> Option<&'static [&'static str]> {
+    let short_name = crate_name.strip_prefix(INTERNAL_SERVER_PREFIX)?;
+    INTERNAL_SERVER_DAG
+        .iter()
+        .find(|(name, _)| *name == short_name)
+        .map(|(_, allowed)| *allowed)
+}
+
+fn check_internal_server_source_deps(
+    source: &Package,
+    allowed: Option<&[&str]>,
+    packages_by_id: &BTreeMap<&str, &Package>,
+    adjacency: &BTreeMap<&str, BTreeSet<&str>>,
+    violations: &mut Vec<String>,
+) {
+    let is_forbidden_dep =
+        |target_name: &str| target_name == SERVER_PACKAGE || is_plugin_impl_name(target_name);
+    let is_disallowed_layer_dep = |target_name: &str| {
+        target_name.starts_with(INTERNAL_SERVER_PREFIX)
+            && target_name != source.name
+            && allowed.is_some_and(|list| !list.contains(&target_name))
+    };
+
+    for dep in &source.dependencies {
+        let kind = dep.kind.as_deref().unwrap_or("normal");
+        if is_forbidden_dep(&dep.name) {
+            violations.push(format!(
+                "`{}` declares forbidden {kind} dependency `{}`",
+                source.name, dep.name
+            ));
+        } else if is_disallowed_layer_dep(&dep.name) {
+            violations.push(format!(
+                "`{}` violates internal server DAG with {kind} dependency `{}`",
+                source.name, dep.name
+            ));
+        }
+    }
+
+    if !adjacency.contains_key(source.id.as_str()) {
+        violations.push(format!(
+            "`{}` missing from `cargo metadata` resolve graph",
+            source.name
+        ));
+        return;
+    }
+
+    let mut queue = VecDeque::new();
+    let mut visited = BTreeSet::new();
+    let mut parents: BTreeMap<&str, &str> = BTreeMap::new();
+    visited.insert(source.id.as_str());
+    queue.push_back(source.id.as_str());
+
+    while let Some(current) = queue.pop_front() {
+        let Some(neighbors) = adjacency.get(current) else {
+            continue;
+        };
+        for &next in neighbors {
+            if !visited.insert(next) {
+                continue;
+            }
+            parents.insert(next, current);
+            if let Some(pkg) = packages_by_id.get(next) {
+                if is_forbidden_dep(&pkg.name) {
+                    let chain = dependency_chain(next, &parents, packages_by_id);
+                    violations.push(format!(
+                        "`{}` reaches forbidden crate `{}`: {chain}",
+                        source.name, pkg.name
+                    ));
+                } else if is_disallowed_layer_dep(&pkg.name) {
+                    let chain = dependency_chain(next, &parents, packages_by_id);
+                    violations.push(format!(
+                        "`{}` violates internal server DAG reaching `{}`: {chain}",
+                        source.name, pkg.name
+                    ));
+                }
+            }
+            queue.push_back(next);
+        }
+    }
+}
+
+fn check_internal_server_dag(metadata: &Metadata) -> Vec<String> {
+    let mut violations = Vec::new();
+    let workspace_root = Path::new(&metadata.workspace_root);
+    let packages_by_id: BTreeMap<&str, &Package> = metadata
+        .packages
+        .iter()
+        .map(|pkg| (pkg.id.as_str(), pkg))
+        .collect();
+
+    let mut internal_crates: Vec<&Package> = Vec::new();
+    let mut discovered_dirs: BTreeSet<String> = BTreeSet::new();
+
+    for member_id in &metadata.workspace_members {
+        let Some(pkg) = packages_by_id.get(member_id.as_str()).copied() else {
+            violations.push(format!(
+                "workspace member `{member_id}` missing from metadata packages"
+            ));
+            continue;
+        };
+        let Some(parts) = relative_components(workspace_root, Path::new(&pkg.manifest_path)) else {
+            violations.push(format!(
+                "package `{}` manifest `{}` is not inside workspace root `{}`",
+                pkg.name,
+                pkg.manifest_path,
+                workspace_root.display()
+            ));
+            continue;
+        };
+        let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+        if part_refs.starts_with(&["crates", "opensecond-server", "crates"]) {
+            match part_refs.as_slice() {
+                [
+                    "crates",
+                    "opensecond-server",
+                    "crates",
+                    short_name,
+                    "Cargo.toml",
+                ] => {
+                    discovered_dirs.insert((*short_name).to_owned());
+                    let expected_name = format!("{INTERNAL_SERVER_PREFIX}{short_name}");
+                    if pkg.name != expected_name {
+                        violations.push(format!(
+                            "crate `{}` under `crates/opensecond-server/crates/{short_name}` must be named `{expected_name}`",
+                            pkg.name
+                        ));
+                    }
+                    internal_crates.push(pkg);
+                }
+                _ => {
+                    violations.push(format!(
+                        "crate `{}` under `crates/opensecond-server/crates/` must live at `crates/opensecond-server/crates/<name>/Cargo.toml`, found `{}`",
+                        pkg.name,
+                        part_refs.join("/")
+                    ));
+                }
+            }
+        }
+    }
+
+    for &(expected, _) in INTERNAL_SERVER_DAG {
+        if !discovered_dirs.contains(expected) {
+            violations.push(format!(
+                "expected internal server crate `crates/opensecond-server/crates/{expected}` to be a workspace member"
+            ));
+        }
+    }
+
+    let Some(resolve) = metadata.resolve.as_ref() else {
+        violations.push("`cargo metadata` output missing `resolve` graph".to_owned());
+        return violations;
+    };
+    let adjacency = build_adjacency(resolve);
+
+    internal_crates.sort_by(|a, b| a.name.cmp(&b.name));
+    for pkg in internal_crates {
+        let allowed = allowed_internal_server_deps(&pkg.name);
+        if allowed.is_none() {
+            violations.push(format!(
+                "internal server crate `{}` is not registered in INTERNAL_SERVER_DAG",
+                pkg.name
+            ));
+        }
+        check_internal_server_source_deps(
+            pkg,
+            allowed,
+            &packages_by_id,
+            &adjacency,
+            &mut violations,
+        );
+    }
+
+    violations
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisitState {
+    Unvisited,
+    Visiting,
+    Done,
+}
+
+fn dfs_find_cycles<'a>(
+    node: &'a str,
+    graph: &BTreeMap<&'a str, BTreeSet<&'a str>>,
+    state: &mut BTreeMap<&'a str, VisitState>,
+    stack: &mut Vec<&'a str>,
+    violations: &mut Vec<String>,
+) {
+    state.insert(node, VisitState::Visiting);
+    stack.push(node);
+
+    if let Some(neighbors) = graph.get(node) {
+        for &next in neighbors {
+            match state.get(next).copied().unwrap_or(VisitState::Unvisited) {
+                VisitState::Visiting => {
+                    let start = stack.iter().position(|&item| item == next).unwrap_or(0);
+                    let mut cycle: Vec<&str> = stack[start..].to_vec();
+                    cycle.push(next);
+                    violations.push(format!(
+                        "workspace dependency cycle: {}",
+                        cycle.join(" -> ")
+                    ));
+                }
+                VisitState::Unvisited => {
+                    dfs_find_cycles(next, graph, state, stack, violations);
+                }
+                VisitState::Done => {}
+            }
+        }
+    }
+
+    stack.pop();
+    state.insert(node, VisitState::Done);
+}
+
+fn check_workspace_cycles(metadata: &Metadata) -> Vec<String> {
+    let mut violations = Vec::new();
+    let packages_by_id: BTreeMap<&str, &Package> = metadata
+        .packages
+        .iter()
+        .map(|pkg| (pkg.id.as_str(), pkg))
+        .collect();
+
+    let mut members: Vec<&Package> = Vec::new();
+    let mut member_names: BTreeSet<&str> = BTreeSet::new();
+    for member_id in &metadata.workspace_members {
+        let Some(pkg) = packages_by_id.get(member_id.as_str()).copied() else {
+            violations.push(format!(
+                "workspace member `{member_id}` missing from metadata packages"
+            ));
+            continue;
+        };
+        member_names.insert(pkg.name.as_str());
+        members.push(pkg);
+    }
+
+    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for pkg in members {
+        let edges = graph.entry(pkg.name.as_str()).or_default();
+        for dep in &pkg.dependencies {
+            if member_names.contains(dep.name.as_str()) {
+                edges.insert(dep.name.as_str());
+            }
+        }
+    }
+
+    let mut state: BTreeMap<&str, VisitState> = BTreeMap::new();
+    let mut stack: Vec<&str> = Vec::new();
+    let nodes: Vec<&str> = graph.keys().copied().collect();
+    for node in nodes {
+        if state.get(node).copied().unwrap_or(VisitState::Unvisited) == VisitState::Unvisited {
+            dfs_find_cycles(node, &graph, &mut state, &mut stack, &mut violations);
+        }
+    }
+
+    violations
+}
+
 #[test]
 fn runner_never_depends_on_server_or_db() {
     let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
@@ -648,6 +940,30 @@ fn runner_never_depends_on_server_or_db() {
     assert!(
         violations.is_empty(),
         "runner boundary violations:\n- {}",
+        violations.join("\n- ")
+    );
+}
+
+#[test]
+fn internal_server_crates_follow_strict_dag() {
+    let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
+    let metadata = load_workspace_metadata(&root).expect("load workspace metadata");
+    let violations = check_internal_server_dag(&metadata);
+    assert!(
+        violations.is_empty(),
+        "internal server crate DAG violations:\n- {}",
+        violations.join("\n- ")
+    );
+}
+
+#[test]
+fn workspace_dependency_graph_is_acyclic() {
+    let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
+    let metadata = load_workspace_metadata(&root).expect("load workspace metadata");
+    let violations = check_workspace_cycles(&metadata);
+    assert!(
+        violations.is_empty(),
+        "workspace dependency cycle violations:\n- {}",
         violations.join("\n- ")
     );
 }
@@ -668,7 +984,9 @@ fn server_plugin_as_downcasts_restricted_to_composition_root() {
 mod synthetic_checks {
     use serde_json::json;
 
-    use super::{Metadata, check_workspace_boundaries};
+    use super::{
+        Metadata, check_internal_server_dag, check_workspace_boundaries, check_workspace_cycles,
+    };
 
     fn parse_metadata(value: &serde_json::Value) -> Metadata {
         serde_json::from_value(value.clone()).expect("valid synthetic metadata JSON")
@@ -1094,6 +1412,211 @@ mod synthetic_checks {
         assert!(
             !gate.contains("AGENT_TOOLS"),
             "services/execution_gate.rs must read ToolRegistry::core_agent_base_names()"
+        );
+    }
+
+    fn internal_server_dag_metadata() -> serde_json::Value {
+        json!({
+            "workspace_root": "/ws",
+            "workspace_members": [
+                "foundation",
+                "security",
+                "infra",
+                "chat",
+                "agents",
+                "tasks",
+                "server",
+                "memory"
+            ],
+            "packages": [
+                {
+                    "id": "foundation",
+                    "name": "opensecond-server-foundation",
+                    "manifest_path": "/ws/crates/opensecond-server/crates/foundation/Cargo.toml",
+                    "dependencies": []
+                },
+                {
+                    "id": "security",
+                    "name": "opensecond-server-security",
+                    "manifest_path": "/ws/crates/opensecond-server/crates/security/Cargo.toml",
+                    "dependencies": [
+                        { "name": "opensecond-server-foundation", "kind": null }
+                    ]
+                },
+                {
+                    "id": "infra",
+                    "name": "opensecond-server-infra",
+                    "manifest_path": "/ws/crates/opensecond-server/crates/infra/Cargo.toml",
+                    "dependencies": [
+                        { "name": "opensecond-server-foundation", "kind": null }
+                    ]
+                },
+                {
+                    "id": "chat",
+                    "name": "opensecond-server-chat",
+                    "manifest_path": "/ws/crates/opensecond-server/crates/chat/Cargo.toml",
+                    "dependencies": [
+                        { "name": "opensecond-server-foundation", "kind": null },
+                        { "name": "opensecond-server-infra", "kind": null }
+                    ]
+                },
+                {
+                    "id": "agents",
+                    "name": "opensecond-server-agents",
+                    "manifest_path": "/ws/crates/opensecond-server/crates/agents/Cargo.toml",
+                    "dependencies": [
+                        { "name": "opensecond-server-foundation", "kind": null },
+                        { "name": "opensecond-server-infra", "kind": null },
+                        { "name": "opensecond-server-security", "kind": null },
+                        { "name": "opensecond-server-chat", "kind": null }
+                    ]
+                },
+                {
+                    "id": "tasks",
+                    "name": "opensecond-server-tasks",
+                    "manifest_path": "/ws/crates/opensecond-server/crates/tasks/Cargo.toml",
+                    "dependencies": [
+                        { "name": "opensecond-server-foundation", "kind": null },
+                        { "name": "opensecond-server-infra", "kind": null },
+                        { "name": "opensecond-server-chat", "kind": null }
+                    ]
+                },
+                {
+                    "id": "server",
+                    "name": "opensecond-server",
+                    "manifest_path": "/ws/crates/opensecond-server/Cargo.toml",
+                    "dependencies": [
+                        { "name": "opensecond-server-tasks", "kind": null },
+                        { "name": "opensecond-server-agents", "kind": null }
+                    ]
+                },
+                {
+                    "id": "memory",
+                    "name": "opensecond-plugin-memory",
+                    "manifest_path": "/ws/plugins/memory/Cargo.toml",
+                    "dependencies": []
+                }
+            ],
+            "resolve": {
+                "nodes": [
+                    { "id": "foundation", "dependencies": [], "deps": [] },
+                    { "id": "security", "dependencies": ["foundation"], "deps": [{ "pkg": "foundation" }] },
+                    { "id": "infra", "dependencies": ["foundation"], "deps": [{ "pkg": "foundation" }] },
+                    { "id": "chat", "dependencies": ["foundation", "infra"], "deps": [{ "pkg": "foundation" }, { "pkg": "infra" }] },
+                    { "id": "agents", "dependencies": ["foundation", "infra", "security", "chat"], "deps": [{ "pkg": "foundation" }, { "pkg": "infra" }, { "pkg": "security" }, { "pkg": "chat" }] },
+                    { "id": "tasks", "dependencies": ["foundation", "infra", "chat"], "deps": [{ "pkg": "foundation" }, { "pkg": "infra" }, { "pkg": "chat" }] },
+                    { "id": "server", "dependencies": ["tasks", "agents"], "deps": [{ "pkg": "tasks" }, { "pkg": "agents" }] },
+                    { "id": "memory", "dependencies": [], "deps": [] }
+                ]
+            }
+        })
+    }
+
+    #[test]
+    fn clean_internal_server_dag_passes() {
+        let violations =
+            check_internal_server_dag(&parse_metadata(&internal_server_dag_metadata()));
+        assert!(violations.is_empty(), "{violations:?}");
+    }
+
+    #[test]
+    fn rejects_internal_server_layer_violation_foundation_to_security() {
+        let mut value = internal_server_dag_metadata();
+        value["packages"][0]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-server-security", "kind": null }));
+        value["resolve"]["nodes"][0]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("security"));
+
+        let violations = check_internal_server_dag(&parse_metadata(&value));
+        assert!(
+            violations.iter().any(|msg| msg
+                .contains("`opensecond-server-foundation` violates internal server DAG")
+                && msg.contains("opensecond-server-security")),
+            "expected foundation -> security violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_internal_server_cross_layer_tasks_to_agents() {
+        let mut value = internal_server_dag_metadata();
+        value["packages"][5]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-server-agents", "kind": null }));
+        value["resolve"]["nodes"][5]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("agents"));
+
+        let violations = check_internal_server_dag(&parse_metadata(&value));
+        assert!(
+            violations.iter().any(|msg| msg
+                .contains("`opensecond-server-tasks` violates internal server DAG")
+                && msg.contains("opensecond-server-agents")),
+            "expected tasks -> agents violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_internal_server_dependency_on_plugin_impl() {
+        let mut value = internal_server_dag_metadata();
+        value["packages"][2]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-plugin-memory", "kind": null }));
+        value["resolve"]["nodes"][2]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("memory"));
+
+        let violations = check_internal_server_dag(&parse_metadata(&value));
+        assert!(
+            violations.iter().any(|msg| msg
+                .contains("`opensecond-server-infra` declares forbidden normal dependency `opensecond-plugin-memory`")),
+            "expected infra -> opensecond-plugin-memory violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_internal_server_dependency_on_server() {
+        let mut value = internal_server_dag_metadata();
+        value["packages"][1]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-server", "kind": "dev" }));
+
+        let violations = check_internal_server_dag(&parse_metadata(&value));
+        assert!(
+            violations.iter().any(|msg| msg.contains(
+                "`opensecond-server-security` declares forbidden dev dependency `opensecond-server`"
+            )),
+            "expected security -> opensecond-server dev violation, got: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn clean_workspace_dependency_graph_is_acyclic() {
+        let violations = check_workspace_cycles(&parse_metadata(&internal_server_dag_metadata()));
+        assert!(violations.is_empty(), "{violations:?}");
+    }
+
+    #[test]
+    fn rejects_workspace_two_node_dev_dep_cycle() {
+        let mut value = internal_server_dag_metadata();
+        value["packages"][5]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "opensecond-server", "kind": "dev" }));
+
+        let violations = check_workspace_cycles(&parse_metadata(&value));
+        assert!(
+            violations.iter().any(|msg| msg
+                .contains("opensecond-server -> opensecond-server-tasks -> opensecond-server")),
+            "expected 2-node dev-dep cycle, got: {violations:?}"
         );
     }
 }

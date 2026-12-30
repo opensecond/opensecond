@@ -6,9 +6,6 @@
 //! and it is noted on the task. With no judge, or a judge that fails, the ask reaches them.
 //! Each check is logged for the weekly review (`askGuard`, the last 300).
 
-use std::fmt;
-
-use futures_util::future::BoxFuture;
 use jiff::SignedDuration;
 use opensecond_core::guard::ask_guard::{self as rules, Ask, Line, Verdict};
 use opensecond_core::message::Author;
@@ -18,31 +15,7 @@ use opensecond_db::SettingKey;
 use serde::{Deserialize, Serialize};
 
 use super::{Guard, GuardError};
-
-/// The judge model: one turn, no tools, its instructions and the prompt in, its text out.
-pub trait Judge: fmt::Debug + Send + Sync {
-    /// Whether there is a judge to ask: without one the guard is off.
-    fn on(&self) -> bool {
-        true
-    }
-
-    /// The judge's answer to `prompt` under `rules`; none when it couldn't answer.
-    fn judge<'a>(&'a self, rules: &'a str, prompt: &'a str) -> BoxFuture<'a, Option<String>>;
-}
-
-/// No judge: the guard is off, and every ask reaches the owner.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoJudge;
-
-impl Judge for NoJudge {
-    fn on(&self) -> bool {
-        false
-    }
-
-    fn judge<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async { None })
-    }
-}
+pub use super::{Judge, NoJudge};
 
 /// One check, as the log keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

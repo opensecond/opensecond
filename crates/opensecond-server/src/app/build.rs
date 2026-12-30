@@ -640,7 +640,7 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
     let assistant_weak = Arc::downgrade(&deps.assistant);
     let node_service = NodeService::new(db, Arc::clone(clock));
     f.core.tasks.use_nodes(node_service.clone());
-    f.core.tasks.use_hooks(f.plugins.hooks().clone());
+    f.core.tasks.use_hooks(Arc::new(f.plugins.hooks().clone()));
     f.core.tasks.use_live(f.live.clone());
     f.core.tasks.use_push(dp.push.clone());
     f.approvals.use_push(dp.push.clone());

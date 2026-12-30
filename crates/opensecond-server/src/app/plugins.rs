@@ -143,8 +143,20 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) -> ReportLog {
     }
     ctx.foundation.plugins.register_services(services);
     match ctx.talk_mem.briefings.as_ref() {
-        Some(plugin) => ReportLog::with_tracker(Arc::clone(clock), plugin.report_tracker()),
+        Some(plugin) => ReportLog::with_tracker(
+            Arc::clone(clock),
+            Arc::new(BriefingsReportTracker(plugin.report_tracker())),
+        ),
         None => ReportLog::new(Arc::clone(clock)),
+    }
+}
+
+#[derive(Debug)]
+struct BriefingsReportTracker(opensecond_plugin_briefings::report::ReportTracker);
+
+impl opensecond_server_tasks::report::ReportTrackerPort for BriefingsReportTracker {
+    fn note_at(&self, now: jiff::Timestamp, peer: Option<std::net::IpAddr>, path: &str) -> bool {
+        self.0.note_at(now, peer, path)
     }
 }
 

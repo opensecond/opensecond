@@ -28,6 +28,7 @@ pub mod readers;
 pub mod router;
 pub mod secrets;
 pub mod send_oks;
+pub mod sockets;
 pub mod storage;
 pub mod tools;
 pub mod work_evidence;
@@ -74,6 +75,13 @@ pub use readers::{
 pub use router::PluginRouter;
 pub use secrets::Secrets;
 pub use send_oks::{CardOnly, ChatOk, SendOks, TextOk};
+pub use sockets::{
+    CoreRunError, CoreRunHandle, CoreRunRequest, CoreRunService, CoreRunStatus,
+    NeedsYouContributor, NeedsYouItem, PluginStateChangedEvent, RoomBadge, RoomBadgePort,
+    RoomDeletedEvent, RoomDeletedHook, RunEventHook, RunLifecycleEvent, RunLifecycleKind,
+    SearchDoc, SearchHit, SearchIndexPort, SearchQuery, SpaceDeletedEvent, SpaceDeletedHook,
+    StateContributor,
+};
 pub use storage::{PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow};
 pub use tools::{
     AnyPluginTool, NoPluginArgs, PluginTool, PluginToolContext, PluginToolOutput,

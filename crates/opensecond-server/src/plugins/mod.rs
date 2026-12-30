@@ -11,6 +11,7 @@ pub mod health;
 pub mod hook_bus;
 pub mod ops_host;
 pub mod readers;
+pub mod sockets;
 pub mod tool_registry;
 pub mod work_evidence;
 
@@ -28,11 +29,11 @@ use opensecond_api::time::Timestamp as ApiTimestamp;
 use opensecond_core::Clock;
 use opensecond_db::{Database, PluginMigrationInput, SettingKey};
 use opensecond_plugin_sdk::{
-    AskResolver, CalendarReader, Capability, DarkStatusReader, HealthReader, HookRegistrar,
-    MemoryReader, OnboardingHost, OpenSecondPlugin, OpsReportHost, PluginContext, PluginError,
-    PluginHealth, PluginHealthStatus, PluginManifest, PluginRouter, PluginSlotKind,
-    PluginStoreHandle, PluginToolRegistrar, WorkspaceReadinessReader, is_valid_plugin_id,
-    table_prefix,
+    AskResolver, CalendarReader, Capability, CoreRunService, DarkStatusReader, HealthReader,
+    HookRegistrar, MemoryReader, OnboardingHost, OpenSecondPlugin, OpsReportHost, PluginContext,
+    PluginError, PluginHealth, PluginHealthStatus, PluginManifest, PluginRouter, PluginSlotKind,
+    PluginStoreHandle, PluginToolRegistrar, RoomBadgePort, SearchIndexPort,
+    WorkspaceReadinessReader, is_valid_plugin_id, table_prefix,
 };
 use utoipa_axum::router::OpenApiRouter;
 
@@ -53,6 +54,10 @@ pub use readers::{
     DbPluginStorage, KernelCalendarReader, KernelDarkStatusReader, KernelHealthReader,
     KernelMemoryReader, KernelOnboardingHost, KernelRoomReader, KernelTaskReader, KernelTurnReader,
     KernelWorkspaceReadinessReader,
+};
+pub use sockets::{
+    KernelCoreRunService, KernelRoomBadges, KernelSearchIndex, NoopCoreRunService,
+    PluginStateRegistry,
 };
 pub use tool_registry::ToolRegistry;
 pub use work_evidence::{EmptyWorkEvidenceSink, KernelWorkEvidenceSink};
@@ -454,6 +459,10 @@ pub struct PluginRegistry {
     ops_host: Arc<OnceLock<Arc<dyn OpsReportHost>>>,
     work_evidence_sink: Arc<OnceLock<Arc<KernelWorkEvidenceSink>>>,
     ask_resolver: Arc<OnceLock<Arc<dyn AskResolver>>>,
+    core_runs: Arc<OnceLock<Arc<dyn CoreRunService>>>,
+    search_index: Arc<OnceLock<Arc<dyn SearchIndexPort>>>,
+    room_badges: Arc<OnceLock<Arc<dyn RoomBadgePort>>>,
+    state_registry: PluginStateRegistry,
     services: Arc<OnceLock<PluginServiceMap>>,
     plugins: Arc<Vec<Arc<dyn OpenSecondPlugin>>>,
     registered: Arc<RwLock<Vec<RegisteredPlugin>>>,
@@ -534,6 +543,10 @@ impl PluginRegistry {
             ops_host: Arc::new(OnceLock::new()),
             work_evidence_sink: Arc::new(OnceLock::new()),
             ask_resolver: Arc::new(OnceLock::new()),
+            core_runs: Arc::new(OnceLock::new()),
+            search_index: Arc::new(OnceLock::new()),
+            room_badges: Arc::new(OnceLock::new()),
+            state_registry: PluginStateRegistry::new(),
             services: Arc::new(OnceLock::new()),
             plugins: Arc::new(plugins),
             registered: Arc::default(),
@@ -597,6 +610,27 @@ impl PluginRegistry {
     /// Binds the [`AskResolver`] for plugins declaring [`Capability::ResolveAsks`].
     pub fn use_ask_resolver(&self, resolver: Arc<dyn AskResolver>) {
         drop(self.ask_resolver.set(resolver));
+    }
+
+    /// Binds the optional [`CoreRunService`] socket exposed to built-in plugins.
+    pub fn use_core_runs(&self, service: Arc<dyn CoreRunService>) {
+        drop(self.core_runs.set(service));
+    }
+
+    /// Overrides the shared [`SearchIndexPort`] socket exposed to built-in plugins.
+    pub fn use_search_index(&self, index: Arc<dyn SearchIndexPort>) {
+        drop(self.search_index.set(index));
+    }
+
+    /// Overrides the shared [`RoomBadgePort`] socket exposed to built-in plugins.
+    pub fn use_room_badges(&self, badges: Arc<dyn RoomBadgePort>) {
+        drop(self.room_badges.set(badges));
+    }
+
+    /// Registry aggregating plugin state slices, needs-you items, and `state_changed` events.
+    #[must_use]
+    pub fn state_registry(&self) -> &PluginStateRegistry {
+        &self.state_registry
     }
 
     /// Returns whether a built-in plugin with `id` is registered in this host.
@@ -1006,6 +1040,10 @@ impl PluginRegistry {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "wires capability-gated kernel ports into PluginContext builder"
+    )]
     fn build_context(
         &self,
         manifest: &PluginManifest,
@@ -1110,6 +1148,23 @@ impl PluginRegistry {
                     None => Arc::new(EmptyWorkEvidenceSink),
                 };
             builder = builder.with_work_evidence_sink(sink);
+        }
+        if is_builtin {
+            if let Some(core_runs) = self.core_runs.get() {
+                builder = builder.with_core_runs(Arc::clone(core_runs));
+            }
+            let search_index = self
+                .search_index
+                .get()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(KernelSearchIndex::new(self.db.search_docs())));
+            builder = builder.with_search_index(search_index);
+            let room_badges = self
+                .room_badges
+                .get()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(KernelRoomBadges::new(self.db.room_badges())));
+            builder = builder.with_room_badges(room_badges);
         }
         builder.build()
     }

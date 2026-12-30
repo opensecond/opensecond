@@ -253,7 +253,7 @@ pub fn is_acp_model(model: &str, acp_models: &[String]) -> bool {
 pub(super) fn task_error(error: TaskError) -> SessionError {
     match error {
         TaskError::Db(error) => SessionError::Database(error),
-        other => SessionError::Refused(other.to_string()),
+        other @ TaskError::Refused(_) => SessionError::Refused(other.to_string()),
     }
 }
 

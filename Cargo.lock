@@ -4616,7 +4616,6 @@ dependencies = [
  "opensecond-connector-slack",
  "opensecond-core",
  "opensecond-db",
- "opensecond-durable",
  "opensecond-fleet",
  "opensecond-identity",
  "opensecond-model-gateway",
@@ -4652,9 +4651,12 @@ dependencies = [
  "opensecond-route",
  "opensecond-runner",
  "opensecond-sealed",
+ "opensecond-server-agents",
+ "opensecond-server-chat",
  "opensecond-server-foundation",
  "opensecond-server-infra",
  "opensecond-server-security",
+ "opensecond-server-tasks",
  "qrcode",
  "regex",
  "reqwest",
@@ -4686,6 +4688,51 @@ dependencies = [
  "zeroize",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "opensecond-server-agents"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "jiff",
+ "opensecond-agent-turn",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-db",
+ "opensecond-identity",
+ "opensecond-server-chat",
+ "opensecond-server-foundation",
+ "opensecond-server-security",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "opensecond-server-chat"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-db",
+ "opensecond-server-foundation",
+ "opensecond-server-infra",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -4764,6 +4811,31 @@ dependencies = [
  "tokio-util",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "opensecond-server-tasks"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "jiff",
+ "opensecond-api",
+ "opensecond-core",
+ "opensecond-db",
+ "opensecond-durable",
+ "opensecond-plugin-sdk",
+ "opensecond-server-chat",
+ "opensecond-server-foundation",
+ "opensecond-server-infra",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "utoipa",
 ]
 
 [[package]]

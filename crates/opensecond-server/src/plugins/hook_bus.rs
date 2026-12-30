@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use opensecond_plugin_sdk::{
     AfterTurnHook, BeforeTurnCompactHook, BeforeTurnContextHook, ContextFrame, HookRegistrations,
-    OnSignalEventHook, OnTaskEventHook, SessionCompactAction, SignalEvent, TaskLifecycleEvent,
-    TurnCompletedEvent, TurnContextInput, WakeGateAction, WakeGateHook, WakeGateInput,
-    WakePostedEvent,
+    OnSignalEventHook, OnTaskEventHook, RoomDeletedEvent, RoomDeletedHook, RunEventHook,
+    RunLifecycleEvent, SessionCompactAction, SignalEvent, SpaceDeletedEvent, SpaceDeletedHook,
+    TaskLifecycleEvent, TurnCompletedEvent, TurnContextInput, WakeGateAction, WakeGateHook,
+    WakeGateInput, WakePostedEvent,
 };
 use tokio::task::JoinSet;
 use tokio_util::task::TaskTracker;
@@ -117,6 +118,9 @@ struct HookSlots {
     on_signal_event: Vec<HookEntry<dyn OnSignalEventHook>>,
     wake_gate: Vec<HookEntry<dyn WakeGateHook>>,
     before_turn_compact: Vec<HookEntry<dyn BeforeTurnCompactHook>>,
+    on_run_event: Vec<OrderedHookEntry<dyn RunEventHook>>,
+    on_room_deleted: Vec<HookEntry<dyn RoomDeletedHook>>,
+    on_space_deleted: Vec<HookEntry<dyn SpaceDeletedHook>>,
 }
 
 /// Concurrent, timeout-bounded, panic-contained lifecycle hook bus.
@@ -194,6 +198,25 @@ impl HookBus {
                 hook,
             });
         }
+        for hook in registrations.on_run_event {
+            slots.on_run_event.push(OrderedHookEntry {
+                plugin_id: Arc::clone(&plugin_id),
+                hook,
+                tail: Arc::new(SerialTail::new()),
+            });
+        }
+        for hook in registrations.on_room_deleted {
+            slots.on_room_deleted.push(HookEntry {
+                plugin_id: Arc::clone(&plugin_id),
+                hook,
+            });
+        }
+        for hook in registrations.on_space_deleted {
+            slots.on_space_deleted.push(HookEntry {
+                plugin_id: Arc::clone(&plugin_id),
+                hook,
+            });
+        }
     }
 
     /// Removes all hook registrations belonging to `plugin_id` (used when disabling or
@@ -220,6 +243,15 @@ impl HookBus {
             .retain(|entry| entry.plugin_id.as_ref() != plugin_id);
         slots
             .before_turn_compact
+            .retain(|entry| entry.plugin_id.as_ref() != plugin_id);
+        slots
+            .on_run_event
+            .retain(|entry| entry.plugin_id.as_ref() != plugin_id);
+        slots
+            .on_room_deleted
+            .retain(|entry| entry.plugin_id.as_ref() != plugin_id);
+        slots
+            .on_space_deleted
             .retain(|entry| entry.plugin_id.as_ref() != plugin_id);
     }
 
@@ -286,6 +318,39 @@ impl HookBus {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .on_signal_event
+            .is_empty()
+    }
+
+    /// Returns `true` when at least one `on_run_event` hook is registered.
+    #[must_use]
+    pub fn has_run_event_hooks(&self) -> bool {
+        !self
+            .slots
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .on_run_event
+            .is_empty()
+    }
+
+    /// Returns `true` when at least one `on_room_deleted` hook is registered.
+    #[must_use]
+    pub fn has_room_deleted_hooks(&self) -> bool {
+        !self
+            .slots
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .on_room_deleted
+            .is_empty()
+    }
+
+    /// Returns `true` when at least one `on_space_deleted` hook is registered.
+    #[must_use]
+    pub fn has_space_deleted_hooks(&self) -> bool {
+        !self
+            .slots
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .on_space_deleted
             .is_empty()
     }
 
@@ -489,6 +554,139 @@ impl HookBus {
                     }
                 }
                 drop(done_tx);
+            });
+        }
+    }
+
+    /// Dispatches a post-commit [`RunLifecycleEvent`] asynchronously inside tracked,
+    /// FIFO-ordered, panic-contained Tokio tasks.
+    pub fn on_run_event(&self, event: RunLifecycleEvent) {
+        self.events
+            .publish_kernel(KernelEvent::RunLifecycle(event.clone()));
+        let entries = {
+            let slots = self
+                .slots
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slots.on_run_event.clone()
+        };
+        if entries.is_empty() {
+            return;
+        }
+        let shared = Arc::new(event);
+        for entry in entries {
+            if self.health.is_circuit_open(entry.plugin_id.as_ref()) {
+                continue;
+            }
+            let plugin_id = Arc::clone(&entry.plugin_id);
+            let hook = Arc::clone(&entry.hook);
+            let event = Arc::clone(&shared);
+            let health = self.health.clone();
+            let (prev, done_tx) = entry.tail.advance();
+            self.tracker.spawn(async move {
+                if let Some(prev) = prev {
+                    drop(prev.await);
+                }
+                let res = tokio::spawn(async move { hook.on_run_event(&event).await }).await;
+                match res {
+                    Ok(Ok(())) => health.record_success(plugin_id.as_ref()),
+                    Ok(Err(err)) => {
+                        tracing::warn!(plugin = %plugin_id, %err, "on_run_event hook failed");
+                        health.record_failure(plugin_id.as_ref(), err.to_string());
+                    }
+                    Err(join_err) => {
+                        let msg = format!("on_run_event panicked: {}", join_error_text(join_err));
+                        tracing::error!(plugin = %plugin_id, %msg);
+                        health.record_failure(plugin_id.as_ref(), msg);
+                    }
+                }
+                drop(done_tx);
+            });
+        }
+    }
+
+    /// Dispatches a post-commit [`RoomDeletedEvent`] asynchronously inside tracked,
+    /// panic-contained Tokio tasks.
+    pub fn on_room_deleted(&self, event: RoomDeletedEvent) {
+        self.events
+            .publish_kernel(KernelEvent::RoomDeleted(event.clone()));
+        let entries = {
+            let slots = self
+                .slots
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slots.on_room_deleted.clone()
+        };
+        if entries.is_empty() {
+            return;
+        }
+        let shared = Arc::new(event);
+        for entry in entries {
+            if self.health.is_circuit_open(entry.plugin_id.as_ref()) {
+                continue;
+            }
+            let plugin_id = Arc::clone(&entry.plugin_id);
+            let hook = Arc::clone(&entry.hook);
+            let event = Arc::clone(&shared);
+            let health = self.health.clone();
+            self.tracker.spawn(async move {
+                let res = tokio::spawn(async move { hook.on_room_deleted(&event).await }).await;
+                match res {
+                    Ok(Ok(())) => health.record_success(plugin_id.as_ref()),
+                    Ok(Err(err)) => {
+                        tracing::warn!(plugin = %plugin_id, %err, "on_room_deleted hook failed");
+                        health.record_failure(plugin_id.as_ref(), err.to_string());
+                    }
+                    Err(join_err) => {
+                        let msg =
+                            format!("on_room_deleted panicked: {}", join_error_text(join_err));
+                        tracing::error!(plugin = %plugin_id, %msg);
+                        health.record_failure(plugin_id.as_ref(), msg);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Dispatches a post-commit [`SpaceDeletedEvent`] asynchronously inside tracked,
+    /// panic-contained Tokio tasks.
+    pub fn on_space_deleted(&self, event: SpaceDeletedEvent) {
+        self.events
+            .publish_kernel(KernelEvent::SpaceDeleted(event.clone()));
+        let entries = {
+            let slots = self
+                .slots
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slots.on_space_deleted.clone()
+        };
+        if entries.is_empty() {
+            return;
+        }
+        let shared = Arc::new(event);
+        for entry in entries {
+            if self.health.is_circuit_open(entry.plugin_id.as_ref()) {
+                continue;
+            }
+            let plugin_id = Arc::clone(&entry.plugin_id);
+            let hook = Arc::clone(&entry.hook);
+            let event = Arc::clone(&shared);
+            let health = self.health.clone();
+            self.tracker.spawn(async move {
+                let res = tokio::spawn(async move { hook.on_space_deleted(&event).await }).await;
+                match res {
+                    Ok(Ok(())) => health.record_success(plugin_id.as_ref()),
+                    Ok(Err(err)) => {
+                        tracing::warn!(plugin = %plugin_id, %err, "on_space_deleted hook failed");
+                        health.record_failure(plugin_id.as_ref(), err.to_string());
+                    }
+                    Err(join_err) => {
+                        let msg =
+                            format!("on_space_deleted panicked: {}", join_error_text(join_err));
+                        tracing::error!(plugin = %plugin_id, %msg);
+                        health.record_failure(plugin_id.as_ref(), msg);
+                    }
+                }
             });
         }
     }
@@ -784,6 +982,12 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
         s.clone()
     } else {
         "non-string panic payload".to_owned()
+    }
+}
+
+impl opensecond_server_tasks::tasks::TaskHooksPort for HookBus {
+    fn on_task_event(&self, event: TaskLifecycleEvent) {
+        Self::on_task_event(self, event);
     }
 }
 
