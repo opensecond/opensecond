@@ -678,13 +678,15 @@ mod tests {
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
         assert_eq!(eager.len(), 62, "unexpected eager count: {eager:?}");
-        assert_eq!(lazy.len(), 18, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 80);
+        assert_eq!(lazy.len(), 20, "unexpected lazy count: {lazy:?}");
+        assert_eq!(tools.iter().count(), 82);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();
         let mut expected_lazy = vec![
             "agent_dm",
+            "mcp_call",
+            "mcp_tools",
             "propose_task",
             "session_move",
             "session_read",
