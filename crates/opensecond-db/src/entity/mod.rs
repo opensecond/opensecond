@@ -107,6 +107,7 @@ pub(crate) mod room_notification_prefs;
 pub(crate) mod room_turn_usage;
 pub(crate) mod run;
 pub(crate) mod runner_code;
+pub(crate) mod scheduled_message;
 pub(crate) mod scope_agent;
 pub(crate) mod scope_star;
 pub(crate) mod screentime_day;

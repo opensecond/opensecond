@@ -97,6 +97,7 @@ mod openapi;
 mod openapi_common;
 mod ops_report;
 mod phase3a_routes;
+mod phase5a_routes;
 mod plugins;
 mod probe;
 mod provisioning;

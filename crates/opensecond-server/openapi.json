@@ -1486,6 +1486,220 @@
         ]
       }
     },
+    "/api/rooms/{id}/scheduled": {
+      "get": {
+        "tags": [
+          "talk"
+        ],
+        "summary": "Lists pending scheduled messages for a room.",
+        "operationId": "list_scheduled_messages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The room's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending scheduled messages for the room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledMessagesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid room id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such room",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/scheduled/{id}": {
+      "delete": {
+        "tags": [
+          "talk"
+        ],
+        "summary": "Cancels a pending scheduled message by id.",
+        "operationId": "cancel_scheduled_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The scheduled message's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scheduled message cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid scheduled message id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is enforced and there is no session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such pending scheduled message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/messages/{id}/pull-back": {
+      "post": {
+        "tags": [
+          "talk"
+        ],
+        "summary": "Recalls one of the owner's messages before any assistant or event reply follows it.",
+        "operationId": "pull_back_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The message's id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Message pulled back and returned for editing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullBackMessageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Message cannot be pulled back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/seen": {
       "post": {
         "tags": [
@@ -63749,6 +63963,46 @@
           "failed"
         ]
       },
+      "PullBackMessageResponse": {
+        "type": "object",
+        "description": "Result of pulling back a sent user message to edit or discard before a reply arrives.",
+        "required": [
+          "recalled",
+          "cancelledTurn",
+          "messageId",
+          "roomId",
+          "text"
+        ],
+        "properties": {
+          "recalled": {
+            "type": "boolean",
+            "description": "Whether the message was removed from the chat history."
+          },
+          "cancelledTurn": {
+            "type": "boolean",
+            "description": "Whether an active or queued turn for this message was cancelled."
+          },
+          "messageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "The recalled message's id."
+          },
+          "roomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The room the message belonged to."
+          },
+          "text": {
+            "type": "string",
+            "description": "The recalled message's text, ready to restore into the composer."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatFile"
+            },
+            "description": "Files that were attached to the recalled message."
+          }
+        }
+      },
       "PushRegistration": {
         "type": "object",
         "description": "`POST /api/devices`: a phone's push address.",
@@ -67219,6 +67473,68 @@
           "prep",
           "unit"
         ]
+      },
+      "ScheduledMessageRow": {
+        "type": "object",
+        "description": "A message scheduled for future delivery in a room.",
+        "required": [
+          "id",
+          "roomId",
+          "text",
+          "deliverAt",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The scheduled message's id."
+          },
+          "roomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The room the message will be delivered to."
+          },
+          "text": {
+            "type": "string",
+            "description": "The scheduled message text."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatFile"
+            },
+            "description": "Files attached to the scheduled message."
+          },
+          "deliverAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the message is scheduled to be delivered."
+          },
+          "status": {
+            "type": "string",
+            "description": "Delivery status (`\"pending\"`, `\"delivered\"`, `\"cancelled\"`)."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the scheduled message was created."
+          }
+        }
+      },
+      "ScheduledMessagesResponse": {
+        "type": "object",
+        "description": "List of scheduled messages.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduledMessageRow"
+            },
+            "description": "Scheduled messages matching the query."
+          }
+        }
       },
       "ScheduledPage": {
         "type": "object",
@@ -71731,6 +72047,14 @@
                 "type": "null"
               }
             ]
+          },
+          "scheduledId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set when the message was scheduled for future delivery instead of sent immediately."
           }
         }
       },
@@ -71798,6 +72122,17 @@
               "null"
             ],
             "description": "Optional client-supplied idempotency key (`clientId` / `client_id`) for optimistic outbox\nreconciliation and retry deduplication."
+          },
+          "sendAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Optional future instant when this message should be delivered instead of sending\nimmediately."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
