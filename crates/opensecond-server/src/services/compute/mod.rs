@@ -22,9 +22,10 @@ use opensecond_core::agents::AgentId;
 use opensecond_core::compute::{
     AccountHealthState, ActorKind, AgentBrain, AgentPreferredAccount, ComputeDecision,
     ComputeDirective, ComputePolicy, ComputeRequest, ComputeTarget, CostClass,
-    DEFAULT_MAX_COOLDOWN_MS, DriverKind, HysteresisConfig, PolicyTier, QuotaHit, RoutingError,
-    SpaceComputeGrant, SwarmBudget, SwarmCaps, SwarmDemand, TargetUsageSnapshot, WorkerProfile,
-    advance_health_state_with_cap, driver_to_compute, select_compute,
+    DEFAULT_MAX_COOLDOWN_MS, DriverKind, HysteresisConfig, PolicyTier, QuotaHit,
+    RoomComputeOverride, RoutingError, SpaceComputeGrant, SwarmBudget, SwarmCaps, SwarmDemand,
+    TargetUsageSnapshot, WorkerProfile, advance_health_state_with_cap, driver_to_compute,
+    select_compute,
 };
 use opensecond_core::providers::{DriverKind as CoreDriverKind, RuntimeMode};
 use opensecond_core::task::Task;
@@ -880,6 +881,40 @@ impl ComputeService {
         Ok((space_id, ids))
     }
 
+    /// Looks up the effective per-room compute override for `room_id`, walking ancestor `parent`
+    /// rooms (up to 8 hops, cycle-safe) when `room_id` has no direct override. Returns `(override,
+    /// is_own)` so child threads inherit their host channel's override with `own == false`.
+    async fn resolve_room_override_with_inheritance(
+        &self,
+        room_id: RoomId,
+    ) -> Result<Option<(RoomComputeOverride, bool)>, ComputeError> {
+        if let Some(ov) = self.parts.db.compute().get_room_override(room_id).await? {
+            return Ok(Some((ov, true)));
+        }
+        let mut current = room_id;
+        let mut visited = std::collections::HashSet::from([room_id]);
+        for _ in 0..8 {
+            let Some(parent) = self
+                .parts
+                .db
+                .rooms()
+                .get(current)
+                .await?
+                .and_then(|r| r.parent)
+            else {
+                break;
+            };
+            if !visited.insert(parent) {
+                break;
+            }
+            if let Some(ov) = self.parts.db.compute().get_room_override(parent).await? {
+                return Ok(Some((ov, false)));
+            }
+            current = parent;
+        }
+        Ok(None)
+    }
+
     /// [`Self::resolve_room_chat`] for one turn: another agent's in the room, or one the
     /// server's own event started.
     ///
@@ -895,6 +930,11 @@ impl ComputeService {
         ask: ChatAsk<'_>,
     ) -> Result<Option<ResolvedChat>, ComputeError> {
         let room_id = ask.room;
+        let (room_override, own_override) =
+            match self.resolve_room_override_with_inheritance(room_id).await? {
+                Some((ov, own)) => (Some(ov), own),
+                None => (None, false),
+            };
         let space_id = self.room_space_id(room_id).await?;
         let agent_id = match ask.agent {
             Some(agent) => agent.as_str().to_owned(),
@@ -911,37 +951,20 @@ impl ComputeService {
         let has_brain_target = brain.as_ref().is_some_and(|b| b.primary.is_some());
         let has_explicit_brain_policy = brain.as_ref().is_some_and(|b| b.policy_id.is_some());
         let brain_claude_model = brain_claude_model(brain.as_ref());
-        let has_own_target = !is_task_thread && has_brain_target;
-        let strict_provider = brain.as_ref().is_some_and(|b| b.strict_provider);
+        let has_own_target = own_override || (!is_task_thread && has_brain_target);
+        let strict_provider =
+            room_override.is_none() && brain.as_ref().is_some_and(|b| b.strict_provider);
         let inventory = self.collect_inventory().await?;
-        let policy = match self
-            .resolve_policy_for_actor(
+        let policy = self
+            .resolve_chat_policy(
                 space_id,
-                &ActorKind::TeamLead {
-                    agent_id: agent_id.clone(),
-                },
-                None,
+                &agent_id,
+                room_override.as_ref(),
+                brain.as_ref(),
+                strict_provider,
+                &inventory,
             )
-            .await
-        {
-            Ok(policy) => Some((Some(policy.id.clone()), policy)),
-            Err(ComputeError::NotFound(_)) => {
-                let primary = brain.as_ref().and_then(|b| b.primary.clone());
-                self.build_policy_from_inventory(
-                    "ephemeral-chat",
-                    "Ephemeral Chat",
-                    primary.clone(),
-                    &inventory,
-                )
-                .map(|mut policy| {
-                    if strict_provider && let Some(primary) = primary {
-                        policy = roles::preferring(primary, policy, true);
-                    }
-                    (None, policy)
-                })
-            }
-            Err(other) => return Err(other),
-        };
+            .await?;
         let Some((policy_id, mut policy)) = policy else {
             return Ok(None);
         };
@@ -949,7 +972,9 @@ impl ComputeService {
         let mut automatic_account = false;
         let mut preferred_account: Option<String> = None;
         let mut preferred_target: Option<(String, String)> = None;
-        if let Some(primary) = brain.as_ref().and_then(|b| b.primary.as_ref()) {
+        if room_override.is_none()
+            && let Some(primary) = brain.as_ref().and_then(|b| b.primary.as_ref())
+        {
             let is_granted = |dev: &str, inst: &str| {
                 grants
                     .iter()
@@ -1038,22 +1063,38 @@ impl ComputeService {
         let snapshots = self
             .hydrate_snapshots(now, policy.max_cooldown_ms, true)
             .await?;
-        let preferred_is_healthy = preferred_target.as_ref().is_some_and(|(dev, inst)| {
-            snapshots.iter().any(|s| {
-                s.device == *dev
-                    && s.instance_id == *inst
-                    && matches!(
-                        s.health,
+        let current_target = if let Some(ov) = room_override.as_ref() {
+            let mut found = false;
+            let mut healthy = false;
+            for snap in &snapshots {
+                if snap.device == ov.target.device && snap.instance_id == ov.target.instance_id {
+                    found = true;
+                    healthy = matches!(
+                        snap.health,
                         AccountHealthState::Healthy | AccountHealthState::Draining { .. }
-                    )
-            })
-        });
-        let current_target = if preferred_is_healthy {
-            preferred_target
-        } else if agent_id == AgentId::MAIN.as_str() {
-            self.active_assistant_instance()
+                    );
+                    break;
+                }
+            }
+            (!found || healthy).then(|| (ov.target.device.clone(), ov.target.instance_id.clone()))
         } else {
-            None
+            let preferred_is_healthy = preferred_target.as_ref().is_some_and(|(dev, inst)| {
+                snapshots.iter().any(|s| {
+                    s.device == *dev
+                        && s.instance_id == *inst
+                        && matches!(
+                            s.health,
+                            AccountHealthState::Healthy | AccountHealthState::Draining { .. }
+                        )
+                })
+            });
+            if preferred_is_healthy {
+                preferred_target
+            } else if agent_id == AgentId::MAIN.as_str() {
+                self.active_assistant_instance()
+            } else {
+                None
+            }
         };
         let compute_req = ComputeRequest {
             space_id: space_id.get(),
@@ -1072,16 +1113,23 @@ impl ComputeService {
             now_ms: now.as_millisecond(),
         };
         let mut decision = select_compute(&compute_req)?;
+        if let Some(ov) = room_override.as_ref() {
+            decision.selected.options.extend(ov.options.clone());
+        }
         let (selected, options) = self
             .settled_chat(decision.selected, brain.as_ref(), ask.event)
             .await?;
         decision.selected = selected;
+        let mode = room_override
+            .as_ref()
+            .and_then(|ov| ov.mode)
+            .or_else(|| brain.and_then(|b| b.mode));
         Ok(Some(ResolvedChat {
             agent_id,
             space_id,
             decision,
             options,
-            mode: brain.and_then(|b| b.mode),
+            mode,
             policy_id,
             has_own_target,
             has_brain_target,
@@ -1091,6 +1139,79 @@ impl ComputeService {
             automatic_account,
             preferred_account,
         }))
+    }
+
+    async fn resolve_chat_policy(
+        &self,
+        space_id: SpaceId,
+        agent_id: &str,
+        room_override: Option<&RoomComputeOverride>,
+        brain: Option<&AgentBrain>,
+        strict_provider: bool,
+        inventory: &[InventoryItem],
+    ) -> Result<Option<(Option<String>, ComputePolicy)>, ComputeError> {
+        let base_result = self
+            .resolve_policy_for_actor(
+                space_id,
+                &ActorKind::TeamLead {
+                    agent_id: agent_id.to_owned(),
+                },
+                None,
+            )
+            .await;
+
+        if let Some(ov) = room_override {
+            return match base_result {
+                Ok(base) => {
+                    let mut policy = roles::preferring(ov.target.clone(), base, false);
+                    policy.allow_cross_provider_handoff = true;
+                    Ok(Some((Some(policy.id.clone()), policy)))
+                }
+                Err(ComputeError::NotFound(_)) => {
+                    let policy = self
+                        .build_policy_from_inventory(
+                            "ephemeral-chat",
+                            "Ephemeral Chat",
+                            Some(ov.target.clone()),
+                            inventory,
+                        )
+                        .unwrap_or_else(|| ComputePolicy {
+                            id: "ephemeral-chat".to_owned(),
+                            label: "Ephemeral Chat".to_owned(),
+                            tiers: vec![PolicyTier {
+                                priority: 0,
+                                target: ov.target.clone(),
+                                opt_in_only: false,
+                            }],
+                            max_cooldown_ms: DEFAULT_MAX_COOLDOWN_MS,
+                            allow_cross_provider_handoff: true,
+                        });
+                    Ok(Some((None, policy)))
+                }
+                Err(other) => Err(other),
+            };
+        }
+
+        match base_result {
+            Ok(policy) => Ok(Some((Some(policy.id.clone()), policy))),
+            Err(ComputeError::NotFound(_)) => {
+                let primary = brain.and_then(|b| b.primary.clone());
+                Ok(self
+                    .build_policy_from_inventory(
+                        "ephemeral-chat",
+                        "Ephemeral Chat",
+                        primary.clone(),
+                        inventory,
+                    )
+                    .map(|mut policy| {
+                        if strict_provider && let Some(primary) = primary {
+                            policy = roles::preferring(primary, policy, true);
+                        }
+                        (None, policy)
+                    }))
+            }
+            Err(other) => Err(other),
+        }
     }
 
     /// Reads `agent`'s persisted Brain directly when full Space/inventory compute routing
@@ -1264,12 +1385,47 @@ impl ComputeService {
         }))
     }
 
-    /// Updates Personal Space `agent:main` Brain or room agent Brain + Space chat policy for
-    /// backward-compatible picker / CLI selection updates.
+    /// Reads the per-room compute override for `room_id`, if any.
     ///
     /// # Errors
     ///
-    /// [`ComputeError`] if persistence or grant validation fails.
+    /// [`ComputeError::Database`].
+    pub async fn get_room_override(
+        &self,
+        room_id: RoomId,
+    ) -> Result<Option<RoomComputeOverride>, ComputeError> {
+        Ok(self.parts.db.compute().get_room_override(room_id).await?)
+    }
+
+    /// Lists all persisted per-room compute overrides.
+    ///
+    /// # Errors
+    ///
+    /// [`ComputeError::Database`].
+    pub async fn list_room_overrides(&self) -> Result<Vec<RoomComputeOverride>, ComputeError> {
+        Ok(self.parts.db.compute().list_room_overrides().await?)
+    }
+
+    /// Clears any persisted per-room compute override for `room_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`ComputeError::Database`].
+    pub async fn clear_room_chat_override(&self, room_id: RoomId) -> Result<bool, ComputeError> {
+        Ok(self.parts.db.compute().clear_room_override(room_id).await?)
+    }
+
+    /// Updates a room's chat compute selection.
+    ///
+    /// For [`RoomId::MAIN`], persists the selection on `agent:main`'s Brain and Space chat policy
+    /// (and clears any stale `MAIN` row override so Main never drifts from `agent:main` Brain).
+    /// For every other room, persists a per-room [`RoomComputeOverride`] without mutating
+    /// `agent_brains` or the Space's `default_chat_policy_id` / `worker_policies`.
+    ///
+    /// # Errors
+    ///
+    /// [`ComputeError::SpaceComputeDenied`] when `explicit_grants` forbids `(device, instanceId)`,
+    /// or [`ComputeError::Database`] if persistence fails.
     pub async fn set_room_chat_target(
         &self,
         room_id: RoomId,
@@ -1278,6 +1434,14 @@ impl ComputeService {
         mode: Option<RuntimeMode>,
     ) -> Result<(), ComputeError> {
         let space_id = self.room_space_id(room_id).await?;
+        let now = self.parts.clock.now();
+
+        if room_id != RoomId::MAIN {
+            return self
+                .set_room_override_target(room_id, space_id, target, options, mode, now)
+                .await;
+        }
+
         let agent = self
             .parts
             .db
@@ -1285,7 +1449,6 @@ impl ComputeService {
             .by_dm_room(room_id)
             .await?
             .unwrap_or_else(opensecond_core::agents::Agent::main);
-        let now = self.parts.clock.now();
         let inventory = self.collect_inventory().await?;
 
         let existing = self.parts.db.compute().get_brain(agent.id.as_str()).await?;
@@ -1364,6 +1527,59 @@ impl ComputeService {
             updated_at: None,
         };
         self.parts.db.compute().set_brain(&brain, now).await?;
+        let _ = self
+            .parts
+            .db
+            .compute()
+            .clear_room_override(RoomId::MAIN)
+            .await?;
+        Ok(())
+    }
+
+    async fn set_room_override_target(
+        &self,
+        room_id: RoomId,
+        space_id: SpaceId,
+        mut target: ComputeTarget,
+        options: BTreeMap<String, String>,
+        mode: Option<RuntimeMode>,
+        now: Timestamp,
+    ) -> Result<(), ComputeError> {
+        let space_cfg = self.parts.db.compute().get_space_config(space_id).await?;
+        let explicit = space_cfg.is_some_and(|c| c.explicit_grants);
+        let grants = self.parts.db.compute().list_space_grants(space_id).await?;
+        let granted = grants
+            .iter()
+            .any(|g| g.device == target.device && g.instance_id == target.instance_id);
+        if !granted {
+            if explicit {
+                return Err(ComputeError::SpaceComputeDenied(format!(
+                    "Target {}/{} does not have a compute grant in Space {}.",
+                    target.device,
+                    target.instance_id,
+                    space_id.get()
+                )));
+            }
+            self.parts
+                .db
+                .compute()
+                .add_space_grant(space_id, &target.device, &target.instance_id, now)
+                .await?;
+        }
+        target.options.clone_from(&options);
+        let override_row = RoomComputeOverride {
+            room_id,
+            target,
+            options,
+            mode,
+            updated_at: Some(now),
+        };
+        let _ = self
+            .parts
+            .db
+            .compute()
+            .set_room_override(&override_row, now)
+            .await?;
         Ok(())
     }
 
@@ -2300,7 +2516,202 @@ fn validate_policy(policy: &ComputePolicy) -> Result<(), ComputeError> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
+    use futures_util::future::BoxFuture;
+    use opensecond_core::{OsRandom, RandomSource};
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::services::activity::ActivityLog;
+    use crate::services::coding_app::NoCodingApp;
+    use crate::services::plan::PlanService;
+    use crate::services::pools::{LivePools, PoolParts};
+    use crate::services::private::PrivatePaths;
+    use crate::services::providers::ProviderParts;
+    use crate::services::runner_api::{ByteStream, RunnerApi, RunnerError, Verb};
+    use crate::services::runners::RunnerParts;
+    use crate::services::tasks::{ArtifactFiles, NoWorkers, TaskParts, TaskService, Thumbnailer};
+    use crate::services::threads::ThreadService;
+    use crate::services::transfer::{Roots, TransferParts, TransferService};
+
+    #[derive(Debug)]
+    struct FixedClock(Timestamp);
+
+    impl Clock for FixedClock {
+        fn now(&self) -> Timestamp {
+            self.0
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoThumbs;
+
+    impl Thumbnailer for NoThumbs {
+        fn make<'a>(
+            &'a self,
+            _: &'a Path,
+            _: &'a Path,
+            _: bool,
+        ) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(async { Err("none".to_owned()) })
+        }
+    }
+
+    #[derive(Debug)]
+    struct EmptyRunner;
+
+    impl RunnerApi for EmptyRunner {
+        fn machines(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn place(&self, machine: &str) -> String {
+            machine.to_owned()
+        }
+        fn address(&self, _machine: &str) -> Option<String> {
+            None
+        }
+        fn tokens(&self) -> BoxFuture<'_, BTreeMap<String, String>> {
+            Box::pin(async { BTreeMap::new() })
+        }
+        fn call<'a>(
+            &'a self,
+            _machine: &'a str,
+            _verb: Verb,
+            _path: &'a str,
+            _body: Option<Value>,
+        ) -> BoxFuture<'a, Result<Value, RunnerError>> {
+            Box::pin(async { Ok(json!({})) })
+        }
+        fn stream<'a>(
+            &'a self,
+            _machine: &'a str,
+            _path: &'a str,
+        ) -> BoxFuture<'a, Result<ByteStream, RunnerError>> {
+            Box::pin(async { Err(RunnerError::Unknown("stub".to_owned())) })
+        }
+        fn upload<'a>(
+            &'a self,
+            _machine: &'a str,
+            _path: &'a str,
+            _file: &'a Path,
+        ) -> BoxFuture<'a, Result<Value, RunnerError>> {
+            Box::pin(async { Ok(json!({})) })
+        }
+        fn download<'a>(
+            &'a self,
+            _machine: &'a str,
+            _path: &'a str,
+            _file: &'a Path,
+            _limit: u64,
+        ) -> BoxFuture<'a, Result<u64, RunnerError>> {
+            Box::pin(async { Ok(0) })
+        }
+        fn health<'a>(&'a self, _machine: &'a str) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    async fn setup_compute() -> (tempfile::TempDir, Database, ComputeService, Timestamp) {
+        let dir = tempfile::tempdir().unwrap();
+        let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock(now));
+        let random: Arc<dyn RandomSource> = Arc::new(OsRandom);
+        let api: Arc<dyn RunnerApi> = Arc::new(EmptyRunner);
+        let activity = ActivityLog::new(db.clone(), Arc::clone(&clock));
+        let threads = ThreadService::new(db.threads(), Arc::clone(&clock), Arc::new(NoCodingApp));
+        let plan = PlanService::new(db.settings(), db.log(), Arc::clone(&clock));
+        let tasks = TaskService::new(TaskParts {
+            db: db.clone(),
+            clock: Arc::clone(&clock),
+            zone: jiff::tz::TimeZone::UTC,
+            plan,
+            activity: activity.clone(),
+            files: ArtifactFiles::new(
+                None,
+                Path::new("/tmp"),
+                PathBuf::from("/tmp/thumbs"),
+                Arc::new(NoThumbs),
+            ),
+            workers: Arc::new(NoWorkers),
+            task_plans: false,
+            stall_after: jiff::SignedDuration::from_hours(1),
+        });
+        let transfer = TransferService::new(TransferParts {
+            api: Arc::clone(&api),
+            pulls: db.pulls(),
+            activity: activity.clone(),
+            roots: Roots {
+                uploads: PathBuf::from("/tmp"),
+                home: None,
+                private: PrivatePaths::default(),
+            },
+            clock: Arc::clone(&clock),
+            random: Arc::clone(&random),
+        });
+        let runners = RunnerService::new(RunnerParts {
+            api,
+            threads,
+            store: db.threads(),
+            usage: db.usage(),
+            activity,
+            transfer,
+            clock: Arc::clone(&clock),
+            tasks,
+        });
+        let make_providers = || {
+            ProviderService::new(ProviderParts {
+                runners: runners.clone(),
+                settings: db.settings(),
+                probe: Arc::new(crate::services::agent_provider::NoClaudeProbe),
+                clock: Arc::clone(&clock),
+                accounts: Vec::new(),
+                usage: db.usage(),
+                pools: db.pools(),
+                live_pools: LivePools::new(),
+                models: None,
+            })
+        };
+        let pools = PoolService::new(PoolParts {
+            pools: db.pools(),
+            failover_events: db.failover_events(),
+            usage: db.usage(),
+            settings: db.settings(),
+            log: db.log(),
+            providers: make_providers(),
+            live_pools: LivePools::new(),
+            clock: Arc::clone(&clock),
+        });
+        let compute = ComputeService::new(ComputeParts {
+            db: db.clone(),
+            providers: make_providers(),
+            runners,
+            pools,
+            clock,
+        });
+        (dir, db, compute, now)
+    }
+
+    fn sample_target(
+        device: &str,
+        instance_id: &str,
+        driver: DriverKind,
+        model: &str,
+    ) -> ComputeTarget {
+        ComputeTarget {
+            device: device.to_owned(),
+            instance_id: instance_id.to_owned(),
+            driver,
+            continuation_family: format!("{driver:?}:{instance_id}"),
+            model: model.to_owned(),
+            options: BTreeMap::new(),
+            cost_class: CostClass::IncludedQuota,
+            supports_native_swarm: matches!(driver, DriverKind::Claude),
+            supports_guarded_gate: true,
+        }
+    }
 
     #[test]
     fn drivers_match_pairs_claude_and_http_and_rejects_mismatches() {
@@ -2316,5 +2727,158 @@ mod tests {
         assert!(!drivers_match(DriverKind::Codex, DriverKind::Claude));
         assert!(!drivers_match(DriverKind::Acp, DriverKind::Codex));
         assert!(!drivers_match(DriverKind::OpenCode, DriverKind::Http));
+    }
+
+    #[tokio::test]
+    async fn set_room_chat_target_on_thread_does_not_mutate_main_brain_or_sibling() {
+        let (_dir, db, compute, now) = setup_compute().await;
+        let thread_a = db.rooms().create("Thread A", now).await.unwrap();
+        let thread_b = db.rooms().create("Thread B", now).await.unwrap();
+
+        let main_target = sample_target("server", "primary", DriverKind::Claude, "claude-sonnet-4");
+        let main_opts = BTreeMap::from([(
+            opensecond_core::providers::models::REASONING.to_owned(),
+            "medium".to_owned(),
+        )]);
+        compute
+            .set_room_chat_target(
+                RoomId::MAIN,
+                main_target.clone(),
+                main_opts,
+                Some(RuntimeMode::Supervised),
+            )
+            .await
+            .unwrap();
+
+        let thread_target = sample_target("macbook", "ollama", DriverKind::Http, "qwen2.5:32b");
+        let thread_opts = BTreeMap::from([(
+            opensecond_core::providers::models::REASONING.to_owned(),
+            "high".to_owned(),
+        )]);
+        compute
+            .set_room_chat_target(
+                thread_a.id,
+                thread_target,
+                thread_opts,
+                Some(RuntimeMode::AutoEdits),
+            )
+            .await
+            .unwrap();
+
+        let main_brain = db
+            .compute()
+            .get_brain(AgentId::MAIN.as_str())
+            .await
+            .unwrap()
+            .unwrap();
+        let primary = main_brain.primary.unwrap();
+        assert_eq!(primary.device, main_target.device);
+        assert_eq!(primary.instance_id, main_target.instance_id);
+        assert_eq!(primary.model, main_target.model);
+        assert_eq!(main_brain.mode, Some(RuntimeMode::Supervised));
+        assert!(
+            compute
+                .get_room_override(RoomId::MAIN)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            compute
+                .get_room_override(thread_b.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            compute
+                .get_room_override(thread_a.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        let resolved_b = compute
+            .resolve_room_chat(thread_b.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved_b.decision.selected.device, "server");
+        assert_eq!(resolved_b.decision.selected.instance_id, "primary");
+        assert_eq!(resolved_b.decision.selected.model, "claude-sonnet-4");
+        assert_eq!(
+            resolved_b
+                .options
+                .get(opensecond_core::providers::models::REASONING)
+                .map(String::as_str),
+            Some("medium")
+        );
+        assert_eq!(resolved_b.mode, Some(RuntimeMode::Supervised));
+    }
+
+    #[tokio::test]
+    async fn resolve_room_chat_prefers_thread_override_fields_over_default_brain() {
+        let (_dir, db, compute, now) = setup_compute().await;
+        let thread_a = db.rooms().create("Thread A", now).await.unwrap();
+        let thread_b = db.rooms().create("Thread B", now).await.unwrap();
+
+        let main_target = sample_target("server", "primary", DriverKind::Claude, "claude-sonnet-4");
+        let main_opts = BTreeMap::from([(
+            opensecond_core::providers::models::REASONING.to_owned(),
+            "low".to_owned(),
+        )]);
+        compute
+            .set_room_chat_target(
+                RoomId::MAIN,
+                main_target,
+                main_opts,
+                Some(RuntimeMode::Supervised),
+            )
+            .await
+            .unwrap();
+
+        let override_target = sample_target("macbook", "ollama", DriverKind::Http, "qwen2.5:32b");
+        let override_opts = BTreeMap::from([(
+            opensecond_core::providers::models::REASONING.to_owned(),
+            "high".to_owned(),
+        )]);
+        compute
+            .set_room_chat_target(
+                thread_a.id,
+                override_target,
+                override_opts,
+                Some(RuntimeMode::AutoEdits),
+            )
+            .await
+            .unwrap();
+
+        let resolved_a = compute
+            .resolve_room_chat(thread_a.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(resolved_a.has_own_target);
+        assert_eq!(resolved_a.decision.selected.device, "macbook");
+        assert_eq!(resolved_a.decision.selected.instance_id, "ollama");
+        assert_eq!(resolved_a.decision.selected.driver, DriverKind::Http);
+        assert_eq!(resolved_a.decision.selected.model, "qwen2.5:32b");
+        assert_eq!(
+            resolved_a
+                .options
+                .get(opensecond_core::providers::models::REASONING)
+                .map(String::as_str),
+            Some("high")
+        );
+        assert_eq!(resolved_a.mode, Some(RuntimeMode::AutoEdits));
+
+        let resolved_b = compute
+            .resolve_room_chat(thread_b.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved_b.decision.selected.device, "server");
+        assert_eq!(resolved_b.decision.selected.instance_id, "primary");
+        assert_eq!(resolved_b.decision.selected.model, "claude-sonnet-4");
+        assert_eq!(resolved_b.mode, Some(RuntimeMode::Supervised));
     }
 }

@@ -829,6 +829,7 @@ impl CanonicalThreadService {
             .unwrap_or(Owner::Assistant);
         let due = parse_day(req.deadline.as_ref().map(opensecond_api::time::Day::as_str))?;
         let size = parse_size_opt(req.size.as_deref())?;
+        let override_mode = parse_runtime_mode_opt(req.mode.as_deref())?;
         let has_brief = req.brief.as_deref().is_some_and(|b| !b.trim().is_empty());
         let has_anchor = req.anchor_message_id.is_some();
         let (thread_room, task_id) = self
@@ -851,14 +852,14 @@ impl CanonicalThreadService {
                 .await?;
         }
         if !has_anchor
-            && let Some(target) = req.target
+            && let Some(ref target) = req.target
             && let Err(error) = self
                 .app
                 .room_targets()
                 .change(
                     thread_room.id,
                     RoomTargetChange {
-                        target: Some(target),
+                        target: Some(target.clone()),
                         server_once: false,
                     },
                 )
@@ -866,6 +867,8 @@ impl CanonicalThreadService {
         {
             return Err(CanonicalThreadError::Refused(error.to_string()));
         }
+        self.apply_create_compute_override(thread_room.id, &req, override_mode)
+            .await?;
         self.dispatch_initial_thread_action(
             thread_room.id,
             task_id,
@@ -983,6 +986,132 @@ impl CanonicalThreadService {
             CanonicalThreadError::Refused("thread room could not be created".to_owned())
         })?;
         Ok((room, task.id))
+    }
+
+    async fn apply_create_compute_override(
+        &self,
+        room_id: RoomId,
+        req: &CreateThreadRequest,
+        mode: Option<opensecond_core::providers::RuntimeMode>,
+    ) -> Result<(), CanonicalThreadError> {
+        let instance_id = non_empty_opt(req.instance_id.as_deref());
+        let driver_raw = non_empty_opt(req.driver.as_deref());
+        let model_raw = non_empty_opt(req.model.as_deref());
+        let effort_raw = non_empty_opt(req.effort.as_deref());
+        let device_raw = non_empty_opt(req.device.as_deref());
+        if instance_id.is_none()
+            && driver_raw.is_none()
+            && model_raw.is_none()
+            && effort_raw.is_none()
+            && mode.is_none()
+            && device_raw.is_none()
+        {
+            return Ok(());
+        }
+
+        let mut options = BTreeMap::new();
+        if let Some(effort) = effort_raw {
+            options.insert(
+                opensecond_core::providers::models::REASONING.to_owned(),
+                effort.to_owned(),
+            );
+        }
+
+        let target = self
+            .resolve_create_override_target(
+                room_id,
+                instance_id,
+                driver_raw,
+                device_raw,
+                model_raw,
+                &options,
+            )
+            .await?;
+
+        self.app
+            .compute()
+            .set_room_chat_target(room_id, target, options, mode)
+            .await
+            .map_err(map_compute_error)
+    }
+
+    async fn resolve_create_override_target(
+        &self,
+        room_id: RoomId,
+        instance_id: Option<&str>,
+        driver_raw: Option<&str>,
+        device_raw: Option<&str>,
+        model_raw: Option<&str>,
+        options: &BTreeMap<String, String>,
+    ) -> Result<opensecond_core::compute::ComputeTarget, CanonicalThreadError> {
+        let compute = self.app.compute();
+        let default_chat = compute.resolve_room_chat(room_id).await.ok().flatten();
+        let driver_hint = driver_raw
+            .map(parse_compute_driver)
+            .or_else(|| infer_compute_driver(instance_id, model_raw));
+
+        if let Some(inst) = instance_id {
+            let model_str = model_raw.unwrap_or_default();
+            if let Some(found) = compute
+                .target_from_picker_selection(inst, device_raw, model_str, options.clone())
+                .await
+                .map_err(map_compute_error)?
+            {
+                return Ok(found);
+            }
+            let device = device_raw
+                .or_else(|| {
+                    default_chat
+                        .as_ref()
+                        .map(|rc| rc.decision.selected.device.as_str())
+                })
+                .unwrap_or(crate::services::providers::SERVER_DEVICE);
+            let driver = driver_hint
+                .or_else(|| default_chat.as_ref().map(|rc| rc.decision.selected.driver))
+                .unwrap_or(opensecond_core::compute::DriverKind::Claude);
+            let model = model_raw
+                .or_else(|| {
+                    default_chat
+                        .as_ref()
+                        .map(|rc| rc.decision.selected.model.as_str())
+                })
+                .unwrap_or_default();
+            return Ok(compute.synthesized_target(device, inst, driver, model, options.clone()));
+        }
+
+        let inventory = compute
+            .collect_inventory()
+            .await
+            .map_err(map_compute_error)?;
+        if (device_raw.is_some() || driver_hint.is_some())
+            && let Some(item) = inventory.iter().find(|item| {
+                item.enabled
+                    && device_raw.is_none_or(|d| item.device == d)
+                    && driver_hint.is_none_or(|drv| item.driver == drv)
+            })
+        {
+            return Ok(item.to_target(model_raw, options.clone()));
+        }
+
+        if let Some(mut base) = default_chat.map(|rc| rc.decision.selected) {
+            if let Some(dev) = device_raw {
+                dev.clone_into(&mut base.device);
+            }
+            if let Some(drv) = driver_hint {
+                base.driver = drv;
+            }
+            if let Some(model) = model_raw {
+                model.clone_into(&mut base.model);
+            }
+            base.options.clone_from(options);
+            return Ok(base);
+        }
+
+        let device = device_raw.unwrap_or(crate::services::providers::SERVER_DEVICE);
+        let inst = driver_raw.unwrap_or("default");
+        let driver = driver_hint.unwrap_or(opensecond_core::compute::DriverKind::Claude);
+        let model = model_raw.unwrap_or_default();
+        Ok(compute.synthesized_target(device, inst, driver, model, options.clone()))
     }
 
     async fn dispatch_initial_thread_action(
@@ -2489,6 +2618,96 @@ fn map_room_manage_error(err: crate::services::rooms::RoomManageError) -> Canoni
     match err {
         crate::services::rooms::RoomManageError::Database(db) => CanonicalThreadError::Database(db),
         other => CanonicalThreadError::Refused(other.to_string()),
+    }
+}
+
+fn map_compute_error(err: crate::services::compute::ComputeError) -> CanonicalThreadError {
+    match err {
+        crate::services::compute::ComputeError::SpaceComputeDenied(msg) => {
+            CanonicalThreadError::Forbidden(msg)
+        }
+        crate::services::compute::ComputeError::Database(db) => CanonicalThreadError::Database(db),
+        other => CanonicalThreadError::Refused(other.to_string()),
+    }
+}
+
+fn non_empty_opt(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn parse_runtime_mode_opt(
+    raw: Option<&str>,
+) -> Result<Option<opensecond_core::providers::RuntimeMode>, CanonicalThreadError> {
+    let Some(word) = non_empty_opt(raw) else {
+        return Ok(None);
+    };
+    opensecond_core::providers::RuntimeMode::parse(word)
+        .map(Some)
+        .ok_or_else(|| CanonicalThreadError::Refused(format!("invalid runtime mode '{word}'")))
+}
+
+fn parse_compute_driver(raw: &str) -> opensecond_core::compute::DriverKind {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "claude" | "anthropic" | "anthropic-compatible" => {
+            opensecond_core::compute::DriverKind::Claude
+        }
+        "codex" | "openai" | "openai-compatible" => opensecond_core::compute::DriverKind::Codex,
+        "acp" | "gemini" | "google" | "antigravity" => opensecond_core::compute::DriverKind::Acp,
+        "opencode" => opensecond_core::compute::DriverKind::OpenCode,
+        "http" | "openrouter" | "ollama" => opensecond_core::compute::DriverKind::Http,
+        other => opensecond_core::compute::driver_to_compute(
+            &opensecond_core::providers::DriverKind::from(other),
+        ),
+    }
+}
+
+fn infer_compute_driver(
+    instance_id: Option<&str>,
+    model: Option<&str>,
+) -> Option<opensecond_core::compute::DriverKind> {
+    if let Some(inst) = instance_id.map(str::to_ascii_lowercase) {
+        if inst == "openrouter"
+            || inst.starts_with("openrouter/")
+            || inst.starts_with("openrouter-")
+            || inst == "ollama"
+            || inst.starts_with("ollama/")
+            || inst.starts_with("ollama-")
+        {
+            return Some(opensecond_core::compute::DriverKind::Http);
+        }
+        if inst.starts_with("codex") {
+            return Some(opensecond_core::compute::DriverKind::Codex);
+        }
+        if inst.starts_with("opencode") {
+            return Some(opensecond_core::compute::DriverKind::OpenCode);
+        }
+        if inst.starts_with("acp") || inst.starts_with("gemini") {
+            return Some(opensecond_core::compute::DriverKind::Acp);
+        }
+        if inst.starts_with("claude") {
+            return Some(opensecond_core::compute::DriverKind::Claude);
+        }
+    }
+    let m = model?.trim().to_ascii_lowercase();
+    if m.starts_with("openrouter/") || m.starts_with("ollama/") || m.starts_with("ollama:") {
+        Some(opensecond_core::compute::DriverKind::Http)
+    } else if m.contains("gemini") {
+        Some(opensecond_core::compute::DriverKind::Acp)
+    } else if m.starts_with("gpt")
+        || m.starts_with("o1")
+        || m.starts_with("o3")
+        || m.starts_with("o4")
+        || m.starts_with("chatgpt")
+    {
+        Some(opensecond_core::compute::DriverKind::Codex)
+    } else if m.contains("claude")
+        || m.contains("sonnet")
+        || m.contains("opus")
+        || m.contains("haiku")
+    {
+        Some(opensecond_core::compute::DriverKind::Claude)
+    } else {
+        None
     }
 }
 

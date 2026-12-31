@@ -39406,6 +39406,41 @@
               "null"
             ],
             "description": "Optional configured agent id to validate and assign to the thread's roster."
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional target device id for a per-room compute override (for example `\"server\"` or a\nrunner machine name)."
+          },
+          "instanceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional provider instance id for a per-room compute override (for example `\"claude-main\"`\nor `\"ollama\"`)."
+          },
+          "driver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional provider driver slug for a per-room compute override (for example `\"claude\"`,\n`\"http\"`, `\"codex\"`, `\"acp\"`, or `\"opencode\"`)."
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional reasoning effort level for a per-room compute override (`\"low\"`, `\"medium\"`,\n`\"high\"`, `\"xhigh\"`, or `\"max\"`)."
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional runtime access mode for a per-room compute override (`\"auto\"`, `\"ask\"`, `\"full\"`,\netc.)."
           }
         }
       },

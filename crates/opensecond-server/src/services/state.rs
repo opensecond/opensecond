@@ -280,6 +280,7 @@ pub struct StateService {
     push: Option<PushService>,
     plugin_states: PluginStateRegistry,
     versioner: crate::services::state_version::StateVersioner,
+    compute: Arc<std::sync::OnceLock<crate::services::compute::ComputeService>>,
 }
 
 impl StateService {
@@ -306,7 +307,14 @@ impl StateService {
             push: None,
             plugin_states: PluginStateRegistry::default(),
             versioner: crate::services::state_version::StateVersioner::new(),
+            compute: Arc::default(),
         }
+    }
+
+    /// Attaches [`ComputeService`](crate::services::compute::ComputeService) so `room_rows`
+    /// reflects per-room compute overrides with a single batched lookup.
+    pub fn use_compute(&self, compute: crate::services::compute::ComputeService) {
+        drop(self.compute.set(compute));
     }
 
     /// The same service, saying in the state's `push` whether `push` can push.
@@ -1209,6 +1217,20 @@ impl StateService {
             .ok()
             .flatten()
             .map(|choice| choice.provider.as_str().to_owned());
+        let room_overrides: BTreeMap<RoomId, opensecond_core::compute::RoomComputeOverride> =
+            match self.compute.get() {
+                Some(compute) => compute
+                    .list_room_overrides()
+                    .await
+                    .unwrap_or_else(|error| {
+                        tracing::debug!(%error, "state: failed to read room compute overrides");
+                        Vec::new()
+                    })
+                    .into_iter()
+                    .map(|ov| (ov.room_id, ov))
+                    .collect(),
+                None => BTreeMap::new(),
+            };
         crate::services::room_meta::enrich_room_rows(
             &mut rows,
             &crate::services::room_meta::RoomMetaContext {
@@ -1216,6 +1238,7 @@ impl StateService {
                 room_targets: &self.sections.room_targets,
                 runners: &self.sections.runners,
                 threads: &[],
+                room_overrides: &room_overrides,
                 default_provider_driver: default_provider_driver.as_deref(),
                 now,
             },

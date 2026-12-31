@@ -11135,6 +11135,21 @@ export interface components {
             brief?: string | null;
             channelId?: components["schemas"]["RoomId"] | null;
             deadline?: components["schemas"]["Day"] | null;
+            /**
+             * @description Optional target device id for a per-room compute override (for example `"server"` or a
+             *     runner machine name).
+             */
+            device?: string | null;
+            /**
+             * @description Optional provider driver slug for a per-room compute override (for example `"claude"`,
+             *     `"http"`, `"codex"`, `"acp"`, or `"opencode"`).
+             */
+            driver?: string | null;
+            /**
+             * @description Optional reasoning effort level for a per-room compute override (`"low"`, `"medium"`,
+             *     `"high"`, `"xhigh"`, or `"max"`).
+             */
+            effort?: string | null;
             /** @description Files attached to `initialMessage`. */
             files?: components["schemas"]["ChatFile"][];
             goal?: components["schemas"]["GoalId"] | null;
@@ -11142,6 +11157,16 @@ export interface components {
             hard?: boolean | null;
             /** @description Optional opening message posted into the new thread right after creation. */
             initialMessage?: string | null;
+            /**
+             * @description Optional provider instance id for a per-room compute override (for example `"claude-main"`
+             *     or `"ollama"`).
+             */
+            instanceId?: string | null;
+            /**
+             * @description Optional runtime access mode for a per-room compute override (`"auto"`, `"ask"`, `"full"`,
+             *     etc.).
+             */
+            mode?: string | null;
             /** @description Optional model override. */
             model?: string | null;
             /** @description Owner (`assistant` by default, or the owner's id). */

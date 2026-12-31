@@ -18,11 +18,13 @@ pub use opensecond_compute::{
     decide_swarm_mode, effective_headroom_pct, effective_used_pct, scrub_secrets, select_compute,
 };
 
-use crate::SpaceId;
+use jiff::Timestamp;
+
 use crate::guard::key_mask;
 use crate::providers::{
     DriverKind as ProviderDriverKind, ProviderRecord, RuntimeMode, continuation_family,
 };
+use crate::{RoomId, SpaceId};
 
 /// Per-Space preferred provider account for a Team Lead agent.
 ///
@@ -130,6 +132,42 @@ impl AgentBrain {
     }
 }
 
+/// Per-room compute override (`room_compute_overrides`) so switching model, device, effort,
+/// or runtime mode inside a thread or channel never mutates global `agent_brains` or Space
+/// chat policies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct RoomComputeOverride {
+    /// Target room id (`rooms.id`).
+    #[cfg_attr(feature = "serde", serde(with = "room_id_serde"))]
+    pub room_id: RoomId,
+    /// Selected compute target (`device`, `instance_id`, `driver`, `model`, `options`).
+    pub target: ComputeTarget,
+    /// Selected per-room driver options (e.g., `reasoning` effort).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub options: BTreeMap<String, String>,
+    /// Optional per-room runtime access mode override.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub mode: Option<RuntimeMode>,
+    /// When this override was last updated.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "opt_timestamp_serde"
+        )
+    )]
+    pub updated_at: Option<Timestamp>,
+}
+
 /// Per-Space compute configuration mapping chat defaults and stateless worker profiles to policies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -179,6 +217,55 @@ mod space_id_serde {
         deserializer: D,
     ) -> Result<SpaceId, D::Error> {
         i64::deserialize(deserializer).map(SpaceId::new)
+    }
+}
+
+#[cfg(feature = "serde")]
+mod room_id_serde {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use crate::RoomId;
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde serialize_with passes fields by reference"
+    )]
+    pub(super) fn serialize<S: Serializer>(id: &RoomId, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_i64(id.get())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<RoomId, D::Error> {
+        i64::deserialize(deserializer).map(RoomId::new)
+    }
+}
+
+#[cfg(feature = "serde")]
+mod opt_timestamp_serde {
+    use jiff::Timestamp;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    #[expect(
+        clippy::ref_option,
+        reason = "serde serialize_with passes Option fields by reference"
+    )]
+    pub(super) fn serialize<S: Serializer>(
+        value: &Option<Timestamp>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(ts) => serializer.serialize_some(&ts.as_millisecond()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Timestamp>, D::Error> {
+        let raw = Option::<i64>::deserialize(deserializer)?;
+        raw.map(|ms| Timestamp::from_millisecond(ms).map_err(serde::de::Error::custom))
+            .transpose()
     }
 }
 

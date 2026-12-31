@@ -209,6 +209,7 @@ impl AppState {
             &runners,
             &mut dependencies,
         );
+        state_backups.state.use_compute(msg_compute.compute.clone());
         let report_log = bind_plugins(&BindContext {
             db,
             foundation: &foundation,

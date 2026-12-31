@@ -17,6 +17,7 @@ use opensecond_api::rooms::RoomRow;
 use opensecond_api::tasks::ProjectStatus;
 use opensecond_api::work::RunnerSession;
 use opensecond_api::work_items::WorkStatus;
+use opensecond_core::compute::RoomComputeOverride;
 use opensecond_core::room_target::{HutStatus, Pinned, folder_last_part};
 use opensecond_core::tree::MAX_TREE_DEPTH;
 use opensecond_core::{RoomId as CoreRoomId, SpaceId};
@@ -37,6 +38,8 @@ pub(crate) struct RoomMetaContext<'a> {
     pub(crate) runners: &'a RunnerService,
     /// Canonical thread summaries matched against `RoomRow::id`.
     pub(crate) threads: &'a [ThreadSummary],
+    /// Per-room compute overrides loaded once for the whole batch (zero per-room queries).
+    pub(crate) room_overrides: &'a BTreeMap<CoreRoomId, RoomComputeOverride>,
     /// Default model provider driver or model identifier when a row has no override.
     pub(crate) default_provider_driver: Option<&'a str>,
     /// Evaluation instant used to determine whether runner machines are online.
@@ -97,8 +100,14 @@ pub(crate) async fn enrich_room_rows(rows: &mut [RoomRow], ctx: &RoomMetaContext
         .into_iter()
         .map(|hut| (hut.machine.clone(), hut))
         .collect();
-    let machine_places =
-        collect_machine_places(&huts, &space_targets, &room_pins, &sessions, ctx.runners);
+    let machine_places = collect_machine_places(
+        &huts,
+        &space_targets,
+        &room_pins,
+        &sessions,
+        ctx.room_overrides,
+        ctx.runners,
+    );
 
     let data = EnrichmentData {
         huts,
@@ -113,6 +122,7 @@ pub(crate) async fn enrich_room_rows(rows: &mut [RoomRow], ctx: &RoomMetaContext
         rows,
         ctx.live,
         ctx.threads,
+        ctx.room_overrides,
         ctx.default_provider_driver,
         ctx.now,
         &data,
@@ -183,6 +193,7 @@ fn collect_machine_places(
     space_targets: &BTreeMap<i64, Pinned>,
     room_pins: &BTreeMap<i64, Pinned>,
     sessions: &[RunnerSession],
+    room_overrides: &BTreeMap<CoreRoomId, RoomComputeOverride>,
     runners: &RunnerService,
 ) -> BTreeMap<String, String> {
     let mut machine_places = BTreeMap::new();
@@ -202,6 +213,16 @@ fn collect_machine_places(
             machine_places.insert(machine.to_owned(), place);
         }
     }
+    for ov in room_overrides.values() {
+        let device = ov.target.device.as_str();
+        if !device.is_empty()
+            && device != "server"
+            && !huts.contains_key(device)
+            && !machine_places.contains_key(device)
+        {
+            machine_places.insert(device.to_owned(), runners.place(device));
+        }
+    }
     machine_places
 }
 
@@ -210,6 +231,7 @@ fn enrich_room_rows_with_data(
     rows: &mut [RoomRow],
     live_hub: &LiveHub,
     threads: &[ThreadSummary],
+    room_overrides: &BTreeMap<CoreRoomId, RoomComputeOverride>,
     default_provider_driver: Option<&str>,
     now: Timestamp,
     data: &EnrichmentData,
@@ -220,11 +242,12 @@ fn enrich_room_rows_with_data(
         let room_id = row.id.get();
         let thread = lookups.threads_by_id.get(&room_id).copied();
         let session = match_session(row, thread, &lookups);
+        let room_override = room_overrides.get(&CoreRoomId::new(room_id));
 
         apply_live_state(row, live_hub, session);
         apply_thread_projection(row, thread, session);
-        apply_device_and_workspace(row, thread, session, &lookups, data, now);
-        apply_provider_driver(row, thread, session, default_provider_driver);
+        apply_device_and_workspace(row, thread, session, room_override, &lookups, data, now);
+        apply_provider_driver(row, thread, session, room_override, default_provider_driver);
         apply_pr_metadata(row, thread, session);
     }
 }
@@ -424,6 +447,7 @@ fn apply_device_and_workspace(
     row: &mut RoomRow,
     thread: Option<&ThreadSummary>,
     session: Option<&RunnerSession>,
+    room_override: Option<&RoomComputeOverride>,
     lookups: &RowLookups<'_>,
     data: &EnrichmentData,
     now: Timestamp,
@@ -460,6 +484,14 @@ fn apply_device_and_workspace(
         row.device_online = Some(true);
         row.device_last_seen = None;
         row.device_is_cloud = true;
+    }
+
+    if let Some(ov) = room_override
+        && !ov.target.device.is_empty()
+        && ov.target.device != "server"
+        && (row.device_is_cloud || row.device_name.is_none())
+    {
+        apply_machine_status(row, &ov.target.device, data, now);
     }
 
     if let Some(sess) = session {
@@ -537,15 +569,39 @@ fn apply_machine_status(row: &mut RoomRow, machine: &str, data: &EnrichmentData,
     row.device_is_cloud = false;
 }
 
+fn provider_driver_from_override(ov: &RoomComputeOverride) -> Option<&'static str> {
+    let inst = ov.target.instance_id.trim().to_ascii_lowercase();
+    if inst == "openrouter" || inst.starts_with("openrouter/") || inst.starts_with("openrouter-") {
+        return Some("openrouter");
+    }
+    if inst == "ollama" || inst.starts_with("ollama/") || inst.starts_with("ollama-") {
+        return Some("ollama");
+    }
+    normalize_provider_driver(&ov.target.model)
+        .or_else(|| normalize_provider_driver(&ov.target.instance_id))
+        .or(match ov.target.driver {
+            opensecond_core::compute::DriverKind::Claude => Some("claude"),
+            opensecond_core::compute::DriverKind::Codex => Some("openai"),
+            opensecond_core::compute::DriverKind::Acp => Some("gemini"),
+            opensecond_core::compute::DriverKind::OpenCode
+            | opensecond_core::compute::DriverKind::Http => None,
+        })
+}
+
 fn apply_provider_driver(
     row: &mut RoomRow,
     thread: Option<&ThreadSummary>,
     session: Option<&RunnerSession>,
+    room_override: Option<&RoomComputeOverride>,
     default_provider_driver: Option<&str>,
 ) {
-    let resolved = session
-        .and_then(|sess| sess.model.as_deref())
-        .and_then(normalize_provider_driver)
+    let resolved = room_override
+        .and_then(provider_driver_from_override)
+        .or_else(|| {
+            session
+                .and_then(|sess| sess.model.as_deref())
+                .and_then(normalize_provider_driver)
+        })
         .or_else(|| {
             thread
                 .and_then(|t| t.work.as_ref())
@@ -1063,7 +1119,15 @@ mod tests {
             ..EnrichmentData::default()
         };
 
-        enrich_room_rows_with_data(&mut rows, &live_hub, &[thread], Some("openai"), now, &data);
+        enrich_room_rows_with_data(
+            &mut rows,
+            &live_hub,
+            &[thread],
+            &BTreeMap::new(),
+            Some("openai"),
+            now,
+            &data,
+        );
 
         let row = &rows[0];
         assert!(row.busy);
@@ -1115,6 +1179,7 @@ mod tests {
             &mut rows,
             &live_hub,
             &[assigned_thread],
+            &BTreeMap::new(),
             Some("openai"),
             now,
             &EnrichmentData::default(),
@@ -1159,7 +1224,15 @@ mod tests {
             ..EnrichmentData::default()
         };
 
-        enrich_room_rows_with_data(&mut rows, &live_hub, &[], None, now, &data);
+        enrich_room_rows_with_data(
+            &mut rows,
+            &live_hub,
+            &[],
+            &BTreeMap::new(),
+            None,
+            now,
+            &data,
+        );
 
         let row = &rows[0];
         assert_eq!(row.device_name.as_deref(), Some("Office PC"));
@@ -1196,6 +1269,7 @@ mod tests {
             &mut rows,
             &live_hub,
             &[needs_thread, done_thread],
+            &BTreeMap::new(),
             Some("gemini"),
             now,
             &EnrichmentData::default(),
@@ -1242,11 +1316,112 @@ mod tests {
         };
 
         let mut rows = vec![parent, child];
-        enrich_room_rows_with_data(&mut rows, &live_hub, &[], None, now, &data);
+        enrich_room_rows_with_data(
+            &mut rows,
+            &live_hub,
+            &[],
+            &BTreeMap::new(),
+            None,
+            now,
+            &data,
+        );
 
         assert_eq!(rows[1].device_name.as_deref(), Some("MacBook"));
         assert_eq!(rows[1].project_name.as_deref(), Some("parent-app"));
         assert!(rows[1].worktree);
         assert!(!rows[1].device_is_cloud);
+    }
+
+    #[test]
+    fn enrich_room_overrides_set_driver_for_ollama_openrouter_and_openai_and_device() {
+        use opensecond_core::compute::{ComputeTarget, CostClass, DriverKind};
+
+        let now = ts(120);
+        let live_hub = LiveHub::default();
+
+        let make_ov = |id: i64,
+                       device: &str,
+                       instance_id: &str,
+                       driver: DriverKind,
+                       model: &str|
+         -> (CoreRoomId, RoomComputeOverride) {
+            let room_id = CoreRoomId::new(id);
+            (
+                room_id,
+                RoomComputeOverride {
+                    room_id,
+                    target: ComputeTarget {
+                        device: device.to_owned(),
+                        instance_id: instance_id.to_owned(),
+                        driver,
+                        continuation_family: "family".to_owned(),
+                        model: model.to_owned(),
+                        options: BTreeMap::new(),
+                        cost_class: CostClass::IncludedQuota,
+                        supports_native_swarm: false,
+                        supports_guarded_gate: true,
+                    },
+                    options: BTreeMap::new(),
+                    mode: None,
+                    updated_at: Some(now),
+                },
+            )
+        };
+
+        let overrides: BTreeMap<CoreRoomId, RoomComputeOverride> = [
+            make_ov(
+                60,
+                "macbook",
+                "ollama",
+                DriverKind::Http,
+                "qwen2.5-coder:32b",
+            ),
+            make_ov(
+                61,
+                "server",
+                "openrouter",
+                DriverKind::Http,
+                "anthropic/claude-sonnet-4",
+            ),
+            make_ov(
+                62,
+                "server",
+                "codex-work",
+                DriverKind::Codex,
+                "custom-model",
+            ),
+        ]
+        .into_iter()
+        .collect();
+
+        let data = EnrichmentData {
+            huts: BTreeMap::from([(
+                "macbook".to_owned(),
+                hut("macbook", "MacBook Pro", true, Some(now)),
+            )]),
+            ..EnrichmentData::default()
+        };
+
+        let mut rows = vec![sample_row(60), sample_row(61), sample_row(62)];
+        enrich_room_rows_with_data(
+            &mut rows,
+            &live_hub,
+            &[],
+            &overrides,
+            Some("claude"),
+            now,
+            &data,
+        );
+
+        assert_eq!(rows[0].provider_driver.as_deref(), Some("ollama"));
+        assert_eq!(rows[0].device_name.as_deref(), Some("MacBook Pro"));
+        assert_eq!(rows[0].device_online, Some(true));
+        assert!(!rows[0].device_is_cloud);
+
+        assert_eq!(rows[1].provider_driver.as_deref(), Some("openrouter"));
+        assert!(rows[1].device_is_cloud);
+
+        assert_eq!(rows[2].provider_driver.as_deref(), Some("openai"));
+        assert!(rows[2].device_is_cloud);
     }
 }
