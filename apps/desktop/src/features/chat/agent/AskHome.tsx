@@ -5,6 +5,7 @@ import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 const FirstChatWelcome = lazy(() => import("@/features/onboarding/FirstChatWelcome.tsx").then((m) => ({ default: m.FirstChatWelcome })));
+const AskHomeTargetPills = lazy(() => import("./AskHomeTargetPills.tsx"));
 
 export interface AskSuggestion {
   id: string;
@@ -118,6 +119,9 @@ export function AskHome({ roomId, roomName, composer, onPrefill, onFocusComposer
             )}
           </button>
         </div>
+        <Suspense fallback={null}>
+          <AskHomeTargetPills rooms={rooms} buttonClass={TRAY_BUTTON} />
+        </Suspense>
       </div>
     </>
   );

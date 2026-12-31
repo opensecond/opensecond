@@ -249,6 +249,16 @@ export default defineConfig({
             return "thread-updates-lazy";
           }
           if (
+            /[\\/]src[\\/]features[\\/]providers[\\/](?:ModelPicker\.tsx|AddModelsDialog\.tsx)$/.test(id) ||
+            /[\\/]src[\\/]features[\\/]chat[\\/]agent[\\/]AskHomeTargetPills\.tsx$/.test(id) ||
+            /[\\/]packages[\\/]client-sync[\\/]src[\\/]modelPicker\.ts$/.test(id)
+          ) {
+            return "model-picker-lazy";
+          }
+          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:BranchTaskDialog\.tsx|ComposerImageLightbox\.tsx)$/.test(id)) {
+            return "chat-dialogs-lazy";
+          }
+          if (
             /[\\/]src[\\/]state[\\/](?:mirrorHydration\.ts|workspaceStore[\\/](?:mirrorPreload|deltaSyncLazy)\.ts)$/.test(id) ||
             /[\\/]packages[\\/]client-sync[\\/]src[\\/](?:prefetchPolicy|mappers|deltaCoordinator|syncEndpoint|sseGapTracker|bootstrap)\.ts$/.test(
               id,

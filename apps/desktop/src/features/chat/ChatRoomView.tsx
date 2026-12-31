@@ -17,7 +17,7 @@ import { setFocusOpen, setFocusPeek, useRoomStrip, useWorkStripState } from "@/f
 import { AskHome } from "./agent/AskHome.tsx";
 import { RoomAsks } from "./agent/RoomAsks.tsx";
 import { Composer, classifyAttachmentKind } from "./Composer.tsx";
-import { BranchTaskDialog } from "./BranchTaskDialog.tsx";
+const LazyBranchTaskDialog = lazy(() => import("./BranchTaskDialog.tsx").then((m) => ({ default: m.BranchTaskDialog })));
 import { GreetingStrip } from "./GreetingStrip.tsx";
 import { isIssuesChannel, linkedIssueIdOf } from "@/features/issues/issuesChannel.ts";
 import { useIssuesRoomView } from "@/features/issues/issuesBoardStore.ts";
@@ -662,7 +662,11 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
 
               <TraceDrawer />
 
-              <BranchTaskDialog message={branchingMessage} onClose={() => setBranchingMessage(null)} />
+              {branchingMessage && (
+                <Suspense fallback={null}>
+                  <LazyBranchTaskDialog message={branchingMessage} onClose={() => setBranchingMessage(null)} />
+                </Suspense>
+              )}
               <div aria-live="polite" className="sr-only">
                 {reviewAnnouncement}
               </div>

@@ -312,6 +312,9 @@ export function WorkspaceHeader({
   if (!isLinuxElectron && OWN_HEADER_ROUTES.has(route.kind)) return null;
 
   const subtitle = isRoom ? (isDirectDm || isIssuesRoom ? null : teammatesLine(teammates.length)) : routeSubtitle(route.kind, needsCount);
+  const deviceLabel = isRoom && room ? room.deviceName?.trim() || (room.deviceIsCloud ? "Cloud" : null) : null;
+  const hasDiff = Boolean(isRoom && room && (room.diffAdded != null || room.diffRemoved != null));
+  const hasMeta = Boolean(isRoom && room && (room.projectName || deviceLabel || room.branch || hasDiff || room.prNumber != null));
 
   const title = <h2 className="truncate text-header font-semibold tracking-[-0.015em] text-[var(--eh-text)]">{titleText}</h2>;
 
@@ -375,6 +378,42 @@ export function WorkspaceHeader({
               {subtitle}
             </span>
           </>
+        )}
+
+        {hasMeta && room && (
+          <div
+            data-testid="header-session-meta"
+            className="flex min-w-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)] tabular-nums"
+          >
+            {room.projectName && <span className="truncate">{room.projectName}</span>}
+            {deviceLabel && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--eh-pressed)] px-1.5 text-[var(--eh-text-muted)]">
+                <span
+                  aria-hidden="true"
+                  className={cn("h-1.5 w-1.5 rounded-full", room.deviceOnline === false ? "bg-[var(--eh-warn)]" : "bg-[var(--eh-success)]")}
+                />
+                {deviceLabel}
+              </span>
+            )}
+            {room.branch && <span className="truncate">{room.branch}</span>}
+            {hasDiff && (
+              <span className="shrink-0">
+                <span className="text-[var(--eh-success-text)]">{`+${room.diffAdded ?? 0}`}</span>{" "}
+                <span className="text-[var(--eh-danger-text)]">{`-${room.diffRemoved ?? 0}`}</span>
+              </span>
+            )}
+            {room.prNumber != null && (
+              <span
+                data-testid="header-pr-pill"
+                className={cn(
+                  "shrink-0 rounded-full bg-[var(--eh-pressed)] px-1.5 font-medium",
+                  room.prState === "merged" ? "text-[var(--eh-success-text)]" : "text-[var(--eh-text-muted)]",
+                )}
+              >
+                {`#${room.prNumber}${room.prState ? ` ${room.prState}` : ""}`}
+              </span>
+            )}
+          </div>
         )}
 
         {isRoom && !isIssuesRoom && stackFaces.length > 0 && !threadOpen && (

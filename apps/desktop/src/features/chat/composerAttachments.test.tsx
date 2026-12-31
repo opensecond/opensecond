@@ -400,7 +400,7 @@ describe("Composer attached image full-screen lightbox", () => {
     const trigger = screen.getByRole("button", { name: "Preview preview-me.png" });
     fireEvent.click(trigger);
 
-    const dialog = screen.getByRole("dialog", { name: "Image preview: preview-me.png" });
+    const dialog = await screen.findByRole("dialog", { name: "Image preview: preview-me.png" });
     expect(dialog).toBeInTheDocument();
     expect(screen.getByTestId("composer-lightbox-remove")).toHaveTextContent("Remove attachment");
     expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
@@ -460,13 +460,13 @@ describe("Composer attached image full-screen lightbox", () => {
     // Navigate via Next button, ArrowRight, and filmstrip thumbnail
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByTestId("composer-lightbox-counter")).toHaveTextContent("2 of 2");
-    expect(screen.getByRole("dialog", { name: "Image preview: second.png" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Image preview: second.png" })).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(screen.getByTestId("composer-lightbox-counter")).toHaveTextContent("1 of 2");
 
     fireEvent.click(screen.getByRole("button", { name: "Show second.png" }));
-    expect(screen.getByRole("dialog", { name: "Image preview: second.png" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Image preview: second.png" })).toBeInTheDocument();
 
     // Remove attachment inside lightbox removes second.png, revokes its blob URL, and closes lightbox
     fireEvent.click(screen.getByTestId("composer-lightbox-remove"));
@@ -484,7 +484,7 @@ describe("Composer attached image full-screen lightbox", () => {
     store.getState().dispose();
   });
 
-  it("allows opening and removing uploading and failed image attachments", () => {
+  it("allows opening and removing uploading and failed image attachments", async () => {
     installObjectUrlMocks();
     const { store } = renderComposer();
 
@@ -501,7 +501,7 @@ describe("Composer attached image full-screen lightbox", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Preview failed-shot.png" }));
-    const dialog = screen.getByRole("dialog", { name: "Image preview: failed-shot.png" });
+    const dialog = await screen.findByRole("dialog", { name: "Image preview: failed-shot.png" });
     expect(dialog).toHaveTextContent("Server rejected file");
 
     fireEvent.click(screen.getByTestId("composer-lightbox-remove"));
