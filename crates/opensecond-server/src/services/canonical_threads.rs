@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{SignedDuration, Timestamp};
 use opensecond_api::canonical_threads::{
-    CreateThreadRequest, SendNowThreadReply, SendNowThreadRequest, SendThreadMessageReply,
-    SendThreadMessageRequest, ThreadDetail, ThreadExecutionLease, ThreadListQuery,
-    ThreadListResponse, ThreadSummary, ThreadWorkFacet, UpdateThreadRequest,
-    UpdateThreadWorkRequest,
+    CreateThreadRequest, MoveThreadDeviceRequest, MoveThreadDeviceResponse, SendNowThreadReply,
+    SendNowThreadRequest, SendThreadMessageReply, SendThreadMessageRequest, ThreadDetail,
+    ThreadExecutionLease, ThreadListQuery, ThreadListResponse, ThreadSummary, ThreadWorkFacet,
+    UpdateThreadRequest, UpdateThreadWorkRequest,
 };
 use opensecond_api::execution::{
     AttentionSurface as ApiAttentionSurface, ExecutionActivity as ApiExecutionActivity,
@@ -2343,6 +2343,155 @@ impl CanonicalThreadService {
         ) {
             tracing::warn!(%err, room = %room_id, "failed to publish kernel.thread.assigned");
         }
+    }
+
+    /// Moves a bounded Thread's execution target to another device (`"server"` / `"cloud"` or a
+    /// paired runner machine), quiescing any active turn and persisting a durable handover note.
+    ///
+    /// # Errors
+    ///
+    /// [`CanonicalThreadError::NotFound`] when the thread does not exist,
+    /// [`CanonicalThreadError::Forbidden`] on caller-scope or Space compute denial,
+    /// [`CanonicalThreadError::Refused`] for blank device, non-pinnable rooms, or unknown runners,
+    /// or [`CanonicalThreadError::Database`] on storage failures.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates scope/target, quiesces active turn, persists handover, and emits handover notice"
+    )]
+    pub async fn move_device(
+        &self,
+        id_ref: &str,
+        req: MoveThreadDeviceRequest,
+        caller_scope: Option<RoomId>,
+    ) -> Result<MoveThreadDeviceResponse, CanonicalThreadError> {
+        use opensecond_api::room_target::{PinnedTarget, RoomTarget};
+
+        let ctx = self.load_context().await?;
+        let room = self.resolve_room_only(id_ref, &ctx, caller_scope).await?;
+        let target_device = req.device.trim();
+        if target_device.is_empty() {
+            return Err(CanonicalThreadError::Refused(
+                "target device must not be empty".to_owned(),
+            ));
+        }
+
+        let is_server = target_device.eq_ignore_ascii_case("server")
+            || target_device.eq_ignore_ascii_case("cloud");
+        let saved = self.app.room_targets().saved_target(room.id).await?;
+        let existing_override = self
+            .app
+            .compute()
+            .get_room_override(room.id)
+            .await
+            .map_err(map_compute_error)?;
+        let previous_cwd = saved.pinned().map(|p| p.cwd.clone());
+        let previous_device = saved
+            .pinned()
+            .map(|p| p.machine.as_str().to_owned())
+            .or_else(|| {
+                existing_override
+                    .as_ref()
+                    .map(|ov| ov.target.device.clone())
+            });
+
+        let new_target = if is_server {
+            RoomTarget::Auto
+        } else {
+            let kind = self.app.room_targets().room_kind(room.id).await?;
+            if let Err(why) = opensecond_core::room_target::can_pin(kind) {
+                return Err(CanonicalThreadError::Refused(why.to_owned()));
+            }
+            if !self.app.room_targets().has_runner(target_device) {
+                return Err(CanonicalThreadError::Refused(format!(
+                    "No runner called {target_device}"
+                )));
+            }
+            let cwd = req
+                .cwd
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or(previous_cwd)
+                .unwrap_or_else(|| "~/".to_owned());
+            RoomTarget::Pinned(PinnedTarget {
+                machine: target_device.to_owned().into(),
+                cwd,
+                worktree: req.worktree.unwrap_or(false),
+            })
+        };
+
+        let quiesced_turn = if self.app.live().now(room.id).is_some() {
+            self.app.talk().stop_room(room.id).await;
+            true
+        } else {
+            false
+        };
+
+        self.app
+            .room_targets()
+            .change(
+                room.id,
+                RoomTargetChange {
+                    target: Some(new_target),
+                    server_once: false,
+                },
+            )
+            .await
+            .map_err(|err| match err {
+                crate::services::room_target::RoomTargetError::NotFound => {
+                    CanonicalThreadError::NotFound
+                }
+                crate::services::room_target::RoomTargetError::Refused(msg) => {
+                    CanonicalThreadError::Refused(msg)
+                }
+                crate::services::room_target::RoomTargetError::Database(db) => {
+                    CanonicalThreadError::Database(db)
+                }
+            })?;
+
+        if let Some(mut ov) = existing_override
+            && ov.target.device != target_device
+        {
+            ov.target.device = target_device.to_owned();
+            self.app
+                .compute()
+                .set_room_chat_target(room.id, ov.target, ov.options, ov.mode)
+                .await
+                .map_err(map_compute_error)?;
+        }
+
+        let handover_note = format_handover_note(req.branch.as_deref(), req.note.as_deref());
+        self.app
+            .rooms()
+            .store()
+            .set_handover(room.id, true, handover_note.as_deref())
+            .await?;
+
+        let space_hint = ctx.snapshot.metas.get(&room.id).map(|m| m.space);
+        self.app
+            .sync()
+            .publish_room(room.id, space_hint, false)
+            .await;
+
+        Ok(MoveThreadDeviceResponse {
+            thread_id: room_to_api(room.id),
+            previous_device,
+            target_device: target_device.to_owned(),
+            quiesced_turn,
+            handover_pending: true,
+        })
+    }
+}
+
+fn format_handover_note(branch: Option<&str>, note: Option<&str>) -> Option<String> {
+    let branch = branch.map(str::trim).filter(|s| !s.is_empty());
+    let note = note.map(str::trim).filter(|s| !s.is_empty());
+    match (branch, note) {
+        (Some(b), Some(n)) => Some(format!("Branch: {b}\n{n}")),
+        (Some(b), None) => Some(format!("Branch: {b}")),
+        (None, Some(n)) => Some(n.to_owned()),
+        (None, None) => None,
     }
 }
 

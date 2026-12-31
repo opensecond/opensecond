@@ -45,6 +45,8 @@ struct ExternalContextFrameWire {
     content: String,
     #[serde(default = "default_ttl", alias = "ttl_turns")]
     ttl_turns: u8,
+    #[serde(default)]
+    attributions: Vec<opensecond_api::chat::MemoryAttribution>,
 }
 
 const fn default_ttl() -> u8 {
@@ -375,6 +377,16 @@ impl BeforeTurnContextHook for ExternalHookBridge {
         input: &'a TurnContextInput,
     ) -> BoxFuture<'a, Result<Vec<ContextFrame>, PluginError>> {
         Box::pin(async move {
+            let (frames, _) = self.before_turn_context_with_attributions(input).await?;
+            Ok(frames)
+        })
+    }
+
+    fn before_turn_context_with_attributions<'a>(
+        &'a self,
+        input: &'a TurnContextInput,
+    ) -> BoxFuture<'a, Result<opensecond_plugin_sdk::hooks::TurnContextOutput, PluginError>> {
+        Box::pin(async move {
             let body = json!({
                 "room": input.room.get(),
                 "messageId": input.message_id.get(),
@@ -385,13 +397,14 @@ impl BeforeTurnContextHook for ExternalHookBridge {
             });
             let resp_bytes = self.post_hook("/hooks/before_turn_context", &body).await?;
             if resp_bytes.is_empty() {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), Vec::new()));
             }
             let parsed: BeforeTurnResponseWire = serde_json::from_slice(&resp_bytes)
                 .map_err(|err| PluginError::HookFailed(format!("invalid hook JSON: {err}")))?;
             self.emit_events(parsed.events);
 
             let mut frames = Vec::with_capacity(parsed.frames.len().min(MAX_CONTEXT_FRAMES));
+            let mut attributions = Vec::new();
             for raw in parsed.frames.into_iter().take(MAX_CONTEXT_FRAMES) {
                 let content = truncate_chars(raw.content.trim(), MAX_FRAME_CONTENT_CHARS);
                 if content.is_empty() || raw.id.trim().is_empty() {
@@ -401,6 +414,7 @@ impl BeforeTurnContextHook for ExternalHookBridge {
                     .estimated_tokens
                     .unwrap_or_else(|| estimate_tokens(&content))
                     .max(1);
+                attributions.extend(raw.attributions);
                 frames.push(ContextFrame {
                     id: raw.id,
                     source_plugin: Cow::Owned(self.inner.id.clone()),
@@ -410,7 +424,7 @@ impl BeforeTurnContextHook for ExternalHookBridge {
                     ttl_turns: raw.ttl_turns.max(1),
                 });
             }
-            Ok(frames)
+            Ok((frames, attributions))
         })
     }
 }

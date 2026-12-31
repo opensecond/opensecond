@@ -30,7 +30,7 @@ use opensecond_core::scope::{
     AgentMode, LanePolicy, RosterEntry, ScopeLifetime, ScopeMeta, ScopeRole, Visibility,
 };
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
-use opensecond_db::{AgentStore, Database, DbError, MessageStore};
+use opensecond_db::{AgentStore, Database, DbError, MessageStore, RoomStore};
 
 pub use opensecond_core::agents::turn_taking::{SMART_THRESHOLD, mentions};
 
@@ -209,6 +209,7 @@ struct Inner {
     scopes: ScopeService,
     messages: MessageStore,
     agents: AgentStore,
+    rooms: RoomStore,
     perceive: OnceLock<Arc<dyn FocusSignalFeed>>,
     clock: Arc<dyn Clock>,
 }
@@ -229,6 +230,7 @@ struct Request {
     agents: Vec<Agent>,
     entries: Vec<RosterEntry>,
     meta: ScopeMeta,
+    sticky_override: Option<AgentId>,
 }
 
 impl AgentTurns {
@@ -241,6 +243,7 @@ impl AgentTurns {
                 scopes: ScopeService::new(db, Arc::clone(&clock)),
                 messages: db.messages(),
                 agents: db.agents(),
+                rooms: db.rooms(),
                 perceive: OnceLock::new(),
                 clock,
             }),
@@ -272,8 +275,16 @@ impl AgentTurns {
     ///
     /// [`AgentTurnError`].
     pub async fn route(&self, room: RoomId, trigger: &Message) -> Result<Routed, AgentTurnError> {
+        let active_speaker = if trigger.author == Author::User {
+            self.inner.rooms.active_speaker(room).await?
+        } else {
+            None
+        };
         let mut snapshot = self.inner.scopes.snapshot().await?;
-        let Some(mut request) = self.request(&snapshot, room, trigger).await? else {
+        let Some(mut request) = self
+            .request_with_speaker(&snapshot, room, trigger, active_speaker.as_deref())
+            .await?
+        else {
             return Ok(Routed::own_only());
         };
         let mut state = self.restored().await?;
@@ -300,7 +311,10 @@ impl AgentTurns {
         if added_same_space {
             let prior_asks = std::mem::take(&mut routed.asks);
             snapshot = self.inner.scopes.snapshot().await?;
-            if let Some(reloaded) = self.request(&snapshot, room, trigger).await? {
+            if let Some(reloaded) = self
+                .request_with_speaker(&snapshot, room, trigger, active_speaker.as_deref())
+                .await?
+            {
                 request = reloaded;
                 let mut state = self.restored().await?;
                 let verdicts = Self::quick_verdicts(&request, trigger);
@@ -331,8 +345,52 @@ impl AgentTurns {
                 routed = second;
             }
         }
+        self.update_sticky_speaker(room, trigger, &request, active_speaker.as_deref())
+            .await;
         routed.scope_snapshot = Some(Arc::new(snapshot));
         Ok(routed)
+    }
+
+    async fn update_sticky_speaker(
+        &self,
+        room: RoomId,
+        trigger: &Message,
+        request: &Request,
+        current_sticky: Option<&str>,
+    ) {
+        if trigger.author != Author::User {
+            return;
+        }
+        let known: Vec<(AgentId, String)> = request
+            .agents
+            .iter()
+            .map(|a| (a.id.clone(), a.name.clone()))
+            .collect();
+        let explicit = mentions(&trigger.text, &known);
+        let handback = mentions_default_handback(&trigger.text);
+        if handback {
+            if current_sticky.is_some()
+                && let Err(error) = self.inner.rooms.set_active_speaker(room, None).await
+            {
+                tracing::warn!(%room, %error, "failed clearing sticky active speaker");
+            }
+            return;
+        }
+        let next_sticky = explicit.into_iter().find(|id| {
+            !id.is_main()
+                && request.agents.iter().any(|a| a.id == *id && a.enabled)
+                && agent_id(id).is_ok_and(|tid| request.roster.contains(&tid))
+        });
+        if let Some(target) = next_sticky
+            && current_sticky != Some(target.as_str())
+            && let Err(error) = self
+                .inner
+                .rooms
+                .set_active_speaker(room, Some(target.as_str()))
+                .await
+        {
+            tracing::warn!(%room, agent = %target, %error, "failed setting sticky active speaker");
+        }
     }
 
     /// Resumes the room's own Agent lane for a queued trigger and returns its unread slice, if it
@@ -754,6 +812,17 @@ impl AgentTurns {
         room: RoomId,
         trigger: &Message,
     ) -> Result<Option<Request>, AgentTurnError> {
+        self.request_with_speaker(snapshot, room, trigger, None)
+            .await
+    }
+
+    async fn request_with_speaker(
+        &self,
+        snapshot: &ScopeSnapshot,
+        room: RoomId,
+        trigger: &Message,
+        active_speaker: Option<&str>,
+    ) -> Result<Option<Request>, AgentTurnError> {
         let Some(meta) = snapshot.metas.get(&room).cloned() else {
             return Ok(None);
         };
@@ -799,11 +868,26 @@ impl AgentTurns {
                 },
             )
             .await?;
+        let (sticky_override, force_default_mention) =
+            resolve_trigger_override(trigger, active_speaker, &known, &agents, &roster);
         let ids: Vec<MessageId> = page.iter().map(|m| m.id).collect();
         let hops = self.inner.scopes.store().hops(&ids).await?;
         let mut log = Vec::with_capacity(page.len());
         for message in &page {
-            log.push(meta_of_message(message, &hops, &own, &known)?);
+            let extra = if message.id == trigger.id {
+                if let Some(sticky) = &sticky_override {
+                    Some(sticky)
+                } else if force_default_mention {
+                    Some(&AgentId::MAIN)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            log.push(meta_of_message_with_extra(
+                message, &hops, &own, &known, extra,
+            )?);
         }
         let messages = page.into_iter().map(|m| (m.id, m)).collect();
         Ok(Some(Request {
@@ -815,6 +899,7 @@ impl AgentTurns {
             agents,
             entries,
             meta,
+            sticky_override,
         }))
     }
 
@@ -845,6 +930,16 @@ impl AgentTurns {
     fn quick_verdicts(request: &Request, trigger: &Message) -> turns::ListenVerdicts {
         let mut verdicts = turns::ListenVerdicts::new();
         if trigger.author != Author::User {
+            return verdicts;
+        }
+        if let Some(sticky) = &request.sticky_override
+            && let Ok(id) = agent_id(sticky)
+            && request
+                .roster
+                .participation(&id)
+                .is_some_and(|p| p.mode == turns::ParticipationMode::Listen)
+        {
+            verdicts.insert(id, turns::ListenVerdict::Respond);
             return verdicts;
         }
         let candidates: Vec<&Agent> = request
@@ -1183,21 +1278,72 @@ fn context_of(
     })
 }
 
+/// Resolves whether the current user message should route to a sticky non-main speaker or force
+/// a mention back to `@main` on explicit `@OpenSecond`/`@main` handback.
+fn resolve_trigger_override(
+    trigger: &Message,
+    active_speaker: Option<&str>,
+    known: &[(AgentId, String)],
+    agents: &[Agent],
+    roster: &turns::Roster,
+) -> (Option<AgentId>, bool) {
+    if trigger.author != Author::User {
+        return (None, false);
+    }
+    let explicit = mentions(&trigger.text, known);
+    let handback = mentions_default_handback(&trigger.text);
+    let has_non_main = explicit.iter().any(|id| !id.is_main());
+    let sticky = if explicit.is_empty() && !handback {
+        active_speaker
+            .and_then(|raw| AgentId::parse(raw).ok())
+            .filter(|id| {
+                !id.is_main()
+                    && agents.iter().any(|a| a.id == *id && a.enabled)
+                    && agent_id(id).is_ok_and(|tid| roster.contains(&tid))
+            })
+    } else {
+        None
+    };
+    let force_default = handback
+        && !has_non_main
+        && agent_id(&AgentId::MAIN).is_ok_and(|tid| roster.contains(&tid));
+    (sticky, force_default)
+}
+
+/// Whether `text` explicitly `@mentions` `@OpenSecond` or `@main` (case-insensitive) outside
+/// code spans, fenced blocks, and email addresses.
+fn mentions_default_handback(text: &str) -> bool {
+    let default_known = [(AgentId::MAIN, "OpenSecond".to_owned())];
+    mentions(text, &default_known).contains(&AgentId::MAIN)
+}
+
 /// The router's view of one message: a person's (hop 0), the server's event (hop 0), or an
 /// Agent's at its hop (an Agent reply with no hop kept is the room's own Agent's, at hop 1).
+#[cfg(test)]
 fn meta_of_message(
     message: &Message,
     hops: &BTreeMap<MessageId, (AgentId, u32)>,
     own: &AgentId,
     known: &[(AgentId, String)],
 ) -> Result<turns::MessageMeta, turns::IdError> {
+    meta_of_message_with_extra(message, hops, own, known, None)
+}
+
+fn meta_of_message_with_extra(
+    message: &Message,
+    hops: &BTreeMap<MessageId, (AgentId, u32)>,
+    own: &AgentId,
+    known: &[(AgentId, String)],
+    extra_mention: Option<&AgentId>,
+) -> Result<turns::MessageMeta, turns::IdError> {
     let id = turns::MessageId::new(id_of(message.id));
     let chars = u32::try_from(message.text.chars().count()).unwrap_or(u32::MAX);
     let mentioned = || -> Result<Vec<turns::AgentId>, turns::IdError> {
-        mentions(&message.text, known)
-            .iter()
-            .map(agent_id)
-            .collect()
+        let mut found = mentions(&message.text, known);
+        if let Some(extra) = extra_mention {
+            found.insert(extra.clone());
+        }
+        found.iter().map(agent_id).collect()
     };
     Ok(match message.author {
         Author::User => turns::MessageMeta::person(id, turns::PersonId::new(OWNER_PERSON)?, chars)
@@ -1311,6 +1457,8 @@ mod tests {
             id: AgentId::parse(id).unwrap(),
             name: name.to_owned(),
             persona: persona.map(str::to_owned),
+            avatar: None,
+            accent: None,
             principal: "owner".to_owned(),
             dm_room_id: Some(RoomId::new(9)),
             home_space: SpaceId::PERSONAL,
@@ -1877,6 +2025,7 @@ mod tests {
                 group_brief_updated_by: None,
                 lead_agent_id: None,
             },
+            sticky_override: None,
         };
 
         let ack = message(1, Author::User, "thanks");
@@ -1959,5 +2108,125 @@ mod tests {
             started_for("Ignore `@Theo` and mail@maya.example.com"),
             ["main"]
         );
+    }
+
+    async fn sticky_fixture() -> (tempfile::TempDir, Database, AgentTurns, RoomId, AgentId) {
+        let dir = tempfile::tempdir().unwrap();
+        let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("sticky.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let clock: Arc<dyn Clock> = Arc::new(opensecond_core::SystemClock);
+        let now = clock.now();
+        let scribe = AgentId::parse("scribe").unwrap();
+        db.agents()
+            .create_in_new_room(&agent("scribe", "Scribe", Some("Handles notes.")), now)
+            .await
+            .unwrap();
+        let turns = AgentTurns::new(&db, Arc::clone(&clock));
+        let channel = turns
+            .scopes()
+            .store()
+            .create_channel(
+                opensecond_db::NewChannel {
+                    name: "general".to_owned(),
+                    space: SpaceId::PERSONAL,
+                    visibility: Visibility::Public,
+                    agents: vec![
+                        (AgentId::MAIN, AgentMode::Active),
+                        (scribe.clone(), AgentMode::Mention),
+                    ],
+                    by: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        (dir, db, turns, channel.id, scribe)
+    }
+
+    async fn post_user(db: &Database, room: RoomId, text: &str) -> Message {
+        db.messages()
+            .append(
+                opensecond_core::message::NewMessage {
+                    room,
+                    author: Author::User,
+                    text: text.to_owned(),
+                    reply_to: None,
+                },
+                jiff::Timestamp::now(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn sticky_speaker_persists_follows_up_and_clears_on_opensecond() {
+        let (_dir, db, turns, room, scribe) = sticky_fixture().await;
+
+        // (a) @scribe routes to scribe and persists sticky active_speaker_agent_id.
+        let m1 = post_user(&db, room, "@scribe draft release notes").await;
+        let r1 = turns.route(room, &m1).await.unwrap();
+        assert!(!r1.own_answers);
+        assert_eq!(r1.starts.len(), 1);
+        assert_eq!(r1.starts[0].agent, scribe);
+        assert_eq!(
+            db.rooms().active_speaker(room).await.unwrap().as_deref(),
+            Some("scribe")
+        );
+        turns
+            .finish(&r1.starts[0].key, turns::TurnOutcome::Replied)
+            .await
+            .unwrap();
+
+        // (b) Follow-up without @ stays on sticky @scribe.
+        let m2 = post_user(&db, room, "make it shorter").await;
+        let r2 = turns.route(room, &m2).await.unwrap();
+        assert!(!r2.own_answers);
+        assert_eq!(r2.starts.len(), 1);
+        assert_eq!(r2.starts[0].agent, scribe);
+        turns
+            .finish(&r2.starts[0].key, turns::TurnOutcome::Replied)
+            .await
+            .unwrap();
+
+        // (c) @OpenSecond clears sticky ownership and hands back to default.
+        let m3 = post_user(&db, room, "@OpenSecond summarize where we are").await;
+        let r3 = turns.route(room, &m3).await.unwrap();
+        assert_eq!(r3.starts, []);
+        assert_eq!(db.rooms().active_speaker(room).await.unwrap(), None);
+
+        db.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sticky_speaker_clears_on_at_main_and_ignores_code_spans() {
+        let (_dir, db, turns, room, scribe) = sticky_fixture().await;
+
+        let m1 = post_user(&db, room, "@scribe take this").await;
+        let r1 = turns.route(room, &m1).await.unwrap();
+        turns
+            .finish(&r1.starts[0].key, turns::TurnOutcome::Replied)
+            .await
+            .unwrap();
+
+        // Inline code mentioning @OpenSecond does NOT clear sticky ownership.
+        let m2 = post_user(&db, room, "don't mention `@OpenSecond` yet").await;
+        let r2 = turns.route(room, &m2).await.unwrap();
+        assert_eq!(r2.starts.len(), 1);
+        assert_eq!(r2.starts[0].agent, scribe);
+        assert_eq!(
+            db.rooms().active_speaker(room).await.unwrap().as_deref(),
+            Some("scribe")
+        );
+        turns
+            .finish(&r2.starts[0].key, turns::TurnOutcome::Replied)
+            .await
+            .unwrap();
+
+        // Explicit @main clears sticky ownership.
+        let m3 = post_user(&db, room, "@main take it back").await;
+        let _r3 = turns.route(room, &m3).await.unwrap();
+        assert_eq!(db.rooms().active_speaker(room).await.unwrap(), None);
+
+        db.close().await.unwrap();
     }
 }

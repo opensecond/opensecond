@@ -332,6 +332,7 @@ fn build_state_service(
             wake: tm.wake.clone(),
             log: db.log(),
             awareness: AwarenessService::new(ui.threads.clone()),
+            messages: db.messages(),
             refs: db.message_refs(),
             traces: db.message_traces(),
             proposals: db.message_proposals(),

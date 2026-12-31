@@ -2408,8 +2408,8 @@ impl SyncService {
                 capabilities: caps.into_iter().collect(),
                 pending_approvals: row.pending_approvals,
                 notification_mode,
-                avatar: None,
-                accent: None,
+                avatar: core_agent.and_then(|a| a.avatar.clone()),
+                accent: core_agent.and_then(|a| a.accent.clone()),
                 last_active_at: row.last_active_at.clone(),
             });
         }
@@ -2578,6 +2578,7 @@ impl SyncService {
             &pinned_ids,
             now,
         );
+        fill_recalled_from(&messages_store, &mut lines).await;
         if let Err(error) =
             crate::services::message_blocks::fill(&self.db.message_blocks(), &mut lines).await
         {
@@ -3170,6 +3171,35 @@ fn select_bootstrap_message_rooms(
 fn strip_weak_tag(raw: &str) -> &str {
     let trimmed = raw.trim();
     trimmed.strip_prefix("W/").unwrap_or(trimmed)
+}
+
+pub(crate) async fn fill_recalled_from(
+    messages_store: &opensecond_db::MessageStore,
+    lines: &mut [ChatMessage],
+) {
+    if lines.is_empty() {
+        return;
+    }
+    let ids: Vec<MessageId> = lines
+        .iter()
+        .map(|line| MessageId::new(line.id.get()))
+        .collect();
+    let map = match messages_store.recalled_from_for_messages(&ids).await {
+        Ok(map) => map,
+        Err(error) => {
+            tracing::warn!(%error, "failed to load message memory attributions");
+            return;
+        }
+    };
+    if map.is_empty() {
+        return;
+    }
+    for line in lines {
+        let id = MessageId::new(line.id.get());
+        if let Some(json) = map.get(&id) {
+            line.recalled_from = crate::services::chat::parse_recalled_from(Some(json.as_str()));
+        }
+    }
 }
 
 #[cfg(test)]

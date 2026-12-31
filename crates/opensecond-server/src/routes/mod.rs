@@ -49,6 +49,7 @@ mod jobs;
 mod link;
 pub(crate) mod live;
 mod mcp;
+mod message_actions;
 mod nodes;
 mod pair_sealed;
 mod picker;
@@ -109,6 +110,17 @@ const BEARER: &str = "bearer";
         opensecond_api::live::LiveTypingEvent,
         opensecond_api::chat::GroupEventKind,
         opensecond_api::chat::GroupEventBlock,
+        opensecond_api::chat::MemoryAttribution,
+        opensecond_api::chat::ActionPromptButton,
+        opensecond_api::chat::ActionPromptBlock,
+        opensecond_api::chat::SpawnedThreadBlock,
+        opensecond_api::chat::BotHatchedBlock,
+        opensecond_api::chat::ResolveActionPromptRequest,
+        opensecond_api::chat::ResolveActionPromptResponse,
+        opensecond_api::agents::HatchAgentRequest,
+        opensecond_api::agents::HatchAgentResponse,
+        opensecond_api::canonical_threads::MoveThreadDeviceRequest,
+        opensecond_api::canonical_threads::MoveThreadDeviceResponse,
         opensecond_api::scopes::AgentMode,
         opensecond_api::agents::AgentAvailabilityStatus,
         opensecond_api::needs_you::UrgencyTier,
@@ -444,6 +456,8 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(canonical_threads::reply))
         .routes(routes!(canonical_threads::update_work))
         .routes(routes!(canonical_threads::assign))
+        .routes(routes!(canonical_threads::move_thread_device))
+        .routes(routes!(message_actions::resolve_action_prompt))
         .routes(routes!(work_items::stage))
         .routes(routes!(work_items::accept))
         .routes(routes!(work_items::add_check))
@@ -524,6 +538,7 @@ fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
 fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
     router
         .routes(routes!(agents::list, agents::create))
+        .routes(routes!(agents::hatch_agent))
         .routes(routes!(agents::page, agents::change, agents::delete))
         .routes(routes!(agents::get_info, agents::update_info))
         .routes(routes!(agents::add_to_group))

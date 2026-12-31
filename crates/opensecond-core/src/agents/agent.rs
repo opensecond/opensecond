@@ -146,6 +146,10 @@ pub struct Agent {
     pub name: String,
     /// Optional concise role subtitle (e.g. "Architect", "QA & Release").
     pub role: Option<String>,
+    /// Optional custom avatar slug or emoji shown in the unified list circle.
+    pub avatar: Option<String>,
+    /// Optional accent color token or hex string used for `@mention` tinting.
+    pub accent: Option<String>,
     /// Its system prompt; none for the default agent, which runs on the server's own rules.
     pub persona: Option<String>,
     /// Who it works for, a display name only: the policies decide, not this.
@@ -193,6 +197,8 @@ impl Agent {
             id: AgentId::MAIN,
             name: DEFAULT_NAME.to_owned(),
             role: None,
+            avatar: None,
+            accent: None,
             persona: None,
             principal: DEFAULT_PRINCIPAL.to_owned(),
             dm_room_id: Some(RoomId::MAIN),
@@ -283,6 +289,8 @@ impl Agent {
     fn validate_main(&self) -> Result<(), AgentError> {
         let main = Self {
             role: self.role.clone(),
+            avatar: self.avatar.clone(),
+            accent: self.accent.clone(),
             spend_cap: self.spend_cap.clone(),
             budget_limit_cents: self.budget_limit_cents,
             budget_spent_cents: self.budget_spent_cents,
@@ -402,6 +410,8 @@ mod tests {
             id: AgentId::parse("client-a").unwrap(),
             name: "Example helper".to_owned(),
             role: Some("Analyst".to_owned()),
+            avatar: None,
+            accent: None,
             persona: Some("You help the example team.".to_owned()),
             principal: "Example Ltd".to_owned(),
             dm_room_id: Some(RoomId::new(5)),

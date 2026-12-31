@@ -608,6 +608,7 @@ mod tests {
             author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            recalled_from: Vec::new(),
             queued: false,
         }];
         fill(&traces, &mut lines).await.unwrap();

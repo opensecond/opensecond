@@ -458,6 +458,48 @@ impl AgentStore {
         Ok(())
     }
 
+    /// Updates an agent's persisted `avatar` and `accent` appearance fields without modifying
+    /// any other column, recording an `agent` upsert in `sync_changes`.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentStoreError::NoAgent`] or [`AgentStoreError::Db`].
+    pub async fn set_appearance(
+        &self,
+        id: &AgentId,
+        avatar: Option<&str>,
+        accent: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Agent, AgentStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = configured_agent::Entity::find_by_id(id.as_str())
+            .one(&txn)
+            .await?
+        else {
+            return Err(AgentStoreError::NoAgent(id.clone()));
+        };
+        let mut active: configured_agent::ActiveModel = row.into();
+        active.avatar = Set(avatar.map(str::to_owned));
+        active.accent = Set(accent.map(str::to_owned));
+        active.updated_at = Set(millis(now));
+        let saved = active.update(&txn).await?;
+        let agent = rows::agent(saved)?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Agent,
+                agent.id.as_str().to_owned(),
+                agent.dm_room_id,
+                Some(agent.home_space),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(agent)
+    }
+
     /// Deletes the agent `id`, what is configured around it (its lists, threads, policies and
     /// trusted requesters) and, when the room was made with it, its room, in one transaction;
     /// `false` when there was no such agent. An agent that has done anything is kept, so

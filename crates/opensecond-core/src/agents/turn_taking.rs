@@ -700,6 +700,8 @@ mod tests {
             id: AgentId::parse(id).unwrap(),
             name: name.to_owned(),
             role: None,
+            avatar: None,
+            accent: None,
             persona: persona.map(str::to_owned),
             principal: "owner".to_owned(),
             dm_room_id: Some(RoomId::new(9)),

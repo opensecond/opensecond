@@ -497,14 +497,8 @@ pub(super) async fn mcp_hut(
     };
     let (worker, tools) = match task {
         Some(task_id) => {
-            let set = if identity.actor_agent_id.is_main() {
-                app.plugins().tools().runner_tools()
-            } else if identity.actor_agent_id.is_legacy_orphaned() {
-                ToolSet::new(Vec::new())
-            } else {
-                app.plugins().tools().agent_task_tools()
-            };
-            (Some(task_id), app.plugins().tools().with_send_file(set))
+            let set = hut_task_tools(app.plugins().tools(), &identity.actor_agent_id, is_guest);
+            (Some(task_id), set)
         }
         None => (
             None,
@@ -698,6 +692,31 @@ pub(super) async fn post_only() -> Response {
         .into_response()
 }
 
+fn hut_task_tools(
+    registry: &crate::plugins::ToolRegistry,
+    actor: &AgentId,
+    is_guest: bool,
+) -> ToolSet {
+    let set = if actor.is_main() {
+        registry.runner_tools()
+    } else if actor.is_legacy_orphaned() {
+        ToolSet::new(Vec::new())
+    } else {
+        registry.agent_task_tools()
+    };
+    let set = registry.with_send_file(set);
+    let set = if !is_guest && !actor.is_legacy_orphaned() {
+        registry.with_plugin_tools(set, opensecond_plugin_memory::MEMORY_PLUGIN_ID)
+    } else {
+        set
+    };
+    if is_guest {
+        set.without(GUEST_STRIPPED_TOOLS)
+    } else {
+        set
+    }
+}
+
 /// The token in `Authorization: Bearer <token>` (the prefix in any case).
 pub(super) fn bearer(request: &HeaderMap) -> Option<&str> {
     let value = request.get(header::AUTHORIZATION)?.to_str().ok()?;
@@ -706,4 +725,92 @@ pub(super) fn bearer(request: &HeaderMap) -> Option<&str> {
         .eq_ignore_ascii_case("bearer")
         .then(|| token.trim())
         .filter(|token| !token.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+
+    use futures_util::future::BoxFuture;
+    use opensecond_plugin_sdk::{
+        Capability, NoPluginArgs, PluginError, PluginManifest, PluginTool, PluginToolContext,
+        PluginToolOutput, PluginToolRegistrar, ToolScope,
+    };
+
+    use super::*;
+    use crate::plugins::ToolRegistry;
+
+    #[derive(Debug)]
+    struct StubMemoryTool(&'static str);
+
+    impl PluginTool for StubMemoryTool {
+        type Args = NoPluginArgs;
+
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn description(&self) -> &'static str {
+            "stub memory tool"
+        }
+
+        fn call<'a>(
+            &'a self,
+            _ctx: &'a PluginToolContext,
+            _args: Self::Args,
+        ) -> BoxFuture<'a, Result<PluginToolOutput, PluginError>> {
+            Box::pin(async { Ok(PluginToolOutput::text("ok")) })
+        }
+    }
+
+    fn registry_with_memory_tools() -> ToolRegistry {
+        let manifest = PluginManifest {
+            id: Cow::Borrowed(opensecond_plugin_memory::MEMORY_PLUGIN_ID),
+            name: Cow::Borrowed("Memory"),
+            version: Cow::Borrowed("0.1.0"),
+            description: Cow::Borrowed("stub"),
+            capabilities: Cow::Borrowed(&[Capability::RegisterTools]),
+            hooks: Cow::Borrowed(&[]),
+            migrations: Cow::Borrowed(&[]),
+            ui_slots: Cow::Borrowed(&[]),
+            settings_schema: None,
+            default_enabled: true,
+        };
+        let mut registrar = PluginToolRegistrar::new(&manifest);
+        registrar
+            .register(&[ToolScope::Room], StubMemoryTool("recall"))
+            .unwrap();
+        registrar
+            .register(&[ToolScope::Room], StubMemoryTool("memory_recall_search"))
+            .unwrap();
+        registrar
+            .register(&[ToolScope::Room], StubMemoryTool("fact_set"))
+            .unwrap();
+        let registry = ToolRegistry::new();
+        registry
+            .register_plugin_tools(registrar.into_tools())
+            .unwrap();
+        registry
+    }
+
+    #[test]
+    fn hut_task_tools_include_memory_for_non_guest_and_strip_for_guest() {
+        let registry = registry_with_memory_tools();
+
+        let owner = hut_task_tools(&registry, &AgentId::MAIN, false);
+        assert!(owner.get("recall").is_some());
+        assert!(owner.get("memory_recall_search").is_some());
+        assert!(owner.get("fact_set").is_some());
+
+        let specialist_id = AgentId::parse("reviewer").unwrap();
+        let specialist = hut_task_tools(&registry, &specialist_id, false);
+        assert!(specialist.get("recall").is_some());
+        assert!(specialist.get("memory_recall_search").is_some());
+        assert!(specialist.get("fact_set").is_some());
+
+        let guest = hut_task_tools(&registry, &specialist_id, true);
+        assert!(guest.get("recall").is_none());
+        assert!(guest.get("memory_recall_search").is_none());
+        assert!(guest.get("fact_set").is_none());
+    }
 }

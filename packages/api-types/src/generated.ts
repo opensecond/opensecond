@@ -497,6 +497,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/hatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Zero-form bot creation from a single natural-language prompt. Creates the agent with its own
+         *     private DM room, persists avatar/accent appearance, and optionally posts an inline
+         *     `bot_hatched` card into `roomId`.
+         */
+        post: operations["hatch_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/approvals": {
         parameters: {
             query?: never;
@@ -2421,6 +2442,23 @@ export interface paths {
         get: operations["export"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/{id}/actions/{action_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolves an inline `action_prompt` block button on a chat message. */
+        post: operations["resolve_action_prompt"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5936,6 +5974,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/threads/{id}/move-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Moves a bounded Thread's execution target to another device (`"server"` or a paired runner
+         *     machine), quiescing any active turn and persisting a durable handover note.
+         */
+        post: operations["move_thread_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/threads/{id}/reply": {
         parameters: {
             query?: never;
@@ -7048,6 +7106,28 @@ export interface components {
          * @example install_agent
          */
         ActionKind: string;
+        /** @description Lightweight inline prompt card offering one or more tappable actions. */
+        ActionPromptBlock: {
+            /** @description Tappable action buttons. */
+            actions?: components["schemas"]["ActionPromptButton"][];
+            /** @description Concise prompt sentence shown above the buttons. */
+            prompt: string;
+            /** @description Action id chosen once resolved, when answered. */
+            resolvedActionId?: string | null;
+            /** @description Display label of the chosen action once resolved. */
+            resolvedLabel?: string | null;
+        };
+        /** @description One tappable button inside an inline [`ActionPromptBlock`]. */
+        ActionPromptButton: {
+            /** @description Stable action identifier sent to `POST /api/messages/{id}/actions/{action_id}`. */
+            id: string;
+            /** @description Short button label shown in chat. */
+            label: string;
+            /** @description Optional reply text posted back into the room when tapped. */
+            replyText?: string | null;
+            /** @description Optional visual emphasis (`"primary"`, `"secondary"`, or `"danger"`). */
+            style?: string | null;
+        };
         /** @description One step of a thread's activity. */
         ActivityStep: {
             /** @description When it last changed, as the app wrote it. */
@@ -8501,6 +8581,22 @@ export interface components {
             /** @description The asks watched, by task. */
             watchedAsks: components["schemas"]["WatchedAskView"][];
         };
+        /** @description Lightweight inline card confirming a newly hatched bot. */
+        BotHatchedBlock: {
+            /** @description Optional accent color token or hex string. */
+            accent?: string | null;
+            /** @description Newly created bot's agent id. */
+            agentId: string;
+            /** @description Optional avatar slug or emoji. */
+            avatar?: string | null;
+            dmRoomId?: components["schemas"]["RoomId"] | null;
+            /** @description Display name of the new bot. */
+            name: string;
+            /** @description Concise one-line description of what the bot does. */
+            purpose: string;
+            /** @description Optional connector id suggested to connect next. */
+            suggestedConnector?: string | null;
+        };
         /** @description `POST /api/messages/{id}/branch`'s reply. */
         BranchTaskReply: {
             /** @description The anchor message id. */
@@ -9377,6 +9473,8 @@ export interface components {
             queued?: boolean;
             /** @description All messages and excerpts this reply quotes, in order. Sent only when non-empty. */
             quotes?: components["schemas"]["Quote"][];
+            /** @description Structured memory provenance shown as a subtle tappable `"Remembered from <label>"` line. */
+            recalledFrom?: components["schemas"]["MemoryAttribution"][];
             /** @description What an answer is about. Sent only when there are some. */
             refs?: components["schemas"]["MessageRef"][];
             reply?: components["schemas"]["Quote"] | null;
@@ -13956,6 +14054,27 @@ export interface components {
          * @enum {string}
          */
         HandoverAction: "sign" | "demote";
+        /** @description `POST /api/agents/hatch`: zero-form bot creation from a single natural-language prompt. */
+        HatchAgentRequest: {
+            /** @description Natural-language description of the bot to hatch. */
+            prompt: string;
+            roomId?: components["schemas"]["RoomId"] | null;
+            /**
+             * Format: int64
+             * @description Optional owning Space id (defaults to Personal Space when omitted).
+             */
+            spaceId?: number | null;
+        };
+        /** @description Response body for `POST /api/agents/hatch`. */
+        HatchAgentResponse: {
+            /** @description State row for the newly hatched agent. */
+            agent: components["schemas"]["AgentRow"];
+            /** @description Inline confirmation card payload. */
+            block: components["schemas"]["BotHatchedBlock"];
+            /** @description Private 1:1 DM room id created for the bot. */
+            dmRoomId: components["schemas"]["RoomId"];
+            messageId?: components["schemas"]["MessageId"] | null;
+        };
         /**
          * @description `GET /health`'s answer: `{ ok: true, lag, apiVersion, minApiVersion }`. The route needs no
          *     sign-in.
@@ -16910,6 +17029,16 @@ export interface components {
              */
             used?: number | null;
         };
+        /** @description Structured provenance showing where a recalled memory originated (`"Remembered from <label>"`). */
+        MemoryAttribution: {
+            /** @description Concise display label shown in `"Remembered from <label>"`. */
+            label: string;
+            /** @description Optional recalled memory or episode identifier. */
+            memoryId?: string | null;
+            roomId?: components["schemas"]["RoomId"] | null;
+            /** @description Optional short excerpt shown when inspecting the attribution. */
+            snippet?: string | null;
+        };
         /** @description Summary counters for `opensecond-ground` and `opensecond-revision` inside `MemoryPlugin`. */
         MemoryCognitionSummaryView: {
             /** @description Active claims currently believed in `RevisionEngine`. */
@@ -17835,6 +17964,18 @@ export interface components {
             kind: "issue_duplicate";
             payload: components["schemas"]["IssueDuplicateBlock"];
         } | {
+            /** @enum {string} */
+            kind: "action_prompt";
+            payload: components["schemas"]["ActionPromptBlock"];
+        } | {
+            /** @enum {string} */
+            kind: "spawned_thread";
+            payload: components["schemas"]["SpawnedThreadBlock"];
+        } | {
+            /** @enum {string} */
+            kind: "bot_hatched";
+            payload: components["schemas"]["BotHatchedBlock"];
+        } | {
             kind: string;
             payload: unknown;
         };
@@ -17982,6 +18123,32 @@ export interface components {
         MoveSession: {
             /** @description The task it works for from now on. */
             task: components["schemas"]["TaskId"];
+        };
+        /** @description Request body for `POST /api/threads/{id}/move-device`. */
+        MoveThreadDeviceRequest: {
+            /** @description Optional git branch to check out or target on the new device. */
+            branch?: string | null;
+            /** @description Optional working directory path on the target device. */
+            cwd?: string | null;
+            /** @description Target device identifier (`"server"` for Cloud or a paired runner machine name). */
+            device: string;
+            /** @description Optional handover note preserved durably on the thread room. */
+            note?: string | null;
+            /** @description Optional flag requesting a fresh isolated git worktree on the target device. */
+            worktree?: boolean | null;
+        };
+        /** @description Response body for `POST /api/threads/{id}/move-device`. */
+        MoveThreadDeviceResponse: {
+            /** @description Whether a durable handover remains pending until the next turn completes on `targetDevice`. */
+            handoverPending: boolean;
+            /** @description Previously bound device identifier, when one was recorded. */
+            previousDevice?: string | null;
+            /** @description Whether an active turn on the previous device was quiesced. */
+            quiescedTurn: boolean;
+            /** @description Target device identifier after the move request. */
+            targetDevice: string;
+            /** @description Canonical thread room id. */
+            threadId: components["schemas"]["RoomId"];
         };
         /** @description What waits on the person, counted once by the server, so every count of it agrees. */
         NeedsCount: {
@@ -21288,6 +21455,22 @@ export interface components {
             /** @description Who asked. */
             who: string;
         };
+        /** @description `POST /api/messages/{id}/actions/{action_id}`: resolves an inline [`ActionPromptBlock`]. */
+        ResolveActionPromptRequest: {
+            /** @description Optional resolved button label override echoed onto the card. */
+            label?: string | null;
+            /** @description Optional short user note captured when resolving the prompt. */
+            note?: string | null;
+        };
+        /** @description Response body for `POST /api/messages/{id}/actions/{action_id}`. */
+        ResolveActionPromptResponse: {
+            /** @description The action button identifier that was resolved. */
+            actionId: string;
+            /** @description The updated action prompt block payload. */
+            block: components["schemas"]["ActionPromptBlock"];
+            /** @description The message holding the resolved action prompt block. */
+            messageId: components["schemas"]["MessageId"];
+        };
         /** @description Request body for `POST /api/issues/resolve-duplicate`. */
         ResolveDuplicateRequest: {
             /** @description Chosen resolution (`merge` or `create_new`). */
@@ -23089,6 +23272,21 @@ export interface components {
             name: string;
             /** @description Its short name: lowercase letters, digits and `-`, up to 40. */
             slug?: string | null;
+        };
+        /** @description Lightweight inline card pointing to a thread spawned from the conversation. */
+        SpawnedThreadBlock: {
+            /** @description Optional assigned bot id. */
+            agentId?: string | null;
+            /** @description Optional assigned bot display name. */
+            agentName?: string | null;
+            /** @description Concise live status word (`"running"`, `"done"`, `"blocked"`, etc.). */
+            status: string;
+            /** @description Optional single-line summary shown under the title. */
+            summary?: string | null;
+            /** @description The spawned bounded thread's room id. */
+            threadId: components["schemas"]["RoomId"];
+            /** @description Short display title of the spawned thread. */
+            title: string;
         };
         /** @description A monthly spending cap. */
         SpendCap: {
@@ -28675,6 +28873,57 @@ export interface operations {
             };
         };
     };
+    hatch_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HatchAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description The newly hatched bot and confirmation card */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HatchAgentResponse"];
+                };
+            };
+            /** @description Blank/invalid prompt or invalid spaceId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device (in either auth mode) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Target roomId not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list__get_api_approvals: {
         parameters: {
             query?: {
@@ -33970,6 +34219,71 @@ export interface operations {
             };
             /** @description No signed-in device (in either auth mode) */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resolve_action_prompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The chosen action button identifier */
+                action_id: string;
+                /** @description The message id holding the action prompt block */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveActionPromptRequest"];
+            };
+        };
+        responses: {
+            /** @description The resolved action prompt block */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolveActionPromptResponse"];
+                };
+            };
+            /** @description Invalid message id, action id, or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device (in either auth mode) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such message, action prompt block, or action id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Action prompt was already resolved to a different action */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44515,6 +44829,69 @@ export interface operations {
                 };
             };
             /** @description Access denied by scope containment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    move_thread_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical thread id, handle, or legacy task/session ref */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveThreadDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Thread moved with durable handover pending */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveThreadDeviceResponse"];
+                };
+            };
+            /** @description Invalid device, folder, or non-pinnable thread */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Access denied by scope or compute grant containment */
             403: {
                 headers: {
                     [name: string]: unknown;

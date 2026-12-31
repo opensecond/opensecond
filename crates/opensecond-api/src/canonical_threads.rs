@@ -783,6 +783,51 @@ pub struct SendNowThreadReply {
     pub activity: ExecutionActivity,
 }
 
+/// Request body for `POST /api/threads/{id}/move-device`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct MoveThreadDeviceRequest {
+    /// Target device identifier (`"server"` for Cloud or a paired runner machine name).
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 128)))]
+    pub device: String,
+    /// Optional working directory path on the target device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 1_024)))]
+    pub cwd: Option<String>,
+    /// Optional git branch to check out or target on the new device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 256)))]
+    pub branch: Option<String>,
+    /// Optional flag requesting a fresh isolated git worktree on the target device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub worktree: Option<bool>,
+    /// Optional handover note preserved durably on the thread room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 2_000)))]
+    pub note: Option<String>,
+}
+
+/// Response body for `POST /api/threads/{id}/move-device`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MoveThreadDeviceResponse {
+    /// Canonical thread room id.
+    pub thread_id: RoomId,
+    /// Previously bound device identifier, when one was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_device: Option<String>,
+    /// Target device identifier after the move request.
+    pub target_device: String,
+    /// Whether an active turn on the previous device was quiesced.
+    pub quiesced_turn: bool,
+    /// Whether a durable handover remains pending until the next turn completes on `targetDevice`.
+    pub handover_pending: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -907,5 +952,105 @@ mod tests {
         assert_eq!(back["driver"], "claude");
         assert_eq!(back["effort"], "high");
         assert_eq!(back["mode"], "auto");
+    }
+
+    #[test]
+    fn move_thread_device_request_and_response_round_trip() {
+        let req: MoveThreadDeviceRequest = serde_json::from_value(serde_json::json!({
+            "device": "macbook-pro",
+            "cwd": "/workspace/app",
+            "branch": "feat/handover",
+            "worktree": true,
+            "note": "Finish tests locally"
+        }))
+        .unwrap();
+        assert_eq!(req.device, "macbook-pro");
+        assert_eq!(req.cwd.as_deref(), Some("/workspace/app"));
+        assert_eq!(req.branch.as_deref(), Some("feat/handover"));
+        assert_eq!(req.worktree, Some(true));
+        assert_eq!(req.note.as_deref(), Some("Finish tests locally"));
+        assert_eq!(
+            serde_json::from_value::<MoveThreadDeviceRequest>(serde_json::to_value(&req).unwrap())
+                .unwrap(),
+            req
+        );
+
+        let resp = MoveThreadDeviceResponse {
+            thread_id: RoomId::new(42),
+            previous_device: Some("server".to_owned()),
+            target_device: "macbook-pro".to_owned(),
+            quiesced_turn: true,
+            handover_pending: true,
+        };
+        let encoded = serde_json::to_value(&resp).unwrap();
+        assert_eq!(encoded["threadId"], 42);
+        assert_eq!(encoded["previousDevice"], "server");
+        assert_eq!(encoded["targetDevice"], "macbook-pro");
+        assert_eq!(encoded["quiescedTurn"], true);
+        assert_eq!(encoded["handoverPending"], true);
+        assert_eq!(
+            serde_json::from_value::<MoveThreadDeviceResponse>(encoded).unwrap(),
+            resp
+        );
+    }
+
+    #[cfg(feature = "validate")]
+    #[test]
+    fn move_thread_device_request_validates_bounds() {
+        use garde::Validate as _;
+
+        let ok = MoveThreadDeviceRequest {
+            device: "server".to_owned(),
+            cwd: Some("/srv/app".to_owned()),
+            branch: Some("main".to_owned()),
+            worktree: Some(false),
+            note: Some("Resume on cloud".to_owned()),
+        };
+        assert!(ok.validate().is_ok());
+
+        let empty_device = MoveThreadDeviceRequest {
+            device: String::new(),
+            cwd: None,
+            branch: None,
+            worktree: None,
+            note: None,
+        };
+        assert!(empty_device.validate().is_err());
+
+        let long_device = MoveThreadDeviceRequest {
+            device: "d".repeat(129),
+            cwd: None,
+            branch: None,
+            worktree: None,
+            note: None,
+        };
+        assert!(long_device.validate().is_err());
+
+        let long_cwd = MoveThreadDeviceRequest {
+            device: "server".to_owned(),
+            cwd: Some("/".repeat(1_025)),
+            branch: None,
+            worktree: None,
+            note: None,
+        };
+        assert!(long_cwd.validate().is_err());
+
+        let long_branch = MoveThreadDeviceRequest {
+            device: "server".to_owned(),
+            cwd: None,
+            branch: Some("b".repeat(257)),
+            worktree: None,
+            note: None,
+        };
+        assert!(long_branch.validate().is_err());
+
+        let long_note = MoveThreadDeviceRequest {
+            device: "server".to_owned(),
+            cwd: None,
+            branch: None,
+            worktree: None,
+            note: Some("n".repeat(2_001)),
+        };
+        assert!(long_note.validate().is_err());
     }
 }

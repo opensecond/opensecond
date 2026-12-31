@@ -1050,6 +1050,8 @@ mod tests {
         let agent = opensecond_core::agents::Agent {
             id: AgentId::parse("researcher").unwrap(),
             name: "Researcher".to_owned(),
+            avatar: None,
+            accent: None,
             persona: Some("Help".to_owned()),
             principal: "the owner".to_owned(),
             dm_room_id: Some(agent_room.id),

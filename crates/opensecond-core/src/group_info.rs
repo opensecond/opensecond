@@ -541,6 +541,8 @@ mod tests {
             id: AgentId::parse(id).unwrap(),
             name: id.to_owned(),
             role: None,
+            avatar: None,
+            accent: None,
             persona: None,
             principal: "owner".to_owned(),
             dm_room_id: Some(RoomId::new(10 + home_space)),

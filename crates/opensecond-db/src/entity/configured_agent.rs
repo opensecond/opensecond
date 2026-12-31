@@ -18,6 +18,10 @@ pub(crate) struct Model {
     pub(crate) name: String,
     /// Optional concise role subtitle (e.g. `"Architect"`).
     pub(crate) role: Option<String>,
+    /// Optional custom avatar slug or emoji shown in the unified list circle.
+    pub(crate) avatar: Option<String>,
+    /// Optional accent color token or hex string used for `@mention` tinting.
+    pub(crate) accent: Option<String>,
     /// Its system prompt; none for the default agent.
     pub(crate) persona: Option<String>,
     /// Who it works for, a display name.

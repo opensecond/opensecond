@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use jiff::Timestamp;
-use opensecond_api::chat::{ChatMessage, PinnedMessage, Quote};
+use opensecond_api::chat::{ChatMessage, MemoryAttribution, PinnedMessage, Quote};
 use opensecond_core::MessageId;
 use opensecond_core::message::{
     Author, Message, PinnedMessage as StoredPin, ReplyQuote, age_label, preview,
@@ -16,6 +16,22 @@ use opensecond_server_infra::uploads::chat_file;
 
 /// Characters of a quoted message shown in a reply's bubble.
 const QUOTE_LENGTH: usize = 160;
+
+/// Parses persisted `messages.recalled_from_json` into structured memory attributions, returning
+/// an empty list when unset or malformed.
+#[must_use]
+pub fn parse_recalled_from(raw: Option<&str>) -> Vec<MemoryAttribution> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<Vec<MemoryAttribution>>(trimmed) {
+        Ok(items) => items,
+        Err(error) => {
+            tracing::warn!(%error, "ignoring malformed recalled_from_json");
+            Vec::new()
+        }
+    }
+}
 
 /// A page of messages as the chat shows them. `quoted` holds the messages the page's replies
 /// quote (a reply whose quoted message is gone skips that quote), `message_quotes` holds ordered
@@ -81,6 +97,7 @@ pub fn chat_lines(
                     .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
                 suggested_replies: Vec::new(),
                 blocks: Vec::new(),
+                recalled_from: Vec::new(),
                 queued: false,
             }
         })
@@ -372,5 +389,20 @@ mod tests {
         assert_eq!(lines[0].quotes[0].comment.as_deref(), Some("why alpha?"));
         assert_eq!(lines[0].quotes[1].comment, None);
         assert_eq!(lines[0].quotes[2].comment, None);
+    }
+
+    #[test]
+    fn parse_recalled_from_parses_attributions_and_ignores_malformed_json() {
+        let parsed = parse_recalled_from(Some(
+            r#"[{"roomId":7,"label":"Launch thread","memoryId":"mem-1","snippet":"Ship Friday"}]"#,
+        ));
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].label, "Launch thread");
+        assert_eq!(parsed[0].room_id, Some(opensecond_api::ids::RoomId::new(7)));
+        assert_eq!(parsed[0].memory_id.as_deref(), Some("mem-1"));
+
+        assert_eq!(parse_recalled_from(Some("{not-json")), []);
+        assert_eq!(parse_recalled_from(Some("   ")), []);
+        assert_eq!(parse_recalled_from(None), []);
     }
 }
