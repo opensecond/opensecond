@@ -1,5 +1,6 @@
-import { isValidElement, memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
 import type {
   AgentRow,
   AnchorThread,
@@ -173,16 +174,35 @@ function PinBadge() {
 
 const EMPTY_BLOCKS: readonly Block[] = [];
 
-function inlineImage(url: string, alt: string): ReactNode {
+function InlineCrossfadeImage({ path, alt }: { path: string; alt: string }) {
+  const { colors } = useTheme();
+  const [loaded, setLoaded] = useState(false);
+  const handleImageSize = useCallback(() => {
+    setLoaded(true);
+  }, []);
   return (
-    <ServerImage
-      path={url}
-      thumbWidth={CHAT_THUMB_WIDTH_SINGLE}
-      style={styles.inlineImage}
-      resizeMode="contain"
-      accessibilityLabel={alt || "Picture"}
-    />
+    <View style={styles.inlineImageFrame}>
+      <ServerImage
+        path={path}
+        thumbWidth={CHAT_THUMB_WIDTH_SINGLE}
+        style={styles.inlineImage}
+        resizeMode="contain"
+        accessibilityLabel={alt || "Picture"}
+        onImageSize={handleImageSize}
+      />
+      {!loaded ? (
+        <View
+          testID="mobile-inline-image-veil"
+          pointerEvents="none"
+          style={[styles.inlineImageVeil, { backgroundColor: colors.surfaceRaised }]}
+        />
+      ) : null}
+    </View>
   );
+}
+
+function inlineImage(url: string, alt: string): ReactNode {
+  return <InlineCrossfadeImage path={url} alt={alt} />;
 }
 
 function BubbleQuotesStrip({
@@ -480,6 +500,20 @@ export const AssistantBubble = memo(function AssistantBubble({
     [parsedBlocks, decisionBlocks.length, hasIssueBlocks],
   );
   const hasTrace = messageId !== undefined && trace !== null && trace !== undefined && trace.steps > 0;
+  const foldedWorkSummary = useMemo(
+    () =>
+      hasTrace
+        ? formatFoldedWorkSummary({
+            durationMs: workedMs,
+            steps: trace.steps,
+            files: trace.files,
+            added: trace.added,
+            removed: trace.removed,
+            commands: trace.commands,
+          })
+        : null,
+    [hasTrace, workedMs, trace],
+  );
   const attachmentOnly = !words && quoteItems.length === 0 && files && files.length > 0;
   const warmLook = useWarmChat();
   const surface = warmLook ? warmAssistantSurface(chatInk(theme), rich || hasTrace) : assistantSurfaceStyle(theme, rich || hasTrace);
@@ -600,7 +634,16 @@ export const AssistantBubble = memo(function AssistantBubble({
           })}
         </Pressable>
       )}
-      {hasTrace ? <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} /> : null}
+      {hasTrace ? (
+        <View style={styles.traceGroup}>
+          {foldedWorkSummary ? (
+            <Text testID="mobile-folded-work-summary" variant="caption" tone="tertiary" numberOfLines={1}>
+              {foldedWorkSummary}
+            </Text>
+          ) : null}
+          <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} />
+        </View>
+      ) : null}
       {incidentBlock && incidentRenderer
         ? incidentRenderer({
             block: { kind: "incident_report", payload: incidentBlock },
@@ -717,7 +760,10 @@ const styles = StyleSheet.create({
   mineWideWarm: { width: "80%", alignItems: "stretch" },
   mineIncident: { width: "100%", maxWidth: "100%", alignItems: "stretch" },
   stamp: { paddingTop: 10, paddingBottom: 2 },
+  inlineImageFrame: { width: 240, height: 180, borderRadius: 12, overflow: "hidden", position: "relative" },
   inlineImage: { width: 240, height: 180, borderRadius: 12 },
+  inlineImageVeil: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0.2 },
+  traceGroup: { gap: 2 },
   pinBadge: { flexDirection: "row", alignItems: "center", gap: 4 },
   singleQuote: { alignSelf: "flex-start" },
 });

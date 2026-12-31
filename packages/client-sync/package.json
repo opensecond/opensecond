@@ -30,7 +30,8 @@
     "./needsViewModel": "./src/needsViewModel.ts",
     "./threadViewModel": "./src/threadViewModel.ts",
     "./unifiedList": "./src/unifiedList.ts",
-    "./modelPicker": "./src/modelPicker.ts"
+    "./modelPicker": "./src/modelPicker.ts",
+    "./chatMotions": "./src/chatMotions.ts"
   },
   "files": [
     "dist",
@@ -127,6 +128,10 @@
       "./modelPicker": {
         "types": "./dist/modelPicker.d.ts",
         "import": "./dist/modelPicker.js"
+      },
+      "./chatMotions": {
+        "types": "./dist/chatMotions.d.ts",
+        "import": "./dist/chatMotions.js"
       }
     }
   },

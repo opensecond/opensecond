@@ -31,6 +31,7 @@ import type {
   ThinkingStep,
   ThreadAnchor,
 } from "@/api";
+import { deriveDonePillState } from "@opensecond/client-sync/chatMotions";
 import { daysFromToday, parseInstant, shortDate, weekdayClock } from "@/format/time";
 import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { inBackground } from "@/log";
@@ -329,6 +330,8 @@ export function MessageList(props: MessageListProps) {
   const [away, setAway] = useState(false);
   const [holdingPosition, setHoldingPosition] = useState(false);
   const [unseen, setUnseen] = useState(false);
+  const [unseenCount, setUnseenCount] = useState(0);
+  const [settledWhileAway, setSettledWhileAway] = useState(false);
   const [loading, setLoading] = useState(false);
   const [earlierFailed, setEarlierFailed] = useState(false);
   const loadingEarlierRef = useRef(false);
@@ -380,7 +383,11 @@ export function MessageList(props: MessageListProps) {
       if (action.syncedInset !== undefined) keyboardInset.current = action.syncedInset;
       setAway(action.away);
       setHoldingPosition(action.holdingPosition);
-      if (action.clearUnseen) setUnseen(false);
+      if (action.clearUnseen) {
+        setUnseen(false);
+        setUnseenCount(0);
+        setSettledWhileAway(false);
+      }
       if (action.pinTimerMs === null) {
         clearTimeout(pinTimer.current);
         pinTimer.current = undefined;
@@ -448,6 +455,8 @@ export function MessageList(props: MessageListProps) {
     setAway(false);
     setHoldingPosition(false);
     setUnseen(false);
+    setUnseenCount(0);
+    setSettledWhileAway(false);
     setToGo({ animated, roomReset });
   };
   const [sentFor, setSentFor] = useState(pending);
@@ -638,12 +647,42 @@ export function MessageList(props: MessageListProps) {
   // One-tap answers show only under the newest message, and hide the moment something of yours is on its way.
   const quickId = quickRepliesOf(displayChat, pending !== undefined && !delivered)?.id ?? null;
 
-  const latest = useMemo(() => displayChat?.findLast((m) => !m.mine && !m.event)?.id, [displayChat]);
+  const latestAssistant = useMemo(() => displayChat?.findLast((m) => !m.mine && !m.event), [displayChat]);
+  const latest = latestAssistant?.id;
   const seenLatest = useRef(latest);
+  const wasWorkingRef = useRef(working);
   useEffect(() => {
-    if (latest !== seenLatest.current && (away || holdingPosition)) setUnseen(true);
+    if (latest !== seenLatest.current && (away || holdingPosition)) {
+      const prevId = seenLatest.current;
+      let added = 1;
+      if (displayChat && prevId !== undefined) {
+        const prevIdx = displayChat.findIndex((m) => m.id === prevId);
+        if (prevIdx >= 0) {
+          const arrivals = displayChat.slice(prevIdx + 1).filter((m) => !m.mine && !m.event).length;
+          if (arrivals > 0) added = arrivals;
+        }
+      }
+      setUnseen(true);
+      setUnseenCount((prev) => prev + added);
+    }
     seenLatest.current = latest;
-  }, [latest, away, holdingPosition]);
+  }, [latest, away, holdingPosition, displayChat]);
+  useEffect(() => {
+    if (wasWorkingRef.current && !working && (away || holdingPosition)) {
+      setSettledWhileAway(true);
+    }
+    wasWorkingRef.current = working;
+  }, [working, away, holdingPosition]);
+  const donePill = useMemo(
+    () =>
+      deriveDonePillState({
+        scrolledUp: away,
+        unreadSinceScroll: unseen ? Math.max(1, unseenCount) : 0,
+        lastAssistantSettled: settledWhileAway && !working,
+        lastAssistantPreview: latestAssistant?.text ?? null,
+      }),
+    [away, unseen, unseenCount, settledWhileAway, working, latestAssistant?.text],
+  );
   // At the newest, what arrives (a reply, even behind the working row, or quick replies/proposals) keeps the newest in
   // view; away, it doesn't move.
   const latestMsg = displayChat?.at(-1);
@@ -1329,20 +1368,25 @@ export function MessageList(props: MessageListProps) {
       />
       {away && (
         <Pressable
+          testID={donePill.visible ? "mobile-scrolled-up-done-pill" : undefined}
           onPress={() => goNewest(true)}
           accessibilityRole="button"
-          accessibilityLabel={unseen ? "New messages: go to the newest" : "Go to the newest message"}
+          accessibilityLabel={donePill.visible ? `${donePill.label}: go to the newest` : "Go to the newest message"}
           hitSlop={8}
           style={[
             styles.pill,
-            unseen ? styles.centre : [styles.round, { right: spacing.lg }],
+            donePill.visible ? styles.centre : [styles.round, { right: spacing.lg }],
             { bottom: insets.bottom + SCROLL_TO_BOTTOM_GAP, backgroundColor: colors.surface, borderColor: colors.border, gap: spacing.xs },
           ]}
         >
-          <Icon name="arrow-down" size={unseen ? 16 : 20} color={colors.accent} />
-          {unseen && (
+          <Icon
+            name={donePill.visible && donePill.label === "Done" ? "checkmark-circle" : "arrow-down"}
+            size={donePill.visible ? 16 : 20}
+            color={colors.accent}
+          />
+          {donePill.visible && (
             <Text variant="footnote" weight="600">
-              New messages
+              {donePill.label}
             </Text>
           )}
         </Pressable>

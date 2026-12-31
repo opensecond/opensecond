@@ -1,3 +1,4 @@
+import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, IncidentReportBlock, MessageRef } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
@@ -454,8 +455,15 @@ export function MessageBubble({
     </div>
   );
 
+  const isUploadingImages = message.id < 0 && Boolean(message.files?.some((f) => f.kind === "image"));
   const sharedAttachments = (
-    <MessageAttachments files={message.files} mine={message.mine} onOpenFile={handleFileClick} onOpenExternal={onOpenExternal} />
+    <MessageAttachments
+      files={message.files}
+      mine={message.mine}
+      uploading={isUploadingImages}
+      onOpenFile={handleFileClick}
+      onOpenExternal={onOpenExternal}
+    />
   );
 
   const sharedRefs = message.refs && message.refs.length > 0 && (
@@ -685,31 +693,49 @@ export function MessageBubble({
         />
         <div className="relative flex min-w-0 flex-1 flex-col items-start gap-0.5">
           {message.trace ? (
-            <WorkedRecap lead={turnHead} label={recapLabel(workedMs ?? null, message.trace.steps)}>
-              <RecapLine icon="list-checks">
-                {message.trace.steps} {message.trace.steps === 1 ? "step" : "steps"}
-              </RecapLine>
-              {message.trace.files > 0 && (
-                <RecapLine icon="file-text">
-                  Touched {message.trace.files} {message.trace.files === 1 ? "file" : "files"} (+{message.trace.added} −
-                  {message.trace.removed})
+            <>
+              <WorkedRecap lead={turnHead} label={recapLabel(workedMs ?? null, message.trace.steps)}>
+                <RecapLine icon="list-checks">
+                  {message.trace.steps} {message.trace.steps === 1 ? "step" : "steps"}
                 </RecapLine>
-              )}
-              {message.trace.commands > 0 && (
-                <RecapLine icon="terminal">
-                  Ran {message.trace.commands} {message.trace.commands === 1 ? "command" : "commands"}
-                </RecapLine>
-              )}
-              <button
-                type="button"
-                data-testid={`message-trace-${message.id}`}
-                onClick={() => onOpenTrace(message.id)}
-                className="inline-flex items-center gap-2 self-start text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-              >
-                <Icon name="activity" className="h-3.5 w-3.5" />
-                Inspect the trace
-              </button>
-            </WorkedRecap>
+                {message.trace.files > 0 && (
+                  <RecapLine icon="file-text">
+                    Touched {message.trace.files} {message.trace.files === 1 ? "file" : "files"} (+{message.trace.added} −
+                    {message.trace.removed})
+                  </RecapLine>
+                )}
+                {message.trace.commands > 0 && (
+                  <RecapLine icon="terminal">
+                    Ran {message.trace.commands} {message.trace.commands === 1 ? "command" : "commands"}
+                  </RecapLine>
+                )}
+                <button
+                  type="button"
+                  data-testid={`message-trace-${message.id}`}
+                  onClick={() => onOpenTrace(message.id)}
+                  className="inline-flex items-center gap-2 self-start text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+                >
+                  <Icon name="activity" className="h-3.5 w-3.5" />
+                  Inspect the trace
+                </button>
+              </WorkedRecap>
+              {(() => {
+                const folded = formatFoldedWorkSummary({
+                  durationMs: workedMs ?? null,
+                  ...message.trace,
+                });
+                return folded ? (
+                  <button
+                    type="button"
+                    data-testid="folded-work-summary"
+                    onClick={() => onOpenTrace(message.id)}
+                    className="rounded-full border border-[var(--eh-border-subtle)] px-2 py-0.5 text-caption text-[var(--eh-text-muted)] tabular-nums hover:text-[var(--eh-text)]"
+                  >
+                    {folded}
+                  </button>
+                ) : null;
+              })()}
+            </>
           ) : (
             turnHead
           )}

@@ -355,3 +355,19 @@ export {
   type ProviderFamily,
   type SearchModelHit,
 } from "./modelPicker";
+export {
+  canSendWithPendingUploads,
+  computeSliceLayout,
+  createAnswerPeekEvent,
+  deriveDonePillState,
+  formatFoldedWorkSummary,
+  hasUploadingAttachments,
+  shouldSuppressForegroundPush,
+  type AnswerPeekEvent,
+  type CreateAnswerPeekEventInput,
+  type DonePillInput,
+  type DonePillState,
+  type FoldedWorkSummaryInput,
+  type SliceLayout,
+  type UploadAttachmentLike,
+} from "./chatMotions";

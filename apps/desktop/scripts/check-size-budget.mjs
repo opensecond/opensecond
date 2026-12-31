@@ -16,9 +16,9 @@ const BUDGETS = {
   // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
   entryCssRawBytes: 124_000,
   entryCssGzipBytes: 21_500,
-  // All renderer assets including the standalone inline-styled colocated `@opensecond/ext-*/desktop` lazy chunks, lazy Phase 5 drop-in runtime extension loader, unified list / provider glyph, lazy ModelPicker + AddModelsDialog, and lazy chat dialogs chunks (+~10 KiB gzip headroom for Ubuntu CI zlib delta).
-  totalRendererRawBytes: 4_275_000,
-  totalRendererGzipBytes: 1_510_000,
+  // All renderer assets including the standalone inline-styled colocated `@opensecond/ext-*/desktop` lazy chunks, lazy Phase 5 drop-in runtime extension loader, unified list / provider glyph, lazy ModelPicker + AddModelsDialog, lazy chat dialogs, and lazy chat motions / Slices chunks (+~10 KiB gzip headroom for Ubuntu CI zlib delta).
+  totalRendererRawBytes: 4_290_000,
+  totalRendererGzipBytes: 1_520_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };

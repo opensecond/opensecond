@@ -41,6 +41,7 @@ function MountOnFirstOpen({ open, children }: { open: boolean; children: ReactNo
 const LazyRoomRightSidebarSplit = lazy(() =>
   import("@/features/chat/sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })),
 );
+const LazyAnswerPeekBanner = lazy(() => import("@/features/chat/AnswerPeekBanner.tsx").then((m) => ({ default: m.AnswerPeekBanner })));
 const LazyFileViewerPanel = lazy(() => import("@/features/fileViewer/FileViewerModal.tsx").then((m) => ({ default: m.FileViewerPanel })));
 
 function WorkspaceFileViewerHost({ children }: { children: ReactNode }) {
@@ -294,6 +295,9 @@ export function WorkspaceShell({
           <LazyImportTeammateDialog />
         </Suspense>
       )}
+      <Suspense fallback={null}>
+        <LazyAnswerPeekBanner />
+      </Suspense>
       <TaskLauncherHost />
     </div>
   );
