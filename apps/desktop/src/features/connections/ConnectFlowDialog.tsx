@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { CUSTOM_CLIENT_CALLBACK } from "@/api/connectionCallback.ts";
 import type { CatalogEntry, ConnectionFlow, ConnectionView, GroupPolicy, ImapTlsMode, SpaceView } from "@/api/types.ts";
 import { Button, Checkbox, Dialog, Icon, Input, LogoTile, OsMark, Select, cn, useToast } from "@/design-system/index.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
@@ -519,6 +520,11 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
                     </button>
                     {showCustomOauth && (
                       <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <p className="text-caption text-[var(--eh-text-muted)] sm:col-span-2">
+                          In your provider's settings, register your Home's public URL followed by{" "}
+                          <code className="break-all">{CUSTOM_CLIENT_CALLBACK}</code> as the redirect URI.
+                          Match the protocol, host and port exactly.
+                        </p>
                         <Input label="Client ID" monospace value={oauthClientId} onChange={(e) => setOauthClientId(e.target.value)} />
                         <Input
                           label="Client secret (optional)"

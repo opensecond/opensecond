@@ -217,7 +217,9 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
     store
       .getState()
       .setRoomTarget(room, { target: machine ? { machine, cwd: "." } : "auto" })
-      .catch(() => undefined);
+      .catch((err: unknown) =>
+        pushToast({ title: "Could not change the device", description: err instanceof Error ? err.message : "", tone: "danger" }),
+      );
   };
   const currentMode = modes.find((c) => c.mode === sel?.mode);
 
@@ -267,6 +269,7 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
           testId="picker-runs-on-trigger"
         >
           <div role="group" aria-label="Runs on">
+            {targetPage?.pinnable === false && <p className="mp-note">{targetPage.why || "This room runs on the server."}</p>}
             {huts.map((hut) => {
               const pinned = pinnedTo(hut.machine);
               return (
@@ -275,7 +278,7 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
                   type="button"
                   className="mp-item"
                   aria-pressed={pinned}
-                  disabled={!hut.online && !pinned}
+                  disabled={targetPage?.pinnable === false || (!hut.online && !pinned)}
                   title={hut.online ? undefined : "Offline"}
                   onClick={() => setTarget(hut.machine)}
                 >

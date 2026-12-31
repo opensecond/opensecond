@@ -834,6 +834,10 @@ describe("Connections · live server", () => {
     // Live OAuth flow (Slack)
     fireEvent.click(screen.getByTestId("connections-cat-messaging"));
     fireEvent.click(screen.getByTestId("connection-row-slack"));
+    fireEvent.click(await screen.findByText("Use your own OAuth client"));
+    expect(screen.getByText("/api/connections/oauth/callback")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Hide custom OAuth client"));
+    expect(screen.queryByText("/api/connections/oauth/callback")).toBeNull();
     fireEvent.click(await screen.findByTestId("connect-continue"));
     expect(await screen.findByTestId("connect-step-connected", undefined, { timeout: 3500 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));

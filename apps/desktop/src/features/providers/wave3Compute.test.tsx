@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type OpenSecondApiClient } from "@/api/client.ts";
 import type { ComputePolicyView, ComputePreviewResponse, SpaceView } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import BrainRuntimePopover from "@/features/chat/BrainRuntimePopover.tsx";
 import { RuntimeCapsule } from "@/features/chat/RuntimeCapsule.tsx";
 import { SettingsProvidersPane } from "@/features/providers/SettingsProvidersPane.tsx";
 import { resetComputeStore } from "@/features/providers/computeStore.ts";
@@ -72,6 +73,54 @@ function wrap(ui: React.ReactNode, store: ReturnType<typeof createWorkspaceStore
     </ThemeProvider>,
   );
 }
+
+describe("Brain runtime device selection", () => {
+  function renderDevicePicker(pinnable: boolean) {
+    const store = createWorkspaceStore({ demoMode: null });
+    store.setState({
+      setRoomTarget: vi.fn().mockRejectedValue(new Error("No runner called pc")),
+      runtime: {
+        target: {
+          room: 1,
+          target: "auto",
+          current: { label: "Server", online: true, own: false },
+          pinnable,
+          why: pinnable ? null : "Main stays on the server's machine",
+          huts: [{ machine: "pc", label: "Home", online: true }],
+        },
+        loading: false,
+        error: null,
+      },
+    });
+    wrap(
+      <BrainRuntimePopover
+        roomId={1}
+        agentId="main"
+        agentName="Main"
+        spaceId={1}
+        spaceName="Personal"
+        src={{ preview: false, client: null }}
+        onSetup={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      store,
+    );
+    return screen.getByRole("combobox", { name: "Runs on" });
+  }
+
+  it("explains why a server-only room cannot change devices", () => {
+    expect(renderDevicePicker(false)).toBeDisabled();
+    expect(screen.getByText("Main stays on the server's machine")).toBeInTheDocument();
+  });
+
+  it("reports a failed device change without replacing the current selection", async () => {
+    const picker = renderDevicePicker(true);
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: "Home" }));
+    expect(await screen.findByText("No runner called pc")).toBeInTheDocument();
+    expect(picker).toHaveTextContent("Server (auto)");
+  });
+});
 
 describe("Wave 3 Compute Policies, Space Grants, Swarm Gating & Brain RuntimeCapsule", () => {
   it("lists compute policies, surfaces 409 policy_in_use on delete, simulates Single/NativeSwarm/MacroDag, and saves Space grants", async () => {

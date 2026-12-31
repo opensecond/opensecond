@@ -444,6 +444,42 @@ describe("picker footer and fold", () => {
     { machine: "mac", label: "MacBook", online: false },
   ];
 
+  it("explains why a server-only room cannot move to an online device", async () => {
+    const store = renderCapsule(pickerClient());
+    const why = "Main stays on the server's machine";
+    act(() =>
+      store.setState({
+        runtime: {
+          target: { room: 1, target: "auto", current: { label: "Server", online: true, own: false }, pinnable: false, why, huts },
+          loading: false,
+          error: null,
+        },
+      }),
+    );
+    fireEvent.click(await screen.findByTestId("picker-runs-on-trigger"));
+    expect(screen.getByRole("button", { name: /Home \(PC\)/ })).toBeDisabled();
+    expect(screen.getByText(why)).toBeInTheDocument();
+  });
+
+  it("shows a rejected device change and keeps the previous selection", async () => {
+    const store = renderCapsule(pickerClient());
+    act(() =>
+      store.setState({
+        setRoomTarget: vi.fn().mockRejectedValue(new Error("No runner called pc")),
+        runtime: {
+          target: { room: 1, target: "auto", current: { label: "Server", online: true, own: false }, pinnable: true, huts },
+          loading: false,
+          error: null,
+        },
+      }),
+    );
+    const runs = await screen.findByTestId("picker-runs-on-trigger");
+    fireEvent.click(runs);
+    fireEvent.click(screen.getByRole("button", { name: /Home \(PC\)/ }));
+    expect(await screen.findByText("No runner called pc")).toBeInTheDocument();
+    expect(runs).toHaveAccessibleName("Runs on: Server (auto)");
+  });
+
   it("keeps access, where the room runs and Start afresh in one strip, each menu opening above it", async () => {
     const store = renderCapsule(pickerClient());
     const setRoomTarget = vi.fn().mockResolvedValue(undefined);

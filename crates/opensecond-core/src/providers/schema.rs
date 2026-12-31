@@ -291,8 +291,8 @@ const CODEX_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "models",
         title: "Models",
-        help: "Model ids offered by this Codex instance.",
-        placeholder: Some("e.g. gpt-5.4"),
+        help: "Enter model IDs available to your Codex account, with your preferred model first. If you leave this blank, the built-in list may include models your account cannot use.",
+        placeholder: Some("Model ID from Codex"),
         control: Control::List,
         scope: FieldScope::Shared,
         required: false,

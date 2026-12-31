@@ -222,14 +222,21 @@ export default function BrainRuntimePopover({ roomId, agentId, agentName, spaceI
             <Select
               label="Runs on"
               value={activeMachine}
+              disabled={saving || targetPage?.pinnable === false}
               onChange={(machine) => {
+                setSaving(true);
+                setError(null);
                 store
                   .getState()
                   .setRoomTarget(roomId, { target: machine ? { machine, cwd: "." } : "auto" })
-                  .catch(() => undefined);
+                  .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not change the device"))
+                  .finally(() => setSaving(false));
               }}
               options={huts.map((h) => ({ value: h.machine, label: h.label, disabled: !h.online && h.machine !== activeMachine }))}
             />
+            {targetPage?.pinnable === false && (
+              <p className="text-caption text-[var(--eh-text-muted)]">{targetPage.why || "This room runs on the server."}</p>
+            )}
           </div>
         </div>
       )}
