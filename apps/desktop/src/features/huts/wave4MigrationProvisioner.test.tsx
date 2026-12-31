@@ -702,7 +702,9 @@ describe("Wave 4 · HutsPage, SettingsDevicesPane & YourComputer live integratio
     await store.getState().connect({ primaryUrl: "http://127.0.0.1:18990", accessToken: "tok" });
 
     expect(await screen.findByTestId("huts-companion-health")).toBeInTheDocument();
-    expect(screen.getByTestId("huts-hands-status")).toHaveTextContent("Idle 15s");
+    await waitFor(() => {
+      expect(screen.getByTestId("huts-hands-status")).toHaveTextContent("Idle 15s");
+    });
     expect(screen.getByTestId("huts-runner-health-laptop-1")).toHaveTextContent("Work Laptop");
     expect(screen.getByTestId("huts-provision-runs")).toHaveTextContent("os-cloud-1");
 
