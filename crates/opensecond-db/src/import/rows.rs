@@ -738,6 +738,9 @@ impl ImportStore {
                 group_brief_version: Set(0),
                 group_brief_updated_by: Set(None),
                 lead_agent_id: Set(None),
+                active_speaker_agent_id: Set(None),
+                handover_pending: Set(false),
+                handover_note: Set(None),
             });
             room::Entity::insert_many(models)
                 .on_conflict(
@@ -830,6 +833,7 @@ impl ImportStore {
                 hop: NotSet,
                 run_id: NotSet,
                 client_id: NotSet,
+                recalled_from_json: NotSet,
             });
             message::Entity::insert_many(models).exec(&self.txn).await?;
         }

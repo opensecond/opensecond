@@ -2,7 +2,7 @@
 
 use opensecond_core::message::{Author, HistoryQuery, Message, NewMessage, PAGE_SIZE, ReplyQuote};
 use opensecond_core::{FileId, MessageId, RoomId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use jiff::Timestamp;
 use sea_orm::sea_query::Expr;
@@ -247,6 +247,97 @@ impl MessageStore {
             .filter(message::Column::Id.eq(id.get()))
             .exec(&self.conn)
             .await?;
+        Ok(())
+    }
+
+    /// Loads the persisted `recalled_from_json` payload for a single message, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn recalled_from(&self, id: MessageId) -> Result<Option<String>, DbError> {
+        let row = message::Entity::find_by_id(id.get())
+            .select_only()
+            .column(message::Column::RecalledFromJson)
+            .into_tuple::<Option<String>>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row.flatten())
+    }
+
+    /// Loads persisted `recalled_from_json` payloads for `ids` in a single query, returning only
+    /// messages where `recalled_from_json IS NOT NULL`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn recalled_from_for_messages(
+        &self,
+        ids: &[MessageId],
+    ) -> Result<HashMap<MessageId, String>, DbError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let raw_ids: Vec<i64> = ids.iter().map(|id| id.get()).collect();
+        let rows = message::Entity::find()
+            .select_only()
+            .column(message::Column::Id)
+            .column(message::Column::RecalledFromJson)
+            .filter(message::Column::Id.is_in(raw_ids))
+            .filter(message::Column::RecalledFromJson.is_not_null())
+            .into_tuple::<(i64, Option<String>)>()
+            .all(&self.read_conn)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, raw)| raw.map(|json| (MessageId::new(id), json)))
+            .collect())
+    }
+
+    /// Persists or clears the JSON-serialized `MemoryAttribution` list on an existing message row.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn set_recalled_from(
+        &self,
+        id: MessageId,
+        recalled_from_json: Option<&str>,
+    ) -> Result<(), DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let room_id = message::Entity::find_by_id(id.get())
+            .select_only()
+            .column(message::Column::RoomId)
+            .into_tuple::<i64>()
+            .one(&txn)
+            .await?;
+        let updated = message::Entity::update_many()
+            .col_expr(
+                message::Column::RecalledFromJson,
+                Expr::value(recalled_from_json.map(str::to_owned)),
+            )
+            .filter(message::Column::Id.eq(id.get()))
+            .exec(&txn)
+            .await?;
+        if updated.rows_affected > 0
+            && let Some(rid) = room_id
+        {
+            let room = RoomId::new(rid);
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, room).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Message,
+                    id.get().to_string(),
+                    Some(room),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    Timestamp::now(),
+                ),
+            )
+            .await?;
+        }
+        txn.commit().await?;
         Ok(())
     }
 

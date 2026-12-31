@@ -9190,6 +9190,190 @@
         ]
       }
     },
+    "/api/threads/{id}/move-device": {
+      "post": {
+        "tags": [
+          "threads"
+        ],
+        "summary": "Moves a bounded Thread's execution target to another device (`\"server\"` or a paired runner\nmachine), quiescing any active turn and persisting a durable handover note.",
+        "operationId": "move_thread_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Canonical thread id, handle, or legacy task/session ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveThreadDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Thread moved with durable handover pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveThreadDeviceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid device, folder, or non-pinnable thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied by scope or compute grant containment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/messages/{id}/actions/{action_id}": {
+      "post": {
+        "tags": [
+          "state"
+        ],
+        "summary": "Resolves an inline `action_prompt` block button on a chat message.",
+        "operationId": "resolve_action_prompt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The message id holding the action prompt block",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "action_id",
+            "in": "path",
+            "description": "The chosen action button identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveActionPromptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The resolved action prompt block",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveActionPromptResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message id, action id, or request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such message, action prompt block, or action id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Action prompt was already resolved to a different action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/threads/{id}/work/stage": {
       "post": {
         "tags": [
@@ -14489,6 +14673,72 @@
           },
           "422": {
             "description": "An external-principal Agent cannot belong to the Personal Space (`external_principal_personal_space_forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/agents/hatch": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "Zero-form bot creation from a single natural-language prompt. Creates the agent with its own\nprivate DM room, persists avatar/accent appearance, and optionally posts an inline\n`bot_hatched` card into `roomId`.",
+        "operationId": "hatch_agent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HatchAgentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The newly hatched bot and confirmation card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HatchAgentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Blank/invalid prompt or invalid spaceId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in device (in either auth mode)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Target roomId not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -28632,6 +28882,72 @@
           "install_agent"
         ]
       },
+      "ActionPromptBlock": {
+        "type": "object",
+        "description": "Lightweight inline prompt card offering one or more tappable actions.",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Concise prompt sentence shown above the buttons."
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionPromptButton"
+            },
+            "description": "Tappable action buttons."
+          },
+          "resolvedActionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Action id chosen once resolved, when answered."
+          },
+          "resolvedLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display label of the chosen action once resolved."
+          }
+        }
+      },
+      "ActionPromptButton": {
+        "type": "object",
+        "description": "One tappable button inside an inline [`ActionPromptBlock`].",
+        "required": [
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable action identifier sent to `POST /api/messages/{id}/actions/{action_id}`."
+          },
+          "label": {
+            "type": "string",
+            "description": "Short button label shown in chat."
+          },
+          "style": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional visual emphasis (`\"primary\"`, `\"secondary\"`, or `\"danger\"`)."
+          },
+          "replyText": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional reply text posted back into the room when tapped."
+          }
+        }
+      },
       "ActivityStep": {
         "type": "object",
         "description": "One step of a thread's activity.",
@@ -32543,6 +32859,61 @@
           }
         }
       },
+      "BotHatchedBlock": {
+        "type": "object",
+        "description": "Lightweight inline card confirming a newly hatched bot.",
+        "required": [
+          "agentId",
+          "name",
+          "purpose"
+        ],
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "description": "Newly created bot's agent id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name of the new bot."
+          },
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional avatar slug or emoji."
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional accent color token or hex string."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "Concise one-line description of what the bot does."
+          },
+          "dmRoomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Optional 1:1 DM room id for the newly hatched bot."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suggestedConnector": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional connector id suggested to connect next."
+          }
+        }
+      },
       "BranchTaskReply": {
         "type": "object",
         "description": "`POST /api/messages/{id}/branch`'s reply.",
@@ -34766,6 +35137,13 @@
               "$ref": "#/components/schemas/MessageBlock"
             },
             "description": "Structured interactive cards attached to this message. Sent only when there are some."
+          },
+          "recalledFrom": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryAttribution"
+            },
+            "description": "Structured memory provenance shown as a subtle tappable `\"Remembered from <label>\"` line."
           },
           "queued": {
             "type": "boolean",
@@ -46326,6 +46704,72 @@
           "demote"
         ]
       },
+      "HatchAgentRequest": {
+        "type": "object",
+        "description": "`POST /api/agents/hatch`: zero-form bot creation from a single natural-language prompt.",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Natural-language description of the bot to hatch."
+          },
+          "spaceId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional owning Space id (defaults to Personal Space when omitted)."
+          },
+          "roomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Optional room where the inline `BotHatched` card should be posted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HatchAgentResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/agents/hatch`.",
+        "required": [
+          "agent",
+          "dmRoomId",
+          "block"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRow",
+            "description": "State row for the newly hatched agent."
+          },
+          "dmRoomId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Private 1:1 DM room id created for the bot."
+          },
+          "block": {
+            "$ref": "#/components/schemas/BotHatchedBlock",
+            "description": "Inline confirmation card payload."
+          },
+          "messageId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "Posted chat message id when `roomId` was supplied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "description": "`GET /health`'s answer: `{ ok: true, lag, apiVersion, minApiVersion }`. The route needs no\nsign-in.",
@@ -53417,6 +53861,44 @@
           }
         }
       },
+      "MemoryAttribution": {
+        "type": "object",
+        "description": "Structured provenance showing where a recalled memory originated (`\"Remembered from <label>\"`).",
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "roomId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomId",
+                "description": "Source room or thread id where the recalled memory originated, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "type": "string",
+            "description": "Concise display label shown in `\"Remembered from <label>\"`."
+          },
+          "memoryId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional recalled memory or episode identifier."
+          },
+          "snippet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional short excerpt shown when inspecting the attribution."
+          }
+        }
+      },
       "MemoryCognitionSummaryView": {
         "type": "object",
         "description": "Summary counters for `opensecond-ground` and `opensecond-revision` inside `MemoryPlugin`.",
@@ -55700,6 +56182,60 @@
             ],
             "properties": {
               "kind": {
+                "type": "string",
+                "enum": [
+                  "action_prompt"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/ActionPromptBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "spawned_thread"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/SpawnedThreadBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bot_hatched"
+                ]
+              },
+              "payload": {
+                "$ref": "#/components/schemas/BotHatchedBlock"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "payload"
+            ],
+            "properties": {
+              "kind": {
                 "type": "string"
               },
               "payload": {}
@@ -56052,6 +56588,82 @@
           "task": {
             "$ref": "#/components/schemas/TaskId",
             "description": "The task it works for from now on."
+          }
+        }
+      },
+      "MoveThreadDeviceRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/threads/{id}/move-device`.",
+        "required": [
+          "device"
+        ],
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Target device identifier (`\"server\"` for Cloud or a paired runner machine name)."
+          },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional working directory path on the target device."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional git branch to check out or target on the new device."
+          },
+          "worktree": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Optional flag requesting a fresh isolated git worktree on the target device."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional handover note preserved durably on the thread room."
+          }
+        }
+      },
+      "MoveThreadDeviceResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/threads/{id}/move-device`.",
+        "required": [
+          "threadId",
+          "targetDevice",
+          "quiescedTurn",
+          "handoverPending"
+        ],
+        "properties": {
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "Canonical thread room id."
+          },
+          "previousDevice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Previously bound device identifier, when one was recorded."
+          },
+          "targetDevice": {
+            "type": "string",
+            "description": "Target device identifier after the move request."
+          },
+          "quiescedTurn": {
+            "type": "boolean",
+            "description": "Whether an active turn on the previous device was quiesced."
+          },
+          "handoverPending": {
+            "type": "boolean",
+            "description": "Whether a durable handover remains pending until the next turn completes on `targetDevice`."
           }
         }
       },
@@ -64290,6 +64902,49 @@
           }
         }
       },
+      "ResolveActionPromptRequest": {
+        "type": "object",
+        "description": "`POST /api/messages/{id}/actions/{action_id}`: resolves an inline [`ActionPromptBlock`].",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional resolved button label override echoed onto the card."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional short user note captured when resolving the prompt."
+          }
+        }
+      },
+      "ResolveActionPromptResponse": {
+        "type": "object",
+        "description": "Response body for `POST /api/messages/{id}/actions/{action_id}`.",
+        "required": [
+          "messageId",
+          "actionId",
+          "block"
+        ],
+        "properties": {
+          "messageId": {
+            "$ref": "#/components/schemas/MessageId",
+            "description": "The message holding the resolved action prompt block."
+          },
+          "actionId": {
+            "type": "string",
+            "description": "The action button identifier that was resolved."
+          },
+          "block": {
+            "$ref": "#/components/schemas/ActionPromptBlock",
+            "description": "The updated action prompt block payload."
+          }
+        }
+      },
       "ResolveDuplicateRequest": {
         "type": "object",
         "description": "Request body for `POST /api/issues/resolve-duplicate`.",
@@ -69130,6 +69785,50 @@
               "$ref": "#/components/schemas/SpaceView"
             },
             "description": "The Spaces."
+          }
+        }
+      },
+      "SpawnedThreadBlock": {
+        "type": "object",
+        "description": "Lightweight inline card pointing to a thread spawned from the conversation.",
+        "required": [
+          "threadId",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "threadId": {
+            "$ref": "#/components/schemas/RoomId",
+            "description": "The spawned bounded thread's room id."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short display title of the spawned thread."
+          },
+          "status": {
+            "type": "string",
+            "description": "Concise live status word (`\"running\"`, `\"done\"`, `\"blocked\"`, etc.)."
+          },
+          "agentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional assigned bot id."
+          },
+          "agentName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional assigned bot display name."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional single-line summary shown under the title."
           }
         }
       },

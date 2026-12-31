@@ -43,6 +43,8 @@ pub(crate) async fn agent_in_own_room(db: &Database, id: &str) -> Agent {
         escalation_note: None,
         max_concurrent_threads: 4,
         role: None,
+        avatar: None,
+        accent: None,
         notification_mode: opensecond_core::room_notifications::NotificationMode::All,
     };
     db.agents().create(&agent, at(0)).await.unwrap();
@@ -502,6 +504,8 @@ async fn an_agent_made_with_a_room_of_its_own_gets_one() {
         escalation_note: None,
         max_concurrent_threads: 4,
         role: None,
+        avatar: None,
+        accent: None,
         notification_mode: opensecond_core::room_notifications::NotificationMode::All,
     };
     let made = agents.create_in_new_room(&asked, at(0)).await.unwrap();
@@ -714,6 +718,8 @@ fn scoped_agent(
         escalation_note: None,
         max_concurrent_threads: 4,
         role: None,
+        avatar: None,
+        accent: None,
         notification_mode: opensecond_core::room_notifications::NotificationMode::All,
     }
 }

@@ -9,9 +9,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::canonical_threads::{
-    AssignThreadRequest, AssignThreadResponse, CreateThreadRequest, SendNowThreadReply,
-    SendNowThreadRequest, SendThreadMessageReply, SendThreadMessageRequest, ThreadDetail,
-    ThreadListQuery, ThreadListResponse, UpdateThreadRequest, UpdateThreadWorkRequest,
+    AssignThreadRequest, AssignThreadResponse, CreateThreadRequest, MoveThreadDeviceRequest,
+    MoveThreadDeviceResponse, SendNowThreadReply, SendNowThreadRequest, SendThreadMessageReply,
+    SendThreadMessageRequest, ThreadDetail, ThreadListQuery, ThreadListResponse,
+    UpdateThreadRequest, UpdateThreadWorkRequest,
 };
 use opensecond_api::error::ErrorBody;
 use opensecond_core::RoomId;
@@ -468,6 +469,53 @@ pub(super) async fn assign(
         Err(error) => return error.into_response(),
     };
     match Box::pin(app.canonical_threads().assign(&id_ref, req, caller)).await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(error) => respond_error(error),
+    }
+}
+
+/// Moves a bounded Thread's execution target to another device (`"server"` or a paired runner
+/// machine), quiescing any active turn and persisting a durable handover note.
+#[utoipa::path(
+    post,
+    path = "/api/threads/{id}/move-device",
+    tag = "threads",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "Canonical thread id, handle, or legacy task/session ref")),
+    request_body = MoveThreadDeviceRequest,
+    responses(
+        (status = 200, description = "Thread moved with durable handover pending", body = MoveThreadDeviceResponse),
+        (status = 400, description = "Invalid device, folder, or non-pinnable thread", body = ErrorBody),
+        (status = 401, description = "No signed-in device", body = ErrorBody),
+        (status = 403, description = "Access denied by scope or compute grant containment", body = ErrorBody),
+        (status = 404, description = "Thread not found", body = ErrorBody),
+    )
+)]
+pub(super) async fn move_thread_device(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let caller = match parse_caller_scope(&headers) {
+        Ok(scope) => scope,
+        Err(error) => return respond_error(error),
+    };
+    let Ok(Path(id_ref)) = path else {
+        return respond_error(CanonicalThreadError::Refused(
+            "invalid thread id".to_owned(),
+        ));
+    };
+    let req = match body.and_then(|JsonBody(value)| Valid::<MoveThreadDeviceRequest>::check(value))
+    {
+        Ok(Valid(req)) => req,
+        Err(error) => return error.into_response(),
+    };
+    match Box::pin(app.canonical_threads().move_device(&id_ref, req, caller)).await {
         Ok(reply) => Json(reply).into_response(),
         Err(error) => respond_error(error),
     }

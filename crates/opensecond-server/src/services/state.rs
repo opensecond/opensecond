@@ -15,8 +15,8 @@ use opensecond_core::task::Owner;
 use opensecond_core::upload::StoredFile;
 use opensecond_core::{Clock, MessageId, RoomId};
 use opensecond_db::{
-    DbError, LogStore, MessageBlockStore, MessageProposalStore, MessageRefStore, MessageTraceStore,
-    RoomLine, RoomStore, SnapshotStore, SuggestedReplyStore,
+    DbError, LogStore, MessageBlockStore, MessageProposalStore, MessageRefStore, MessageStore,
+    MessageTraceStore, RoomLine, RoomStore, SnapshotStore, SuggestedReplyStore,
 };
 
 use crate::config::AuthMode;
@@ -116,6 +116,8 @@ pub struct Sections {
     pub log: LogStore,
     /// `awareness`: how fresh each source is.
     pub awareness: AwarenessService,
+    /// Message rows for batched metadata lookups (e.g. `recalled_from_json`).
+    pub messages: MessageStore,
     /// The chips on `chat`'s answers.
     pub refs: MessageRefStore,
     /// The trace summaries on `chat`'s answers.
@@ -1064,6 +1066,7 @@ impl StateService {
             &snapshot.pinned_ids,
             now,
         );
+        crate::services::sync::fill_recalled_from(&self.sections.messages, &mut chat).await;
         let all_ids: Vec<MessageId> = chat
             .iter()
             .map(|line| crate::convert::message_from_api(line.id))

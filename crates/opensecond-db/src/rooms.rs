@@ -738,6 +738,107 @@ impl RoomStore {
         Ok(from_row(updated)?)
     }
 
+    /// Returns the room's sticky `active_speaker_agent_id` for follow-up turns, if set.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn active_speaker(&self, id: RoomId) -> Result<Option<String>, DbError> {
+        let row = room::Entity::find_by_id(id.get())
+            .select_only()
+            .column(room::Column::ActiveSpeakerAgentId)
+            .into_tuple::<Option<String>>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row.flatten())
+    }
+
+    /// Returns whether a durable device handover is pending for `id`, along with its optional note.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn handover(&self, id: RoomId) -> Result<(bool, Option<String>), DbError> {
+        let row = room::Entity::find_by_id(id.get())
+            .select_only()
+            .column(room::Column::HandoverPending)
+            .column(room::Column::HandoverNote)
+            .into_tuple::<(bool, Option<String>)>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row.unwrap_or((false, None)))
+    }
+
+    /// Sets or clears a room's sticky `active_speaker_agent_id` for follow-up turns.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] or [`RoomStoreError::Db`].
+    pub async fn set_active_speaker(
+        &self,
+        id: RoomId,
+        agent_id: Option<&str>,
+    ) -> Result<Room, RoomStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let space_id = SpaceId::new(row.space_id);
+        let mut active = row.into_active_model();
+        active.active_speaker_agent_id = Set(agent_id.map(str::to_owned));
+        let updated = active.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                id.get().to_string(),
+                Some(id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(from_row(updated)?)
+    }
+
+    /// Sets or clears a room's durable device handover flag and optional note.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] or [`RoomStoreError::Db`].
+    pub async fn set_handover(
+        &self,
+        id: RoomId,
+        pending: bool,
+        note: Option<&str>,
+    ) -> Result<Room, RoomStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let space_id = SpaceId::new(row.space_id);
+        let mut active = row.into_active_model();
+        active.handover_pending = Set(pending);
+        active.handover_note = Set(note.map(str::to_owned));
+        let updated = active.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                id.get().to_string(),
+                Some(id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(from_row(updated)?)
+    }
+
     /// Counts non-archived bounded child Threads directly nested under `parent`.
     ///
     /// # Errors

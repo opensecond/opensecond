@@ -1531,6 +1531,8 @@ mod tests {
             max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
             role: None,
             notification_mode: opensecond_core::room_notifications::NotificationMode::All,
+            avatar: None,
+            accent: None,
         };
         let specialist = db
             .agents()

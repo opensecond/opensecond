@@ -55,6 +55,7 @@ pub(crate) fn chat_message_from_stored(
             .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str())),
         suggested_replies: Vec::new(),
         blocks,
+        recalled_from: Vec::new(),
         queued: false,
     }
 }

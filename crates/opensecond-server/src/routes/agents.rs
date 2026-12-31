@@ -16,9 +16,11 @@ use opensecond_api::agents::{
     AccountsRequest, AddAgentToGroupRequest, AgentChange, AgentDmRequest, AgentDmResponse,
     AgentInfoResponse, AgentInfoUpdateRequest, AgentPage, AgentSupervisionActionRequest,
     AgentSupervisionActionResponse, AgentSupervisionChange, AgentsPage, AgentsQuery, Approver,
-    ApproverChange, ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest, NewAgent,
-    PoliciesRequest, ToolsRequest, TrustedRequestersPage,
+    ApproverChange, ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest,
+    HatchAgentRequest, HatchAgentResponse, NewAgent, PoliciesRequest, ToolsRequest,
+    TrustedRequestersPage,
 };
+use opensecond_api::chat::{BotHatchedBlock, MessageBlock};
 use opensecond_api::error::ErrorBody;
 
 use crate::app::AppState;
@@ -221,6 +223,394 @@ pub(super) async fn create(
     }
     app.notify_onboarding_changed().await;
     Ok(Json(page))
+}
+
+/// Deterministic zero-I/O blueprint synthesized from a one-sentence bot prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BotBlueprint {
+    pub(super) name: String,
+    pub(super) base_slug: String,
+    pub(super) avatar: String,
+    pub(super) accent: String,
+    pub(super) purpose: String,
+    pub(super) instructions: String,
+    pub(super) suggested_connector: Option<String>,
+}
+
+type DomainPreset<'a> = (&'a [&'a str], &'a str, &'a str, &'a str, Option<&'a str>);
+
+const DOMAIN_PRESETS: &[DomainPreset<'_>] = &[
+    (
+        &[
+            "stripe", "churn", "billing", "invoice", "revenue", "payment",
+        ],
+        "Stripe Watch",
+        "credit-card",
+        "#10b981",
+        Some("stripe"),
+    ),
+    (
+        &[
+            "github",
+            "pr",
+            "pull request",
+            "ci",
+            "commit",
+            "repo",
+            "deploy",
+        ],
+        "PR Reviewer",
+        "code",
+        "#6366f1",
+        Some("github"),
+    ),
+    (
+        &["gmail", "email", "inbox", "mail", "newsletter"],
+        "Inbox Helper",
+        "mail",
+        "#ef4444",
+        Some("gmail"),
+    ),
+    (
+        &["slack", "standup", "channel"],
+        "Slack Digest",
+        "message-square",
+        "#8b5cf6",
+        Some("slack"),
+    ),
+    (
+        &["linear", "ticket", "issue", "backlog", "sprint"],
+        "Issue Triage",
+        "check-square",
+        "#3b82f6",
+        Some("linear"),
+    ),
+    (
+        &["calendar", "meeting", "schedule", "reminder"],
+        "Calendar Bot",
+        "calendar",
+        "#f59e0b",
+        Some("calendar"),
+    ),
+    (
+        &["notion", "wiki", "docs", "notes", "knowledge"],
+        "Docs Helper",
+        "file-text",
+        "#64748b",
+        Some("notion"),
+    ),
+    (
+        &["postgres", "sql", "database", "query", "analytics"],
+        "DB Monitor",
+        "database",
+        "#0ea5e9",
+        Some("postgres"),
+    ),
+    (
+        &["health", "workout", "sleep", "fitness", "habit"],
+        "Health Coach",
+        "heart",
+        "#ec4899",
+        None,
+    ),
+];
+
+const STOP_WORDS: &[&str] = &[
+    "a",
+    "an",
+    "the",
+    "my",
+    "our",
+    "your",
+    "me",
+    "us",
+    "bot",
+    "agent",
+    "helper",
+    "assistant",
+    "that",
+    "which",
+    "who",
+    "to",
+    "and",
+    "or",
+    "for",
+    "of",
+    "on",
+    "in",
+    "at",
+    "with",
+    "from",
+    "about",
+    "into",
+    "when",
+    "whenever",
+    "create",
+    "make",
+    "build",
+    "new",
+];
+
+fn matches_keyword(lower: &str, keyword: &str) -> bool {
+    if keyword.contains(' ') {
+        return lower.contains(keyword);
+    }
+    lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word == keyword)
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+fn slugify(text: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in text.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            out.push(lower);
+            prev_dash = false;
+        } else if !out.is_empty() && !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "bot".to_owned()
+    } else {
+        truncate_chars(trimmed, 36).trim_end_matches('-').to_owned()
+    }
+}
+
+fn title_case_word(word: &str) -> String {
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = first.to_uppercase().collect::<String>();
+    out.push_str(&chars.as_str().to_lowercase());
+    out
+}
+
+fn derive_fallback_name(prompt: &str) -> String {
+    let words: Vec<String> = prompt
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .filter(|w| !STOP_WORDS.contains(&w.to_ascii_lowercase().as_str()))
+        .take(2)
+        .map(title_case_word)
+        .collect();
+    if words.is_empty() {
+        "Helper Bot".to_owned()
+    } else {
+        truncate_chars(&words.join(" "), 32).trim().to_owned()
+    }
+}
+
+/// Synthesizes a concise name, slug, avatar icon token, accent color, purpose, instructions, and
+/// optional connector hint from a single natural-language prompt (zero I/O).
+pub(super) fn synthesize_bot_blueprint(prompt: &str) -> BotBlueprint {
+    let single_line = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = single_line.to_ascii_lowercase();
+    let matched = DOMAIN_PRESETS
+        .iter()
+        .find(|(keywords, ..)| keywords.iter().any(|kw| matches_keyword(&lower, kw)));
+    let (name, avatar, accent, suggested_connector) = match matched {
+        Some((_, preset_name, icon, color, connector)) => (
+            truncate_chars(preset_name, 32),
+            (*icon).to_owned(),
+            (*color).to_owned(),
+            (*connector).map(str::to_owned),
+        ),
+        None => (
+            derive_fallback_name(&single_line),
+            "sparkles".to_owned(),
+            "#0ea5e9".to_owned(),
+            None,
+        ),
+    };
+    let base_slug = slugify(&name);
+    let purpose = truncate_chars(&single_line, 200);
+    let instructions = format!(
+        "You are {name}, a focused specialist assistant. Your purpose: {single_line}. \
+         Stay concise, proactive, and grounded in verified facts."
+    );
+    BotBlueprint {
+        name,
+        base_slug,
+        avatar,
+        accent,
+        purpose,
+        instructions,
+        suggested_connector,
+    }
+}
+
+fn unique_agent_slug(base: &str, existing: &[opensecond_core::agents::Agent]) -> String {
+    let is_taken = |candidate: &str| {
+        candidate == "main"
+            || candidate == opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID
+            || existing.iter().any(|a| a.id.as_str() == candidate)
+    };
+    let clean_base = slugify(base);
+    if !is_taken(&clean_base) {
+        return clean_base;
+    }
+    for n in 2_u32..10_000 {
+        let suffix = format!("-{n}");
+        let max_prefix = 40_usize.saturating_sub(suffix.len());
+        let prefix = truncate_chars(&clean_base, max_prefix);
+        let candidate = format!("{}{suffix}", prefix.trim_end_matches('-'));
+        if !is_taken(&candidate) {
+            return candidate;
+        }
+    }
+    format!("{}-{}", truncate_chars(&clean_base, 28), 10_000)
+}
+
+fn hatched_new_agent(slug: &str, blueprint: &BotBlueprint, space_id: Option<i64>) -> NewAgent {
+    NewAgent {
+        id: opensecond_api::ids::ConfiguredAgentId::new(slug),
+        name: blueprint.name.clone(),
+        role: Some(truncate_chars(&blueprint.purpose, 80)),
+        persona: Some(blueprint.instructions.clone()),
+        principal: "the owner".to_owned(),
+        room: None,
+        dm_room_id: None,
+        create_dm_room: Some(true),
+        max_concurrent_threads: None,
+        home_space: space_id,
+        principal_kind: None,
+        brain: None,
+        project: None,
+        spend_cap: None,
+        enabled: true,
+        worker_shell: false,
+        reports_to: None,
+        budget_limit_cents: None,
+        visibility_mode: None,
+        escalation_policy: None,
+        notification_mode: None,
+    }
+}
+
+async fn post_hatched_card(
+    app: &AppState,
+    room_id: opensecond_core::RoomId,
+    name: &str,
+    block: &BotHatchedBlock,
+) -> Option<opensecond_api::ids::MessageId> {
+    let blocks = [MessageBlock::BotHatched(Box::new(block.clone()))];
+    match app
+        .talk()
+        .post_assistant_message(room_id, format!("Created {name}."), &blocks, &[])
+        .await
+    {
+        Ok(posted) => {
+            app.sync().publish_room(room_id, None, false).await;
+            Some(posted.id)
+        }
+        Err(error) => {
+            tracing::warn!(%room_id, %error, "failed posting BotHatched card");
+            None
+        }
+    }
+}
+
+/// Zero-form bot creation from a single natural-language prompt. Creates the agent with its own
+/// private DM room, persists avatar/accent appearance, and optionally posts an inline
+/// `bot_hatched` card into `roomId`.
+#[utoipa::path(
+    post,
+    path = "/api/agents/hatch",
+    tag = "agents",
+    security(("bearer" = [])),
+    request_body = HatchAgentRequest,
+    responses(
+        (status = 201, description = "The newly hatched bot and confirmation card", body = HatchAgentResponse),
+        (status = 400, description = "Blank/invalid prompt or invalid spaceId", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "Target roomId not found", body = ErrorBody),
+    )
+)]
+pub(super) async fn hatch_agent(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    body: Result<Valid<HatchAgentRequest>, Invalid>,
+) -> Result<(StatusCode, Json<HatchAgentResponse>), Failure> {
+    let body = signed_in_with(device, body)?;
+    let prompt = body.prompt.trim();
+    if prompt.is_empty() {
+        return Err(Failure::Agents(AgentServiceError::Refused(
+            "prompt must not be blank".to_owned(),
+        )));
+    }
+    let target_room = if let Some(room_api) = body.room_id {
+        let room_id = opensecond_core::RoomId::new(room_api.get());
+        if app.rooms().store().get(room_id).await?.is_none() {
+            return Err(Failure::Agents(AgentServiceError::NotFound(format!(
+                "no room {room_id}"
+            ))));
+        }
+        Some(room_id)
+    } else {
+        None
+    };
+
+    let blueprint = synthesize_bot_blueprint(prompt);
+    let existing = app.agents().store().list().await?;
+    let slug = unique_agent_slug(&blueprint.base_slug, &existing);
+    let new_agent = hatched_new_agent(&slug, &blueprint, body.space_id);
+    let page = app.agents().create(&new_agent).await?;
+    let agent_id = opensecond_core::agents::AgentId::parse(page.agent.id.as_str())
+        .map_err(|err| Failure::Agents(AgentServiceError::Refused(err.to_string())))?;
+    app.agents()
+        .store()
+        .set_appearance(
+            &agent_id,
+            Some(&blueprint.avatar),
+            Some(&blueprint.accent),
+            app.clock().now(),
+        )
+        .await
+        .map_err(|err| Failure::Agents(err.into()))?;
+    app.sync().publish_agent(agent_id.as_str(), false).await;
+
+    let agent_row = app.agents().row_for(&agent_id).await?.ok_or_else(|| {
+        Failure::Agents(AgentServiceError::NotFound(format!("no agent {agent_id}")))
+    })?;
+    let dm_room_id = agent_row.dm_room_id.ok_or_else(|| {
+        Failure::Agents(AgentServiceError::Refused(
+            "hatched agent did not receive a DM room".to_owned(),
+        ))
+    })?;
+    let block = BotHatchedBlock {
+        agent_id: agent_id.as_str().to_owned(),
+        name: blueprint.name.clone(),
+        avatar: Some(blueprint.avatar),
+        accent: Some(blueprint.accent),
+        purpose: blueprint.purpose,
+        dm_room_id: Some(dm_room_id),
+        suggested_connector: blueprint.suggested_connector,
+    };
+    let message_id = match target_room {
+        Some(room_id) => post_hatched_card(&app, room_id, &blueprint.name, &block).await,
+        None => None,
+    };
+
+    app.notify_onboarding_changed().await;
+    Ok((
+        StatusCode::CREATED,
+        Json(HatchAgentResponse {
+            agent: agent_row,
+            dm_room_id,
+            block,
+            message_id,
+        }),
+    ))
 }
 
 /// Reads an Agent's private `direct` DM room id without creating one.
@@ -867,5 +1257,58 @@ fn agent_info_response(
             tracing::error!(%error, "an Agent Info request failed");
             ApiError::Internal.into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod hatch_tests {
+    use super::*;
+
+    #[test]
+    fn synthesize_bot_blueprint_matches_domain_presets() {
+        let stripe = synthesize_bot_blueprint("Watch my Stripe account and alert me on churn");
+        assert_eq!(stripe.name, "Stripe Watch");
+        assert_eq!(stripe.base_slug, "stripe-watch");
+        assert_eq!(stripe.avatar, "credit-card");
+        assert_eq!(stripe.accent, "#10b981");
+        assert_eq!(stripe.suggested_connector.as_deref(), Some("stripe"));
+        assert_ne!(stripe.purpose, "");
+
+        let github = synthesize_bot_blueprint("Review pull requests on GitHub and flag CI flakes");
+        assert_eq!(github.name, "PR Reviewer");
+        assert_eq!(github.avatar, "code");
+        assert_eq!(github.suggested_connector.as_deref(), Some("github"));
+
+        let mail = synthesize_bot_blueprint("Summarize my inbox every morning");
+        assert_eq!(mail.avatar, "mail");
+        assert_eq!(mail.suggested_connector.as_deref(), Some("gmail"));
+    }
+
+    #[test]
+    fn synthesize_bot_blueprint_builds_clean_fallback_and_caps_length() {
+        let custom = synthesize_bot_blueprint("Track competitor pricing changes weekly");
+        assert_eq!(custom.name, "Track Competitor");
+        assert_eq!(custom.base_slug, "track-competitor");
+        assert_eq!(custom.avatar, "sparkles");
+        assert_eq!(custom.suggested_connector, None);
+        assert!(custom.name.chars().count() <= 32);
+
+        let generic = synthesize_bot_blueprint("a bot for me");
+        assert_eq!(generic.name, "Helper Bot");
+        assert_eq!(generic.base_slug, "helper-bot");
+    }
+
+    #[test]
+    fn unique_agent_slug_avoids_collisions() {
+        let mut taken = opensecond_core::agents::Agent::main();
+        taken.id = opensecond_core::agents::AgentId::parse("stripe-watch").unwrap();
+        let mut taken_two = opensecond_core::agents::Agent::main();
+        taken_two.id = opensecond_core::agents::AgentId::parse("stripe-watch-2").unwrap();
+
+        assert_eq!(
+            unique_agent_slug("stripe-watch", &[taken, taken_two]),
+            "stripe-watch-3"
+        );
+        assert_eq!(unique_agent_slug("main", &[]), "main-2");
     }
 }

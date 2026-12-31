@@ -803,6 +803,8 @@ async fn a_chat_bound_to_a_room_an_agent_was_given_still_wakes_only_the_owners_a
             &opensecond_core::agents::Agent {
                 id: opensecond_core::agents::AgentId::parse("client-a").unwrap(),
                 name: "Example helper".to_owned(),
+                avatar: None,
+                accent: None,
                 persona: None,
                 principal: "Example Ltd".to_owned(),
                 dm_room_id: Some(room.id),

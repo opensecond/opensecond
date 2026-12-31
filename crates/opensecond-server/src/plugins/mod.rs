@@ -49,7 +49,8 @@ pub use external::ssrf::ExternalPluginError;
 pub use health::PluginHealthTracker;
 pub use hook_bus::{
     BEFORE_TURN_PER_PLUGIN_TIMEOUT, BEFORE_TURN_TOTAL_TIMEOUT, HookBus, HookBusConfig,
-    WAKE_GATE_TIMEOUT, combine_wake_gates, format_context_frames, pack_context_frames,
+    MAX_TURN_ATTRIBUTIONS, WAKE_GATE_TIMEOUT, collect_context_attributions, combine_wake_gates,
+    format_context_frames, pack_context_frames,
 };
 pub use ops_host::{EmptyOpsReportHost, KernelOpsHost};
 pub use readers::{

@@ -2481,6 +2481,7 @@ mod tests {
                 suggested_replies: Vec::new(),
                 author_agent_id: None,
                 blocks: Vec::new(),
+                recalled_from: Vec::new(),
                 queued: false,
             },
             agent_id: None,

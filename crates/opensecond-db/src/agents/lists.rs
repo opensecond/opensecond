@@ -391,6 +391,8 @@ mod tests {
                     escalation_note: None,
                     max_concurrent_threads: opensecond_core::agents::DEFAULT_MAX_CONCURRENT_THREADS,
                     role: None,
+                    avatar: None,
+                    accent: None,
                     notification_mode: opensecond_core::room_notifications::NotificationMode::All,
                 },
                 now,

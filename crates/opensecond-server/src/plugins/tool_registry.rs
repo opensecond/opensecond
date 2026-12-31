@@ -502,6 +502,30 @@ impl ToolRegistry {
             set
         }
     }
+
+    /// Appends registered tools owned by `plugin_id` (across any scope) that are not already in
+    /// `set`. Deduplicates by tool name while preserving existing tools in `set`.
+    #[must_use]
+    pub(crate) fn with_plugin_tools(&self, mut set: ToolSet, plugin_id: &str) -> ToolSet {
+        let extra = {
+            let guard = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard
+                .registered
+                .iter()
+                .filter(|entry| entry.plugin_id == plugin_id)
+                .map(|entry| Arc::clone(&entry.adapter))
+                .collect::<Vec<_>>()
+        };
+        for tool in extra {
+            if set.get(tool.name()).is_none() {
+                set = set.with_tool(tool);
+            }
+        }
+        set
+    }
 }
 
 struct PluginToolAdapter {

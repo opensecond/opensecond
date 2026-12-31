@@ -22,7 +22,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::approvals::ActionKind;
-use crate::ids::{ApproverId, ConfiguredAgentId, ProjectId, RoomId};
+use crate::ids::{ApproverId, ConfiguredAgentId, MessageId, ProjectId, RoomId};
 use crate::open_enum::open_enum;
 use crate::patch::Patch;
 
@@ -1836,4 +1836,133 @@ pub struct AddAgentToGroupRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub share_past_messages: Option<bool>,
+}
+
+/// `POST /api/agents/hatch`: zero-form bot creation from a single natural-language prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct HatchAgentRequest {
+    /// Natural-language description of the bot to hatch.
+    #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 2_000)))]
+    pub prompt: String,
+    /// Optional owning Space id (defaults to Personal Space when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub space_id: Option<i64>,
+    /// Optional room where the inline `BotHatched` card should be posted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(dive))]
+    pub room_id: Option<RoomId>,
+}
+
+/// Response body for `POST /api/agents/hatch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HatchAgentResponse {
+    /// State row for the newly hatched agent.
+    pub agent: AgentRow,
+    /// Private 1:1 DM room id created for the bot.
+    pub dm_room_id: RoomId,
+    /// Inline confirmation card payload.
+    pub block: crate::chat::BotHatchedBlock,
+    /// Posted chat message id when `roomId` was supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<MessageId>,
+}
+
+#[cfg(test)]
+mod hatch_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn hatch_request_and_response_round_trip() {
+        let req: HatchAgentRequest = serde_json::from_value(json!({
+            "prompt": "A bot that watches our CI builds and summarizes failures",
+            "spaceId": 2,
+            "roomId": 9
+        }))
+        .unwrap();
+        assert_eq!(req.space_id, Some(2));
+        assert_eq!(req.room_id, Some(RoomId::new(9)));
+        assert_eq!(
+            serde_json::from_value::<HatchAgentRequest>(serde_json::to_value(&req).unwrap())
+                .unwrap(),
+            req
+        );
+
+        let minimal: HatchAgentRequest =
+            serde_json::from_value(json!({ "prompt": "Inbox helper" })).unwrap();
+        assert_eq!(minimal.space_id, None);
+        assert_eq!(minimal.room_id, None);
+        let minimal_json = serde_json::to_value(&minimal).unwrap();
+        assert!(minimal_json.get("spaceId").is_none());
+        assert!(minimal_json.get("roomId").is_none());
+
+        let resp_json = json!({
+            "agent": {
+                "id": "ci-watch",
+                "name": "CI Watch",
+                "principal": "the owner",
+                "dmRoomId": 14,
+                "homeSpace": 2,
+                "enabled": true,
+                "avatar": "radar",
+                "accent": "#0ea5e9"
+            },
+            "dmRoomId": 14,
+            "block": {
+                "agentId": "ci-watch",
+                "name": "CI Watch",
+                "avatar": "radar",
+                "accent": "#0ea5e9",
+                "purpose": "Watches CI builds and summarizes failures",
+                "dmRoomId": 14,
+                "suggestedConnector": "github"
+            },
+            "messageId": 77
+        });
+        let resp: HatchAgentResponse = serde_json::from_value(resp_json).unwrap();
+        assert_eq!(resp.dm_room_id, RoomId::new(14));
+        assert_eq!(resp.message_id, Some(MessageId::new(77)));
+        assert_eq!(resp.block.agent_id, "ci-watch");
+        assert_eq!(resp.agent.avatar.as_deref(), Some("radar"));
+        assert_eq!(resp.agent.accent.as_deref(), Some("#0ea5e9"));
+        assert_eq!(
+            serde_json::from_value::<HatchAgentResponse>(serde_json::to_value(&resp).unwrap())
+                .unwrap(),
+            resp
+        );
+    }
+
+    #[cfg(feature = "validate")]
+    #[test]
+    fn hatch_request_validates_prompt_bounds() {
+        use garde::Validate as _;
+
+        let ok = HatchAgentRequest {
+            prompt: "Summarize PRs".to_owned(),
+            space_id: Some(1),
+            room_id: Some(RoomId::new(1)),
+        };
+        assert!(ok.validate().is_ok());
+
+        let empty = HatchAgentRequest {
+            prompt: String::new(),
+            space_id: None,
+            room_id: None,
+        };
+        assert!(empty.validate().is_err());
+
+        let too_long = HatchAgentRequest {
+            prompt: "a".repeat(2_001),
+            space_id: None,
+            room_id: None,
+        };
+        assert!(too_long.validate().is_err());
+    }
 }

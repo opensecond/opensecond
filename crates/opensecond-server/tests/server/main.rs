@@ -96,6 +96,7 @@ mod needs_you_digest;
 mod openapi;
 mod openapi_common;
 mod ops_report;
+mod phase3a_routes;
 mod plugins;
 mod probe;
 mod provisioning;

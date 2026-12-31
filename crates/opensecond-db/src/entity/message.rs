@@ -78,6 +78,8 @@ pub(crate) struct Model {
     pub(crate) run_id: Option<i64>,
     /// Optional client-supplied idempotency key for optimistic outbox reconciliation.
     pub(crate) client_id: Option<String>,
+    /// Optional JSON-serialized `Vec<MemoryAttribution>` provenance for this message.
+    pub(crate) recalled_from_json: Option<String>,
     /// The room.
     #[sea_orm(belongs_to, from = "room_id", to = "id")]
     pub(crate) room: HasOne<super::room::Entity>,

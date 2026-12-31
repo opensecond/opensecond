@@ -178,7 +178,8 @@ impl TalkService {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "packages reply context, resolved hut fallback, text, and outbox attachments"
+        clippy::too_many_lines,
+        reason = "packages reply context, resolved hut fallback, text, outbox attachments, and attribution persistence"
     )]
     pub(super) async fn commit_reply(
         &self,
@@ -191,6 +192,7 @@ impl TalkService {
         pre_turn_hut: Option<String>,
         text: String,
         outgoing: Outgoing,
+        attributions: Vec<opensecond_api::chat::MemoryAttribution>,
     ) -> Result<(MessageId, u32), TalkError> {
         let Outgoing {
             sent,
@@ -248,6 +250,16 @@ impl TalkService {
                 self.inner.clock.now(),
             )
             .await?;
+        if !attributions.is_empty()
+            && let Ok(json) = serde_json::to_string(&attributions)
+            && let Err(error) = self
+                .inner
+                .messages
+                .set_recalled_from(answer.id, Some(&json))
+                .await
+        {
+            tracing::warn!(%room, id = %answer.id, %error, "failed to persist memory attributions");
+        }
         let (refs, tool_count, trace_summary) = Box::pin(self.persist_reply_artifacts(
             answer.id,
             ReplyArtifacts {
@@ -269,6 +281,7 @@ impl TalkService {
             trace_summary,
             replies,
             blocks,
+            attributions,
             !proposed.is_empty(),
         )
         .await;
@@ -452,6 +465,21 @@ impl TalkService {
         if let Some(mut chat_msg) = lines.pop() {
             chat_msg.refs = refs;
             chat_msg.trace = trace;
+            if message.author == Author::Assistant {
+                match self.inner.messages.recalled_from(message.id).await {
+                    Ok(raw) => {
+                        chat_msg.recalled_from =
+                            crate::services::chat::parse_recalled_from(raw.as_deref());
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            id = %message.id,
+                            "a message's memory attributions could not be read"
+                        );
+                    }
+                }
+            }
             let seq = if let Some(sync) = self.inner.sync.get() {
                 Some(
                     sync.publish_message(
@@ -485,7 +513,7 @@ impl TalkService {
         clippy::too_many_arguments,
         reason = "pushes a newly committed assistant reply reusing in-memory replies/blocks and skipping empty proposal reads"
     )]
-    async fn push_committed_reply_message(
+    pub(super) async fn push_committed_reply_message(
         &self,
         room: RoomId,
         turn: Option<u64>,
@@ -495,6 +523,7 @@ impl TalkService {
         trace: Option<TraceSummary>,
         suggested_replies: Vec<SuggestedReply>,
         blocks: Vec<MessageBlock>,
+        recalled_from: Vec<opensecond_api::chat::MemoryAttribution>,
         has_proposals: bool,
     ) {
         let mut files_map: BTreeMap<MessageId, Vec<StoredFile>> = BTreeMap::new();
@@ -521,6 +550,7 @@ impl TalkService {
             chat_msg.trace = trace;
             chat_msg.suggested_replies = suggested_replies;
             chat_msg.blocks = blocks;
+            chat_msg.recalled_from = recalled_from;
             let seq = if let Some(sync) = self.inner.sync.get() {
                 Some(
                     sync.publish_message(
@@ -593,6 +623,7 @@ impl TalkService {
             None,
             Vec::new(),
             blocks,
+            Vec::new(),
             false,
         )
         .await;
@@ -651,6 +682,7 @@ impl TalkService {
             author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            recalled_from: Vec::new(),
             queued: false,
         });
         let seq = if let Some(sync) = self.inner.sync.get() {
@@ -754,6 +786,7 @@ impl TalkService {
             )),
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            recalled_from: Vec::new(),
             queued: false,
         });
         msg.blocks = blocks.to_vec();
