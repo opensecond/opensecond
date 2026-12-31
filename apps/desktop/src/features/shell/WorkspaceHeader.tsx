@@ -39,7 +39,7 @@ import {
   useRoomSidebarOpenTab,
   useRoomSidebarThreadOpen,
 } from "@/features/chat/sidebar/roomSidebarStore.ts";
-import { DeleteChannelDialog } from "./ChannelDialogs.tsx";
+const LazyDeleteChannelDialog = lazy(() => import("./ChannelDialogs.tsx").then((m) => ({ default: m.DeleteChannelDialog })));
 import { canDeleteChannel, isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, agentDmRoomId, isDirectDmRoom, listSidebarRooms } from "./sidebarRooms.ts";
 import { SunMoonToggle } from "./SunMoonToggle.tsx";
@@ -529,7 +529,11 @@ export function WorkspaceHeader({
           <RoomNotificationModal roomId={activeRoom} open={notifModalOpen} onOpenChange={setNotifModalOpen} />
         </Suspense>
       )}
-      {deletable && room && <DeleteChannelDialog open={deleteOpen} onOpenChange={setDeleteOpen} room={{ id: room.id, name: room.name }} />}
+      {deletable && room && deleteOpen && (
+        <Suspense fallback={null}>
+          <LazyDeleteChannelDialog open={deleteOpen} onOpenChange={setDeleteOpen} room={{ id: room.id, name: room.name }} />
+        </Suspense>
+      )}
       {isDirectDm && dmAgent && (
         <Dialog
           open={spinOutOpen}

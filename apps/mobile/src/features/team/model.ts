@@ -1,9 +1,17 @@
+import {
+  buildUnifiedList,
+  matchesUnifiedQuery,
+  type UnifiedListRow,
+  type UnifiedProviderLogo,
+  type UnifiedRowKind,
+  type UnifiedRowStatus,
+} from "@opensecond/client-sync/unifiedList";
 import type { AgentRow, ChatMsg, OpenSecondState, RoomNotificationIcon, RoomRow, SpaceView } from "@/api";
 import type { MirrorMessageSearchHit } from "@/mirror";
 import type { TeammateRingSummary } from "./rings";
-import { visible } from "@/features/approvals/model";
+import { agentsByRoom, visible } from "@/features/approvals/model";
 import { assistantName } from "@/features/chat/channels";
-import { isArchived, isTaskThread, mainRoomOf, roomNeeds, roomNeedsTo, roomPreview, splitAgentRooms } from "@/features/chat/rooms";
+import { isArchived, mainRoomOf, roomNeeds, roomNeedsTo, roomPreview } from "@/features/chat/rooms";
 import { ISSUES_CHANNEL_DEFAULT_ICON, isIssuesChannel, issuesChannelSummary } from "@/features/chat/issuesChannel";
 import { needsRows, needsSummary } from "@/features/needsYou/model";
 import type { CastRole } from "@/theme/warm";
@@ -44,6 +52,48 @@ export interface HomeRow {
   groupFaces?: readonly GroupAvatarFace[];
   /** Full ordered list of member display names for group avatar accessibility labels. */
   groupMemberNames?: readonly string[];
+  /** Unified list circle owner ("bot" face, "model" provider mark, or "group" cluster). */
+  circleOwner?: "bot" | "model" | "group";
+  /** AI provider logo family when `circleOwner === "model"`. */
+  circleProvider?: UnifiedProviderLogo | null;
+  /** Unified row kind from `@opensecond/client-sync/unifiedList`. */
+  unifiedKind?: UnifiedRowKind;
+  /** Unified inline status (`needs_you`, `working`, `done`, `idle`). */
+  unifiedStatus?: UnifiedRowStatus;
+  /** Short project/repo label shown on row bottom metadata line. */
+  projectName?: string | null;
+  /** Execution device name (e.g. `MacBook`, `Office PC`, `Cloud`). */
+  deviceName?: string | null;
+  /** Whether the execution device is currently online, when known. */
+  deviceOnline?: boolean | null;
+  /** Whether the thread runs on the always-on Cloud host. */
+  deviceIsCloud?: boolean;
+  /** Active git branch name for search and metadata. */
+  branch?: string | null;
+  /** Whether the thread runs in an isolated git worktree. */
+  worktree?: boolean;
+  /** Linked pull request number (e.g. `412`), when known. */
+  prNumber?: number | null;
+  /** Linked pull request state (`open`, `merged`, `closed`), when known. */
+  prState?: "open" | "merged" | "closed" | null;
+  /** Cumulative lines added in the active workspace diff. */
+  diffAdded?: number | null;
+  /** Cumulative lines removed in the active workspace diff. */
+  diffRemoved?: number | null;
+  /** Number of modified files in the active workspace diff. */
+  diffFiles?: number | null;
+  /** Whether this thread is settled and belongs in the `Finished (N)` fold. */
+  settled?: boolean;
+  /** Underlying unified list row used for `matchesUnifiedQuery` search matching. */
+  unified?: UnifiedListRow;
+}
+
+/** Partitioned unified Chats list: pinned Main assistant, active rows, quiet bot fold, and finished thread fold. */
+export interface UnifiedHomePartition {
+  main: HomeRow | null;
+  active: HomeRow[];
+  quietBots: HomeRow[];
+  finished: HomeRow[];
 }
 
 /** What Home has to show: your team, or why not (still reaching it, slow connection, no internet, no computer linked, or yours out of reach). */
@@ -211,28 +261,71 @@ export function buildOrgTree(agents: readonly AgentRow[]): OrgTreeNode[] {
   return roots;
 }
 
-/** The rows the home list shows, for `space` (null: every Space), teammates first. */
-export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<number>, space: number | null = null): HomeRow[] {
-  if (!state) return [];
-  const all = state.rooms ?? [];
+/**
+ * Projects rooms and agents via `@opensecond/client-sync/unifiedList`, enriched with mobile-local
+ * waiting counts, `# issues` summaries, group avatar clusters, and calm Home supervision rules.
+ * Direct 1:1 threads sit alongside bot chats in `active`; idle tucked/quiet bots go to `quietBots`;
+ * settled or archived threads go to `finished`.
+ */
+export function buildUnifiedHomePartition(
+  state: OpenSecondState | undefined,
+  gone: ReadonlySet<number>,
+  space: number | null = null,
+  options?: { nowMs?: number; quietDays?: number; workingRoomIds?: ReadonlySet<number> },
+): UnifiedHomePartition {
+  if (!state) return { main: null, active: [], quietBots: [], finished: [] };
+  const rawRooms = state.rooms ?? [];
   const agents = state.agents ?? [];
-  const byRoom = roomNeeds(all, needsRows(state, gone), undefined, state.approvals ?? [], agents);
+  const byRoom = agentsByRoom(agents);
+  const agentById = new Map(agents.map((a) => [a.id, a]));
+  const roomIds = new Set(rawRooms.map((r) => r.id));
+
+  // Synthesize placeholder rows for agents whose DM room is absent from `state.rooms`, matching `splitAgentRooms`.
+  const syntheticAgentRooms: RoomRow[] = [];
+  for (const [dmId, agent] of byRoom.entries()) {
+    if (!roomIds.has(dmId)) {
+      syntheticAgentRooms.push({ id: dmId, name: visible(agent.name), unread: 0, needs: 0, busy: false, active: agent.enabled });
+    }
+  }
+  const all = syntheticAgentRooms.length > 0 ? [...rawRooms, ...syntheticAgentRooms] : rawRooms;
+
+  const needsList = roomNeeds(all, needsRows(state, gone), undefined, state.approvals ?? [], agents);
   const total = state.needs ? needsSummary(state, gone).total : null;
   const mainId = mainRoomOf(all, agents);
-  const needs = roomNeedsTo(byRoom, total, mainId);
-  const split = splitAgentRooms(all, agents);
+  const needs = roomNeedsTo(needsList, total, mainId);
   const leadName = assistantName(state);
 
-  const row = (room: RoomRow, role: CastRole | null, agent?: AgentRow): HomeRow => {
+  const partition = buildUnifiedList({
+    rooms: all,
+    agents,
+    spaceId: null,
+    nowMs: options?.nowMs,
+    quietDays: options?.quietDays,
+    workingRoomIds: options?.workingRoomIds,
+  });
+
+  const enrich = (u: UnifiedListRow): HomeRow => {
+    const isMain = mainId != null ? u.roomId === mainId : u.roomId === partition.main?.roomId;
+    const room = u.room;
+    const dmAgent = byRoom.get(u.roomId);
+    const agent = isMain ? undefined : (dmAgent ?? (u.circleAgentId ? agentById.get(u.circleAgentId) : undefined));
     const brake = agent?.budget?.brake === "hard_brake";
     const escalated = Boolean(agent?.escalationNote) || Boolean(brake);
-    const isIssues = role === null && isIssuesChannel(room);
+    const isBotCircle = isMain || u.circleOwner === "bot";
+    const isBotChat = isMain || u.kind === "bot_chat";
+    const isIssues = !isBotCircle && u.kind === "channel" && isIssuesChannel(room);
     const issueSpace = room.space ?? space;
     const issueSum = isIssues ? issuesChannelSummary(state.issues, gone, issueSpace) : null;
-    const waiting = isIssues ? issueSum!.needsCount : Math.max(needs.get(room.id) ?? 0, escalated ? 1 : 0);
-    const kind = role ? "teammate" : "channel";
+    const waiting = isIssues ? issueSum!.needsCount : Math.max(needs.get(room.id) ?? 0, u.needs, escalated ? 1 : 0);
+    const kind: HomeRow["kind"] = isBotChat ? "teammate" : "channel";
+    const role: CastRole | null = isMain
+      ? "lead"
+      : isBotCircle && u.circleAgentId
+        ? castRoleFor({ id: u.circleAgentId, name: agent?.name ?? room.name })
+        : null;
+    const name = isMain ? leadName : isBotChat && agent ? visible(agent.name) : u.title;
     const orderedGroup =
-      role === null
+      !isBotCircle && u.circleOwner === "group"
         ? orderGroupMembers({
             members: room.agents,
             leadAgentId: room.leadAgentId,
@@ -241,37 +334,65 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
           })
         : null;
     const descendants = agent?.workSummary?.descendants ?? 0;
-    const basePreview = isIssues ? issueSum!.preview : roomPreview(room);
+    const basePreview = isIssues ? issueSum!.preview : (roomPreview(room) ?? u.subtitle);
     const preview =
       waiting === 0 && descendants > 0 && !room.busy
         ? `${descendants} ${descendants === 1 ? "report" : "reports"}${basePreview ? ` · ${basePreview}` : ""}`
         : basePreview;
+    const waitingPreview = isIssues
+      ? waiting > 0
+        ? issueSum!.preview
+        : null
+      : waiting > 0
+        ? shortWaiting(
+            agent?.escalationNote ??
+              (brake ? "Budget brake reached" : room.ask) ??
+              (agent && (agent.pendingApprovals ?? 0) > 0 ? "An approval waits on you" : null),
+          )
+        : null;
+    const derivedState = stateOf(room, waiting, dmAgent);
+    const unifiedStatus: UnifiedRowStatus =
+      !isIssues && waiting > 0
+        ? "needs_you"
+        : derivedState === "working" || u.status === "working"
+          ? "working"
+          : u.settled
+            ? "done"
+            : "idle";
+
     return {
       key: `${kind}:${room.id}`,
       room: room.id,
-      name: room.name,
+      name,
       kind,
       role,
-      icon: role ? null : (room.notifications?.icon ?? (isIssues ? ISSUES_CHANNEL_DEFAULT_ICON : null)),
-      state: stateOf(room, waiting, agent),
+      icon: isBotChat ? null : (room.notifications?.icon ?? (isIssues ? ISSUES_CHANNEL_DEFAULT_ICON : null)),
+      state: unifiedStatus === "working" && derivedState === "idle" ? "working" : derivedState,
       preview,
       waiting,
-      waitingPreview: isIssues
-        ? waiting > 0
-          ? issueSum!.preview
-          : null
-        : waiting > 0
-          ? shortWaiting(
-              agent?.escalationNote ??
-                (brake ? "Budget brake reached" : room.ask) ??
-                (agent && (agent.pendingApprovals ?? 0) > 0 ? "An approval waits on you" : null),
-            )
-          : null,
+      waitingPreview,
       unread: room.unread,
-      lastAt: room.lastAt ?? null,
+      lastAt: u.lastAt ?? null,
       space: room.space ?? null,
-      agentId: role === "lead" ? "main" : (agent?.id ?? null),
+      agentId: isMain ? "main" : (u.circleAgentId ?? null),
       isIssues,
+      circleOwner: isMain ? "bot" : u.circleOwner,
+      circleProvider: isMain ? null : u.circleProvider,
+      unifiedKind: u.kind,
+      unifiedStatus,
+      projectName: u.projectName,
+      deviceName: u.deviceName,
+      deviceOnline: u.deviceOnline,
+      deviceIsCloud: u.deviceIsCloud,
+      branch: u.branch,
+      worktree: u.worktree,
+      prNumber: u.prNumber,
+      prState: u.prState,
+      diffAdded: u.diffAdded,
+      diffRemoved: u.diffRemoved,
+      diffFiles: u.diffFiles,
+      settled: u.settled,
+      unified: { ...u, title: name, status: unifiedStatus, needs: waiting },
       ...(orderedGroup
         ? {
             groupFaces: selectGroupFaces(orderedGroup),
@@ -281,19 +402,77 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
     };
   };
 
-  const main = all.find((r) => r.id === mainId);
-  const teammates: HomeRow[] = [
-    ...(main ? [row({ ...main, name: assistantName(state) }, "lead")] : []),
-    ...split.agents
-      .filter(({ agent }) => isCalmHomeAgent(agent))
-      .map(({ room, agent }) => row({ ...room, name: visible(agent.name) }, castRoleFor({ id: agent.id, name: agent.name }), agent)),
-  ];
-  const channels = split.rooms
-    .filter((r) => r.id !== mainId && !isArchived(r) && !isTaskThread(r) && (r.active || r.unread > 0 || (needs.get(r.id) ?? 0) > 0))
-    .map((r) => row(r, null));
   const inSpace = (r: HomeRow) => space === null || r.space === null || r.space === space;
-  // Your own assistant stays at the top in every Space: it is the one that answers for all of them.
-  return [...teammates.filter((r) => r.role === "lead" || inSpace(r)), ...channels.filter(inSpace)];
+  const allUnified: UnifiedListRow[] = [
+    ...(partition.main ? [partition.main] : []),
+    ...partition.active,
+    ...partition.quietBots,
+    ...partition.finished,
+  ];
+  const quietIdSet = new Set(partition.quietBots.map((u) => u.roomId));
+  const finishedIdSet = new Set(partition.finished.map((u) => u.roomId));
+
+  let main: HomeRow | null = null;
+  const active: HomeRow[] = [];
+  const quietBots: HomeRow[] = [];
+  const finished: HomeRow[] = [];
+
+  for (const u of allUnified) {
+    const isMain = mainId != null ? u.roomId === mainId : u.roomId === partition.main?.roomId;
+    const enriched = enrich(u);
+
+    if (isMain) {
+      main = enriched;
+      continue;
+    }
+
+    if (!inSpace(enriched)) continue;
+
+    const dmAgent = byRoom.get(u.roomId);
+    const isThread = u.kind === "direct_thread" || u.kind === "bot_thread";
+
+    if (u.kind === "channel" && !isThread) {
+      if (isArchived(u.room)) continue;
+      if (!u.room.active && enriched.unread <= 0 && enriched.waiting <= 0 && !u.settled) continue;
+    }
+
+    if (
+      finishedIdSet.has(u.roomId) ||
+      ((u.settled || (isThread && isArchived(u.room))) && enriched.unifiedStatus !== "needs_you" && enriched.unifiedStatus !== "working")
+    ) {
+      finished.push(enriched);
+      continue;
+    }
+
+    if (u.kind === "bot_chat") {
+      const hasAttention = enriched.waiting > 0 || enriched.unread > 0 || enriched.unifiedStatus === "working";
+      const tucked = dmAgent?.surface === "team_drawer" || dmAgent?.visibilityMode === "team_drawer";
+      if (!hasAttention && tucked) {
+        quietBots.push(enriched);
+        continue;
+      }
+      if (!hasAttention && quietIdSet.has(u.roomId)) {
+        // Keep `home_direct` bots visible when timestamps are simply absent (not genuinely stale).
+        const noTimestamp = !u.lastAt && !dmAgent?.lastActiveAt;
+        if (dmAgent?.surface === "home_direct" && noTimestamp && dmAgent.enabled) {
+          active.push(enriched);
+        } else {
+          quietBots.push(enriched);
+        }
+        continue;
+      }
+    }
+
+    active.push(enriched);
+  }
+
+  return { main, active, quietBots, finished };
+}
+
+/** The rows the home list shows, for `space` (null: every Space), teammates first. */
+export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<number>, space: number | null = null): HomeRow[] {
+  const partition = buildUnifiedHomePartition(state, gone, space);
+  return [...(partition.main ? [partition.main] : []), ...partition.active];
 }
 
 /** Everything waiting on you, as the old Needs you badge counted it (the server's one count when it sends one). */
@@ -329,12 +508,14 @@ export function partOfDay(hour: number): "morning" | "afternoon" | "evening" {
   return "evening";
 }
 
-/** The rows whose name, last line or waiting line has every word of `query` in it (any case); all of them for none. */
+/** The rows whose name, last line, waiting line, or unified metadata has every word of `query` in it; all of them for none. */
 export function searchRows(rows: readonly HomeRow[], query: string): HomeRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [...rows];
   return rows.filter((r) => {
-    const text = `${r.name} ${r.preview ?? ""} ${r.waitingPreview ?? ""}`.toLowerCase();
+    const pr = r.prNumber != null ? `#${r.prNumber} ${r.prNumber}` : "";
+    const text =
+      `${r.name} ${r.preview ?? ""} ${r.waitingPreview ?? ""} ${r.projectName ?? ""} ${r.deviceName ?? ""} ${r.branch ?? ""} ${pr}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
 }
@@ -530,6 +711,27 @@ function matchEntry(
       row,
       matchedName: false,
       matchedSnippet: formatSearchSnippet(row.preview, trimmed, false),
+      matchedMessageId: null,
+    };
+  }
+  // Match deviceName, projectName, branch, #PR, agent id, and provider family via shared helper.
+  if (row.unified && matchesUnifiedQuery(row.unified, trimmed)) {
+    return {
+      row,
+      matchedName: false,
+      matchedSnippet: null,
+      matchedMessageId: null,
+    };
+  }
+  const metaHaystack = [row.projectName, row.deviceName, row.branch, row.prNumber != null ? `#${row.prNumber}` : null, row.circleProvider]
+    .filter((v): v is string => Boolean(v))
+    .join(" ")
+    .toLowerCase();
+  if (metaHaystack && words.length > 0 && words.every((w) => metaHaystack.includes(w) || row.name.toLowerCase().includes(w))) {
+    return {
+      row,
+      matchedName: false,
+      matchedSnippet: null,
       matchedMessageId: null,
     };
   }

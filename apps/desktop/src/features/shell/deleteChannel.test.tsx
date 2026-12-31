@@ -122,7 +122,7 @@ describe("Delete channel desktop UI", () => {
 
     await user.click(screen.getByTestId("room-actions-trigger"));
     await user.click(screen.getByRole("menuitem", { name: /Delete channel/i }));
-    await user.click(screen.getByTestId("delete-channel-confirm"));
+    await user.click(await screen.findByTestId("delete-channel-confirm"));
 
     await waitFor(() => {
       expect(store.getState().state?.rooms?.some((r) => r.id === 2)).toBe(false);

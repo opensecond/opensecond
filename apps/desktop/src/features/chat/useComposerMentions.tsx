@@ -1,5 +1,7 @@
 import {
   Fragment,
+  Suspense,
+  lazy,
   useEffect,
   useMemo,
   useRef,
@@ -21,7 +23,9 @@ import {
   type MentionChipRole,
   type MentionPresence,
 } from "@/design-system/index.ts";
-import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
+const LazyAddExternalPeopleDialog = lazy(() =>
+  import("@/features/shell/ChannelDialogs.tsx").then((m) => ({ default: m.AddExternalPeopleDialog })),
+);
 import {
   activeMention,
   channelIcon,
@@ -782,7 +786,11 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
     ) : null;
 
   const dialogs: ReactNode =
-    roomId === null ? null : <AddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />;
+    roomId === null || !inviting ? null : (
+      <Suspense fallback={null}>
+        <LazyAddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />
+      </Suspense>
+    );
 
   const canMention = roomId !== null && !bounded && roster.some((r) => r.agent !== MAIN_AGENT_ID);
 

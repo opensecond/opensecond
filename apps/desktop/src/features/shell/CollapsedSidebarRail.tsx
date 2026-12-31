@@ -3,6 +3,7 @@ import { CastGroupTile, CastTile, Icon, InitialsTile, type TeammateRole } from "
 import { IssueEmblem, TeammateFaceRing } from "@/features/issues/IssueIcons.tsx";
 import { buildTeammateRings, type RingIssue } from "@/features/issues/ringsModel.ts";
 import { openRoomSidebarThread } from "@/features/chat/sidebar/roomSidebarStore.ts";
+import { ProviderGlyph } from "@/features/providers/ProviderGlyph.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { useWorkspaceSpaces } from "./spaces.ts";
 import { useUnifiedRows, type UnifiedRow } from "./UnifiedSidebar.tsx";
@@ -20,6 +21,16 @@ function PeekFace({ face }: { face: UnifiedRow["face"] }) {
         className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] bg-[var(--eh-tile)] text-[var(--eh-room-sky)]"
       >
         <IssueEmblem size={19} />
+      </span>
+    );
+  }
+  if (face.kind === "model") {
+    return (
+      <span
+        aria-hidden="true"
+        className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-[var(--eh-tile)] text-[var(--eh-text)]"
+      >
+        <ProviderGlyph kind={face.provider === "generic" ? "agent" : face.provider} className="h-4 w-4" />
       </span>
     );
   }
