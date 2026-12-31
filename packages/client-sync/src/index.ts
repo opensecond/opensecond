@@ -371,3 +371,22 @@ export {
   type SliceLayout,
   type UploadAttachmentLike,
 } from "./chatMotions";
+export {
+  filterCompactMentions,
+  formatMemoryAttributionLine,
+  HATCH_SUGGESTION_CHIPS,
+  parseActionPromptBlock,
+  parseBotHatchedBlock,
+  parseMemoryAttributions,
+  parseSpawnedThreadBlock,
+  type ActionPromptBlockData,
+  type ActionPromptButtonData,
+  type BotHatchedBlockData,
+  type CompactMentionCandidate,
+  type CompactMentionListResult,
+  type HatchAgentPayload,
+  type MemoryAttributionItem,
+  type MoveThreadDevicePayload,
+  type ResolveActionPromptPayload,
+  type SpawnedThreadBlockData,
+} from "./mentionsAndActions";

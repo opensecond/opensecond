@@ -25,6 +25,7 @@ function box(tag: "div" | "span") {
 vi.mock("react-native", () => ({
   StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
   View: box("div"),
+  ScrollView: box("div"),
   Pressable: box("div"),
   Text: box("span"),
 }));
@@ -76,6 +77,7 @@ vi.mock("@/ui", () => ({
     human: { light: { fill: "#F4EFE6", ink: "#3F3A34" }, dark: { fill: "#262420", ink: "#E5E0D8" } },
   },
   MentionAvatar: ({ name }: { name: string }) => <span data-avatar={name} />,
+  mentionTagColor: () => "#8A5200",
   Text: box("span"),
   castRoleFor: ({ id }: { id: string }) => (id === "maya" ? "lead" : id === "theo" ? "coder" : id === "eli" ? "everyday" : "scout"),
 }));

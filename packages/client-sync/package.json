@@ -31,7 +31,8 @@
     "./threadViewModel": "./src/threadViewModel.ts",
     "./unifiedList": "./src/unifiedList.ts",
     "./modelPicker": "./src/modelPicker.ts",
-    "./chatMotions": "./src/chatMotions.ts"
+    "./chatMotions": "./src/chatMotions.ts",
+    "./mentionsAndActions": "./src/mentionsAndActions.ts"
   },
   "files": [
     "dist",
@@ -132,6 +133,10 @@
       "./chatMotions": {
         "types": "./dist/chatMotions.d.ts",
         "import": "./dist/chatMotions.js"
+      },
+      "./mentionsAndActions": {
+        "types": "./dist/mentionsAndActions.d.ts",
+        "import": "./dist/mentionsAndActions.js"
       }
     }
   },

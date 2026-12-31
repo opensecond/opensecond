@@ -40,6 +40,7 @@ import {
   useRoomSidebarThreadOpen,
 } from "@/features/chat/sidebar/roomSidebarStore.ts";
 const LazyDeleteChannelDialog = lazy(() => import("./ChannelDialogs.tsx").then((m) => ({ default: m.DeleteChannelDialog })));
+const LazyMoveDeviceDialog = lazy(() => import("@/features/chat/MoveDeviceDialog.tsx").then((m) => ({ default: m.MoveDeviceDialog })));
 import { canDeleteChannel, isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, agentDmRoomId, isDirectDmRoom, listSidebarRooms } from "./sidebarRooms.ts";
 import { SunMoonToggle } from "./SunMoonToggle.tsx";
@@ -143,6 +144,7 @@ export function WorkspaceHeader({
   const roomNotificationsByRoom = useWorkspace((s) => s.roomNotificationsByRoom);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [moveDeviceOpen, setMoveDeviceOpen] = useState(false);
   const [spinOutOpen, setSpinOutOpen] = useState(false);
   const [spinOutTitle, setSpinOutTitle] = useState("");
   const [spinningOut, setSpinningOut] = useState(false);
@@ -313,6 +315,7 @@ export function WorkspaceHeader({
 
   const subtitle = isRoom ? (isDirectDm || isIssuesRoom ? null : teammatesLine(teammates.length)) : routeSubtitle(route.kind, needsCount);
   const deviceLabel = isRoom && room ? room.deviceName?.trim() || (room.deviceIsCloud ? "Cloud" : null) : null;
+  const canMoveDevice = isRoom && Boolean(room) && activeRoom !== mainRoomId && !isIssuesRoom;
   const hasDiff = Boolean(isRoom && room && (room.diffAdded != null || room.diffRemoved != null));
   const hasMeta = Boolean(isRoom && room && (room.projectName || deviceLabel || room.branch || hasDiff || room.prNumber != null));
 
@@ -386,15 +389,34 @@ export function WorkspaceHeader({
             className="flex min-w-0 items-center gap-1.5 text-caption text-[var(--eh-text-faint)] tabular-nums"
           >
             {room.projectName && <span className="truncate">{room.projectName}</span>}
-            {deviceLabel && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--eh-pressed)] px-1.5 text-[var(--eh-text-muted)]">
-                <span
-                  aria-hidden="true"
-                  className={cn("h-1.5 w-1.5 rounded-full", room.deviceOnline === false ? "bg-[var(--eh-warn)]" : "bg-[var(--eh-success)]")}
-                />
-                {deviceLabel}
-              </span>
-            )}
+            {deviceLabel &&
+              (() => {
+                const inner = (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        room.deviceOnline === false ? "bg-[var(--eh-warn)]" : "bg-[var(--eh-success)]",
+                      )}
+                    />
+                    {deviceLabel}
+                  </>
+                );
+                const cls = cn(
+                  "inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--eh-pressed)] px-1.5 text-[var(--eh-text-muted)]",
+                  canMoveDevice && "hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]",
+                );
+                return canMoveDevice ? (
+                  <button type="button" data-testid="header-device-pill" onClick={() => setMoveDeviceOpen(true)} className={cls}>
+                    {inner}
+                  </button>
+                ) : (
+                  <span data-testid="header-device-pill" className={cls}>
+                    {inner}
+                  </span>
+                );
+              })()}
             {room.branch && <span className="truncate">{room.branch}</span>}
             {hasDiff && (
               <span className="shrink-0">
@@ -571,6 +593,17 @@ export function WorkspaceHeader({
       {deletable && room && deleteOpen && (
         <Suspense fallback={null}>
           <LazyDeleteChannelDialog open={deleteOpen} onOpenChange={setDeleteOpen} room={{ id: room.id, name: room.name }} />
+        </Suspense>
+      )}
+      {canMoveDevice && room && moveDeviceOpen && (
+        <Suspense fallback={null}>
+          <LazyMoveDeviceDialog
+            open={moveDeviceOpen}
+            onOpenChange={setMoveDeviceOpen}
+            roomId={activeRoom}
+            currentDevice={room.deviceIsCloud ? "server" : room.deviceName}
+            isCloud={room.deviceIsCloud}
+          />
         </Suspense>
       )}
       {isDirectDm && dmAgent && (

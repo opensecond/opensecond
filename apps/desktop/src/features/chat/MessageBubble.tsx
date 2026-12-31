@@ -1,4 +1,5 @@
 import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
+import type { MemoryAttributionItem } from "@opensecond/client-sync/mentionsAndActions";
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, IncidentReportBlock, MessageRef } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
@@ -144,6 +145,7 @@ export function MessageBubble({
   const issues = useWorkspace((s) => s.state?.issues);
   const { pushToast } = useToast();
   const [copied, setCopied] = useState(false);
+  const [showRecall, setShowRecall] = useState(false);
   const [happy, setHappy] = useState(Boolean(justArrived));
   useEffect(() => {
     if (!justArrived) {
@@ -779,6 +781,37 @@ export function MessageBubble({
                 />
               </Suspense>
             ) : null}
+            {(() => {
+              const raw = (message as { recalledFrom?: MemoryAttributionItem[] }).recalledFrom;
+              const items = Array.isArray(raw) ? raw.filter((i) => i && typeof i.label === "string" && i.label.trim()) : [];
+              if (items.length === 0) return null;
+              const first = items[0]!;
+              const text = items.length === 1 ? `Remembered from ${first.label}` : `Remembered from ${first.label} +${items.length - 1}`;
+              const snippet = items.find((i) => i.snippet?.trim())?.snippet?.trim();
+              return (
+                <div className="flex flex-col gap-1 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="memory-attribution-line"
+                    onClick={() =>
+                      first.roomId && first.roomId > 0 ? onNavigate({ kind: "room", roomId: first.roomId }) : setShowRecall((v) => !v)
+                    }
+                    className="inline-flex w-fit items-center gap-1 text-caption text-[var(--eh-text-faint)] hover:text-[var(--eh-text-muted)]"
+                  >
+                    <Icon name="history" className="h-3 w-3 shrink-0" />
+                    <span>{text}</span>
+                  </button>
+                  {showRecall && snippet && (
+                    <div
+                      data-testid="memory-attribution-preview"
+                      className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-1.5 text-caption text-[var(--eh-text-muted)]"
+                    >
+                      {snippet}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             {onQuickReply && message.suggestedReplies?.length ? (
               <QuickReplies replies={message.suggestedReplies} onPick={onQuickReply} />
             ) : null}

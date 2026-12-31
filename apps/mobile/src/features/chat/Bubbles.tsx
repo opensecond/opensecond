@@ -1,6 +1,11 @@
 import { isValidElement, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
+import {
+  type ActionPromptBlockData,
+  type BotHatchedBlockData,
+  type MemoryAttributionItem,
+} from "@opensecond/client-sync/mentionsAndActions";
 import type {
   AgentRow,
   AnchorThread,
@@ -42,6 +47,16 @@ import {
   type IssueDuplicateBlockData,
   type IssueListBlockData,
 } from "./IssueBlocks";
+import {
+  ActionPromptBlockView,
+  BotHatchedBlockView,
+  MemoryAttributionLine,
+  SpawnedThreadBlockView,
+  parseActionPromptBlock,
+  parseBotHatchedBlock,
+  parseMemoryAttributions,
+  parseSpawnedThreadBlock,
+} from "./Phase3Blocks";
 import { QuoteView } from "./QuoteView";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
@@ -402,6 +417,13 @@ export interface AssistantBubbleProps extends BubbleProps {
   onOpenIssueThread?: (taskId: number, key: string, threadRoom: number | null) => void;
   onPickIssueDecision?: (taskId: number, threadRoom: number | null, choice: string) => void;
   onResolveDuplicate?: (messageId: number, action: "merge" | "create_new") => void;
+  /** Optional memory attributions rendered as a subtle `"Remembered from <label>"` line beneath the reply. */
+  recalledFrom?: readonly MemoryAttributionItem[] | null;
+  onPressMemoryAttribution?: (items: readonly MemoryAttributionItem[]) => void;
+  onActionPrompt?: (block: ActionPromptBlockData, actionId: string, label: string, messageId?: number) => Promise<void> | void;
+  onConnectHatchedBot?: (block: BotHatchedBlockData) => void;
+  onOpenHatchedBotChat?: (block: BotHatchedBlockData) => void;
+  onDismissHatchedBot?: (block: BotHatchedBlockData) => void;
   /** Who `@mention`ed the Agent this reply answers ("you"), for its `replying to @…` line. */
   replyingTo?: string | null;
   /** True right after this reply finishes handing off so the character settles with happy `^ ^` eyes. */
@@ -459,6 +481,12 @@ export const AssistantBubble = memo(function AssistantBubble({
   onOpenIssueThread,
   onPickIssueDecision,
   onResolveDuplicate,
+  recalledFrom,
+  onPressMemoryAttribution,
+  onActionPrompt,
+  onConnectHatchedBot,
+  onOpenHatchedBotChat,
+  onDismissHatchedBot,
   replyingTo,
   justArrived = false,
 }: AssistantBubbleProps) {
@@ -486,6 +514,7 @@ export const AssistantBubble = memo(function AssistantBubble({
   const incidentBlock = useMemo(() => getIncidentReportBlock(blocks), [blocks]);
   const incidentRenderer = getMobileMessageBlockRenderer("incident_report");
   const opsReceipt = useMemo(() => getOpsReportReceiptBlock(blocks), [blocks]);
+  const memoryAttributions = useMemo(() => parseMemoryAttributions(recalledFrom), [recalledFrom]);
   const hasIssueBlocks = useMemo(
     () =>
       (blocks ?? []).some(
@@ -703,6 +732,31 @@ export const AssistantBubble = memo(function AssistantBubble({
                 />
               );
             }
+            const blockKind: string = block.kind;
+            if (blockKind === "action_prompt") {
+              const parsed = parseActionPromptBlock(block);
+              return parsed ? (
+                <ActionPromptBlockView key={`${blockKind}-${idx}`} block={parsed} messageId={messageId} onAction={onActionPrompt} />
+              ) : null;
+            }
+            if (blockKind === "spawned_thread") {
+              const parsed = parseSpawnedThreadBlock(block);
+              return parsed ? (
+                <SpawnedThreadBlockView key={`${blockKind}-${parsed.threadId}-${idx}`} block={parsed} onOpenThread={onOpenThread} />
+              ) : null;
+            }
+            if (blockKind === "bot_hatched") {
+              const parsed = parseBotHatchedBlock(block);
+              return parsed ? (
+                <BotHatchedBlockView
+                  key={`${blockKind}-${parsed.agentId}-${idx}`}
+                  block={parsed}
+                  onConnect={onConnectHatchedBot}
+                  onOpenChat={onOpenHatchedBotChat}
+                  onLater={onDismissHatchedBot}
+                />
+              ) : null;
+            }
             return null;
           })
         : null}
@@ -718,6 +772,7 @@ export const AssistantBubble = memo(function AssistantBubble({
         />
       ) : null}
       {refs && refs.length > 0 && <RefChips refs={refs} taskStatus={taskStatus} />}
+      {memoryAttributions.length > 0 ? <MemoryAttributionLine items={memoryAttributions} onPress={onPressMemoryAttribution} /> : null}
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="left" onOpen={onOpenThread} />)
         : null}
