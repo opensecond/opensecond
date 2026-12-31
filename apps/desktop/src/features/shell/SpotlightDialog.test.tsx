@@ -179,7 +179,7 @@ describe("SpotlightDialog FTS5 offline message search", () => {
             needs: 0,
             busy: false,
             active: true,
-            projectName: "calico-billing",
+            projectName: "acme-billing",
             deviceName: "Office PC",
             branch: "fix/webhook-backoff",
             prNumber: 412,
@@ -190,10 +190,10 @@ describe("SpotlightDialog FTS5 offline message search", () => {
     renderSpotlight(store);
 
     const input = screen.getByTestId("spotlight-input");
-    for (const q of ["office", "calico-billing", "webhook-backoff", "#412"]) {
+    for (const q of ["office", "acme-billing", "webhook-backoff", "#412"]) {
       fireEvent.change(input, { target: { value: q } });
       const opt = screen.getByRole("option", { name: /Fix webhook retry/i });
-      expect(opt).toHaveTextContent("calico-billing · Office PC · fix/webhook-backoff · #412");
+      expect(opt).toHaveTextContent("acme-billing · Office PC · fix/webhook-backoff · #412");
     }
     fireEvent.click(screen.getByRole("option", { name: /Fix webhook retry/i }));
     expect(store.getState().activeRoom).toBe(42);

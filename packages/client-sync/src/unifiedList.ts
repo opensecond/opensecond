@@ -98,7 +98,7 @@ export function normalizeProviderLogo(raw: string | null | undefined): UnifiedPr
   return "generic";
 }
 
-/** Formats the compact location line shown under unified list rows (e.g. `"calico-billing · MacBook"` or `"Cloud"`). */
+/** Formats the compact location line shown under unified list rows (e.g. `"acme-billing · MacBook"` or `"Cloud"`). */
 export function formatLocationLine(row: Pick<UnifiedListRow, "projectName" | "deviceName" | "deviceIsCloud">): string | null {
   const project = trimToNull(row.projectName);
   const device = trimToNull(row.deviceName) ?? (row.deviceIsCloud ? "Cloud" : null);

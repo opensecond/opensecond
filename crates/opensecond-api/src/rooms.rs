@@ -291,7 +291,7 @@ pub struct RoomRow {
     /// AI model provider family slug (`claude`, `openai`, `gemini`, `openrouter`, `ollama`) for direct threads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_driver: Option<String>,
-    /// Short project/repo folder label shown on unified list rows (e.g. `calico-billing`).
+    /// Short project/repo folder label shown on unified list rows (e.g. `acme-billing`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
     /// Execution device/machine label shown on unified list rows (e.g. `MacBook`, `Office PC`, `Cloud`).
@@ -558,7 +558,7 @@ mod tests {
         let mut row = room(12, true, "active");
         row.assigned_agent_id = Some(crate::ids::ConfiguredAgentId::new("billing-bot"));
         row.provider_driver = Some("claude".to_owned());
-        row.project_name = Some("calico-billing".to_owned());
+        row.project_name = Some("acme-billing".to_owned());
         row.device_name = Some("MacBook".to_owned());
         row.device_online = Some(true);
         row.device_last_seen = Some(Timestamp::new("2026-12-31T10:00:00.000Z"));
@@ -575,7 +575,7 @@ mod tests {
         let encoded = serde_json::to_value(&row).unwrap();
         assert_eq!(encoded["assignedAgentId"], "billing-bot");
         assert_eq!(encoded["providerDriver"], "claude");
-        assert_eq!(encoded["projectName"], "calico-billing");
+        assert_eq!(encoded["projectName"], "acme-billing");
         assert_eq!(encoded["deviceName"], "MacBook");
         assert_eq!(encoded["deviceOnline"], true);
         assert_eq!(encoded["deviceLastSeen"], "2026-12-31T10:00:00.000Z");

@@ -1025,8 +1025,8 @@ mod tests {
     #[test]
     fn short_project_name_extracts_folder_basename() {
         assert_eq!(
-            short_project_name("~/src/calico-billing/").as_deref(),
-            Some("calico-billing")
+            short_project_name("~/src/acme-billing/").as_deref(),
+            Some("acme-billing")
         );
         assert_eq!(
             short_project_name("C:\\repos\\web-app\\").as_deref(),
