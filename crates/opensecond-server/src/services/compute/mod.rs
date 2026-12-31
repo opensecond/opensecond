@@ -881,6 +881,40 @@ impl ComputeService {
         Ok((space_id, ids))
     }
 
+    /// Looks up the effective per-room compute override for `room_id`, walking ancestor `parent`
+    /// rooms (up to 8 hops, cycle-safe) when `room_id` has no direct override. Returns `(override,
+    /// is_own)` so child threads inherit their host channel's override with `own == false`.
+    async fn resolve_room_override_with_inheritance(
+        &self,
+        room_id: RoomId,
+    ) -> Result<Option<(RoomComputeOverride, bool)>, ComputeError> {
+        if let Some(ov) = self.parts.db.compute().get_room_override(room_id).await? {
+            return Ok(Some((ov, true)));
+        }
+        let mut current = room_id;
+        let mut visited = std::collections::HashSet::from([room_id]);
+        for _ in 0..8 {
+            let Some(parent) = self
+                .parts
+                .db
+                .rooms()
+                .get(current)
+                .await?
+                .and_then(|r| r.parent)
+            else {
+                break;
+            };
+            if !visited.insert(parent) {
+                break;
+            }
+            if let Some(ov) = self.parts.db.compute().get_room_override(parent).await? {
+                return Ok(Some((ov, false)));
+            }
+            current = parent;
+        }
+        Ok(None)
+    }
+
     /// [`Self::resolve_room_chat`] for one turn: another agent's in the room, or one the
     /// server's own event started.
     ///
@@ -896,7 +930,11 @@ impl ComputeService {
         ask: ChatAsk<'_>,
     ) -> Result<Option<ResolvedChat>, ComputeError> {
         let room_id = ask.room;
-        let room_override = self.parts.db.compute().get_room_override(room_id).await?;
+        let (room_override, own_override) =
+            match self.resolve_room_override_with_inheritance(room_id).await? {
+                Some((ov, own)) => (Some(ov), own),
+                None => (None, false),
+            };
         let space_id = self.room_space_id(room_id).await?;
         let agent_id = match ask.agent {
             Some(agent) => agent.as_str().to_owned(),
@@ -913,7 +951,7 @@ impl ComputeService {
         let has_brain_target = brain.as_ref().is_some_and(|b| b.primary.is_some());
         let has_explicit_brain_policy = brain.as_ref().is_some_and(|b| b.policy_id.is_some());
         let brain_claude_model = brain_claude_model(brain.as_ref());
-        let has_own_target = room_override.is_some() || (!is_task_thread && has_brain_target);
+        let has_own_target = own_override || (!is_task_thread && has_brain_target);
         let strict_provider =
             room_override.is_none() && brain.as_ref().is_some_and(|b| b.strict_provider);
         let inventory = self.collect_inventory().await?;
