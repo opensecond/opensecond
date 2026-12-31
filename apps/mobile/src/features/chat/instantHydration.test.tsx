@@ -128,6 +128,10 @@ vi.mock("@/state/hooks", () => ({
 }));
 vi.mock("@/state/roomNotifications", () => ({ selectRoomNotificationPrefs: vi.fn() }));
 vi.mock("@/state/spaces", () => ({ useSpaces: () => ({ data: undefined }) }));
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => undefined) },
+}));
+vi.mock("@/state/answerPeek", () => ({ setActiveAnswerPeekRoom: vi.fn() }));
 vi.mock("@/features/notifications/model", () => ({ isDefaultRoomNotificationPrefs: () => true, isRoomMuted: () => false }));
 vi.mock("@/state/queries", () => {
   const change = () => ({ mutate: vi.fn(), isPending: false });
@@ -135,6 +139,7 @@ vi.mock("@/state/queries", () => {
   return {
     useApplySettings: change,
     useDeleteRoom: change,
+    useMachineSummary: nothing,
     useOpenSecondState: () => ({ data: harness.pendingStateData, isError: harness.stateIsError, refetch: vi.fn() }),
     useMessagePin: () => ({ pin: change(), unpin: change() }),
     usePicker: nothing,
@@ -190,6 +195,8 @@ vi.mock("@/features/lite/EmberLiteView", () => ({
 }));
 vi.mock("./Banners", () => ({ HandoffBanner: capture("HandoffBanner"), PausedBanner: capture("PausedBanner") }));
 vi.mock("./BranchSheet", () => ({ BranchSheet: () => null }));
+vi.mock("./HatchBotSheet", () => ({ HatchBotSheet: () => null }));
+vi.mock("./MoveDeviceSheet", () => ({ MoveDeviceSheet: () => null }));
 vi.mock("./ReportToOpsSheet", () => ({ ReportToOpsSheet: () => null }));
 vi.mock("@/features/agents/AgentConfigSheet", () => ({ AgentConfigSheet: () => null }));
 vi.mock("./ChannelSheets", () => ({ AddExternalSheet: () => null, RosterSheet: () => null }));

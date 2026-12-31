@@ -2,24 +2,10 @@ import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import type { ChatMsg, OpenSecondState } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
 import { OWN_HEADER_ROUTES } from "./ownHeaderRoutes.ts";
-import {
-  Badge,
-  Button,
-  CastTile,
-  Dialog,
-  DropdownMenu,
-  IconButton,
-  Input,
-  cn,
-  Icon,
-  type MenuEntry,
-  type TeammateRole,
-  useToast,
-} from "@/design-system/index.ts";
+import { Badge, Button, CastTile, DropdownMenu, IconButton, cn, Icon, type MenuEntry, type TeammateRole } from "@/design-system/index.ts";
 import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
-import { openOrCreateAgentDm } from "@/features/teammates/openAgentDm.ts";
 import { useWorkStripState } from "@/features/workStrip/workStripStore.ts";
 import type { PlatformInfo } from "@/shared/ipc.ts";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
@@ -145,10 +131,6 @@ export function WorkspaceHeader({
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [moveDeviceOpen, setMoveDeviceOpen] = useState(false);
-  const [spinOutOpen, setSpinOutOpen] = useState(false);
-  const [spinOutTitle, setSpinOutTitle] = useState("");
-  const [spinningOut, setSpinningOut] = useState(false);
-  const { pushToast } = useToast();
 
   const isRoom = route.kind === "room";
   const mainRoomId = listSidebarRooms(state?.rooms ?? [], state?.agents).mainRoom?.id ?? 1;
@@ -283,10 +265,7 @@ export function WorkspaceHeader({
             id: "spin-out-thread",
             label: `New thread with ${dmAgent.name}…`,
             icon: <Icon name="git-branch" className="h-3.5 w-3.5" />,
-            onSelect: () => {
-              setSpinOutTitle("");
-              setSpinOutOpen(true);
-            },
+            onSelect: () => store.getState().navigate({ kind: "newThread", spaceId: activeSpaceId ?? undefined, agentId: dmAgent.id }),
           },
         ]
       : []),
@@ -605,52 +584,6 @@ export function WorkspaceHeader({
             isCloud={room.deviceIsCloud}
           />
         </Suspense>
-      )}
-      {isDirectDm && dmAgent && (
-        <Dialog
-          open={spinOutOpen}
-          onOpenChange={setSpinOutOpen}
-          title={`New thread with ${dmAgent.name}`}
-          description="Keep this 1:1 chat calm while work runs in a bounded thread."
-          footer={
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setSpinOutOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                loading={spinningOut}
-                disabled={!spinOutTitle.trim()}
-                onClick={() => {
-                  const title = spinOutTitle.trim();
-                  if (!title) return;
-                  setSpinningOut(true);
-                  openOrCreateAgentDm(store, dmAgent, { spinOutThread: { title, assignToSelf: true } })
-                    .then(() => setSpinOutOpen(false))
-                    .catch((err) =>
-                      pushToast({
-                        title: "Could not start thread",
-                        description: err instanceof Error ? err.message : undefined,
-                        tone: "danger",
-                      }),
-                    )
-                    .finally(() => setSpinningOut(false));
-                }}
-              >
-                Start thread
-              </Button>
-            </div>
-          }
-        >
-          <Input
-            label="Thread title"
-            data-testid="dm-spinout-title-input"
-            value={spinOutTitle}
-            onChange={(e) => setSpinOutTitle(e.target.value)}
-            placeholder="e.g. Audit retry headers"
-          />
-        </Dialog>
       )}
     </>
   );

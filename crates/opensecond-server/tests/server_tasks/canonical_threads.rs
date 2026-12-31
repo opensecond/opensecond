@@ -764,3 +764,207 @@ pub(crate) async fn thread_send_now_route_covers_documented_statuses() {
     assert!(!reply.interrupted);
     assert!(!reply.delivered);
 }
+
+#[tokio::test]
+pub(crate) async fn state_and_sync_reflect_new_thread_metadata_and_room_event() {
+    use opensecond_api::room_target::{PinnedTarget, RoomTarget};
+    use opensecond_api::sync::SyncResponse;
+    use opensecond_server::services::sync::SyncLiveEvent;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    // Create a non-default Space with a pinned target and a channel inside it.
+    let db = Database::connect(&app.url).await.unwrap();
+    let space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Field".to_owned(),
+                ..NewSpace::default()
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    app.runners.on(&[("box", "Workbox", "tok")]);
+    app.state
+        .room_targets()
+        .set_space_target(
+            space.id,
+            Some(RoomTarget::Pinned(PinnedTarget {
+                machine: "box".into(),
+                cwd: "/work/demo-app".to_owned(),
+                worktree: false,
+            })),
+        )
+        .await
+        .unwrap();
+    let chan: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "ops-channel",
+            "visibility": "private",
+            "spaceId": space.id.get(),
+        })))
+        .await
+        .read_as();
+
+    // Subscribe before POST /api/threads (without initialMessage) so we catch the room_updated event.
+    let mut sse_rx = app.state.sync().subscribe();
+    let create_res = app
+        .call(Call::post(paths::THREADS).token(&session).json(&json!({
+            "channelId": chan.room.get(),
+            "title": "Check live wiring",
+        })))
+        .await;
+    assert_eq!(create_res.status, 200, "{}", create_res.text);
+    let created: ThreadDetail = create_res.read_as();
+    let thread_id = created.summary.id;
+
+    // Verify a RoomUpdated SSE event was published for the new thread room immediately.
+    let mut saw_room_updated = false;
+    while let Ok(event) =
+        tokio::time::timeout(std::time::Duration::from_millis(200), sse_rx.recv()).await
+    {
+        let Ok(event) = event else {
+            break;
+        };
+        if let SyncLiveEvent::RoomUpdated { space_id, payload } = event
+            && payload.room_id == thread_id
+        {
+            assert!(!payload.deleted);
+            assert_eq!(space_id, Some(space.id));
+            let room = payload.room.expect("hydrated room row in RoomUpdated");
+            assert_eq!(room.space, Some(space.id.get()));
+            assert_eq!(room.kind.as_deref(), Some("bounded"));
+            assert!(!room.device_is_cloud);
+            assert_eq!(room.device_name.as_deref(), Some("Workbox"));
+            assert_eq!(room.project_name.as_deref(), Some("demo-app"));
+            saw_room_updated = true;
+            break;
+        }
+    }
+    assert!(
+        saw_room_updated,
+        "expected RoomUpdated SSE event for new thread room {thread_id:?}"
+    );
+
+    // Verify GET /api/sync sees the new thread room immediately.
+    let sync_res = app.call(Call::get("/api/sync").token(&session)).await;
+    assert_eq!(sync_res.status, 200, "{}", sync_res.text);
+    let sync_boot: SyncResponse = sync_res.read_as();
+    let sync_room = sync_boot
+        .rooms
+        .iter()
+        .find(|r| r.id == thread_id)
+        .expect("new thread room in /api/sync");
+    assert_eq!(sync_room.space, Some(space.id.get()));
+    assert!(!sync_room.device_is_cloud);
+    assert_eq!(sync_room.device_name.as_deref(), Some("Workbox"));
+
+    // Assign an agent to the thread, then verify GET /api/sync reflects assigned_agent_id and
+    // settled=false (note: GET /api/state's state.rooms uses owners_rows, which excludes bounded
+    // task-thread rooms).
+    let assign_res = app
+        .call(
+            Call::post(&format!("/api/threads/{}/assign", thread_id.get()))
+                .token(&session)
+                .json(&json!({
+                    "assigneeKind": "agent",
+                    "assigneeAgentId": "main",
+                })),
+        )
+        .await;
+    assert_eq!(assign_res.status, 200, "{}", assign_res.text);
+
+    let sync_assigned_res = app.call(Call::get("/api/sync").token(&session)).await;
+    assert_eq!(sync_assigned_res.status, 200, "{}", sync_assigned_res.text);
+    let sync_assigned: SyncResponse = sync_assigned_res.read_as();
+    let sync_assigned_room = sync_assigned
+        .rooms
+        .iter()
+        .find(|r| r.id == thread_id)
+        .expect("assigned thread room in /api/sync");
+    assert_eq!(
+        sync_assigned_room
+            .assigned_agent_id
+            .as_ref()
+            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
+        Some("main")
+    );
+    assert!(!sync_assigned_room.settled);
+
+    // Hatch a specialist bot so we have a direct room in GET /api/state with a non-main bot.
+    let hatched_res = app
+        .call(
+            Call::post("/api/agents/hatch")
+                .token(&session)
+                .json(&json!({
+                    "prompt": "A bot that watches builds",
+                    "roomId": opensecond_core::RoomId::MAIN.get(),
+                })),
+        )
+        .await;
+    assert_eq!(hatched_res.status, 201, "{}", hatched_res.text);
+    let hatched_json = hatched_res.json();
+    let dm_room_id = hatched_json["dmRoomId"].as_i64().expect("dmRoomId");
+    let hatched_agent_id = hatched_json["agentId"]
+        .as_str()
+        .or_else(|| hatched_json["agent"]["id"].as_str())
+        .expect("hatched agent id")
+        .to_owned();
+
+    // Verify GET /api/state enriches state.rooms AFTER with_scopes sets space, kind, and agents:
+    // - chan inherits the Space target (device_name/device_is_cloud/project_name)
+    // - dm_room gets assigned_agent_id populated for the hatched bot
+    // - bounded task-thread room remains excluded from state.rooms (owners_rows contract)
+    let state_res = app.call(Call::get(paths::STATE).token(&session)).await;
+    assert_eq!(state_res.status, 200, "{}", state_res.text);
+    let state: State = state_res.read_as();
+    assert!(!state.rooms.iter().any(|r| r.id == thread_id));
+
+    let chan_row = state
+        .rooms
+        .iter()
+        .find(|r| r.id == chan.room)
+        .expect("channel row in /api/state");
+    assert_eq!(chan_row.space, Some(space.id.get()));
+    assert!(!chan_row.device_is_cloud);
+    assert_eq!(chan_row.device_name.as_deref(), Some("Workbox"));
+    assert_eq!(chan_row.project_name.as_deref(), Some("demo-app"));
+    assert!(!chan_row.settled);
+
+    let dm_row = state
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == dm_room_id)
+        .expect("hatched DM room in /api/state");
+    assert_eq!(dm_row.kind.as_deref(), Some("direct"));
+    assert_eq!(
+        dm_row
+            .assigned_agent_id
+            .as_ref()
+            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
+        Some(hatched_agent_id.as_str())
+    );
+
+    // Mark the thread done and verify GET /api/sync reports settled=true.
+    let done_res = app
+        .call(
+            Call::patch(&paths::thread(&thread_id.get().to_string()))
+                .token(&session)
+                .json(&json!({ "status": "done" })),
+        )
+        .await;
+    assert_eq!(done_res.status, 200, "{}", done_res.text);
+
+    let sync_after_res = app.call(Call::get("/api/sync").token(&session)).await;
+    assert_eq!(sync_after_res.status, 200, "{}", sync_after_res.text);
+    let sync_after: SyncResponse = sync_after_res.read_as();
+    let sync_room_after = sync_after
+        .rooms
+        .iter()
+        .find(|r| r.id == thread_id)
+        .expect("done thread room in /api/sync");
+    assert!(sync_room_after.settled);
+}

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentRow, RoomRow, SpaceView } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
@@ -192,11 +192,37 @@ describe("UnifiedSidebar unified list (Phase 1B)", () => {
   it("renders New thread button and supports Ctrl+N shortcut", () => {
     const store = renderUnifiedSidebar();
     fireEvent.click(screen.getByTestId("sidebar-new-thread"));
-    expect(store.getState().taskLauncher).toEqual({ mode: "create" });
+    expect(store.getState().route).toEqual({ kind: "newThread", spaceId: 1 });
 
-    store.getState().openTaskLauncher(null);
+    store.getState().navigate({ kind: "room", roomId: 1 });
     fireEvent.keyDown(window, { key: "n", ctrlKey: true });
-    expect(store.getState().taskLauncher).toEqual({ mode: "create" });
+    expect(store.getState().route).toEqual({ kind: "newThread", spaceId: 1 });
+  });
+
+  it("keeps newly created threads visible even when no provider or agent is assigned", () => {
+    const store = renderUnifiedSidebar();
+    act(() => {
+      store.setState((s) => ({
+        state: {
+          ...s.state!,
+          rooms: [
+            ...(s.state?.rooms ?? []),
+            {
+              id: 99,
+              name: "Fresh server thread",
+              unread: 0,
+              needs: 0,
+              busy: false,
+              active: true,
+              space: 1,
+              task: 77,
+              lastAt: "2026-12-31T11:50:00Z",
+            },
+          ],
+        },
+      }));
+    });
+    expect(screen.getByTestId("sidebar-row-99")).toBeInTheDocument();
   });
 
   it("renders 3-line unified rows with model logos, status labels, location, and PR pill", () => {

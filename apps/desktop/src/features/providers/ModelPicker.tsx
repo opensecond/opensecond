@@ -222,14 +222,44 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
   const missingFor = (i: PickerInstance, m: PickerModel) => (i.available ? undefined : unavailable?.find((u) => u.model === m.id));
 
   const syncTargetForDevice = (device: string) => {
-    if (!targetPage) return;
     const isServer = !device || device === "server";
-    const matchedHut = isServer ? undefined : (targetPage.huts ?? []).find((h) => h.machine === device || h.label === device);
-    if (!isServer && !matchedHut) return;
-    store
-      .getState()
-      .setRoomTarget(room, { target: matchedHut ? { machine: matchedHut.machine, cwd: "." } : "auto" })
-      .catch(() => undefined);
+    const matchedHut = isServer ? undefined : (targetPage?.huts ?? []).find((h) => h.machine === device || h.label === device);
+    if (!isServer && targetPage && !matchedHut) return;
+    const existingCwd =
+      (typeof targetPage?.target === "object" && targetPage.target.cwd ? targetPage.target.cwd : undefined) ||
+      roomTarget?.folder?.trim() ||
+      undefined;
+    const cwd = existingCwd || ".";
+    const nextDevice = isServer ? "server" : (matchedHut?.machine ?? device);
+    const setFallbackTarget = () => {
+      if (!targetPage) return;
+      store
+        .getState()
+        .setRoomTarget(room, { target: matchedHut ? { machine: matchedHut.machine, cwd } : "auto" })
+        .catch(() => undefined);
+    };
+
+    if (isRunningThread && room > 1 && src.client?.transport && typeof src.client.transport.post === "function") {
+      src.client.transport
+        .post(`/api/threads/${encodeURIComponent(String(room))}/move-device`, {
+          device: nextDevice,
+          ...(existingCwd ? { cwd: existingCwd } : {}),
+        })
+        .then(
+          () =>
+            store
+              .getState()
+              .refreshRoomState(room)
+              .catch(() => undefined),
+          (err: unknown) => {
+            const status = typeof err === "object" && err !== null && "status" in err ? Number((err as { status?: unknown }).status) : NaN;
+            if (status === 404 || status === 405 || status === 501) setFallbackTarget();
+          },
+        );
+      return;
+    }
+
+    setFallbackTarget();
   };
 
   const applyPick = ([i, m]: Row, set?: { id: string; value: string }, nextDevice?: string) => {

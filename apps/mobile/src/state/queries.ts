@@ -32,6 +32,7 @@ import {
   type PoliciesRequest,
   type PickerChange,
   type PoolsPage,
+  type PickerPage,
   type PoolWrite,
   type ProviderCreate,
   type ProviderInstance,
@@ -90,6 +91,7 @@ import { isRoomChatStale, shouldRefreshRoomOnOpen, staleRoomIdsFromState, type R
 import { coalesced, effectiveStatePollMs } from "./statePolling";
 import { applyRoomNotificationsToState } from "./roomNotifications";
 import { METADATA_GC_TIME_MS, METADATA_STALE_TIME_MS } from "./metadataCache";
+import { notifyBackgroundRoomAnswers } from "./answerPeek";
 import { spaceKeys } from "./spaces";
 
 /** Patches a committed SSE `chat_message` into cached `/api/state` snapshots so we skip full state refetches. */
@@ -152,7 +154,24 @@ export async function fetchOpenSecondState(room: number, signal?: AbortSignal): 
   try {
     const from = serverKey();
     const raw = await api.state.get({ room, looking: AppState.currentState === "active", signal });
-    const state = reconcilePolledState(liveStore.getState(), room, raw);
+    const reconciled = reconcilePolledState(liveStore.getState(), room, raw);
+    // Preserve bounded/task thread rooms delivered via /api/sync or POST /api/threads because
+    // GET /api/state intentionally excludes task/bounded rooms from state.rooms.
+    const state = (() => {
+      if (!reconciled.rooms) return reconciled;
+      const incomingIds = new Set(reconciled.rooms.map((r) => r.id));
+      const cachedRooms = [
+        ...(syncEngine?.aroundState?.()?.rooms ?? []),
+        ...(queryClient.getQueryData<OpenSecondState>(queryKeys.state(room))?.rooms ?? []),
+      ];
+      const preserved = new Map<number, (typeof reconciled.rooms)[number]>();
+      for (const r of cachedRooms) {
+        if ((r.kind === "bounded" || r.task != null) && !incomingIds.has(r.id) && !preserved.has(r.id)) {
+          preserved.set(r.id, r);
+        }
+      }
+      return preserved.size > 0 ? { ...reconciled, rooms: [...reconciled.rooms, ...preserved.values()] } : reconciled;
+    })();
     // Superseded by a newer request for this room: never roll back timestamps, snapshot, or chat state.
     if (signal?.aborted || stateRequestSeq.get(room) !== seq) {
       return state;
@@ -168,6 +187,7 @@ export async function fetchOpenSecondState(room: number, signal?: AbortSignal): 
     chatStore.getState().syncPinned(room, new Set((state.pinned ?? []).map((entry) => entry.id)));
     themeStore.getState().noteState(state.theme);
     roomNotificationsStore.getState().hydrateFromState(state);
+    notifyBackgroundRoomAnswers(state.rooms);
     inBackground(syncRoomNotificationChannelsFromState(state), "queries: syncAndroidChannels");
     const chats = chatStore.getState().chats;
     const knownChats: Record<number, readonly ChatMsg[] | undefined> = { ...chats };
@@ -815,16 +835,37 @@ export function useComputePolicies(enabled = true) {
   });
 }
 
-/** Composes `room`'s model picker view from canonical providers, preferences, pools, brain, and policies endpoints. */
+function isUnsupportedRoomPickerRoute(error: unknown): boolean {
+  return isUnsupportedThreadRoute(error);
+}
+
+/** Composes `room`'s model picker view. Non-Main rooms read `GET /api/rooms/{id}/picker`, falling back to agent brain on 404/405/501. */
 export function usePicker(room: number, enabled = true) {
+  const hasServer = useHasServer();
+  const isNonMainRoom = room > 1;
+  const roomPicker = useQuery<PickerPage | null>({
+    queryKey: queryKeys.roomPicker(room),
+    enabled: enabled && hasServer && isNonMainRoom,
+    staleTime: 15_000,
+    retry: (failures, error) => !isUnsupportedRoomPickerRoute(error) && failures < 2,
+    queryFn: async ({ signal }): Promise<PickerPage | null> => {
+      try {
+        return await api.http.get<PickerPage>(`/api/rooms/${room}/picker`, undefined, { signal });
+      } catch (err) {
+        if (isUnsupportedRoomPickerRoute(err)) return null;
+        throw err;
+      }
+    },
+  });
+  const needsFallback = !isNonMainRoom || roomPicker.data === null || roomPicker.isError;
   const state = useOpenSecondState();
   const agentId = roomAgentId(state.data, room);
-  const providers = useProviders(enabled);
-  const preferences = useProviderPreferences(enabled);
-  const pools = usePools(enabled);
-  const brain = useAgentBrain(agentId, enabled);
-  const policies = useComputePolicies(enabled);
-  const data = useMemo(
+  const providers = useProviders(enabled && needsFallback);
+  const preferences = useProviderPreferences(enabled && needsFallback);
+  const pools = usePools(enabled && needsFallback);
+  const brain = useAgentBrain(agentId, enabled && needsFallback);
+  const policies = useComputePolicies(enabled && needsFallback);
+  const fallbackData = useMemo(
     () =>
       composePickerPage({
         providers: providers.data,
@@ -835,10 +876,32 @@ export function usePicker(room: number, enabled = true) {
       }),
     [providers.data, preferences.data, pools.data, brain.data, policies.data],
   );
-  const refetch = () => Promise.all([providers.refetch(), preferences.refetch(), pools.refetch(), brain.refetch(), policies.refetch()]);
+  const refetch = () =>
+    Promise.all([
+      ...(isNonMainRoom ? [roomPicker.refetch()] : []),
+      ...(needsFallback ? [providers.refetch(), preferences.refetch(), pools.refetch(), brain.refetch(), policies.refetch()] : []),
+    ]);
+  if (isNonMainRoom && roomPicker.data) {
+    return {
+      data: roomPicker.data,
+      isPending: false as const,
+      isError: false as const,
+      error: null,
+      refetch,
+    };
+  }
+  if (isNonMainRoom && roomPicker.isPending) {
+    return {
+      data: undefined,
+      isPending: true as const,
+      isError: false as const,
+      error: null,
+      refetch,
+    };
+  }
   if (providers.isError) {
     return {
-      data,
+      data: fallbackData,
       isPending: false as const,
       isError: true as const,
       error: providers.error,
@@ -846,7 +909,7 @@ export function usePicker(room: number, enabled = true) {
     };
   }
   return {
-    data,
+    data: fallbackData,
     isPending: providers.isPending,
     isError: false as const,
     error: null,
@@ -859,16 +922,27 @@ function syncedPrefsUpdate(change: Pick<PickerChange, "favorites" | "modelOrder"
 }
 
 /**
- * Picks a model, an option or a mode via `PUT /api/agents/{id}/brain`, updates synced favourites/order/hidden models
- * via `PUT /api/providers/preferences`, or resets the room session via `POST /api/rooms/{id}/session/reset`.
+ * Picks a model, an option or a mode. Non-Main rooms write `PUT /api/rooms/{id}/picker` (falling back to
+ * `PUT /api/agents/{id}/brain` on 404/405/501) so per-thread overrides persist in `room_compute_overrides`.
  */
 export function useChangePicker(room: number) {
   const client = useQueryClient();
   const state = useOpenSecondState();
   const agentId = roomAgentId(state.data, room);
   const brainKey = queryKeys.agentBrain(agentId);
+  const roomPickerKey = queryKeys.roomPicker(room);
+  const isNonMainRoom = room > 1;
   return useMutation({
     mutationFn: async (change: PickerChange): Promise<void> => {
+      if (isNonMainRoom) {
+        try {
+          const saved = await api.http.put<PickerPage>(`/api/rooms/${room}/picker`, change);
+          client.setQueryData(roomPickerKey, saved);
+          return;
+        } catch (err) {
+          if (!isUnsupportedRoomPickerRoute(err)) throw err;
+        }
+      }
       if (syncedPrefsUpdate(change)) {
         const cached = client.getQueryData<ProviderPreferences>(queryKeys.providerPreferences);
         const base = cached ?? (await api.providers.preferences());
@@ -897,13 +971,28 @@ export function useChangePicker(room: number) {
     onMutate: async (change) => {
       const touchesPrefs = syncedPrefsUpdate(change);
       const cancels: Promise<unknown>[] = [];
+      if (isNonMainRoom) cancels.push(client.cancelQueries({ queryKey: roomPickerKey }));
       if (touchesPrefs) cancels.push(client.cancelQueries({ queryKey: queryKeys.providerPreferences }));
       if (change.selection) cancels.push(client.cancelQueries({ queryKey: brainKey }));
       if (cancels.length > 0) await Promise.all(cancels);
 
+      const previousRoomPicker = isNonMainRoom ? client.getQueryData<PickerPage | null>(roomPickerKey) : undefined;
       const previousPrefs = touchesPrefs ? client.getQueryData<ProviderPreferences>(queryKeys.providerPreferences) : undefined;
       const previousBrain = change.selection ? client.getQueryData<AgentBrainView | null>(brainKey) : undefined;
 
+      if (isNonMainRoom && previousRoomPicker) {
+        client.setQueryData<PickerPage | null>(roomPickerKey, (prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(change.selection ? { selection: change.selection } : {}),
+                ...(change.favorites != null ? { favorites: change.favorites } : {}),
+                ...(change.modelOrder != null ? { modelOrder: change.modelOrder } : {}),
+                ...(change.hiddenModels != null ? { hiddenModels: change.hiddenModels } : {}),
+              }
+            : prev,
+        );
+      }
       if (touchesPrefs) {
         client.setQueryData<ProviderPreferences>(queryKeys.providerPreferences, (prev) =>
           prev
@@ -916,7 +1005,7 @@ export function useChangePicker(room: number) {
             : prev,
         );
       }
-      if (change.selection) {
+      if (!isNonMainRoom && change.selection) {
         const providers = client.getQueryData<ProvidersPage>(queryKeys.providers);
         const write = buildBrainWriteForSelection({ selection: change.selection, providers, brain: previousBrain });
         client.setQueryData<AgentBrainView | null>(brainKey, (prev) =>
@@ -936,21 +1025,25 @@ export function useChangePicker(room: number) {
               },
         );
       }
-      return { previousPrefs, previousBrain, touchesPrefs, touchedSelection: Boolean(change.selection) };
+      return { previousRoomPicker, previousPrefs, previousBrain, touchesPrefs, touchedSelection: Boolean(change.selection) };
     },
     onError: (_error, _change, context) => {
       if (!context) return;
+      if (isNonMainRoom && context.previousRoomPicker !== undefined) {
+        client.setQueryData(roomPickerKey, context.previousRoomPicker);
+      }
       if (context.touchesPrefs && context.previousPrefs !== undefined) {
         client.setQueryData(queryKeys.providerPreferences, context.previousPrefs);
       }
-      if (context.touchedSelection && context.previousBrain !== undefined) {
+      if (!isNonMainRoom && context.touchedSelection && context.previousBrain !== undefined) {
         client.setQueryData(brainKey, context.previousBrain);
       }
     },
     onSettled: (_data, _error, change) => {
       const tasks: Promise<unknown>[] = [client.invalidateQueries({ queryKey: queryKeys.allStates })];
+      if (isNonMainRoom) tasks.push(client.invalidateQueries({ queryKey: roomPickerKey }));
       if (syncedPrefsUpdate(change)) tasks.push(client.invalidateQueries({ queryKey: queryKeys.providerPreferences }));
-      if (change.selection) tasks.push(client.invalidateQueries({ queryKey: brainKey }));
+      if (!isNonMainRoom && change.selection) tasks.push(client.invalidateQueries({ queryKey: brainKey }));
       if (change.startAfresh) tasks.push(client.invalidateQueries({ queryKey: queryKeys.allFailoverHistory }));
       return Promise.all(tasks);
     },

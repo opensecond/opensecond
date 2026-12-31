@@ -26,10 +26,31 @@ let snapshot: {
   brains: {},
 };
 let fetched: Record<number, number> = {};
+let roomPickerSupported: Record<number, boolean> = {};
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const l of listeners) l();
 };
+
+function isUnsupportedStatus(err: unknown): boolean {
+  const status = typeof err === "object" && err !== null && "status" in err ? Number((err as { status?: unknown }).status) : NaN;
+  return status === 404 || status === 405 || status === 501;
+}
+
+function hasRoomPickerTransport(
+  client: ProvidersSource["client"],
+  room: number,
+): client is NonNullable<ProvidersSource["client"]> & {
+  transport: { get: <T>(path: string) => Promise<T>; put: <T>(path: string, body?: unknown) => Promise<T> };
+} {
+  return (
+    room > 1 &&
+    roomPickerSupported[room] !== false &&
+    Boolean(client?.transport && typeof client.transport.get === "function" && typeof client.transport.put === "function")
+  );
+}
+
+const roomPickerPath = (room: number): string => `/api/rooms/${encodeURIComponent(String(room))}/picker`;
 
 const sharedOf = (
   p: Partial<PickerPage> | Partial<PickerChange>,
@@ -71,6 +92,7 @@ export function loadPicker(src: ProvidersSource, room: number, maxAgeMs = 60_000
   if (snapshot.owner !== owner) {
     snapshot = { owner, pages: {}, providers: null, prefs: null, brains: {} };
     fetched = {};
+    roomPickerSupported = {};
   }
   fetched[room] = Date.now();
   if (src.preview || !client) {
@@ -91,44 +113,74 @@ export function loadPicker(src: ProvidersSource, room: number, maxAgeMs = 60_000
     return;
   }
 
-  const providersTask = Promise.resolve().then(() => client.getProviders());
-  const prefsTask = optionalCall<ProviderPreferences>(
-    typeof client.getProviderPreferences === "function" ? () => client.getProviderPreferences() : undefined,
-  );
-  const poolsTask = optionalCall<PoolsPage>(typeof client.getPools === "function" ? () => client.getPools() : undefined);
-  const brainTask = optionalCall<AgentBrainView>(
-    typeof client.getAgentBrain === "function" ? () => client.getAgentBrain(agentId) : undefined,
-  );
-  const policiesTask = optionalCall<ComputePoliciesPage>(
-    typeof client.listComputePolicies === "function" ? () => client.listComputePolicies() : undefined,
-  );
+  const loadLegacy = () => {
+    const providersTask = Promise.resolve().then(() => client.getProviders());
+    const prefsTask = optionalCall<ProviderPreferences>(
+      typeof client.getProviderPreferences === "function" ? () => client.getProviderPreferences() : undefined,
+    );
+    const poolsTask = optionalCall<PoolsPage>(typeof client.getPools === "function" ? () => client.getPools() : undefined);
+    const brainTask = optionalCall<AgentBrainView>(
+      typeof client.getAgentBrain === "function" ? () => client.getAgentBrain(agentId) : undefined,
+    );
+    const policiesTask = optionalCall<ComputePoliciesPage>(
+      typeof client.listComputePolicies === "function" ? () => client.listComputePolicies() : undefined,
+    );
 
-  Promise.all([providersTask, prefsTask, poolsTask, brainTask, policiesTask]).then(
-    ([providers, prefs, pools, brain, policies]) => {
-      if (snapshot.owner !== owner) return;
-      const effectivePrefs = prefs ?? snapshot.prefs;
-      const page = composePickerPage({
-        providers: providers?.instances ? providers : undefined,
-        preferences: effectivePrefs,
-        pools,
-        brain: brain ?? snapshot.brains[agentId] ?? null,
-        policies,
-      });
-      snapshot = {
-        owner,
-        providers: providers?.instances ? providers : snapshot.providers,
-        prefs: effectivePrefs ?? null,
-        brains: brain !== undefined ? { ...snapshot.brains, [agentId]: brain } : snapshot.brains,
-        pages: { ...snapshot.pages, [room]: page ?? null },
-      };
-      emit();
-    },
-    () => {
-      if (snapshot.owner !== owner) return;
-      snapshot = { ...snapshot, pages: { ...snapshot.pages, [room]: null } };
-      emit();
-    },
-  );
+    Promise.all([providersTask, prefsTask, poolsTask, brainTask, policiesTask]).then(
+      ([providers, prefs, pools, brain, policies]) => {
+        if (snapshot.owner !== owner) return;
+        const effectivePrefs = prefs ?? snapshot.prefs;
+        const page = composePickerPage({
+          providers: providers?.instances ? providers : undefined,
+          preferences: effectivePrefs,
+          pools,
+          brain: brain ?? snapshot.brains[agentId] ?? null,
+          policies,
+        });
+        snapshot = {
+          owner,
+          providers: providers?.instances ? providers : snapshot.providers,
+          prefs: effectivePrefs ?? null,
+          brains: brain !== undefined ? { ...snapshot.brains, [agentId]: brain } : snapshot.brains,
+          pages: { ...snapshot.pages, [room]: page ?? null },
+        };
+        emit();
+      },
+      () => {
+        if (snapshot.owner !== owner) return;
+        snapshot = { ...snapshot, pages: { ...snapshot.pages, [room]: null } };
+        emit();
+      },
+    );
+  };
+
+  if (hasRoomPickerTransport(client, room)) {
+    client.transport.get<PickerPage>(roomPickerPath(room)).then(
+      (page) => {
+        if (snapshot.owner !== owner) return;
+        roomPickerSupported[room] = true;
+        snapshot = {
+          ...snapshot,
+          owner,
+          pages: { ...snapshot.pages, [room]: page?.instances ? page : null },
+        };
+        emit();
+      },
+      (err: unknown) => {
+        if (snapshot.owner !== owner) return;
+        if (isUnsupportedStatus(err)) {
+          roomPickerSupported[room] = false;
+          loadLegacy();
+          return;
+        }
+        snapshot = { ...snapshot, pages: { ...snapshot.pages, [room]: null } };
+        emit();
+      },
+    );
+    return;
+  }
+
+  loadLegacy();
 }
 
 /**
@@ -157,6 +209,26 @@ export async function changePicker(src: ProvidersSource, room: number, change: P
 
   try {
     if (src.client && !src.preview) {
+      if (hasRoomPickerTransport(src.client, room)) {
+        try {
+          const saved = await src.client.transport.put<PickerPage>(roomPickerPath(room), change);
+          if (snapshot.owner !== owner) return;
+          roomPickerSupported[room] = true;
+          const finalShared = saved ? sharedOf(saved) : patch;
+          const roomPage: PickerPage = saved?.instances ? saved : { ...optimisticRoom, ...finalShared };
+          snapshot = {
+            ...snapshot,
+            owner,
+            pages: hasPrefs ? syncPages({ ...snapshot.pages, [room]: roomPage }, finalShared) : { ...snapshot.pages, [room]: roomPage },
+          };
+          emit();
+          return;
+        } catch (err) {
+          if (!isUnsupportedStatus(err)) throw err;
+          roomPickerSupported[room] = false;
+        }
+      }
+
       let nextPrefs = snapshot.prefs;
       if (hasPrefs) {
         const basePrefs =
@@ -214,6 +286,7 @@ export async function changePicker(src: ProvidersSource, room: number, change: P
 export function resetPickerStore(): void {
   snapshot = { owner: null, pages: {}, providers: null, prefs: null, brains: {} };
   fetched = {};
+  roomPickerSupported = {};
 }
 
 /** Sets the model of every room with no pick of its own (`defaultChat`), over freshly read preferences so nothing else is overwritten; the rooms' pages are read again. */

@@ -92,6 +92,10 @@ export const queryKeys = {
   roomTarget: (room: number) => ["roomTarget", room] as const,
   /** Every room target query. */
   allRoomTargets: ["roomTarget"] as const,
+  /** Per-room model picker override page (`GET /api/rooms/{id}/picker`). */
+  roomPicker: (room: number) => ["rooms", room, "picker"] as const,
+  /** Pending scheduled messages for `room` (`GET /api/rooms/{id}/scheduled`). */
+  roomScheduled: (room: number) => ["rooms", room, "scheduled"] as const,
   /** Per-room notification preferences (`GET /api/rooms/{id}/notifications`). */
   roomNotifications: (room: number) => ["roomNotifications", room] as const,
   /** Every room notifications query. */

@@ -15,6 +15,8 @@ const LazyConnectScreen = lazy(() => import("./ConnectScreen.tsx").then((m) => (
 // Developer Mode's Lab: its own chunk (and stylesheet), never loaded unless opened.
 // A strip's New tab: its own chunk (and stylesheet), loaded the first time one opens.
 const LazyNewTabPage = lazy(() => import("@/features/workStrip/NewTabPage.tsx").then((m) => ({ default: m.NewTabPage })));
+// New thread screen: lazy-loaded so entry JS stays lean.
+const LazyNewThreadView = lazy(() => import("@/features/chat/NewThreadView.tsx").then((m) => ({ default: m.NewThreadView })));
 const LazyLabPage = lazy(() => import("@/features/lab/LabPage.tsx").then((m) => ({ default: m.LabPage })));
 
 function RouteLoadingFallback() {
@@ -88,6 +90,10 @@ export function RouteOutlet({
           }}
         />
       );
+      break;
+
+    case "newThread":
+      view = <LazyNewThreadView spaceId={route.spaceId} agentId={route.agentId} isMac={isMac} />;
       break;
 
     case "newTab":

@@ -35,6 +35,9 @@ export type RootStackParamList = {
         autoFocus?: boolean;
         fromTab?: boolean;
         issuesView?: "board" | "chat";
+        newThread?: boolean;
+        spaceId?: number;
+        agentId?: string;
       }
     | undefined;
   /** PR 5 finish-line detail screen for one work item (`GET /api/threads/{threadId}`). */

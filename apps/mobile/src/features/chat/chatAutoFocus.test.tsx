@@ -68,6 +68,10 @@ vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: undefined }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => undefined) },
+}));
+vi.mock("@/state/answerPeek", () => ({ setActiveAnswerPeekRoom: vi.fn() }));
 vi.mock("@/config", () => ({ mainRoom: 1 }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
 vi.mock("@/navigation/links", () => ({ useOpenLink: () => vi.fn() }));
@@ -112,7 +116,14 @@ vi.mock("@/state/hooks", async () => {
     useTalk: holding({ pending: {} }),
   };
 });
-vi.mock("@/state/query", () => ({ queryKeys: { allStates: ["states"], state: (room: number) => ["state", room] } }));
+vi.mock("@/state/query", () => ({
+  queryKeys: {
+    allStates: ["states"],
+    state: (room: number) => ["state", room],
+    folders: (machine: string) => ["folders", machine],
+    roomScheduled: (room: number) => ["rooms", room, "scheduled"],
+  },
+}));
 vi.mock("@/state/roomNotifications", () => ({ selectRoomNotificationPrefs: vi.fn() }));
 vi.mock("@/features/notifications/model", () => ({ isDefaultRoomNotificationPrefs: () => true, isRoomMuted: () => false }));
 vi.mock("@/state/queries", () => {
@@ -121,6 +132,7 @@ vi.mock("@/state/queries", () => {
   return {
     useApplySettings: change,
     useDeleteRoom: change,
+    useMachineSummary: nothing,
     useOpenSecondState: () => ({ data: shown.state, isError: false, refetch: vi.fn() }),
     useMessagePin: () => ({ pin: change(), unpin: change() }),
     usePicker: nothing,
@@ -172,6 +184,8 @@ vi.mock("@/features/connection/ConnectionPill", () => ({ ConnectionPill: piece("
 vi.mock("@/features/lite/EmberLiteView", () => ({ EmberLiteView: piece("EmberLiteView"), LiteRepliesTray: piece("LiteRepliesTray") }));
 vi.mock("./Banners", () => ({ HandoffBanner: piece("HandoffBanner"), PausedBanner: piece("PausedBanner") }));
 vi.mock("./BranchSheet", () => ({ BranchSheet: () => null }));
+vi.mock("./HatchBotSheet", () => ({ HatchBotSheet: () => null }));
+vi.mock("./MoveDeviceSheet", () => ({ MoveDeviceSheet: () => null }));
 vi.mock("./ReportToOpsSheet", () => ({ ReportToOpsSheet: () => null }));
 vi.mock("@/features/agents/AgentConfigSheet", () => ({ AgentConfigSheet: () => null }));
 vi.mock("./ChannelSheets", () => ({ AddExternalSheet: () => null, RosterSheet: () => null }));
