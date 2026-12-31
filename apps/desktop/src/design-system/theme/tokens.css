@@ -626,6 +626,40 @@
   animation: eh-msg-rise var(--motion-base) var(--ease-out) both;
 }
 
+@keyframes eh-send-wave {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.005);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.eh-send-wave {
+  animation: eh-send-wave 0.28s var(--ease-out) both;
+}
+@keyframes eh-upload-sharpen {
+  from {
+    filter: blur(6px);
+  }
+  to {
+    filter: blur(0);
+  }
+}
+.eh-upload-sharpen {
+  animation: eh-upload-sharpen 0.26s var(--ease-out) both;
+  transition: filter 0.26s var(--ease-out);
+}
+.eh-upload-sharpen[data-uploading="true"] {
+  filter: blur(6px);
+  animation: none;
+}
+
 @keyframes eh-fade-only {
   from {
     opacity: 0;
@@ -659,8 +693,14 @@
   }
 
   .eh-msg-settle,
-  .eh-msg-send {
+  .eh-msg-send,
+  .eh-send-wave {
     animation: eh-fade-only 120ms linear both !important;
+  }
+
+  .eh-upload-sharpen {
+    animation: none !important;
+    filter: none !important;
   }
 }
 
@@ -695,8 +735,14 @@
 }
 
 :root[data-reduced-motion="true"] .eh-msg-settle,
-:root[data-reduced-motion="true"] .eh-msg-send {
+:root[data-reduced-motion="true"] .eh-msg-send,
+:root[data-reduced-motion="true"] .eh-send-wave {
   animation: eh-fade-only 120ms linear both !important;
+}
+
+:root[data-reduced-motion="true"] .eh-upload-sharpen {
+  animation: none !important;
+  filter: none !important;
 }
 
 .eh-tray-grid {

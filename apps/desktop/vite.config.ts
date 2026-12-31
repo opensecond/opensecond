@@ -258,6 +258,9 @@ export default defineConfig({
           if (/[\\/]src[\\/]features[\\/]chat[\\/](?:BranchTaskDialog\.tsx|ComposerImageLightbox\.tsx)$/.test(id)) {
             return "chat-dialogs-lazy";
           }
+          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:PhotoSlicesStrip\.tsx|AnswerPeekBanner\.tsx)$/.test(id)) {
+            return "chat-motions-lazy";
+          }
           if (
             /[\\/]src[\\/]state[\\/](?:mirrorHydration\.ts|workspaceStore[\\/](?:mirrorPreload|deltaSyncLazy)\.ts)$/.test(id) ||
             /[\\/]packages[\\/]client-sync[\\/]src[\\/](?:prefetchPolicy|mappers|deltaCoordinator|syncEndpoint|sseGapTracker|bootstrap)\.ts$/.test(

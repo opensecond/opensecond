@@ -1,5 +1,6 @@
 import { useNavigation } from "@react-navigation/native";
 import { useQuery } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { ChatFile } from "@/api";
 import { readText } from "@/features/files/fileOut";
@@ -9,6 +10,7 @@ import { CHAT_THUMB_WIDTH_GRID, CHAT_THUMB_WIDTH_SINGLE, resolveImageAspectRatio
 import { queryKeys } from "@/state/query";
 import { useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
+import { PhotoSlices } from "./PhotoSlices";
 
 /** A file as a message or a step carries it; a step's have no server path of their own. */
 export type ShownFile = Pick<ChatFile, "name" | "url" | "kind" | "width" | "height" | "thumbhash">;
@@ -40,13 +42,13 @@ export function Attachments({ files, align = "left" }: { files: readonly ShownFi
   const others = shown.filter((f) => !pictures.includes(f));
   return (
     <View style={{ gap: spacing.sm, alignItems: align === "right" ? "flex-end" : "flex-start" }}>
-      {pictures.length > 0 && (
+      {pictures.length >= 2 ? (
+        <PhotoSlices files={pictures} align={align} />
+      ) : pictures.length === 1 ? (
         <View style={[styles.wrap, { gap: spacing.xs, justifyContent: align === "right" ? "flex-end" : "flex-start" }]}>
-          {pictures.map((f) => (
-            <Picture key={f.url} file={f} single={pictures.length === 1} />
-          ))}
+          <Picture file={pictures[0]!} single />
         </View>
-      )}
+      ) : null}
       {others.map((f) => (isReport(f.name) ? <ReportCard key={f.url} file={f} /> : <FileChip key={f.url} file={f} />))}
     </View>
   );
@@ -58,19 +60,33 @@ function useOpen(file: ShownFile) {
 }
 
 function Picture({ file, single }: { file: ShownFile; single: boolean }) {
-  const { radius } = useTheme();
+  const { colors, radius } = useTheme();
   const open = useOpen(file);
   const frame = computeAttachmentFrame(file, single);
+  const [loaded, setLoaded] = useState(false);
+  const handleImageSize = useCallback(() => {
+    setLoaded(true);
+  }, []);
   return (
     <Pressable onPress={open} accessibilityRole="imagebutton" accessibilityLabel={`Picture ${file.name}`}>
-      <ServerImage
-        path={file.url}
-        thumbWidth={single ? CHAT_THUMB_WIDTH_SINGLE : CHAT_THUMB_WIDTH_GRID}
-        width={file.width}
-        height={file.height}
-        thumbhash={file.thumbhash}
-        style={{ width: frame.width, height: frame.height, borderRadius: radius.md }}
-      />
+      <View style={{ width: frame.width, height: frame.height, borderRadius: radius.md, overflow: "hidden" }}>
+        <ServerImage
+          path={file.url}
+          thumbWidth={single ? CHAT_THUMB_WIDTH_SINGLE : CHAT_THUMB_WIDTH_GRID}
+          width={file.width}
+          height={file.height}
+          thumbhash={file.thumbhash}
+          onImageSize={handleImageSize}
+          style={{ width: frame.width, height: frame.height, borderRadius: radius.md }}
+        />
+        {!loaded ? (
+          <View
+            testID="mobile-image-crossfade-veil"
+            pointerEvents="none"
+            style={[styles.crossfadeVeil, { backgroundColor: colors.surfaceRaised, borderRadius: radius.md }]}
+          />
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -154,4 +170,5 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   report: { flexDirection: "row", alignItems: "center", borderWidth: StyleSheet.hairlineWidth, maxWidth: 340, alignSelf: "stretch" },
   reportIcon: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  crossfadeVeil: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0.2 },
 });

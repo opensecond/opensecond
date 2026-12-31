@@ -6,6 +6,7 @@ import { decodeHeicBytesToBlobUrl, isHeicFile } from "@/features/fileViewer/heic
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 const LazyInlineVideoPlayer = lazy(() => import("./InlineVideoPlayer.tsx").then((m) => ({ default: m.InlineVideoPlayer })));
+const LazyPhotoSlicesStrip = lazy(() => import("./PhotoSlicesStrip.tsx").then((m) => ({ default: m.PhotoSlicesStrip })));
 const LazyXReplyCard = lazy(() => import("./XReplyCard.tsx").then((m) => ({ default: m.XReplyCard })));
 
 const MAX_IMAGE_WIDTH = 300;
@@ -43,7 +44,7 @@ function FileAttachmentChip({ file, mine, onClick }: { file: ChatFile; mine: boo
   );
 }
 
-function ChatImageAttachment({ file, mine, onOpenFile }: { file: ChatFile; mine: boolean; onOpenFile: (file: ChatFile) => void }) {
+function useResolvedChatImage(file: ChatFile) {
   const store = useWorkspaceStoreApi();
   const isHeic = isHeicFile(file.name || file.url);
   const [previewUrl, setPreviewUrl] = useState<string | null>(() => (isDirectNonHeicUrl(file.url, isHeic) ? file.url : null));
@@ -166,44 +167,89 @@ function ChatImageAttachment({ file, mine, onOpenFile }: { file: ChatFile; mine:
     };
   }, [rawThumbHash, previewUrl, fallbackToChip, knownAspectRatio]);
 
-  if (fallbackToChip) {
-    return <FileAttachmentChip file={file} mine={mine} onClick={() => onOpenFile(file)} />;
+  return { previewUrl, fallbackToChip, setFallbackToChip, rawThumbHash, knownAspectRatio, thumbPlaceholder };
+}
+
+function renderImageNode(
+  file: ChatFile,
+  state: ReturnType<typeof useResolvedChatImage>,
+  className: string,
+  uploading: boolean,
+  placeholderTestId?: string,
+) {
+  const thumb = state.thumbPlaceholder?.hash === state.rawThumbHash ? state.thumbPlaceholder : null;
+  if (state.previewUrl) {
+    return (
+      <img
+        src={state.previewUrl}
+        alt={file.name}
+        data-uploading={uploading ? "true" : "false"}
+        onError={() => state.setFallbackToChip(true)}
+        className={cn(className, "eh-upload-sharpen")}
+      />
+    );
   }
+  if (thumb?.dataUri) {
+    return (
+      <img
+        src={thumb.dataUri}
+        alt=""
+        aria-hidden="true"
+        data-testid={placeholderTestId}
+        className={cn(className, "scale-110 object-cover")}
+        style={{ filter: "blur(10px)" }}
+      />
+    );
+  }
+  return <span aria-hidden="true" className="block h-full w-full animate-pulse bg-[var(--eh-surface-raised)]" />;
+}
 
-  const activeThumb = thumbPlaceholder?.hash === rawThumbHash ? thumbPlaceholder : null;
-  const aspectRatio = knownAspectRatio ?? activeThumb?.aspectRatio ?? null;
-  const frameStyle = computeFrameStyle(file, previewUrl ? knownAspectRatio : aspectRatio, !previewUrl);
+function ResolvedChatImage({ file, className, uploading = false }: { file: ChatFile; className: string; uploading?: boolean }) {
+  const state = useResolvedChatImage(file);
+  if (state.fallbackToChip) {
+    return (
+      <span className="flex h-full w-full items-center justify-center bg-[var(--eh-surface-raised)] text-caption text-[var(--eh-text-faint)]">
+        {file.name}
+      </span>
+    );
+  }
+  return renderImageNode(file, state, className, uploading);
+}
 
+function ChatImageAttachment({
+  file,
+  mine,
+  uploading = false,
+  onOpenFile,
+}: {
+  file: ChatFile;
+  mine: boolean;
+  uploading?: boolean;
+  onOpenFile: (file: ChatFile) => void;
+}) {
+  const state = useResolvedChatImage(file);
+  if (state.fallbackToChip) return <FileAttachmentChip file={file} mine={mine} onClick={() => onOpenFile(file)} />;
+  const thumb = state.thumbPlaceholder?.hash === state.rawThumbHash ? state.thumbPlaceholder : null;
+  const frameStyle = computeFrameStyle(
+    file,
+    state.previewUrl ? state.knownAspectRatio : (state.knownAspectRatio ?? thumb?.aspectRatio ?? null),
+    !state.previewUrl,
+  );
   return (
     <button
       type="button"
       data-testid="chat-image-frame"
-      aria-label={previewUrl ? undefined : file.name}
+      aria-label={state.previewUrl ? undefined : file.name}
       style={frameStyle}
       onClick={() => onOpenFile(file)}
       className="group/img relative block max-w-[300px] overflow-hidden rounded-[10px] border border-[var(--eh-border-subtle)] bg-black/5 text-left"
     >
-      {previewUrl ? (
-        <img
-          src={previewUrl}
-          alt={file.name}
-          onError={() => setFallbackToChip(true)}
-          className={cn(
-            "max-h-[240px] rounded-[10px] object-cover transition-transform duration-150 group-hover/img:scale-[1.01]",
-            frameStyle ? "h-full w-full" : "max-w-full",
-          )}
-        />
-      ) : activeThumb?.dataUri ? (
-        <img
-          src={activeThumb.dataUri}
-          alt=""
-          aria-hidden="true"
-          data-testid="chat-image-placeholder"
-          className="h-full w-full scale-110 object-cover"
-          style={{ filter: "blur(10px)" }}
-        />
-      ) : (
-        <span aria-hidden="true" className="block h-full w-full animate-pulse bg-[var(--eh-surface-raised)]" />
+      {renderImageNode(
+        file,
+        state,
+        cn("max-h-[240px] rounded-[10px] object-cover group-hover/img:scale-[1.01]", frameStyle ? "h-full w-full" : "max-w-full"),
+        uploading,
+        "chat-image-placeholder",
       )}
     </button>
   );
@@ -213,12 +259,13 @@ export interface MessageAttachmentsProps {
   files?: readonly ChatFile[] | null;
   xReplies?: readonly TaskArtifact[] | null;
   mine: boolean;
+  uploading?: boolean;
   onOpenFile: (file: ChatFile) => void;
   onOpenExternal: (url: string) => void;
 }
 
 /** Renders inline video players, decoded/HEIC image thumbnails, file chips, and X Reply cards inside a message bubble. */
-export function MessageAttachments({ files, xReplies, mine, onOpenFile, onOpenExternal }: MessageAttachmentsProps) {
+export function MessageAttachments({ files, xReplies, mine, uploading = false, onOpenFile, onOpenExternal }: MessageAttachmentsProps) {
   const store = useWorkspaceStoreApi();
   const { pushToast } = useToast();
   const connectionMode = useWorkspace((s) => s.connectionMode);
@@ -262,11 +309,19 @@ export function MessageAttachments({ files, xReplies, mine, onOpenFile, onOpenEx
         </Suspense>
       )}
 
-      {images.length > 0 && (
+      {images.length >= 2 && (
+        <Suspense fallback={null}>
+          <LazyPhotoSlicesStrip
+            images={images}
+            uploading={uploading}
+            renderImage={(file, opts) => <ResolvedChatImage file={file} className={opts.className} uploading={opts.uploading} />}
+          />
+        </Suspense>
+      )}
+
+      {images.length === 1 && images[0] && (
         <div className="flex flex-wrap gap-2">
-          {images.map((file, idx) => (
-            <ChatImageAttachment key={`img-${file.url}-${idx}`} file={file} mine={mine} onOpenFile={onOpenFile} />
-          ))}
+          <ChatImageAttachment file={images[0]} mine={mine} uploading={uploading} onOpenFile={onOpenFile} />
         </div>
       )}
 

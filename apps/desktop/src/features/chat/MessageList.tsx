@@ -1,3 +1,4 @@
+import { deriveDonePillState } from "@opensecond/client-sync/chatMotions";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import type { AnchorThread, ChatMsg, IncidentReportBlock, Live } from "@/api/types.ts";
@@ -163,6 +164,9 @@ export function MessageList({
   };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [unreadSinceScroll, setUnreadSinceScroll] = useState(0);
+  const [lastAssistantSettled, setLastAssistantSettled] = useState(false);
+  const [lastAssistantPreview, setLastAssistantPreview] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const [selectionQuote, setSelectionQuote] = useState<DomMessageSelection | null>(null);
   const [selectionComment, setSelectionComment] = useState("");
@@ -284,18 +288,27 @@ export function MessageList({
     (pinned: boolean) => {
       pinnedRef.current = pinned;
       setAtBottom(pinned);
-      if (!pinned) cancelSnap();
+      if (pinned) {
+        setUnreadSinceScroll(0);
+        setLastAssistantSettled(false);
+        setLastAssistantPreview(null);
+      } else {
+        cancelSnap();
+      }
     },
     [cancelSnap],
   );
-  const pinToBottom = useCallback(() => {
-    cancelRestore();
-    setPinned(true);
-    snapToBottom();
-    if (scrollRef.current) {
-      scrollMemory.setScroll(roomId, { scrollTop: scrollRef.current.scrollTop, atBottom: true });
-    }
-  }, [cancelRestore, roomId, scrollMemory, setPinned, snapToBottom]);
+  const pinToBottom = useCallback(
+    (smooth = false) => {
+      cancelRestore();
+      setPinned(true);
+      snapToBottom(smooth);
+      if (scrollRef.current) {
+        scrollMemory.setScroll(roomId, { scrollTop: scrollRef.current.scrollTop, atBottom: true });
+      }
+    },
+    [cancelRestore, roomId, scrollMemory, setPinned, snapToBottom],
+  );
 
   // Restore saved scroll offset when returning to a scrolled-up room; otherwise pin to bottom.
   // Also snapshot the entering unread divider boundary and save/clear on room exit.
@@ -362,11 +375,17 @@ export function MessageList({
   }, [roomId, messages, scrollMemory]);
 
   useEffect(() => {
-    if (seenTailRef.current.roomId === roomId && lastMsg?.mine && lastMsg.id !== seenTailRef.current.id) {
-      pinToBottom();
-      scrollMemory.clearUnread(roomId);
-      pendingUnreadCountRef.current = 0;
-      setUnreadDivider(null);
+    if (seenTailRef.current.roomId === roomId && lastMsg && lastMsg.id !== seenTailRef.current.id) {
+      if (lastMsg.mine) {
+        pinToBottom();
+        scrollMemory.clearUnread(roomId);
+        pendingUnreadCountRef.current = 0;
+        setUnreadDivider(null);
+      } else if (!pinnedRef.current && !lastMsg.event) {
+        setUnreadSinceScroll((c) => c + 1);
+        const preview = lastMsg.text.replace(/\s+/g, " ").trim();
+        if (preview) setLastAssistantPreview(preview.slice(0, 120));
+      }
     }
     seenTailRef.current = { roomId, id: lastMsg?.id };
   }, [roomId, lastMsg, pinToBottom, scrollMemory]);
@@ -374,6 +393,14 @@ export function MessageList({
   const totalVirtualHeight = virtualizer.getTotalSize();
   const shownLive: readonly AttributedLive[] = liveTurns ?? (liveTurn ? [{ live: liveTurn, agent: null }] : []);
   const liveSplit = splitLiveTurns(shownLive, { streamLive: isDirectDm });
+  const prevShownLiveCountRef = useRef(shownLive.length);
+  useEffect(() => {
+    const hadLive = prevShownLiveCountRef.current > 0;
+    prevShownLiveCountRef.current = shownLive.length;
+    if (hadLive && shownLive.length === 0 && !pinnedRef.current && !lastOutcome) {
+      setLastAssistantSettled(true);
+    }
+  }, [lastOutcome, shownLive.length]);
   const [settlingHold, setSettlingHold] = useState(false);
   const prevWorkingLenRef = useRef(liveSplit.working.length);
   const prevHandedRef = useRef<number | null>(handedOffId);
@@ -548,8 +575,8 @@ export function MessageList({
         onTrackAsIssue={onTrackAsIssue}
       />
     );
-    return isNew ? (
-      <div className={msg.mine ? "eh-msg-send" : "eh-msg-settle"} data-testid={`msg-enter-${msg.id}`}>
+    return isNew || (msg.mine && msg.id < 0) ? (
+      <div className={msg.mine ? "eh-msg-send eh-send-wave" : "eh-msg-settle"} data-testid={`msg-enter-${msg.id}`}>
         {bubble}
       </div>
     ) : (
@@ -802,20 +829,31 @@ export function MessageList({
         </div>
       </div>
 
-      {/* Scroll-to-latest pill when scrolled up */}
-      {!atBottom && (
-        <div className="pointer-events-none absolute right-6 bottom-3 z-20 flex justify-end">
-          <Button
-            size="sm"
-            variant="secondary"
-            iconLeft={<Icon name="arrow-down" className="h-3.5 w-3.5" />}
-            onClick={pinToBottom}
-            className="pointer-events-auto shadow-[var(--eh-shadow-md)]"
-          >
-            Latest
-          </Button>
-        </div>
-      )}
+      {/* Scroll-to-latest / Done pill (#13) when scrolled up */}
+      {!atBottom &&
+        (() => {
+          const donePill = deriveDonePillState({
+            scrolledUp: true,
+            unreadSinceScroll,
+            lastAssistantSettled,
+            lastAssistantPreview,
+          });
+          return (
+            <div className="pointer-events-none absolute right-6 bottom-3 z-20 flex justify-end">
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid={donePill.visible ? "scrolled-up-done-pill" : undefined}
+                aria-label={donePill.visible ? `${donePill.label} · Latest` : "Latest"}
+                iconLeft={<Icon name="arrow-down" className="h-3.5 w-3.5" />}
+                onClick={() => pinToBottom(true)}
+                className="pointer-events-auto shadow-[var(--eh-shadow-md)]"
+              >
+                {donePill.visible ? donePill.label : "Latest"}
+              </Button>
+            </div>
+          );
+        })()}
     </div>
   );
 }
