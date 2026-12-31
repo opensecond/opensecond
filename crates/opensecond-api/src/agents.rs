@@ -1220,6 +1220,15 @@ pub struct AgentRow {
     /// Per-agent live work summary and descendant counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_summary: Option<AgentWorkSummary>,
+    /// Optional custom avatar slug or emoji for the unified list circle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// Optional accent color token or hex string for `@mention` tinting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// Timestamp of the agent's most recent chat or thread activity (used for quiet-bot folding).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_active_at: Option<crate::time::Timestamp>,
 }
 
 #[cfg(test)]
@@ -1428,6 +1437,41 @@ mod tests {
         .unwrap();
         assert_eq!(row.home_space, 2);
         assert_eq!(row.principal_kind, AgentPrincipalKind::InternalSpecialist);
+    }
+
+    #[test]
+    fn agent_row_unified_list_fields_back_compat_and_round_trip() {
+        let legacy: AgentRow = serde_json::from_value(json!({
+            "id": "eng-lead",
+            "name": "Engineering Lead",
+            "principal": "owner",
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(legacy.avatar, None);
+        assert_eq!(legacy.accent, None);
+        assert_eq!(legacy.last_active_at, None);
+
+        let legacy_json = serde_json::to_value(&legacy).unwrap();
+        for key in ["avatar", "accent", "lastActiveAt"] {
+            assert!(
+                legacy_json.get(key).is_none(),
+                "expected None field {key} to be omitted"
+            );
+        }
+
+        let mut populated = legacy;
+        populated.avatar = Some("🧭".to_owned());
+        populated.accent = Some("#4f46e5".to_owned());
+        populated.last_active_at = Some(crate::time::Timestamp::new("2026-12-31T09:30:00.000Z"));
+        let encoded = serde_json::to_value(&populated).unwrap();
+        assert_eq!(encoded["avatar"], "🧭");
+        assert_eq!(encoded["accent"], "#4f46e5");
+        assert_eq!(encoded["lastActiveAt"], "2026-12-31T09:30:00.000Z");
+        assert_eq!(
+            serde_json::from_value::<AgentRow>(encoded).unwrap(),
+            populated
+        );
     }
 
     #[test]

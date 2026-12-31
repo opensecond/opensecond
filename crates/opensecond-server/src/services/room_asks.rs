@@ -154,6 +154,21 @@ mod tests {
             group_brief_updated_by: None,
             lead_agent_id: None,
             can_report: false,
+            assigned_agent_id: None,
+            provider_driver: None,
+            project_name: None,
+            device_name: None,
+            device_online: None,
+            device_last_seen: None,
+            device_is_cloud: false,
+            branch: None,
+            worktree: false,
+            diff_added: None,
+            diff_removed: None,
+            diff_files: None,
+            pr_number: None,
+            pr_state: None,
+            settled: false,
         }
     }
 
