@@ -24,6 +24,7 @@ export function ChatTitle({
   working: _working = false,
   hint = "Opens this conversation's settings",
   onPress,
+  onPressDevice,
 }: {
   name: string;
   /** Optional topic line stacked below the agent's name (used in thread chats). */
@@ -39,6 +40,8 @@ export function ChatTitle({
   /** What a tap does, read out. */
   hint?: string;
   onPress: () => void;
+  /** Optional tap handler on the session device chip to open `MoveDeviceSheet`. */
+  onPressDevice?: () => void;
 }) {
   const { colors, warm } = useTheme();
   const caption = agent ? agentCaption(agent, status.text) : status.text;
@@ -103,27 +106,62 @@ export function ChatTitle({
               {hasMeta && sessionMeta ? (
                 <View testID="chat-title-meta" style={styles.metaRow}>
                   {sessionMeta.locationLabel ? (
-                    <View style={styles.locationGroup}>
-                      {sessionMeta.deviceIsCloud || sessionMeta.deviceOnline !== null ? (
-                        <View
-                          style={[
-                            styles.livenessDot,
-                            {
-                              backgroundColor:
-                                sessionMeta.deviceIsCloud || sessionMeta.deviceOnline === true ? colors.done : colors.textTertiary,
-                            },
-                          ]}
-                        />
-                      ) : null}
-                      <Text
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
-                        maxFontSizeMultiplier={barTextScale}
-                        style={[styles.metaText, { color: colors.textSecondary }]}
+                    onPressDevice ? (
+                      <Pressable
+                        testID="chat-title-device-chip"
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          inBackground(Haptics.selectionAsync(), "ChatTitle: device");
+                          onPressDevice();
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Move session from ${sessionMeta.locationLabel}`}
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.locationGroup, pressed && styles.pressed]}
                       >
-                        {sessionMeta.locationLabel}
-                      </Text>
-                    </View>
+                        {sessionMeta.deviceIsCloud || sessionMeta.deviceOnline !== null ? (
+                          <View
+                            style={[
+                              styles.livenessDot,
+                              {
+                                backgroundColor:
+                                  sessionMeta.deviceIsCloud || sessionMeta.deviceOnline === true ? colors.done : colors.textTertiary,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                        <Text
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                          maxFontSizeMultiplier={barTextScale}
+                          style={[styles.metaText, { color: colors.textSecondary }]}
+                        >
+                          {sessionMeta.locationLabel}
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <View style={styles.locationGroup}>
+                        {sessionMeta.deviceIsCloud || sessionMeta.deviceOnline !== null ? (
+                          <View
+                            style={[
+                              styles.livenessDot,
+                              {
+                                backgroundColor:
+                                  sessionMeta.deviceIsCloud || sessionMeta.deviceOnline === true ? colors.done : colors.textTertiary,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                        <Text
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                          maxFontSizeMultiplier={barTextScale}
+                          style={[styles.metaText, { color: colors.textSecondary }]}
+                        >
+                          {sessionMeta.locationLabel}
+                        </Text>
+                      </View>
+                    )
                   ) : null}
                   {sessionMeta.branch ? (
                     <Text

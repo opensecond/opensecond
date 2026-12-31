@@ -208,6 +208,15 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
 
     items.push(
       {
+        id: "cmd-new-thread",
+        section: "Commands",
+        label: "New Thread",
+        subtitle: "Start a new thread with a chosen project, device, and model",
+        badge: isMac ? "⌘N" : "Ctrl+N",
+        icon: <Icon name="square-pen" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
+        run: () => go({ kind: "newThread", spaceId: activeSpaceId ?? undefined }),
+      },
+      {
         id: "cmd-new-task",
         section: "Commands",
         label: "New Task",
@@ -427,6 +436,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     go,
     devToolsEnabled,
     developerMode,
+    activeSpaceId,
   ]);
 
   const trimmedQuery = query.trim();
@@ -498,13 +508,13 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     const trimmed = query.trim();
     if (!trimmed) {
       const preferredIds = [
+        "cmd-new-thread",
         "room-1",
         "cmd-new-task",
         "cmd-run-task-on-device",
         "view-needs",
         "view-tasks",
-        "settings-devices",
-        ...(devToolsEnabled ? ["view-settings", "cmd-gallery"] : ["view-note", "view-settings"]),
+        ...(devToolsEnabled ? ["view-settings", "cmd-gallery"] : ["settings-devices", "view-note"]),
       ];
       const byId = new Map(allItems.map((item) => [item.id, item]));
       const curated: SpotlightEntry[] = [];

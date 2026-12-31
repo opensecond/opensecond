@@ -878,6 +878,10 @@ impl CanonicalThreadService {
             caller_scope,
         )
         .await?;
+        self.app
+            .sync()
+            .publish_room(thread_room.id, Some(channel_space), false)
+            .await;
         Box::pin(self.app.sync().publish_thread(thread_room.id, false)).await;
         Box::pin(self.detail(&thread_room.id.get().to_string(), caller_scope)).await
     }

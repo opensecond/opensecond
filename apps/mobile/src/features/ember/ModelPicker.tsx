@@ -109,6 +109,7 @@ export function ModelPicker({
   onModelOrder,
   onHiddenModels,
   onAddModelsPath,
+  onMoveDevice,
   onStartAfresh,
 }: {
   page: PickerPage;
@@ -123,6 +124,8 @@ export function ModelPicker({
   onHiddenModels?: (hiddenModels: ModelKey[]) => void;
   /** Invoked when the user picks one of the 4 guided paths in `AddModelsSheet`. */
   onAddModelsPath?: (pathId: AddModelsPathId) => void;
+  /** Optional handler invoked when confirming `"Device follows the model"` before selecting the new model. */
+  onMoveDevice?: (nextDevice: string) => Promise<void> | void;
   /** Optional callback rendering a `Start afresh` action inside the picker. */
   onStartAfresh?: () => void;
 }) {
@@ -216,9 +219,18 @@ export function ModelPicker({
 
   const confirmMove = () => {
     if (!pendingMove) return;
-    const { row } = pendingMove;
+    const { row, toDevice } = pendingMove;
     setPendingMove(null);
     inBackground(Haptics.selectionAsync(), "ModelPicker: moveAndSwitch");
+    if (onMoveDevice) {
+      inBackground(
+        Promise.resolve(onMoveDevice(toDevice))
+          .then(() => onSelect(selectionFor(page, row.instance, row.model)))
+          .catch(() => undefined),
+        "ModelPicker: onMoveDevice",
+      );
+      return;
+    }
     onSelect(selectionFor(page, row.instance, row.model));
   };
 

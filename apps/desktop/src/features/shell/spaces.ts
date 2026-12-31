@@ -85,6 +85,8 @@ export function useSpaces(): Spaces {
 
     const agentIdOf = (route: DesktopRoute): string | null | undefined => {
       switch (route.kind) {
+        case "newThread":
+          return route.agentId;
         case "needs":
         case "approvals":
           return route.agentId;

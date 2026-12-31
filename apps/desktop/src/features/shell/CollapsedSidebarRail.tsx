@@ -120,9 +120,9 @@ export function CollapsedSidebarRail({ isMac }: { isMac: boolean }) {
       <button
         type="button"
         className="rail-ib"
-        aria-label="New chat"
-        title="New chat"
-        onClick={() => store.getState().openTaskLauncher({ mode: "create" })}
+        aria-label="New thread"
+        title="New thread"
+        onClick={() => store.getState().navigate({ kind: "newThread", spaceId: activeSpaceId ?? undefined })}
       >
         <Icon name="plus" aria-hidden="true" className="h-4 w-4" />
       </button>

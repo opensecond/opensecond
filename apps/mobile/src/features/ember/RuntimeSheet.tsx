@@ -1,24 +1,35 @@
+import type { AddModelsPathId } from "@opensecond/client-sync/modelPicker";
+import { useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { TargetBadge } from "@/api";
+import type { ModelSelection, TargetBadge } from "@/api";
 import { ProviderBadge } from "@/features/providers/ProviderBadge";
 import { inBackground } from "@/log";
+import { api } from "@/services";
 import { useChangePicker, useCheckUsage, usePicker, usePools, useProviders, useRoomTarget, useSetRoomTarget } from "@/state/queries";
+import { queryKeys } from "@/state/query";
 import { useTheme } from "@/theme";
 import { Button, Chip, Icon, ProgressBar, SectionHeading, Text } from "@/ui";
 import { EngineSetupSheet } from "./EngineSetupSheet";
 import { setupTarget, type SetupTarget } from "./engineSetup";
 import { ModelPicker } from "./ModelPicker";
 import { formatLimitedUntil, isProviderLimited, meterFillColor, resolveActiveRuntime, type ActiveRuntime } from "./runtime";
-import { isTargetOffline } from "./target";
+import { autoTargetChange, isTargetOffline } from "./target";
 
 export interface RuntimeSheetProps {
   visible: boolean;
   room: number;
   roomName: string;
   targetBadge?: TargetBadge | null;
+  /** When true, selecting a model on a different device asks before moving the thread. */
+  isRunningThread?: boolean;
+  /** Optional draft-mode override so new-thread selection doesn't mutate Main's global brain. */
+  draftSelection?: ModelSelection | null;
+  onDraftSelectionChange?: (selection: ModelSelection) => void;
+  /** Optional handler invoked when the user chooses a guided path in `+ Add models`. */
+  onAddModelsPath?: (pathId: AddModelsPathId) => void;
   onClose: () => void;
   onChangeTarget: () => void;
   onOpenPool?: (poolId: string) => void;
@@ -42,6 +53,10 @@ export function RuntimeSheet({
   room,
   roomName,
   targetBadge,
+  isRunningThread = false,
+  draftSelection,
+  onDraftSelectionChange,
+  onAddModelsPath,
   onClose,
   onChangeTarget,
   onOpenPool,
@@ -49,13 +64,16 @@ export function RuntimeSheet({
 }: RuntimeSheetProps) {
   const { colors, radius, spacing } = useTheme();
   const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
   const [setup, setSetup] = useState<SetupTarget | null>(null);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const isDraftMode = typeof onDraftSelectionChange === "function";
 
   const picker = usePicker(room, visible);
   const changePicker = useChangePicker(room);
   const providers = useProviders(visible);
   const pools = usePools(visible);
-  const targetPage = useRoomTarget(room, visible);
+  const targetPage = useRoomTarget(room, visible && !isDraftMode);
   const setTarget = useSetRoomTarget(room);
   const checkUsage = useCheckUsage();
 
@@ -64,17 +82,48 @@ export function RuntimeSheet({
     setTarget.reset();
     checkUsage.reset();
     setSetup(null);
+    setMoveError(null);
     onClose();
   };
 
   const activeTarget = targetPage.data?.current ?? targetBadge ?? null;
+  const currentDevice =
+    typeof targetPage.data?.target === "object" && targetPage.data.target?.machine
+      ? targetPage.data.target.machine
+      : typeof activeTarget?.machine === "string" && activeTarget.machine.trim()
+        ? activeTarget.machine.trim()
+        : "server";
+  const effectivePickerPage = picker.data && isDraftMode && draftSelection ? { ...picker.data, selection: draftSelection } : picker.data;
   const offline = isTargetOffline(activeTarget);
   const targetLabel = activeTarget?.label ?? "Home";
   const targetDetail = activeTarget?.folder ? activeTarget.folder : activeTarget?.machine ? "Pinned device" : "Direct Home execution";
-  const activeRuntime = resolveActiveRuntime(picker.data, providers.data, pools.data, activeTarget);
+  const activeRuntime = resolveActiveRuntime(effectivePickerPage, providers.data, pools.data, activeTarget);
   const setupCandidate = (targetPage.data?.unavailable ?? []).map(setupTarget).find((item) => item !== null) ?? null;
 
-  const errorMessage = changePicker.error?.message ?? checkUsage.error?.message ?? setTarget.error?.message ?? null;
+  const handleMoveDevice = async (nextDevice: string) => {
+    if (isDraftMode) return;
+    setMoveError(null);
+    try {
+      if (room > 1) {
+        await api.http.post(`/api/threads/${room}/move-device`, { device: nextDevice });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.allStates }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.roomTarget(room) }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.roomPicker(room) }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.thread(room) }),
+        ]);
+      } else if (nextDevice === "server") {
+        await setTarget.mutateAsync(autoTargetChange());
+      } else {
+        await setTarget.mutateAsync({ target: { machine: nextDevice, cwd: "~/" }, serverOnce: false });
+      }
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : "Could not move session");
+      throw err;
+    }
+  };
+
+  const errorMessage = moveError ?? changePicker.error?.message ?? checkUsage.error?.message ?? setTarget.error?.message ?? null;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
@@ -122,14 +171,31 @@ export function RuntimeSheet({
               <View style={{ paddingHorizontal: spacing.lg }}>
                 <SectionHeading>Model</SectionHeading>
               </View>
-              {picker.data ? (
+              {effectivePickerPage ? (
                 <ModelPicker
-                  page={picker.data}
-                  busy={changePicker.isPending}
-                  onSelect={(selection) => changePicker.mutate({ selection })}
+                  page={effectivePickerPage}
+                  busy={!isDraftMode && changePicker.isPending}
+                  currentDevice={currentDevice}
+                  isRunningThread={!isDraftMode && isRunningThread}
+                  onSelect={(selection) => {
+                    if (onDraftSelectionChange) {
+                      onDraftSelectionChange(selection);
+                      return;
+                    }
+                    changePicker.mutate({ selection });
+                  }}
                   onFavorites={(favorites) => changePicker.mutate({ favorites })}
                   onModelOrder={(modelOrder) => changePicker.mutate({ modelOrder })}
                   onHiddenModels={(hiddenModels) => changePicker.mutate({ hiddenModels })}
+                  onMoveDevice={!isDraftMode ? handleMoveDevice : undefined}
+                  onAddModelsPath={
+                    onAddModelsPath
+                      ? (pathId) => {
+                          close();
+                          onAddModelsPath(pathId);
+                        }
+                      : undefined
+                  }
                 />
               ) : picker.isError ? (
                 <Text variant="footnote" tone="danger" style={{ paddingHorizontal: spacing.lg }}>
@@ -139,7 +205,7 @@ export function RuntimeSheet({
                 <ActivityIndicator color={colors.accent} style={{ padding: spacing.md }} />
               )}
 
-              {picker.data ? (
+              {effectivePickerPage && !isDraftMode ? (
                 <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.xs, gap: spacing.xs }}>
                   <Button
                     label="Start afresh"

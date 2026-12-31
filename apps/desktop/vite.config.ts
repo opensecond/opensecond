@@ -250,7 +250,7 @@ export default defineConfig({
           }
           if (
             /[\\/]src[\\/]features[\\/]providers[\\/](?:ModelPicker\.tsx|AddModelsDialog\.tsx)$/.test(id) ||
-            /[\\/]src[\\/]features[\\/]chat[\\/]agent[\\/]AskHomeTargetPills\.tsx$/.test(id) ||
+            /[\\/]src[\\/]features[\\/]chat[\\/](?:NewThreadView\.tsx|agent[\\/]AskHomeTargetPills\.tsx)$/.test(id) ||
             /[\\/]packages[\\/]client-sync[\\/]src[\\/]modelPicker\.ts$/.test(id)
           ) {
             return "model-picker-lazy";

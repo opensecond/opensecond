@@ -21,6 +21,8 @@ export type SettingsPane =
 
 export type DesktopRoute =
   | { kind: "room"; roomId: number }
+  /** Full-screen new thread composer with remembered project/device/worktree and draft model/effort. */
+  | { kind: "newThread"; spaceId?: number; agentId?: string }
   /** A channel strip's New tab: search tasks, open one in its place, or start a new one. */
   | { kind: "newTab"; roomId: number }
   /** `agentId` keeps a page inside that external agent's Space: only what is its own. */
@@ -77,6 +79,12 @@ export interface RouteMeta {
 
 export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
   room: { kind: "room", label: "Chat Room", phase: 2, summary: "Flagship streaming chat, chronicle spine, quoting, pinning, and queue." },
+  newThread: {
+    kind: "newThread",
+    label: "New thread",
+    phase: 2,
+    summary: "Start a new thread with a chosen project, device, and model.",
+  },
   newTab: {
     kind: "newTab",
     label: "New tab",
@@ -193,6 +201,8 @@ export function routeKey(route: DesktopRoute): string {
   switch (route.kind) {
     case "room":
       return `room:${route.roomId}`;
+    case "newThread":
+      return `newThread${route.spaceId != null ? `:${route.spaceId}` : ""}${route.agentId ? `:${route.agentId}` : ""}`;
     case "newTab":
       return `newTab:${route.roomId}`;
     case "needs":

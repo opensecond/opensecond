@@ -516,6 +516,26 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
 
       <Sheet visible={newChatOpen} title="New chat" onClose={() => setNewChatOpen(false)}>
         <View style={styles.sheetBody}>
+          <Pressable
+            testID="new-chat-thread"
+            onPress={() => {
+              setNewChatOpen(false);
+              navigation.navigate("Chat", { newThread: true, spaceId: space ?? undefined, autoFocus: true });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="New thread"
+            style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+          >
+            <View style={[styles.sheetCircle, { backgroundColor: colors.accent }]}>
+              <Icon name="create-outline" size={20} color={colors.onAccent} />
+            </View>
+            <View style={styles.flex}>
+              <Text style={[styles.sheetRowTitle, { color: colors.text, fontWeight: "600" }]}>New thread</Text>
+              <Text variant="footnote" tone="secondary" numberOfLines={1}>
+                Pick a project, device, or model
+              </Text>
+            </View>
+          </Pressable>
           {newChatTeammates.map((mate) => (
             <Pressable
               key={mate.key}

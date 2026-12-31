@@ -570,11 +570,22 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     }
 
     const nextRoomNotifications = extractRoomNotificationsMap(reconciled);
+    // Preserve bounded/task thread rooms delivered via /api/sync or POST /api/threads because
+    // GET /api/state intentionally excludes task/bounded rooms from state.rooms.
+    const mergedRooms = (() => {
+      const incoming = reconciled.rooms;
+      const prevRooms = prev.state?.rooms;
+      if (!incoming || !prevRooms?.length) return incoming;
+      const incomingIds = new Set(incoming.map((r) => r.id));
+      const preservedThreads = prevRooms.filter((r) => (r.kind === "bounded" || r.task != null) && !incomingIds.has(r.id));
+      return preservedThreads.length > 0 ? [...incoming, ...preservedThreads] : incoming;
+    })();
+    const reconciledWithThreads: OpenSecondState = mergedRooms !== reconciled.rooms ? { ...reconciled, rooms: mergedRooms } : reconciled;
     const matchesActiveRoom = room === prev.activeRoom;
     const nextState: OpenSecondState =
       !matchesActiveRoom && prev.state && prev.state.room === prev.activeRoom
         ? {
-            ...reconciled,
+            ...reconciledWithThreads,
             room: prev.state.room,
             busy: prev.state.busy,
             live: prev.state.live,
@@ -591,7 +602,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
             queued: prev.state.queued,
             t3Running: prev.state.t3Running,
           }
-        : { ...reconciled, chat: syncedChat, queued: nextQueued };
+        : { ...reconciledWithThreads, chat: syncedChat, queued: nextQueued };
 
     const nextHasEarlier =
       existing.length > reconciled.chat.length ? (prev.roomHasEarlier[room] ?? reconciled.earlier) : reconciled.earlier;

@@ -71,6 +71,8 @@ import { SwipeReplyRow } from "./SwipeReplyRow";
 import { ThreadUpdateFold, ThreadUpdateRow } from "./ThreadUpdateRow";
 import { isThreadUpdate } from "./threadUpdates";
 import { useWarmChat } from "./warmChat";
+import type { ActionPromptBlockData, BotHatchedBlockData, MemoryAttributionItem } from "@opensecond/client-sync/mentionsAndActions";
+import { parseBotHatchedBlock } from "./Phase3Blocks";
 import { Welcome } from "./Welcome";
 import { LivingHairBot } from "./LivingHairBot";
 import { isLegacyWorkerBriefMessage, resolveThreadLiveLine } from "./threadChatModel";
@@ -216,6 +218,25 @@ export interface MessageListProps {
   /** Monotonically bumped when a notification or unread row opens this room so the newest message is revealed. */
   revealNewestSeq?: number;
   onStarter: (text: string) => void;
+  /** Remembered project label shown in the 3-pill strip on new threads. */
+  projectName?: string | null;
+  onPickProject?: () => void;
+  /** Remembered execution device label shown in the 3-pill strip on new threads. */
+  deviceLabel?: string | null;
+  deviceOnline?: boolean | null;
+  deviceIsCloud?: boolean;
+  deviceLastSeenLabel?: string | null;
+  onPickDevice?: () => void;
+  /** Whether the new thread runs in an isolated git worktree ("Own copy"). */
+  worktree?: boolean;
+  onToggleWorktree?: () => void;
+  /** Optional Phase 3 inline block & memory attribution handlers. */
+  onPressMemoryAttribution?: (items: readonly MemoryAttributionItem[]) => void;
+  onActionPrompt?: (block: ActionPromptBlockData, actionId: string, label: string, messageId?: number) => Promise<void> | void;
+  onConnectHatchedBot?: (block: BotHatchedBlockData) => void;
+  onOpenHatchedBotChat?: (block: BotHatchedBlockData) => void;
+  onDismissHatchedBot?: (block: BotHatchedBlockData) => void;
+  dismissedBotIds?: ReadonlySet<string>;
   /** Sends a one-tap answer offered under the newest reply. */
   onQuickReply?: (text: string) => void;
   taskStatus: (id: number) => TaskStatus | undefined;
@@ -853,6 +874,12 @@ export function MessageList(props: MessageListProps) {
     onOpenIssueThread: propsOnOpenIssueThread,
     onPickIssueDecision: propsOnPickIssueDecision,
     onResolveDuplicate: propsOnResolveDuplicate,
+    onPressMemoryAttribution: propsOnPressMemoryAttribution,
+    onActionPrompt: propsOnActionPrompt,
+    onConnectHatchedBot: propsOnConnectHatchedBot,
+    onOpenHatchedBotChat: propsOnOpenHatchedBotChat,
+    onDismissHatchedBot: propsOnDismissHatchedBot,
+    dismissedBotIds: propsDismissedBotIds,
     mentions: propsMentions,
     onMentionPress: propsOnMentionPress,
     onReply: propsOnReply,
@@ -991,6 +1018,12 @@ export function MessageList(props: MessageListProps) {
               onOpenIssueThread={propsOnOpenIssueThread}
               onPickIssueDecision={propsOnPickIssueDecision}
               onResolveDuplicate={propsOnResolveDuplicate}
+              onPressMemoryAttribution={propsOnPressMemoryAttribution}
+              onActionPrompt={propsOnActionPrompt}
+              onConnectHatchedBot={propsOnConnectHatchedBot}
+              onOpenHatchedBotChat={propsOnOpenHatchedBotChat}
+              onDismissHatchedBot={propsOnDismissHatchedBot}
+              dismissedBotIds={propsDismissedBotIds}
               onLink={onLink}
               onOpenMenu={handleOpenMenu}
               onQuote={jump}
@@ -1065,6 +1098,12 @@ export function MessageList(props: MessageListProps) {
       propsOnOpenIssueThread,
       propsOnPickIssueDecision,
       propsOnResolveDuplicate,
+      propsOnPressMemoryAttribution,
+      propsOnActionPrompt,
+      propsOnConnectHatchedBot,
+      propsOnOpenHatchedBotChat,
+      propsOnDismissHatchedBot,
+      propsDismissedBotIds,
       handleOpenMenu,
       propsOnReply,
       propsOnJumpToRoomMessage,
@@ -1270,7 +1309,18 @@ export function MessageList(props: MessageListProps) {
             onLink={onLink}
           />
         ) : (
-          <Welcome onStarter={props.onStarter} />
+          <Welcome
+            onStarter={props.onStarter}
+            projectName={props.projectName}
+            onPickProject={props.onPickProject}
+            deviceLabel={props.deviceLabel}
+            deviceOnline={props.deviceOnline}
+            deviceIsCloud={props.deviceIsCloud}
+            deviceLastSeenLabel={props.deviceLastSeenLabel}
+            onPickDevice={props.onPickDevice}
+            worktree={props.worktree}
+            onToggleWorktree={props.onToggleWorktree}
+          />
         )}
       </View>
     ),
@@ -1284,6 +1334,15 @@ export function MessageList(props: MessageListProps) {
       anchorAlreadyShown,
       props.onOpenOrigin,
       props.onStarter,
+      props.projectName,
+      props.onPickProject,
+      props.deviceLabel,
+      props.deviceOnline,
+      props.deviceIsCloud,
+      props.deviceLastSeenLabel,
+      props.onPickDevice,
+      props.worktree,
+      props.onToggleWorktree,
       onLink,
     ],
   );
@@ -1437,6 +1496,12 @@ const MessageRow = memo(function MessageRow({
   onOpenIssueThread,
   onPickIssueDecision,
   onResolveDuplicate,
+  onPressMemoryAttribution,
+  onActionPrompt,
+  onConnectHatchedBot,
+  onOpenHatchedBotChat,
+  onDismissHatchedBot,
+  dismissedBotIds,
   onLink,
   onOpenMenu,
   onQuote,
@@ -1486,6 +1551,12 @@ const MessageRow = memo(function MessageRow({
   onOpenIssueThread?: (taskId: number, key: string, threadRoom: number | null) => void;
   onPickIssueDecision?: (taskId: number, threadRoom: number | null, choice: string) => void;
   onResolveDuplicate?: (messageId: number, action: "merge" | "create_new") => void;
+  onPressMemoryAttribution?: (items: readonly MemoryAttributionItem[]) => void;
+  onActionPrompt?: (block: ActionPromptBlockData, actionId: string, label: string, messageId?: number) => Promise<void> | void;
+  onConnectHatchedBot?: (block: BotHatchedBlockData) => void;
+  onOpenHatchedBotChat?: (block: BotHatchedBlockData) => void;
+  onDismissHatchedBot?: (block: BotHatchedBlockData) => void;
+  dismissedBotIds?: ReadonlySet<string>;
   onLink: (url: string) => void;
   onOpenMenu: (m: ChatMsg) => void;
   onQuote: (id: number) => void;
@@ -1514,6 +1585,14 @@ const MessageRow = memo(function MessageRow({
   const handleRetryOps = useCallback(() => {
     if (localOpsReport) onRetryOpsReport?.(localOpsReport.clientId);
   }, [onRetryOpsReport, localOpsReport]);
+  const visibleBlocks = useMemo(() => {
+    if (!dismissedBotIds || dismissedBotIds.size === 0 || !msg.blocks?.length) return msg.blocks;
+    return msg.blocks.filter((b) => {
+      if ((b.kind as string) !== "bot_hatched") return true;
+      const parsed = parseBotHatchedBlock(b);
+      return !parsed || !dismissedBotIds.has(parsed.agentId);
+    });
+  }, [msg.blocks, dismissedBotIds]);
   const resolvedAuthor = useMemo(
     () =>
       msg.mine
@@ -1598,13 +1677,19 @@ const MessageRow = memo(function MessageRow({
       authorAgentId={resolvedAuthor?.agentId ?? null}
       authorRole={resolvedAuthor?.role}
       showAuthorHeader={resolvedAuthor?.showAuthorHeader}
-      blocks={msg.blocks}
+      blocks={visibleBlocks}
       agents={agents}
       onCancelDelegation={onCancelDelegation}
       onPickDecision={onPickDecision}
       onOpenIssueThread={onOpenIssueThread}
       onPickIssueDecision={onPickIssueDecision}
       onResolveDuplicate={onResolveDuplicate}
+      recalledFrom={msg.recalledFrom}
+      onPressMemoryAttribution={onPressMemoryAttribution}
+      onActionPrompt={onActionPrompt}
+      onConnectHatchedBot={onConnectHatchedBot}
+      onOpenHatchedBotChat={onOpenHatchedBotChat}
+      onDismissHatchedBot={onDismissHatchedBot}
       at={msg.at}
       replyingTo={replyLine}
       justArrived={justArrived}

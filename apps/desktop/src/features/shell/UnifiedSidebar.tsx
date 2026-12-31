@@ -37,7 +37,7 @@ import { castRoleFor } from "./castRole.ts";
 import { externalConnections, isStarred } from "./channels.ts";
 import { budgetAlertCounts, isBudgetBrake, isCalmHomeAgent, leadRollupCue, tuckedAgentsCount } from "./agentSupervision.ts";
 import { useNavRoom } from "./liveAgentWork.ts";
-import { MAIN_AGENT_ID, isTaskThread } from "./sidebarRooms.ts";
+import { MAIN_AGENT_ID } from "./sidebarRooms.ts";
 import { useWorkspaceSpaces } from "./spaces.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 import { useShellCounts } from "./useShellCounts.ts";
@@ -213,7 +213,6 @@ export function buildUnifiedSidebarPartition(
   const roomById = new Map<number, RoomRow>();
   const enrichedRooms: RoomRow[] = [];
   for (const r of rooms) {
-    if (isTaskThread(r) && r.kind !== "bounded" && r.providerDriver == null && r.assignedAgentId == null) continue;
     const next = r.id === 1 ? { ...r, needs: Math.max(r.needs, approvalsByAgent.get(MAIN_AGENT_ID) ?? 0) } : r;
     roomById.set(next.id, next);
     enrichedRooms.push(next);
@@ -545,12 +544,12 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
       const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        store.getState().openTaskLauncher({ mode: "create" });
+        store.getState().navigate({ kind: "newThread", spaceId: activeSpaceId ?? undefined });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isMac, store]);
+  }, [activeSpaceId, isMac, store]);
 
   const effectiveSpaceId = allSpacesSelected ? null : activeSpaceId;
   const partition = useUnifiedPartition(effectiveSpaceId);
@@ -772,10 +771,10 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
           aria-label="New"
           items={[
             {
-              id: "new-chat",
-              label: "New chat",
+              id: "new-thread",
+              label: "New thread",
               icon: <Icon name="message" className="h-3.5 w-3.5" />,
-              onSelect: () => store.getState().openTaskLauncher({ mode: "create" }),
+              onSelect: () => store.getState().navigate({ kind: "newThread", spaceId: activeSpaceId ?? undefined }),
             },
             {
               id: "new-channel",
@@ -831,7 +830,7 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
         <button
           type="button"
           data-testid="sidebar-new-thread"
-          onClick={() => store.getState().openTaskLauncher({ mode: "create" })}
+          onClick={() => store.getState().navigate({ kind: "newThread", spaceId: activeSpaceId ?? undefined })}
           className={cn(ACT_CLS, "mt-0.5 bg-[var(--eh-pressed)] font-semibold text-[var(--eh-text)]")}
         >
           <Icon name="square-pen" className="h-[18px] w-[18px]" aria-hidden="true" />

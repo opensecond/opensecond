@@ -283,6 +283,7 @@ pub struct StateService {
     plugin_states: PluginStateRegistry,
     versioner: crate::services::state_version::StateVersioner,
     compute: Arc<std::sync::OnceLock<crate::services::compute::ComputeService>>,
+    inner: Arc<std::sync::OnceLock<std::sync::Weak<crate::app::Inner>>>,
 }
 
 impl StateService {
@@ -310,7 +311,21 @@ impl StateService {
             plugin_states: PluginStateRegistry::default(),
             versioner: crate::services::state_version::StateVersioner::new(),
             compute: Arc::default(),
+            inner: Arc::default(),
         }
+    }
+
+    /// Binds a weak reference to `AppState`'s `Inner` so `enrich_rooms` can read canonical thread
+    /// summaries without introducing a reference cycle.
+    pub(crate) fn bind(&self, inner: std::sync::Weak<crate::app::Inner>) {
+        drop(self.inner.set(inner));
+    }
+
+    fn app(&self) -> Option<crate::app::AppState> {
+        self.inner
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .map(crate::app::AppState::from_inner)
     }
 
     /// Attaches [`ComputeService`](crate::services::compute::ComputeService) so `room_rows`
@@ -715,7 +730,7 @@ impl StateService {
         let (thread, mut task_threads, rollups) = self
             .load_thread_rows(room, &all_rooms, &thread_stats, &plan, &mut chat)
             .await?;
-        let mut rows = self.room_rows(&snapshot, &plan, now).await;
+        let mut rows = self.room_rows(&snapshot, &plan, now);
         for row in &mut rows {
             if let Some(&extra) = rollups.get(&crate::convert::room_from_api(row.id)) {
                 row.unread = row.unread.saturating_add(extra);
@@ -742,7 +757,8 @@ impl StateService {
             self.with_scopes(rows),
         );
         let (approvals, needs, task_views) = needs_res?;
-        let (rows, starred, external_connections) = scopes_res?;
+        let (mut rows, starred, external_connections) = scopes_res?;
+        self.enrich_rooms(&mut rows, now).await;
         let executions = crate::services::executions::executions_with_tree(
             &plan.issues,
             sessions.iter().chain(&my_sessions),
@@ -1186,7 +1202,7 @@ impl StateService {
 
     /// Every room's line for the switcher, in its order, with its project, asks, and unified
     /// live/device/provider metadata.
-    async fn room_rows(
+    fn room_rows(
         &self,
         snapshot: &opensecond_db::Snapshot,
         plan: &crate::services::tasks::PlanState,
@@ -1212,43 +1228,74 @@ impl StateService {
             &plan.issues,
             today,
         );
-        let default_provider_driver = self
-            .sections
-            .ember_models
-            .default()
-            .await
-            .ok()
-            .flatten()
-            .map(|choice| choice.provider.as_str().to_owned());
-        let room_overrides: BTreeMap<RoomId, opensecond_core::compute::RoomComputeOverride> =
-            match self.compute.get() {
-                Some(compute) => compute
-                    .list_room_overrides()
+        sort_rooms(&mut rows);
+        rows
+    }
+
+    /// Enriches `rows` after `with_scopes` has populated `space`, `kind`, and `agents`, matching
+    /// canonical thread summaries fail-open so `GET /api/state` never fails if thread listing does.
+    async fn enrich_rooms(&self, rows: &mut [RoomRow], now: jiff::Timestamp) {
+        if rows.is_empty() {
+            return;
+        }
+        let (default_provider_driver, room_overrides, threads) = tokio::join!(
+            async {
+                self.sections
+                    .ember_models
+                    .default()
                     .await
-                    .unwrap_or_else(|error| {
-                        tracing::debug!(%error, "state: failed to read room compute overrides");
-                        Vec::new()
-                    })
-                    .into_iter()
-                    .map(|ov| (ov.room_id, ov))
-                    .collect(),
-                None => BTreeMap::new(),
-            };
+                    .ok()
+                    .flatten()
+                    .map(|choice| choice.provider.as_str().to_owned())
+            },
+            async {
+                match self.compute.get() {
+                    Some(compute) => compute
+                        .list_room_overrides()
+                        .await
+                        .unwrap_or_else(|error| {
+                            tracing::debug!(%error, "state: failed to read room compute overrides");
+                            Vec::new()
+                        })
+                        .into_iter()
+                        .map(|ov| (ov.room_id, ov))
+                        .collect::<BTreeMap<RoomId, opensecond_core::compute::RoomComputeOverride>>(
+                        ),
+                    None => BTreeMap::new(),
+                }
+            },
+            self.canonical_thread_summaries(),
+        );
         crate::services::room_meta::enrich_room_rows(
-            &mut rows,
+            rows,
             &crate::services::room_meta::RoomMetaContext {
                 live: &self.live,
                 room_targets: &self.sections.room_targets,
                 runners: &self.sections.runners,
-                threads: &[],
+                threads: &threads,
                 room_overrides: &room_overrides,
                 default_provider_driver: default_provider_driver.as_deref(),
                 now,
             },
         )
         .await;
-        sort_rooms(&mut rows);
-        rows
+    }
+
+    async fn canonical_thread_summaries(&self) -> Vec<api::canonical_threads::ThreadSummary> {
+        let Some(app) = self.app() else {
+            return Vec::new();
+        };
+        let query = api::canonical_threads::ThreadListQuery {
+            include_archived: Some(true),
+            ..api::canonical_threads::ThreadListQuery::default()
+        };
+        match Box::pin(app.canonical_threads().list(&query, None)).await {
+            Ok(page) => page.threads,
+            Err(error) => {
+                tracing::warn!(%error, "state: failed to read canonical thread summaries");
+                Vec::new()
+            }
+        }
     }
 
     /// A room's line for the switcher.

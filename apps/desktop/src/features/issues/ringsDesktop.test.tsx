@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRow, ChatMsg, Issue, OpenSecondState, RoomRow } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { MessageBubble } from "@/features/chat/MessageBubble.tsx";
@@ -11,6 +11,10 @@ import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { IssueCardBlockView, IssueDuplicateBlockView, IssueListBlockView } from "./IssueBlocks.tsx";
 import { IssueQuickChips } from "./IssueQuickChips.tsx";
 import { TrackIssueDialog } from "./TrackIssueDialog.tsx";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T12:00:00Z") });
+});
 
 afterEach(() => {
   cleanup();

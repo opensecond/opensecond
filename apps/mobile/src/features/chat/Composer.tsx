@@ -108,6 +108,8 @@ export interface ComposerProps {
   onMentionOutside?: (candidate: MentionCandidate) => void;
   /** In a Thread or Task: `Invite someone outside…` closes the typeahead's list. */
   onInviteOutside?: () => void;
+  /** Opens the zero-form `+ New bot` hatching sheet from the `@` mention footer. */
+  onNewBot?: () => void;
   /** Scheduled delivery callback invoked when the user picks "Tonight" from the send options sheet. */
   onScheduleSend?: (sendAt: string) => void;
   /** Busy send mode override invoked when picking "Now" (interrupt) or "After this one" (queue). */
@@ -165,6 +167,7 @@ export function Composer({
   onMentionQueryChange,
   onMentionOutside,
   onInviteOutside,
+  onNewBot,
   onScheduleSend,
   onSendWithMode,
   scheduledMessages,
@@ -590,7 +593,7 @@ export function Composer({
           }}
         />
       )}
-      {typing && (mentions.length > 0 || onInviteOutside) && (
+      {typing && (mentions.length > 0 || onInviteOutside || onNewBot) && (
         <MentionList
           items={mentions}
           onPick={(c) => {
@@ -621,6 +624,7 @@ export function Composer({
             if (!c.here) onMentionOutside?.(c);
           }}
           onInviteOutside={onInviteOutside}
+          onNewBot={onNewBot}
         />
       )}
       {uploads.uploads.length > 0 && (

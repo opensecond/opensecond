@@ -30,8 +30,9 @@ export default function AddModelsDialog({ open, onOpenChange, onSelectPath }: Ad
     }
     const nav = store.getState().navigate;
     if (id === "sign_in") nav({ kind: "appConnect", app: "ai" });
+    else if (id === "api_key") nav({ kind: "settings", pane: "credentials" });
     else if (id === "local_device") nav({ kind: "machines" });
-    else nav({ kind: "settings", pane: "connections" });
+    else nav({ kind: "settings", pane: "account" });
   };
 
   return (
