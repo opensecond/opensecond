@@ -67,7 +67,9 @@ use services::personal::PersonalDependencies;
 use services::push::PushSenders;
 use services::push::apns::{self, ApnsConfig, HttpApns};
 use services::push::fcm::{self, FcmEndpoints, HttpFcm};
-use services::recall::{HttpEmbedder, NoEmbedder, RECALL_EVERY};
+use services::recall::{
+    HttpEmbedder, HttpRecallReranker, NoEmbedder, RECALL_EVERY, RecallReranker,
+};
 use services::runner_api::{HttpRunners, RunnerAt};
 use services::runners::TICK_EVERY;
 use services::threads::POLL_EVERY;
@@ -600,6 +602,26 @@ async fn dependencies(
             )),
             None => Arc::new(NoEmbedder),
         },
+        reranker: config.recall.rerank_url.as_deref().and_then(
+            |url| match HttpRecallReranker::new(url, config.recall.rerank_model.clone()) {
+                Ok(rr) => {
+                    tracing::info!(
+                        url = %url,
+                        model = %rr.name(),
+                        "recall: configured Stage-2 HTTP cross-encoder reranker"
+                    );
+                    Some(Arc::new(rr) as Arc<dyn RecallReranker>)
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        url = %url,
+                        error = %err,
+                        "recall: ignoring invalid OPENSECOND_RERANK_URL; falling back to Stage-1"
+                    );
+                    None
+                }
+            },
+        ),
         transcripts: config.recall.transcripts.clone(),
         runners: Arc::new(HttpRunners::new(
             http.clone(),

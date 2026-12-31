@@ -802,7 +802,7 @@ fn build_talk_and_memory(
             opensecond_plugin_briefings::BRIEFINGS_PLUGIN_ID,
         )
         .cloned();
-    let recall = crate::services::recall::build_recall_service(
+    let mut recall = crate::services::recall::build_recall_service(
         crate::services::recall::KernelRecallParts {
             store: db.recall(),
             conversation: db.conversation(),
@@ -818,6 +818,13 @@ fn build_talk_and_memory(
         Some(Arc::clone(clock)),
         ui.memory_plugin.as_ref(),
     );
+    if let Some(reranker) = deps.reranker.clone() {
+        tracing::info!(
+            reranker = %reranker.name(),
+            "recall: Stage-2 cross-encoder reranker enabled"
+        );
+        recall = recall.with_reranker(reranker);
+    }
     let memory_tool_host = Arc::new(KernelMemoryToolHost::default());
     if let Some(plugin) = ui.memory_plugin.as_ref() {
         plugin.bind_runtime(opensecond_plugin_memory::MemoryRuntime {

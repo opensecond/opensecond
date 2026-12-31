@@ -20,7 +20,7 @@ use crate::services::guard::{GuardConfig, Judge, NoJudge, RepoRemotes};
 use crate::services::messaging::MessagingDeps;
 use crate::services::personal::PersonalDependencies;
 use crate::services::push::PushSenders;
-use crate::services::recall::{Embedder, NoEmbedder};
+use crate::services::recall::{Embedder, NoEmbedder, RecallReranker};
 use crate::services::runner_api::{NoRunners, RunnerApi};
 use crate::services::scheduled::ScheduleSource;
 use crate::services::talk::{Assistant, Silent};
@@ -76,6 +76,8 @@ pub struct Dependencies {
     pub schedule: Vec<Arc<dyn ScheduleSource>>,
     /// The embedding model recall searches by meaning with (none: by words alone).
     pub embedder: Arc<dyn Embedder>,
+    /// Optional Stage-2 neural cross-encoder reranker for recall search and episode recall.
+    pub reranker: Option<Arc<dyn RecallReranker>>,
     /// The folder of agent transcripts recall indexes, if any.
     pub transcripts: Option<PathBuf>,
     /// The runners the server's configuration names on the person's machines. The runners
@@ -232,6 +234,7 @@ impl Default for Dependencies {
             program_key: None,
             schedule: Vec::new(),
             embedder: Arc::new(NoEmbedder),
+            reranker: None,
             transcripts: None,
             runners: Arc::new(NoRunners),
             runner_mcp: None,

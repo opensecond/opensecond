@@ -77,7 +77,7 @@ impl Hut {
             build_fact_service(dir.path().join("context"), clock.clone(), db.events(), None);
         let transcripts = dir.path().join("transcripts");
         std::fs::create_dir_all(&transcripts).unwrap();
-        let recall = build_recall_service(
+        let mut recall = build_recall_service(
             KernelRecallParts {
                 store: db.recall(),
                 conversation: db.conversation(),
@@ -93,6 +93,14 @@ impl Hut {
             None,
             None,
         );
+        if let Ok(url) = std::env::var("OPENSECOND_RERANK_URL")
+            && !url.trim().is_empty()
+        {
+            let model = std::env::var("OPENSECOND_RERANK_MODEL").ok();
+            let reranker =
+                opensecond_server::services::recall::HttpRecallReranker::new(&url, model).unwrap();
+            recall = recall.with_reranker(Arc::new(reranker));
+        }
         let mut refs = HashMap::new();
         let mut fact_ids = HashMap::new();
 
