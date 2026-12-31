@@ -32,7 +32,8 @@
     "./unifiedList": "./src/unifiedList.ts",
     "./modelPicker": "./src/modelPicker.ts",
     "./chatMotions": "./src/chatMotions.ts",
-    "./mentionsAndActions": "./src/mentionsAndActions.ts"
+    "./mentionsAndActions": "./src/mentionsAndActions.ts",
+    "./scheduledAndGestures": "./src/scheduledAndGestures.ts"
   },
   "files": [
     "dist",
@@ -137,6 +138,10 @@
       "./mentionsAndActions": {
         "types": "./dist/mentionsAndActions.d.ts",
         "import": "./dist/mentionsAndActions.js"
+      },
+      "./scheduledAndGestures": {
+        "types": "./dist/scheduledAndGestures.d.ts",
+        "import": "./dist/scheduledAndGestures.js"
       }
     }
   },

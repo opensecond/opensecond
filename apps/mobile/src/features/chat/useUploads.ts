@@ -208,11 +208,25 @@ export function useUploads() {
     [take],
   );
 
+  const addFromUris = useCallback(
+    (uris: readonly string[]) => {
+      if (uris.length === 0) return;
+      add(
+        uris.map((uri) => {
+          const name = uri.split("/").pop()?.split("?")[0] ?? null;
+          return { uri, name, mimeType: "image/jpeg" };
+        }),
+      );
+    },
+    [add],
+  );
+
   return {
     uploads,
     ...readyFiles(uploads),
     pickMedia,
     pickFile,
+    addFromUris,
     takePhoto,
     recordVideo,
     scanDocument,

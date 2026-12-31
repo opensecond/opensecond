@@ -577,6 +577,7 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
                       })
                     }
                     onTrackAsIssue={handleTrackAsIssue}
+                    onPullBackText={prefillComposer}
                     onExplainSimply={(prompt) => {
                       store
                         .getState()

@@ -24,6 +24,7 @@ import {
   type TextInputSelectionChangeEvent,
 } from "react-native";
 import * as RN from "react-native";
+import type { ScheduledMessageItem, SendOption } from "@opensecond/client-sync/scheduledAndGestures";
 import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
 import { inBackground } from "@/log";
 import { monoFont, useTheme } from "@/theme";
@@ -46,6 +47,7 @@ import { MentionList } from "./MentionList";
 import { errorBannerSurfaceStyle, sendButtonTone, uploadStripSurfaceStyle } from "./composerSurface";
 import { ComposerImageLightbox } from "./ComposerImageLightbox";
 import { QuoteView } from "./QuoteView";
+import { ScheduledMessagesBar, SendOptionsSheet } from "./SendOptionsSheet";
 import type { Upload } from "./uploads";
 import { useDictation } from "./useDictation";
 import { useUploads, type UploadError } from "./useUploads";
@@ -106,6 +108,20 @@ export interface ComposerProps {
   onMentionOutside?: (candidate: MentionCandidate) => void;
   /** In a Thread or Task: `Invite someone outside…` closes the typeahead's list. */
   onInviteOutside?: () => void;
+  /** Scheduled delivery callback invoked when the user picks "Tonight" from the send options sheet. */
+  onScheduleSend?: (sendAt: string) => void;
+  /** Busy send mode override invoked when picking "Now" (interrupt) or "After this one" (queue). */
+  onSendWithMode?: (mode: "interrupt" | "queue") => void;
+  /** Pending scheduled messages displayed in a compact tray above the composer. */
+  scheduledMessages?: ScheduledMessageItem[];
+  /** Cancels a pending scheduled message by id. */
+  onCancelScheduled?: (id: number) => void;
+  /** Opens the iOS-only in-app keyboard-slot photo gallery when provided. */
+  onOpenGallery?: () => void;
+  /** Local photo URIs picked from the iOS in-app gallery to feed into the upload pipeline. */
+  pendingPhotoUris?: readonly string[];
+  /** Called after `pendingPhotoUris` have been handed to the upload pipeline. */
+  onConsumedPendingPhotoUris?: () => void;
 }
 
 /** What a running turn's composer does with a message, and its Stop. */
@@ -149,10 +165,18 @@ export function Composer({
   onMentionQueryChange,
   onMentionOutside,
   onInviteOutside,
+  onScheduleSend,
+  onSendWithMode,
+  scheduledMessages,
+  onCancelScheduled,
+  onOpenGallery,
+  pendingPhotoUris,
+  onConsumedPendingPhotoUris,
 }: ComposerProps) {
   const { colors, scheme, spacing } = useTheme();
   const resolvedScheme: "light" | "dark" = scheme === "dark" ? "dark" : "light";
   const [attaching, setAttaching] = useState(false);
+  const [sendOptionsOpen, setSendOptionsOpen] = useState(false);
   const [previewUploadId, setPreviewUploadId] = useState<string | null>(null);
   const localInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const assignInputRef = useCallback(
@@ -194,6 +218,11 @@ export function Composer({
     a11y?.announceForAccessibility?.(message);
   }, []);
   const uploads = useUploads();
+  useEffect(() => {
+    if (!pendingPhotoUris || pendingPhotoUris.length === 0) return;
+    uploads.addFromUris?.(pendingPhotoUris);
+    onConsumedPendingPhotoUris?.();
+  }, [pendingPhotoUris, onConsumedPendingPhotoUris, uploads]);
   const seenUploadUrls = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!onDraftAttachmentsChange || uploads.files.length === 0) return;
@@ -519,8 +548,37 @@ export function Composer({
     else clear();
   };
 
+  const handleOpenSendOptions = useCallback(() => {
+    if (disabled || action !== "send") return;
+    inBackground(Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light), "Composer: send options haptic");
+    setSendOptionsOpen(true);
+  }, [disabled, action]);
+
+  const handleSelectSendOption = (option: SendOption) => {
+    if (option.id === "tonight" && option.sendAt) {
+      onScheduleSend?.(option.sendAt);
+      return;
+    }
+    if (option.id === "after_this") {
+      if (onSendWithMode) {
+        onSendWithMode("queue");
+        return;
+      }
+      send(turn ? "queue" : "send");
+      return;
+    }
+    if (option.mode === "interrupt" && onSendWithMode) {
+      onSendWithMode("interrupt");
+      return;
+    }
+    send(turn && option.mode === "interrupt" ? "now" : "send");
+  };
+
   return (
     <View style={[styles.dock, { gap: spacing.xs + 2 }]}>
+      {scheduledMessages && scheduledMessages.length > 0 && onCancelScheduled ? (
+        <ScheduledMessagesBar items={scheduledMessages} onCancel={onCancelScheduled} />
+      ) : null}
       {shortcuts.length > 0 && (
         <Shortcuts
           items={shortcuts}
@@ -690,13 +748,21 @@ export function Composer({
                 >
                   <Icon name="stop" size={14} color={colors.text} weight="fill" />
                 </Pressable>
-                <SendButton action={action} onPress={() => send()} stopLabel={stopLabel} sendLabel={workingHint} disabled={disabled} />
+                <SendButton
+                  action={action}
+                  onPress={() => send()}
+                  onLongPress={handleOpenSendOptions}
+                  stopLabel={stopLabel}
+                  sendLabel={workingHint}
+                  disabled={disabled}
+                />
               </View>
             )}
             {!choosing && !stopOnly && !showDualStopAndSend && (
               <SendButton
                 action={action}
                 onPress={() => send()}
+                onLongPress={handleOpenSendOptions}
                 stopLabel={turn ? "Stop this turn" : stopLabel}
                 sendLabel={workingHint}
                 disabled={disabled}
@@ -739,11 +805,27 @@ export function Composer({
                 },
               ]
             : []),
-          { label: "Photo or video", icon: "images-outline", onPress: () => inBackground(uploads.pickMedia(), "Composer: pickMedia") },
+          {
+            label: "Photo or video",
+            icon: "images-outline",
+            onPress: () => {
+              if (onOpenGallery && RN.Platform?.OS === "ios") {
+                onOpenGallery();
+              } else {
+                inBackground(uploads.pickMedia(), "Composer: pickMedia");
+              }
+            },
+          },
           { label: "File", icon: "document-outline", onPress: () => inBackground(uploads.pickFile(), "Composer: pickFile") },
           ...(onQuickNote ? [{ label: "Quick note", icon: "create-outline" as const, onPress: onQuickNote }] : []),
         ]}
         onClose={() => setAttaching(false)}
+      />
+      <SendOptionsSheet
+        visible={sendOptionsOpen}
+        isBusy={working || turn !== null}
+        onSelect={handleSelectSendOption}
+        onClose={() => setSendOptionsOpen(false)}
       />
       {activePreviewId !== null && (
         <ComposerImageLightbox
@@ -865,12 +947,14 @@ function ErrorLine({ text, onHide, settings }: { text: string; onHide: () => voi
 function SendButton({
   action,
   onPress,
+  onLongPress,
   stopLabel,
   sendLabel,
   disabled,
 }: {
   action: ReturnType<typeof sendAction>;
   onPress: () => void;
+  onLongPress?: () => void;
   stopLabel: string;
   sendLabel?: string;
   disabled: boolean;
@@ -884,6 +968,8 @@ function SendButton({
     <Pressable
       testID="composer-send"
       onPress={onPress}
+      onLongPress={send ? onLongPress : undefined}
+      delayLongPress={320}
       disabled={off}
       accessibilityRole="button"
       accessibilityLabel={stop ? stopLabel : action === "wait" ? "Sending your files" : (sendLabel ?? "Send")}

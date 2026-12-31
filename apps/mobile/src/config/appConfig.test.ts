@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import appConfig, { cameraReason, createExpoConfig, microphoneReason } from "../../app.config";
+import appConfig, { cameraReason, createExpoConfig, microphoneReason, photoLibraryReason } from "../../app.config";
 import { cidrOf, privateIpv4Ranges, privateIpv6Ranges } from "@/api/localNetwork";
 import { PUSH_CHANNEL } from "@/api/wire";
 import { channelId } from "@/push/link";
@@ -112,6 +112,18 @@ describe("app.config", () => {
     }
     expect(widget({})).toEqual(["./plugins/withLiveActivities.js", { enableExtension: false }]);
     expect(widget({ OPENSECOND_IOS_LIVE_ACTIVITY_EXTENSION: "1" })).toEqual(["./plugins/withLiveActivities.js", { enableExtension: true }]);
+  });
+
+  it("sets NSPhotoLibraryUsageDescription on iOS without enabling the expo-media-library Android plugin", () => {
+    expect(config.ios?.infoPlist?.NSPhotoLibraryUsageDescription).toBe(photoLibraryReason);
+    expect(photoLibraryReason).toBe("OpenSecond shows your recent photos in the message composer so you can pick and attach them.");
+    const hasMediaLibraryPlugin = (config.plugins ?? []).some((p) => {
+      if (typeof p === "string") return p === "expo-media-library";
+      return Array.isArray(p) && p[0] === "expo-media-library";
+    });
+    expect(hasMediaLibraryPlugin).toBe(false);
+    expect(config.android?.permissions ?? []).not.toContain("READ_MEDIA_IMAGES");
+    expect(config.android?.permissions ?? []).not.toContain("android.permission.READ_MEDIA_IMAGES");
   });
 
   it("forwards valid OPENSECOND_LITE_URL into config.extra and rejects invalid URLs", () => {

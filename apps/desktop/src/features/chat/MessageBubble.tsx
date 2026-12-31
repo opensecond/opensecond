@@ -105,6 +105,8 @@ export interface MessageBubbleProps {
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   /** Tracks this message as an issue in `# issues` (or opens its linked issue). */
   onTrackAsIssue?: (message: ChatMsg) => void;
+  /** Recalls an unreplied user message back into the composer for editing. */
+  onPullBack?: (message: ChatMsg) => void;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -140,6 +142,7 @@ export function MessageBubble({
   onRetryOpsReport,
   onReportAgainFromCard,
   onTrackAsIssue,
+  onPullBack,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
@@ -567,6 +570,18 @@ export function MessageBubble({
           icon={<IssueEmblem size={16} />}
           onClick={() => onTrackAsIssue?.(message)}
         />
+      )}
+      {message.mine && !message.event && message.id > 0 && onPullBack && (
+        <button
+          type="button"
+          data-testid="pull-back-message-btn"
+          aria-label="Pull back message"
+          onClick={() => onPullBack(message)}
+          className="inline-flex h-6 items-center gap-1 rounded-[var(--eh-radius-sm)] px-2 text-micro font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+        >
+          <Icon name="undo" className="h-3 w-3" aria-hidden="true" />
+          <span>Pull back</span>
+        </button>
       )}
       <DropdownMenu
         align={message.mine ? "end" : "start"}

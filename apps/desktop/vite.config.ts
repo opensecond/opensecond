@@ -268,6 +268,12 @@ export default defineConfig({
             return "chat-motions-lazy";
           }
           if (
+            /[\\/]src[\\/]features[\\/]chat[\\/](?:SendOptionsPopover\.tsx|ScheduledMessagesTray\.tsx|phase5Actions\.ts)$/.test(id) ||
+            /[\\/]packages[\\/]client-sync[\\/]src[\\/]scheduledAndGestures\.ts$/.test(id)
+          ) {
+            return "phase5-chat-lazy";
+          }
+          if (
             /[\\/]src[\\/]state[\\/](?:mirrorHydration\.ts|workspaceStore[\\/](?:mirrorPreload|deltaSyncLazy)\.ts)$/.test(id) ||
             /[\\/]packages[\\/]client-sync[\\/]src[\\/](?:prefetchPolicy|mappers|deltaCoordinator|syncEndpoint|sseGapTracker|bootstrap)\.ts$/.test(
               id,
