@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use opensecond_api::auth::AuthStatus;
 use opensecond_api::chat::{ChatMessage, ChatPage, HistoryQuery};
 use opensecond_api::connect::MachineIdentity;
+use opensecond_api::facts::FactsPage;
 use opensecond_api::health::Health;
 use opensecond_api::ids::{DeviceId, MessageId, RoomId, TaskId};
 use opensecond_api::live::LiveEvent;
@@ -20,6 +21,7 @@ use opensecond_api::provisioning::{
     ProvisionSpecSummary, ProvisionStage, RenderProvisionRequest, RenderProvisionResponse,
 };
 use opensecond_api::runner::pairing::{RunnerCode, RunnerSource, RunnersPage};
+use opensecond_api::spaces::{SpaceView, SpacesPage};
 use opensecond_api::state::State;
 use opensecond_api::talk::{TalkReply, TalkRequest};
 use opensecond_api::task_page::TaskPage;
@@ -28,7 +30,7 @@ use opensecond_api::workspace::{
     MigrationPhase, StartMigrationRequest, TransferCodeRequest, TransferCodeResponse,
     WorkspaceMigrationEvent, WorkspaceMigrationJob,
 };
-use opensecond_client::{Error, LiveEnd};
+use opensecond_client::{Error, LiveEnd, McpExternalReply};
 use opensecond_identity::MachineId;
 use serde::de::DeserializeOwned;
 
@@ -81,6 +83,14 @@ pub(crate) struct Inner {
     pub(crate) provision_events: Vec<ProvisionProgressEvent>,
     /// Recorded provisioning destroy/delete calls `(run_id, delete_record)`.
     pub(crate) destroyed_provisions: Vec<(String, bool)>,
+    /// Spaces returned by `GET /api/spaces`.
+    pub(crate) spaces: SpacesPage,
+    /// Facts returned by `GET /api/facts`.
+    pub(crate) facts: FactsPage,
+    /// Recorded `/mcp/external` requests `(token, body_utf8)`.
+    pub(crate) mcp_requests: Vec<(String, String)>,
+    /// Queued `/mcp/external` replies (FIFO; default echoes a minimal JSON-RPC OK).
+    pub(crate) mcp_replies: std::collections::VecDeque<McpExternalReply>,
 }
 
 /// The fake hut; its clones share one [`Inner`].
@@ -117,6 +127,41 @@ impl FakeHut {
             started_provisions: Vec::new(),
             provision_events: default_provision_events(),
             destroyed_provisions: Vec::new(),
+            spaces: SpacesPage {
+                spaces: vec![
+                    SpaceView {
+                        id: 1,
+                        name: "Personal".to_owned(),
+                        kind: "personal".to_owned(),
+                        personal: true,
+                        slug: Some("personal".to_owned()),
+                        description: None,
+                        accent: Some("#6366f1".to_owned()),
+                        default_model: None,
+                        home: Some(1),
+                        created_at: opensecond_api::time::Timestamp::new("2026-01-01T00:00:00Z"),
+                    },
+                    SpaceView {
+                        id: 2,
+                        name: "Work".to_owned(),
+                        kind: "shared".to_owned(),
+                        personal: false,
+                        slug: Some("work".to_owned()),
+                        description: Some("Shared engineering projects".to_owned()),
+                        accent: Some("#10b981".to_owned()),
+                        default_model: None,
+                        home: Some(2),
+                        created_at: opensecond_api::time::Timestamp::new("2026-01-02T00:00:00Z"),
+                    },
+                ],
+            },
+            facts: FactsPage {
+                facts: Vec::new(),
+                lessons: Vec::new(),
+                trials: Vec::new(),
+            },
+            mcp_requests: Vec::new(),
+            mcp_replies: std::collections::VecDeque::new(),
         })))
     }
 
@@ -579,6 +624,37 @@ impl Hut for FakeHut {
             id: id.to_owned(),
             deleted: true,
             destroyed_server_id: Some("9001".to_owned()),
+        })
+    }
+
+    fn spaces(&self) -> Result<SpacesPage, Error> {
+        Ok(self.inner().spaces.clone())
+    }
+
+    fn facts(&self) -> Result<FactsPage, Error> {
+        Ok(self.inner().facts.clone())
+    }
+
+    fn mcp_external(&self, token: &str, body: &[u8]) -> Result<McpExternalReply, Error> {
+        let mut inner = self.inner();
+        let body_str = String::from_utf8_lossy(body).into_owned();
+        inner.mcp_requests.push((token.to_owned(), body_str));
+        if let Some(reply) = inner.mcp_replies.pop_front() {
+            return Ok(reply);
+        }
+        let req: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
+        let payload = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "content": [{ "type": "text", "text": "{\"ok\":true}" }],
+                "isError": false
+            }
+        });
+        Ok(McpExternalReply {
+            status: 200,
+            body: serde_json::to_vec(&payload).unwrap_or_default(),
         })
     }
 }
