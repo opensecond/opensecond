@@ -289,13 +289,15 @@ async fn providers(
         ("GET", None) => {
             let engines = api.sessions.engines();
             engines.refresh_versions();
-            let instances = crate::providers::instances_with_registry(
+            let mut instances = crate::providers::instances_with_registry(
                 &api.accounts,
                 engines,
                 &api.config.name,
                 Some(&api.registry),
             )
             .map_err(|e| Refused::new(500, e.0))?;
+            let discovered = crate::providers::ollama::discover_local(&api.config.name).await;
+            crate::providers::ollama::merge_discovered_ollama(&mut instances, discovered);
             Ok(ok(&json!(RunnerProviders { instances })))
         }
         ("POST", None) => create_provider(api, body).await,

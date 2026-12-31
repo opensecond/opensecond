@@ -504,6 +504,31 @@ pub struct CreateThreadRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(length(chars, max = 64)))]
     pub agent_id: Option<String>,
+    /// Optional target device id for a per-room compute override (for example `"server"` or a
+    /// runner machine name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 128)))]
+    pub device: Option<String>,
+    /// Optional provider instance id for a per-room compute override (for example `"claude-main"`
+    /// or `"ollama"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 128)))]
+    pub instance_id: Option<String>,
+    /// Optional provider driver slug for a per-room compute override (for example `"claude"`,
+    /// `"http"`, `"codex"`, `"acp"`, or `"opencode"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 64)))]
+    pub driver: Option<String>,
+    /// Optional reasoning effort level for a per-room compute override (`"low"`, `"medium"`,
+    /// `"high"`, `"xhigh"`, or `"max"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 32)))]
+    pub effort: Option<String>,
+    /// Optional runtime access mode for a per-room compute override (`"auto"`, `"ask"`, `"full"`,
+    /// etc.).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 32)))]
+    pub mode: Option<String>,
 }
 
 /// Request body for `PATCH /api/threads/{id}`.
@@ -848,5 +873,39 @@ mod tests {
         let back = serde_json::to_value(&detail).unwrap();
         assert_eq!(back["handle"], "thread-7");
         assert!(back.get("summary").is_none());
+    }
+
+    #[test]
+    fn create_thread_request_compute_fields_are_backward_compatible_and_round_trip() {
+        let minimal: CreateThreadRequest = serde_json::from_str(r#"{"title":"Legacy"}"#).unwrap();
+        assert_eq!(minimal.device, None);
+        assert_eq!(minimal.instance_id, None);
+        assert_eq!(minimal.driver, None);
+        assert_eq!(minimal.effort, None);
+        assert_eq!(minimal.mode, None);
+        let minimal_json = serde_json::to_value(&minimal).unwrap();
+        assert_eq!(minimal_json, serde_json::json!({"title": "Legacy"}));
+
+        let full_json = r#"{
+            "title": "Direct compute thread",
+            "model": "claude-opus-4-6",
+            "device": "server",
+            "instanceId": "claude-main",
+            "driver": "claude",
+            "effort": "high",
+            "mode": "auto"
+        }"#;
+        let full: CreateThreadRequest = serde_json::from_str(full_json).unwrap();
+        assert_eq!(full.device.as_deref(), Some("server"));
+        assert_eq!(full.instance_id.as_deref(), Some("claude-main"));
+        assert_eq!(full.driver.as_deref(), Some("claude"));
+        assert_eq!(full.effort.as_deref(), Some("high"));
+        assert_eq!(full.mode.as_deref(), Some("auto"));
+        let back = serde_json::to_value(&full).unwrap();
+        assert_eq!(back["device"], "server");
+        assert_eq!(back["instanceId"], "claude-main");
+        assert_eq!(back["driver"], "claude");
+        assert_eq!(back["effort"], "high");
+        assert_eq!(back["mode"], "auto");
     }
 }

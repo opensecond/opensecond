@@ -2887,6 +2887,29 @@ async fn fill_live_room_metadata(
         let today = now.to_zoned_datetime(app.tasks().zone().clone()).date();
         crate::services::room_asks::fill(rooms, projects_of, &plan.projects, &plan.issues, today);
     }
+    let room_overrides: BTreeMap<RoomId, opensecond_core::compute::RoomComputeOverride> =
+        if let [single] = rooms {
+            match app
+                .compute()
+                .get_room_override(RoomId::new(single.id.get()))
+                .await
+            {
+                Ok(Some(ov)) => BTreeMap::from([(ov.room_id, ov)]),
+                Ok(None) => BTreeMap::new(),
+                Err(error) => {
+                    tracing::debug!(%error, "sync: failed to read room compute override");
+                    BTreeMap::new()
+                }
+            }
+        } else {
+            match app.compute().list_room_overrides().await {
+                Ok(list) => list.into_iter().map(|ov| (ov.room_id, ov)).collect(),
+                Err(error) => {
+                    tracing::debug!(%error, "sync: failed to read room compute overrides");
+                    BTreeMap::new()
+                }
+            }
+        };
     crate::services::room_meta::enrich_room_rows(
         rooms,
         &crate::services::room_meta::RoomMetaContext {
@@ -2894,6 +2917,7 @@ async fn fill_live_room_metadata(
             room_targets: app.room_targets(),
             runners: app.runners(),
             threads,
+            room_overrides: &room_overrides,
             default_provider_driver,
             now,
         },

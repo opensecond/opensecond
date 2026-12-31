@@ -32,6 +32,7 @@ use crate::engine::switch::Engines;
 #[cfg(test)]
 mod contract;
 pub mod health;
+pub mod ollama;
 pub mod registry;
 pub mod secrets;
 pub mod store;

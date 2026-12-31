@@ -100,6 +100,7 @@ pub(crate) mod release_build;
 pub(crate) mod release_build_commit;
 pub(crate) mod room;
 pub(crate) mod room_card;
+pub(crate) mod room_compute_override;
 pub(crate) mod room_context_usage;
 pub(crate) mod room_link;
 pub(crate) mod room_notification_prefs;
