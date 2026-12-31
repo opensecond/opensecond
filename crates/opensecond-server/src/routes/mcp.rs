@@ -705,7 +705,7 @@ fn hut_task_tools(
         registry.agent_task_tools()
     };
     let set = registry.with_send_file(set);
-    let set = if !is_guest && !actor.is_legacy_orphaned() {
+    let set = if !is_guest && actor.is_main() {
         registry.with_plugin_tools(set, opensecond_plugin_memory::MEMORY_PLUGIN_ID)
     } else {
         set
@@ -804,13 +804,13 @@ mod tests {
 
         let specialist_id = AgentId::parse("reviewer").unwrap();
         let specialist = hut_task_tools(&registry, &specialist_id, false);
-        assert!(specialist.get("recall").is_some());
-        assert!(specialist.get("memory_recall_search").is_some());
-        assert!(specialist.get("fact_set").is_some());
+        assert!(specialist.get("recall").is_none());
+        assert!(specialist.get("memory_recall_search").is_none());
+        assert!(specialist.get("fact_set").is_none());
 
-        let guest = hut_task_tools(&registry, &specialist_id, true);
-        assert!(guest.get("recall").is_none());
-        assert!(guest.get("memory_recall_search").is_none());
-        assert!(guest.get("fact_set").is_none());
+        let guest_main = hut_task_tools(&registry, &AgentId::MAIN, true);
+        assert!(guest_main.get("recall").is_none());
+        assert!(guest_main.get("memory_recall_search").is_none());
+        assert!(guest_main.get("fact_set").is_none());
     }
 }

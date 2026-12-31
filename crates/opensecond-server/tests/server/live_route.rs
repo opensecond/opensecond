@@ -1091,6 +1091,7 @@ async fn multiplexed_home_sse_forwards_full_ephemeral_events_in_streaming_mode_w
 
     let mut user_hits = 0_usize;
     let mut reply_hits = 0_usize;
+    let mut saw_talk_turn_end = false;
     loop {
         let (name, data) = stream.next_named().await;
         match name.as_deref() {
@@ -1102,8 +1103,13 @@ async fn multiplexed_home_sse_forwards_full_ephemeral_events_in_streaming_mode_w
                     reply_hits += 1;
                 }
             }
-            Some("turn_end") if reply_hits > 0 => break,
+            Some("turn_end") => {
+                saw_talk_turn_end = true;
+            }
             _ => {}
+        }
+        if saw_talk_turn_end && user_hits > 0 && reply_hits > 0 {
+            break;
         }
     }
     assert_eq!(user_hits, 1, "user chat_message must not be duplicated");
