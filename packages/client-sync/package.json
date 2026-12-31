@@ -29,7 +29,8 @@
     "./workItemPresentation": "./src/workItemPresentation.ts",
     "./needsViewModel": "./src/needsViewModel.ts",
     "./threadViewModel": "./src/threadViewModel.ts",
-    "./unifiedList": "./src/unifiedList.ts"
+    "./unifiedList": "./src/unifiedList.ts",
+    "./modelPicker": "./src/modelPicker.ts"
   },
   "files": [
     "dist",
@@ -122,6 +123,10 @@
       "./unifiedList": {
         "types": "./dist/unifiedList.d.ts",
         "import": "./dist/unifiedList.js"
+      },
+      "./modelPicker": {
+        "types": "./dist/modelPicker.d.ts",
+        "import": "./dist/modelPicker.js"
       }
     }
   },

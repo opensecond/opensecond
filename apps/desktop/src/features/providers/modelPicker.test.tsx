@@ -262,13 +262,19 @@ describe("model picker", () => {
     expect(client.putAgentBrain).toHaveBeenCalledTimes(1);
   });
 
-  it("filters by search and lists favourites across instances, starring and unstarring via preferences", async () => {
+  it("filters by cross-source search and lists favourites across instances, starring and unstarring via preferences", async () => {
     const client = pickerClient();
     renderCapsule(client);
     fireEvent.change(await screen.findByRole("textbox", { name: "Search models" }), { target: { value: "hai" } });
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["PCClaude Haiku 5.5Ctrl+1"]);
+    const searchOpts = screen.getAllByRole("option");
+    expect(searchOpts.map((o) => o.textContent)).toEqual([
+      "PCClaude Haiku 5.5Home (PC)Ctrl+1",
+      "TMClaude Haiku 5.5Home (PC)Ctrl+2",
+      "SCClaude Haiku 5.5CloudCtrl+3",
+      "LCClaude Haiku 5.5MacBookCtrl+4",
+    ]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Star Claude Haiku 5.5" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Star Claude Haiku 5.5" })[0]!);
     await waitFor(() =>
       expect(client.saveProviderPreferences).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -288,6 +294,57 @@ describe("model picker", () => {
     expect(rows.map((o) => o.textContent)).toEqual(["PCClaude Opus 5.5Ctrl+1", "GAGemini 4 NeonCtrl+2", "PCClaude Haiku 5.5Ctrl+3"]);
     fireEvent.click(screen.getByRole("button", { name: "Unstar Gemini 4 Neon" }));
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
+  });
+
+  it("shows progressive provider family filter pills, cross-source device search, and lazy AddModelsDialog", async () => {
+    const client = pickerClient();
+    const store = renderCapsule(client);
+    const picker = await screen.findByTestId("model-picker");
+
+    const families = within(picker).getByTestId("model-picker-family-tabs");
+    expect(within(families).getByTestId("model-picker-family-claude")).toBeInTheDocument();
+    expect(within(families).getByTestId("model-picker-family-gemini")).toBeInTheDocument();
+    expect(within(families).queryByTestId("model-picker-family-ollama")).toBeNull();
+    expect(within(families).queryByTestId("model-picker-family-openrouter")).toBeNull();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search models" }), { target: { value: "cloud opus" } });
+    expect(within(picker).getByTestId("picker-hit-device-backup-claude-opus-5-5")).toHaveTextContent("Cloud");
+
+    fireEvent.click(screen.getByTestId("model-picker-add-models"));
+    const dialog = await screen.findByTestId("add-models-dialog");
+    expect(within(dialog).getByTestId("add-models-path-sign_in")).toHaveTextContent("Sign in");
+    expect(within(dialog).getByTestId("add-models-path-api_key")).toHaveTextContent("Paste a key");
+    expect(within(dialog).getByTestId("add-models-path-local_device")).toHaveTextContent("Run on a device");
+    expect(within(dialog).getByTestId("add-models-path-custom_server")).toHaveTextContent("Your own server");
+
+    fireEvent.click(within(dialog).getByTestId("add-models-path-local_device"));
+    await waitFor(() => expect(store.getState().route).toEqual({ kind: "machines" }));
+  });
+
+  it("confirms moving device before switching model on a running thread", async () => {
+    const client = pickerClient();
+    const store = renderCapsule(client);
+    act(() => {
+      store.setState({
+        roomMessages: { 1: [{ id: 10, mine: true, text: "Working on API", time: "Now", at: "2026-12-31T12:00:00Z" }] },
+      });
+    });
+
+    await screen.findByTestId("model-picker");
+    fireEvent.click(screen.getByRole("tab", { name: "Server Claude · Server" }));
+    fireEvent.click(screen.getByRole("option", { name: /Claude Opus 5.5/ }));
+
+    const banner = await screen.findByTestId("device-follows-confirm");
+    expect(banner).toHaveTextContent("Move this session from Home (PC) to Cloud?");
+    expect(client.putAgentBrain).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("device-follows-cancel"));
+    expect(screen.queryByTestId("device-follows-confirm")).toBeNull();
+    expect(client.putAgentBrain).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("option", { name: /Claude Opus 5.5/ }));
+    fireEvent.click(await screen.findByTestId("device-follows-accept"));
+    await waitFor(() => expect(lastBrainWrite(client)?.primary?.instanceId).toBe("backup"));
   });
 
   it("keeps an unavailable instance's models from being picked", async () => {

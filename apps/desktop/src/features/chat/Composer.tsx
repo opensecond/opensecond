@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type Ref } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type Ref } from "react";
 import type { BusySendMode } from "@/api/types.ts";
 import {
   BotIconMark,
@@ -20,7 +20,9 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { ComposerAttachment, ReplyTarget } from "@/state/workspaceStore.ts";
 import { ContextIndicator } from "./ContextIndicator.tsx";
-import { ComposerImageLightbox, type PreviewableComposerImage } from "./ComposerImageLightbox.tsx";
+import type { PreviewableComposerImage } from "./ComposerImageLightbox.tsx";
+
+const LazyComposerImageLightbox = lazy(() => import("./ComposerImageLightbox.tsx").then((m) => ({ default: m.ComposerImageLightbox })));
 import { QuoteCard } from "./QuoteCard.tsx";
 import { hasQuoteComment } from "./quoteTargets.ts";
 import { RuntimeCapsule } from "./RuntimeCapsule.tsx";
@@ -956,16 +958,18 @@ export function Composer({
       </div>
       {mentions.dialogs}
       {activePreviewId !== null && (
-        <ComposerImageLightbox
-          images={previewableImages}
-          activeId={activePreviewId}
-          onSelect={setPreviewAttachmentId}
-          onClose={() => setPreviewAttachmentId(null)}
-          onRemove={(id) => {
-            removeAttachment(id);
-            setPreviewAttachmentId(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazyComposerImageLightbox
+            images={previewableImages}
+            activeId={activePreviewId}
+            onSelect={setPreviewAttachmentId}
+            onClose={() => setPreviewAttachmentId(null)}
+            onRemove={(id) => {
+              removeAttachment(id);
+              setPreviewAttachmentId(null);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

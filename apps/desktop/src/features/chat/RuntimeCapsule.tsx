@@ -103,6 +103,7 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
   const compute = useCompute(providersSource);
   const picked = pickedOf(picker);
   const [setupFor, setSetupFor] = useState<UnavailableModel | null>(null);
+  const [popoverView, setPopoverView] = useState<"models" | "brain">("brain");
   const closeSetup = useCallback(() => setSetupFor(null), []);
 
   useEffect(() => {
@@ -116,11 +117,15 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
       loadAgentBrain(providersSource, agentId, open ? 15_000 : 300_000);
       loadComputePolicies(providersSource, open ? 15_000 : 300_000);
       loadSpaceCompute(providersSource, spaceId, open ? 15_000 : 300_000);
-    } else {
+    }
+    if (!hasComputeBrainApi || open) {
       loadPicker(providersSource, roomId, open ? 15_000 : 300_000, agentId);
     }
     loadProviders(providersSource, open ? 15_000 : 300_000);
   }, [agentId, hasComputeBrainApi, open, providersSource, roomId, spaceId, store]);
+
+  const showModeToggle = Boolean(hasComputeBrainApi && picker);
+  const showBrain = hasComputeBrainApi && (!showModeToggle || popoverView === "brain");
 
   const brain = hasComputeBrainApi ? (compute.agentBrains[agentId] ?? null) : null;
   const activePolicy = hasComputeBrainApi
@@ -249,10 +254,33 @@ export function RuntimeCapsule({ roomId, isMac, variant = "capsule", popoverSide
           </Tooltip>
         )}
       >
-        <div data-testid="runtime-popover" className="flex max-w-[90vw] flex-col gap-3 p-1">
+        <div data-testid="runtime-popover" className="flex max-w-[90vw] flex-col gap-2 p-1">
+          {open && showModeToggle && (
+            <div data-testid="runtime-popover-mode-toggle" className="flex gap-1 border-b border-[var(--eh-border-subtle)] pb-1">
+              {(
+                [
+                  ["models", "Models"],
+                  ["brain", "Compute policies"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={popoverView === id}
+                  onClick={() => setPopoverView(id)}
+                  className={cn(
+                    "rounded px-2 py-0.5 text-micro",
+                    popoverView === id ? "bg-[var(--eh-selected-bg)] text-[var(--eh-text)]" : "text-[var(--eh-text-muted)]",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {open && (
             <Suspense fallback={null}>
-              {hasComputeBrainApi ? (
+              {showBrain ? (
                 <BrainRuntimePopover
                   roomId={roomId}
                   agentId={agentId}

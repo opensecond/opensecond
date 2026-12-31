@@ -1,12 +1,25 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  EFFORT_LEVELS,
+  evaluateDeviceFollowsModel,
+  normalizeEffortLevel,
+  providerFamilyLabel,
+  providerFamilyOf,
+  searchPickerModels,
+  visibleProviderFamilies,
+  type ProviderFamily,
+} from "@opensecond/client-sync/modelPicker";
 import type { ModelKey, PickerChange, PickerInstance, PickerModel, PickerPage, UnavailableModel } from "@/api/types.ts";
 import { Icon, Switch, useToast, type IconName } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { changePicker } from "./pickerStore.ts";
+import { ProviderGlyph, providerMarkKind } from "./ProviderGlyph.tsx";
 import { accountColors, ProviderMark } from "./ProviderMark.tsx";
 import { instanceKey, optionValue } from "./providerModel.ts";
 import type { ProvidersSource } from "./providersStore.ts";
 import "./modelPicker.css";
+
+const AddModelsDialog = lazy(() => import("./AddModelsDialog.tsx"));
 
 export interface ModelPickerProps {
   page: PickerPage | null | undefined;
@@ -19,11 +32,24 @@ export interface ModelPickerProps {
   onSetup: (item: UnavailableModel) => void;
 }
 
-type Row = [PickerInstance, PickerModel];
+type Row = [PickerInstance, PickerModel, string | null];
 type Menu = "access" | "runs" | null;
+interface PendingMove {
+  row: Row;
+  set?: { id: string; value: string };
+  fromLabel: string;
+  toLabel: string;
+  nextDevice: string;
+}
+
 const same = (a: ModelKey | null | undefined, i: PickerInstance, m: PickerModel) => a?.instanceId === i.id && a.model === m.id;
 /** Rows shown before `Show more`: the ones Cmd/Ctrl+1–8 reach. */
 const FOLD = 8;
+
+const deviceDisplay = (device: string | null | undefined): string => {
+  const trimmed = device?.trim() ?? "";
+  return !trimmed || trimmed === "server" ? "Cloud" : trimmed;
+};
 
 function orderedModels(i: PickerInstance, orderMap: Record<string, string[]> | undefined): PickerModel[] {
   const order = orderMap?.[i.id];
@@ -82,20 +108,24 @@ function FootMenu({ id, open, setOpen, icon, label, value, testId, children }: F
 }
 
 /**
- * The composer's model picker: a rail of instances (Favorites first) as provider marks with their
- * account's initials, the chosen one's models with star toggles, synced ordering, hidden models,
- * Cmd/Ctrl+1–8, the options of the model in view (the column folds away when it has none), and one
- * footer strip: access mode, where the room runs, and Start afresh.
+ * The composer's model picker: provider family logo filters, a rail of instances (Favorites first),
+ * cross-source search with device labels, star toggles, synced ordering, hidden models, Cmd/Ctrl+1–8,
+ * 5-level reasoning options, device-follows-the-model confirmation for active threads, and a footer
+ * strip with access mode, runs-on target, + Add models, and Start afresh.
  */
 export default function ModelPicker({ page, room, agentId = "main", src, isMac, unavailable, onSetup }: ModelPickerProps) {
   const store = useWorkspaceStoreApi();
   const targetPage = useWorkspace((s) => s.runtime.target);
   const roomTarget = useWorkspace((s) => s.state?.roomTarget);
+  const roomRow = useWorkspace((s) => s.state?.rooms?.find((r) => r.id === room));
+  const roomMessages = useWorkspace((s) => s.roomMessages[room]);
   const offlineHut = Boolean(roomTarget?.machine && !roomTarget.online);
+  const isRunningThread = Boolean(roomRow?.busy || (roomMessages?.length ?? 0) > 0);
   const { pushToast } = useToast();
   const sel = page?.selection;
   // The rail starts on the selected instance (once the page is in), Favorites without one.
   const [picked, setRail] = useState<string | null>(null);
+  const [familyFilter, setFamilyFilter] = useState<ProviderFamily | "all">("all");
   const rail = picked ?? sel?.instanceId ?? "";
   const [query, setQuery] = useState("");
   const [hover, setHover] = useState("");
@@ -104,9 +134,11 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [unfolded, setUnfolded] = useState(false);
   const [menu, setMenu] = useState<Menu>(null);
+  const [addModelsOpen, setAddModelsOpen] = useState(false);
+  const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
   const railRef = useRef<HTMLDivElement>(null);
 
-  const instances = page?.instances ?? [];
+  const instances = useMemo(() => page?.instances ?? [], [page?.instances]);
   const favs = page?.favorites ?? [];
   const hidden = page?.hiddenModels ?? [];
   const pools = page?.pools ?? [];
@@ -114,31 +146,61 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
   const colorOf = (i: PickerInstance) => colors.get(instanceKey(i));
   const byId = (id: string) => instances.find((i) => i.id === id);
   const isHidden = (i: PickerInstance, m: PickerModel) => hidden.some((h) => same(h, i, m));
-  const tab = byId(rail);
   const poolFor = (id: string | null | undefined) =>
     id ? pools.find((p) => p.activeInstanceId === id || (p.memberIds ?? []).includes(id)) : undefined;
   const activePool = poolFor(sel?.instanceId);
 
+  const searchableInstances = useMemo(
+    () =>
+      instances.map((inst) => ({
+        ...inst,
+        models: inst.models.map((m) => ({ ...m, label: m.name })),
+      })),
+    [instances],
+  );
+  const families = useMemo(() => visibleProviderFamilies(searchableInstances), [searchableInstances]);
+  const activeFamily = familyFilter === "all" || families.includes(familyFilter) ? familyFilter : "all";
+  const railInstances = useMemo(
+    () =>
+      activeFamily === "all"
+        ? instances
+        : instances.filter(
+            (inst) => providerFamilyOf({ ...inst, models: inst.models.map((m) => ({ ...m, label: m.name })) }) === activeFamily,
+          ),
+    [activeFamily, instances],
+  );
+  const tab = byId(rail);
+  const trimmedQuery = query.trim();
+  const isSearching = trimmedQuery.length > 0;
+
   const tabModels = tab ? orderedModels(tab, page?.modelOrder) : [];
-  const baseRows: Row[] = tab
-    ? tabModels.map((m): Row => [tab, m])
-    : favs.flatMap((f): Row[] => {
-        const i = byId(f.instanceId);
-        const m = i?.models.find((x) => x.id === f.model);
-        return i && m ? [[i, m]] : [];
-      });
+  const mapHit = (hit: ReturnType<typeof searchPickerModels<(typeof searchableInstances)[number]>>[number]): Row => {
+    const origInst = byId(hit.instance.id) ?? instances.find((i) => i.id === hit.instance.id && i.device === hit.instance.device)!;
+    const origModel = origInst.models.find((m) => m.id === hit.model.id) ?? hit.model;
+    return [origInst, origModel, hit.deviceLabel];
+  };
+  const baseRows: Row[] = isSearching
+    ? searchPickerModels(searchableInstances, trimmedQuery, activeFamily).map(mapHit)
+    : activeFamily !== "all" && (!tab || !railInstances.some((i) => i.id === tab.id))
+      ? searchPickerModels(searchableInstances, "", activeFamily).map(mapHit)
+      : tab
+        ? tabModels.map((m): Row => [tab, m, null])
+        : favs.flatMap((f): Row[] => {
+            const i = byId(f.instanceId);
+            const m = i?.models.find((x) => x.id === f.model);
+            return i && m ? [[i, m, null]] : [];
+          });
+
   const hiddenInView = baseRows.filter(([i, m]) => isHidden(i, m)).length;
-  const rows = baseRows
-    .filter(([i, m]) => (reordering && showHidden) || !isHidden(i, m))
-    .filter(([, m]) => `${m.name} ${m.id}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const rows = baseRows.filter(([i, m]) => (reordering && showHidden) || !isHidden(i, m));
   // Long lists fold after the rows the shortcuts reach, unless the picked one is further down.
-  const foldable = !query.trim() && !reordering && rows.length > FOLD + 1;
+  const foldable = !isSearching && !reordering && rows.length > FOLD + 1;
   const folded = foldable && !unfolded && rows.findIndex(([i, m]) => same(sel, i, m)) < FOLD;
   const shown = folded ? rows.slice(0, FOLD) : rows;
 
   // The options column follows the picked model and folds away when it takes none; while it shows, a hovered model with options of its own previews them.
   const hovered = rows.find(([i, m]) => `${i.id}/${m.id}` === hover);
-  const selRow = instances.flatMap((i): Row[] => i.models.filter((m) => same(sel, i, m)).map((m): Row => [i, m]))[0];
+  const selRow = instances.flatMap((i): Row[] => i.models.filter((m) => same(sel, i, m)).map((m): Row => [i, m, null]))[0];
   const withOpts = selRow?.[1].options?.length ? selRow : undefined;
   const [hi, hiModel] = (withOpts && hovered?.[1].options?.length ? hovered : withOpts) ?? [];
   const modes = byId(sel?.instanceId ?? "")?.modes ?? [];
@@ -158,15 +220,53 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
       );
   };
   const missingFor = (i: PickerInstance, m: PickerModel) => (i.available ? undefined : unavailable?.find((u) => u.model === m.id));
-  const pick = ([i, m]: Row, set?: { id: string; value: string }) => {
-    const missing = missingFor(i, m);
-    if (missing) return onSetup(missing);
+
+  const syncTargetForDevice = (device: string) => {
+    if (!targetPage) return;
+    const isServer = !device || device === "server";
+    const matchedHut = isServer ? undefined : (targetPage.huts ?? []).find((h) => h.machine === device || h.label === device);
+    if (!isServer && !matchedHut) return;
+    store
+      .getState()
+      .setRoomTarget(room, { target: matchedHut ? { machine: matchedHut.machine, cwd: "." } : "auto" })
+      .catch(() => undefined);
+  };
+
+  const applyPick = ([i, m]: Row, set?: { id: string; value: string }, nextDevice?: string) => {
+    setPendingMove(null);
     const options = (m.options ?? []).map((o) => ({ id: o.id, value: set?.id === o.id ? set.value : optionValue(o, sel, i.id, m.id) }));
     change({ selection: { instanceId: i.id, model: m.id, options, ...(sel?.mode ? { mode: sel.mode } : {}) } }, "switch model");
+    if (nextDevice !== undefined) syncTargetForDevice(nextDevice);
+  };
+
+  const pick = (row: Row, set?: { id: string; value: string }) => {
+    const [i, m] = row;
+    const missing = missingFor(i, m);
+    if (missing) return onSetup(missing);
+    if (!set && sel) {
+      const selInst = byId(sel.instanceId);
+      const currentDevice = roomTarget?.machine || selInst?.device || "server";
+      const outcome = evaluateDeviceFollowsModel(currentDevice, i.device, isRunningThread);
+      if (outcome.action === "confirm_move") {
+        setPendingMove({
+          row,
+          set,
+          fromLabel: deviceDisplay(outcome.fromDevice),
+          toLabel: deviceDisplay(outcome.toDevice),
+          nextDevice: outcome.toDevice,
+        });
+        return;
+      }
+      if (outcome.action === "switch_silent") {
+        applyPick(row, set, outcome.nextDevice);
+        return;
+      }
+    }
+    applyPick(row, set);
   };
 
   const moveRow = (fromIdx: number, toIdx: number) => {
-    if (query.trim() || fromIdx === toIdx || toIdx < 0 || toIdx >= rows.length) return;
+    if (isSearching || fromIdx === toIdx || toIdx < 0 || toIdx >= rows.length) return;
     const fromRow = rows[fromIdx];
     const toRow = rows[toIdx];
     if (!fromRow || !toRow) return;
@@ -311,6 +411,18 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
         </FootMenu>
       )}
       {activePool && <span data-testid="picker-active-pool" className="mp-tag">{`Pool: ${activePool.label}`}</span>}
+      <button
+        type="button"
+        data-testid="model-picker-add-models"
+        className="mp-ft"
+        onClick={() => {
+          setMenu(null);
+          setAddModelsOpen(true);
+        }}
+      >
+        <Icon name="plus" className="h-3.5 w-3.5" />
+        Add models
+      </button>
       {page && (
         <button
           type="button"
@@ -330,15 +442,74 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
       <div className="mp">
         <p className="mp-empty">{page === null ? "Couldn't load this channel's models." : "Loading models…"}</p>
         {footer}
+        {addModelsOpen && (
+          <Suspense fallback={null}>
+            <AddModelsDialog open={addModelsOpen} onOpenChange={setAddModelsOpen} />
+          </Suspense>
+        )}
       </div>
     );
   }
-  const canDrag = reordering && !query.trim();
+  const canDrag = reordering && !isSearching;
   return (
     <div className="mp" data-testid="model-picker" data-opts={hiModel ? "" : undefined}>
+      {families.length > 0 && (
+        <div className="mp-families" role="group" aria-label="Provider families" data-testid="model-picker-family-tabs">
+          <button
+            type="button"
+            className="mp-fam"
+            data-testid="model-picker-family-all"
+            aria-pressed={activeFamily === "all"}
+            onClick={() => {
+              setFamilyFilter("all");
+              setUnfolded(false);
+            }}
+          >
+            All
+          </button>
+          {families.map((fam) => (
+            <button
+              key={fam}
+              type="button"
+              className="mp-fam"
+              data-testid={`model-picker-family-${fam}`}
+              aria-pressed={activeFamily === fam}
+              onClick={() => {
+                setFamilyFilter(fam);
+                setUnfolded(false);
+                const first = instances.find(
+                  (inst) => providerFamilyOf({ ...inst, models: inst.models.map((m) => ({ ...m, label: m.name })) }) === fam,
+                );
+                if (first) setRail(first.id);
+              }}
+            >
+              <ProviderGlyph kind={providerMarkKind(fam === "other" ? "agent" : fam)} className="h-3.5 w-3.5 shrink-0" />
+              <span>{providerFamilyLabel(fam)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {pendingMove && (
+        <div className="mp-confirm" role="alertdialog" aria-label="Move session device" data-testid="device-follows-confirm">
+          <span className="truncate">{`Move this session from ${pendingMove.fromLabel} to ${pendingMove.toLabel}?`}</span>
+          <div className="mp-confirm-btns">
+            <button type="button" className="mp-link" data-testid="device-follows-cancel" onClick={() => setPendingMove(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="mp-confirm-go"
+              data-testid="device-follows-accept"
+              onClick={() => applyPick(pendingMove.row, pendingMove.set, pendingMove.nextDevice)}
+            >
+              Move &amp; switch
+            </button>
+          </div>
+        </div>
+      )}
       <div className="mp-cols">
         <div ref={railRef} className="mp-rail" role="tablist" aria-label="Providers" aria-orientation="vertical">
-          {[undefined, ...instances].map((i) => {
+          {[undefined, ...railInstances].map((i) => {
             const p = poolFor(i?.id);
             const tip = i ? `${i.label} · ${i.device === "server" ? "Server" : i.device}${i.why ? ` · ${i.why}` : ""}` : "Favorites";
             return (
@@ -368,7 +539,7 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
             <Icon name="search" className="h-3.5 w-3.5" />
             <input
               aria-label="Search models"
-              placeholder={`Search ${tab?.label ?? "favorites"}…`}
+              placeholder={isSearching ? "Search all providers & devices…" : `Search ${tab?.label ?? "favorites"}…`}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -399,10 +570,10 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
               )}
             </div>
           )}
-          {tab?.why && <p className="mp-empty">{tab.why}</p>}
+          {!isSearching && tab?.why && <p className="mp-empty">{tab.why}</p>}
           <div className="mp-list" role="listbox" aria-label="Models">
             {shown.map((row, n) => {
-              const [i, m] = row;
+              const [i, m, deviceLabel] = row;
               const key = `${i.id}/${m.id}`;
               const fav = favs.some((f) => same(f, i, m));
               const rowHidden = isHidden(i, m);
@@ -441,6 +612,11 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
                   >
                     <ProviderMark instance={i} colors={colorOf(i)} />
                     <span className="truncate">{m.name}</span>
+                    {deviceLabel && (
+                      <span className="mp-tag mp-device" data-testid={`picker-hit-device-${i.id}-${m.id}`}>
+                        {deviceLabel}
+                      </span>
+                    )}
                     {rowHidden && <span className="mp-tag">Hidden</span>}
                     {missing && <span className="mp-tag">Set up</span>}
                     {isSel && <Icon name="check" className="mp-check h-3.5 w-3.5" />}
@@ -459,7 +635,7 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
                           type="button"
                           className="mp-move"
                           aria-label={`Move ${m.name} ${dir}`}
-                          disabled={dis || Boolean(query.trim())}
+                          disabled={dis || isSearching}
                           onClick={() => moveRow(n, n + d)}
                         >
                           {glyph}
@@ -506,7 +682,9 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
           <div className="mp-opts" data-testid="model-options">
             {hiModel.options.map((o) => {
               const v = optionValue(o, sel, hi.id, hiModel.id);
-              const set = (value: string) => pick([hi, hiModel], { id: o.id, value });
+              const isEffort = o.id === "effort" || o.role === "reasoning";
+              const normalizedV = isEffort ? normalizeEffortLevel(v) : null;
+              const set = (value: string) => pick([hi, hiModel, null], { id: o.id, value });
               return o.kind === "boolean" ? (
                 <Switch key={o.id} className="p-2" label={o.label} checked={v === "true"} onCheckedChange={(on) => set(String(on))} />
               ) : (
@@ -515,19 +693,24 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
                     <span>{o.label}</span>
                     <span className="truncate">{hiModel.shortName}</span>
                   </div>
-                  {o.choices?.map((c) => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      role="radio"
-                      className="mp-item"
-                      aria-checked={v === c.value}
-                      onClick={() => set(c.value)}
-                    >
-                      {c.label}
-                      {v === c.value && <Icon name="check" className="h-3.5 w-3.5" />}
-                    </button>
-                  ))}
+                  {o.choices?.map((c) => {
+                    const choiceNorm = isEffort ? normalizeEffortLevel(c.value) : null;
+                    const spec = choiceNorm ? EFFORT_LEVELS.find((e) => e.id === choiceNorm) : undefined;
+                    const checked = choiceNorm && normalizedV ? choiceNorm === normalizedV : v === c.value;
+                    return (
+                      <button
+                        key={c.value}
+                        type="button"
+                        role="radio"
+                        className="mp-item"
+                        aria-checked={checked}
+                        onClick={() => set(c.value)}
+                      >
+                        {spec ? spec.label : c.label}
+                        {checked && <Icon name="check" className="h-3.5 w-3.5" />}
+                      </button>
+                    );
+                  })}
                 </div>
               );
             })}
@@ -535,6 +718,11 @@ export default function ModelPicker({ page, room, agentId = "main", src, isMac, 
         ) : null}
       </div>
       {footer}
+      {addModelsOpen && (
+        <Suspense fallback={null}>
+          <AddModelsDialog open={addModelsOpen} onOpenChange={setAddModelsOpen} />
+        </Suspense>
+      )}
     </div>
   );
 }

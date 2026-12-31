@@ -24,6 +24,7 @@ import { HelperChip, WorkedRecap, RecapLine } from "./ThreadMarks.tsx";
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
 });
 
 function withProviders(node: ReactNode, store = createWorkspaceStore({ demoMode: null })) {
@@ -246,6 +247,47 @@ describe("Ask Home", () => {
     expect(sendPrompt).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
     expect(store.getState().roomMessages[1] ?? []).toHaveLength(0);
+    store.getState().dispose();
+  });
+
+  it("renders the remembered 3-pill strip and persists project, device, and Own copy prefs", async () => {
+    const store = createWorkspaceStore({ demoMode: "ask" });
+    store.setState((s) => ({
+      state: {
+        ...s.state!,
+        rooms: (s.state?.rooms ?? []).map((r) => (r.id === 1 ? { ...r, projectName: "calico-app" } : r)),
+        machines: { "office-pc": null },
+      },
+    }));
+    withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
+
+    expect(await screen.findByTestId("ask-home-target-pills")).toBeInTheDocument();
+    expect(screen.getByTestId("new-thread-pill-project")).toHaveTextContent("Any folder");
+    expect(screen.getByTestId("new-thread-pill-device")).toHaveTextContent("Cloud");
+    const ownCopy = screen.getByTestId("new-thread-pill-worktree");
+    expect(ownCopy).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(ownCopy);
+    expect(ownCopy).toHaveAttribute("aria-pressed", "true");
+    expect(JSON.parse(localStorage.getItem("opensecond:new-thread-prefs") ?? "{}")).toMatchObject({ worktree: true });
+
+    fireEvent.click(screen.getByTestId("new-thread-pill-project"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "calico-app" }));
+    expect(screen.getByTestId("new-thread-pill-project")).toHaveTextContent("calico-app");
+
+    fireEvent.click(screen.getByTestId("new-thread-pill-device"));
+    expect(await screen.findByRole("menuitem", { name: /Cloud · Always on/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /office-pc · On now/ }));
+    expect(screen.getByTestId("new-thread-pill-device")).toHaveTextContent("office-pc");
+    expect(JSON.parse(localStorage.getItem("opensecond:new-thread-prefs") ?? "{}")).toEqual({
+      projectPath: "calico-app",
+      deviceId: "office-pc",
+      worktree: true,
+    });
+
+    fireEvent.click(screen.getByTestId("new-thread-pill-device"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "+ Add a device" }));
+    expect(store.getState().route).toEqual({ kind: "machines" });
     store.getState().dispose();
   });
 
