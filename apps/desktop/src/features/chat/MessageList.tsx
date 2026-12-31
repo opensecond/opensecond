@@ -83,6 +83,7 @@ export interface MessageListProps {
   onRetryOpsReport?: (messageId: number) => void;
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   onTrackAsIssue?: (message: ChatMsg) => void;
+  onPullBackText?: (text: string) => void;
 }
 
 /** How close to the bottom a scroll back down must come to follow the conversation again. */
@@ -142,6 +143,7 @@ export function MessageList({
   onRetryOpsReport,
   onReportAgainFromCard,
   onTrackAsIssue,
+  onPullBackText,
 }: MessageListProps) {
   const store = useWorkspaceStoreApi();
   const scrollMemory = useMemo(() => getRoomScrollMemory(store), [store]);
@@ -183,6 +185,14 @@ export function MessageList({
     });
     return out;
   }, [messages]);
+  const lastNonMineId = useMemo(() => messages.reduce((max, m) => (!m.mine && !m.event && m.id > max ? m.id : max), -1), [messages]);
+  const handlePullBack = useCallback(
+    (msg: ChatMsg) => {
+      if (!onPullBackText) return;
+      import("./SendOptionsPopover.tsx").then((m) => m.pullBackRoomMessage(store, roomId, msg, onPullBackText)).catch(() => undefined);
+    },
+    [onPullBackText, roomId, store],
+  );
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -573,6 +583,7 @@ export function MessageList({
         onRetryOpsReport={onRetryOpsReport}
         onReportAgainFromCard={onReportAgainFromCard}
         onTrackAsIssue={onTrackAsIssue}
+        onPullBack={onPullBackText && msg.mine && !msg.event && msg.id > 0 && msg.id > lastNonMineId ? handlePullBack : undefined}
       />
     );
     return isNew || (msg.mine && msg.id < 0) ? (

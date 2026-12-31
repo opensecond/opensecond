@@ -1,6 +1,8 @@
 import { useIsFocused } from "@react-navigation/native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,7 +13,9 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import * as RN from "react-native";
 import { AccessibilityInfo, Alert, Linking, Pressable, StyleSheet, View, type LayoutChangeEvent, type TextInput } from "react-native";
+import type { PullBackResult } from "@opensecond/client-sync/scheduledAndGestures";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -54,6 +58,7 @@ import {
   prefsStore,
   probeInternetConnectivity,
   roomSyncStore,
+  serverHttp,
   syncEngine,
   talkStore,
 } from "@/services";
@@ -172,6 +177,15 @@ import { useSeen } from "./useSeen";
 import { WarmChat } from "./warmChat";
 
 const EMPTY_TYPING_STATES: Readonly<Record<string, LiveTypingState>> = {};
+function isIosPlatform(): boolean {
+  try {
+    return (RN as { Platform?: { OS?: string } }).Platform?.OS === "ios";
+  } catch {
+    return false;
+  }
+}
+const IS_IOS_PLATFORM = isIosPlatform();
+const LazyInAppPhotoGallery = lazy(() => import("./InAppPhotoGallery").then((m) => ({ default: m.InAppPhotoGallery })));
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 /** Main or a project's room: its conversation, OpenSecond's step while it works, and the message box. */
@@ -180,6 +194,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const warmLook = usePrefs((s) => s.look) === "warm";
   const asked = route.params?.room;
   const room = asked ?? held;
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [pendingPhotoUris, setPendingPhotoUris] = useState<string[]>([]);
   const focused = useIsFocused();
   useEffect(() => {
     if (focused) {
@@ -1287,6 +1303,27 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     liveStore.getState().clearOutcome(room);
     if (lastUser) send(lastUser.text, []);
   }, [chat, room, send]);
+  const handlePullBack = useCallback(
+    async (messageId: number) => {
+      try {
+        const result = await serverHttp.post<PullBackResult>(`/api/messages/${messageId}/pull-back`, {});
+        if (result.recalled) {
+          if (result.text) {
+            setText((prev) => (prev.trim() === "" ? result.text : `${result.text}\n${prev}`));
+          }
+          const page = await api.chat.history(room, { after: 0 });
+          chatStore.getState().hold(room, page.chat);
+        }
+      } catch (err) {
+        Alert.alert("Couldn't pull back message", err instanceof Error ? err.message : "Try again.");
+      }
+    },
+    [room, setText],
+  );
+  const handleConsumePendingPhotoUris = useCallback(() => setPendingPhotoUris([]), []);
+  const handleOpenGallery = useCallback(() => setGalleryOpen(true), []);
+  const handleCloseGallery = useCallback(() => setGalleryOpen(false), []);
+  const handleSelectGalleryPhotos = useCallback((uris: string[]) => setPendingPhotoUris(uris), []);
   const handleCancelDelegation = useCallback(
     (parentThreadId: number) => {
       cancelDelegation.mutate(
@@ -1509,6 +1546,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onOpenIssueThread={handleOpenIssueThread}
             onPickIssueDecision={handlePickIssueDecision}
             onResolveDuplicate={handleResolveDuplicate}
+            onPullBack={emberLiteActive ? undefined : handlePullBack}
             onOpenThread={pushThreadRoom}
             pinnedIds={pinnedIds}
             onPin={handlePin}
@@ -1768,7 +1806,15 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onMentionQueryChange={emberLiteActive || isDirectDm ? undefined : setMentionQuery}
             onMentionOutside={addToRoster}
             onInviteOutside={bounded ? () => setInvitingOutside(true) : undefined}
+            onOpenGallery={IS_IOS_PLATFORM ? handleOpenGallery : undefined}
+            pendingPhotoUris={pendingPhotoUris}
+            onConsumedPendingPhotoUris={handleConsumePendingPhotoUris}
           />
+          {IS_IOS_PLATFORM && galleryOpen ? (
+            <Suspense fallback={null}>
+              <LazyInAppPhotoGallery visible={galleryOpen} onSelectPhotos={handleSelectGalleryPhotos} onClose={handleCloseGallery} />
+            </Suspense>
+          ) : null}
         </KeyboardStickyView>
         <RosterSheet
           visible={rosterOpen}

@@ -3,7 +3,8 @@ import { NavigationContainer, createNavigationContainerRef } from "@react-naviga
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StatusBar } from "expo-status-bar";
 import { useMemo } from "react";
-import { AppState } from "react-native";
+import { AppState, StyleSheet } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useStore } from "zustand";
@@ -157,17 +158,23 @@ export default function App() {
   const starting = useSession((s) => s.status === "starting");
   const transparencyKnown = useStore(reduceTransparencyStore, (s) => s.known);
   return (
-    <SafeAreaProvider>
-      <KeyboardProvider>
-        <QueryClientProvider client={queryClient}>
-          <AccountProvider>
-            <LiteTokenSync />
-            <ThemeProvider appearance={shown.appearance} tokens={page.tokens} choice={shown.choice}>
-              {starting || !restored || !transparencyKnown ? null : <Navigation />}
-            </ThemeProvider>
-          </AccountProvider>
-        </QueryClientProvider>
-      </KeyboardProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeAreaProvider>
+        <KeyboardProvider>
+          <QueryClientProvider client={queryClient}>
+            <AccountProvider>
+              <LiteTokenSync />
+              <ThemeProvider appearance={shown.appearance} tokens={page.tokens} choice={shown.choice}>
+                {starting || !restored || !transparencyKnown ? null : <Navigation />}
+              </ThemeProvider>
+            </AccountProvider>
+          </QueryClientProvider>
+        </KeyboardProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+});

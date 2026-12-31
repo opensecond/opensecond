@@ -390,3 +390,21 @@ export {
   type ResolveActionPromptPayload,
   type SpawnedThreadBlockData,
 } from "./mentionsAndActions";
+export {
+  applyDragSelection,
+  buildSendOptions,
+  canPullBackMessage,
+  computeDragSelectionRange,
+  computeTonightTimestamp,
+  formatScheduledTimeLabel,
+  GALLERY_DETENTS,
+  resolveGalleryDetent,
+  shouldUseInAppPhotoGallery,
+  type GalleryDetent,
+  type GalleryDetentOutcome,
+  type PullBackCheckMessage,
+  type PullBackResult,
+  type ScheduledMessageItem,
+  type SendOption,
+  type SendScheduleChoice,
+} from "./scheduledAndGestures";

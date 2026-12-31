@@ -1,4 +1,5 @@
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
+import type { PullBackCheckMessage } from "@opensecond/client-sync/scheduledAndGestures";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
 import {
@@ -253,6 +254,8 @@ export interface MessageListProps {
   onReportToOps?: (m: ChatMsg, opts?: { localEntry?: LocalOpsReportEntry | null; previousReportId?: number | null }) => void;
   onRetryOpsReport?: (clientId: string) => void;
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+  /** Recalls an own message before an assistant reply lands after it. */
+  onPullBack?: (messageId: number) => void | Promise<void>;
   onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
   onJumpNotFound?: (messageId: number) => void;
   /** Raw task brief used to filter legacy copied worker brief messages inside thread chats. */
@@ -863,7 +866,9 @@ export function MessageList(props: MessageListProps) {
     serverUnreachable: propsServerUnreachable,
     onReportToOps: propsOnReportToOps,
     onRetryOpsReport: propsOnRetryOpsReport,
+    chat: propsChat,
     onReportAgainFromCard: propsOnReportAgainFromCard,
+    onPullBack: propsOnPullBack,
     onJumpToRoomMessage: propsOnJumpToRoomMessage,
     onJumpNotFound: propsOnJumpNotFound,
     isThread: propsIsThread,
@@ -997,6 +1002,8 @@ export function MessageList(props: MessageListProps) {
               onOpenOpsReport={propsOnReportToOps}
               onRetryOpsReport={propsOnRetryOpsReport}
               onReportAgainFromCard={propsOnReportAgainFromCard}
+              allMessages={propsChat}
+              onPullBack={propsOnPullBack}
               taskStatus={taskStatus}
               showQueuedRow={Boolean(propsIsThread && m.mine && m.queued)}
               queuedAgentName={resolvedThreadAgentName}
@@ -1066,6 +1073,8 @@ export function MessageList(props: MessageListProps) {
       propsOnReportToOps,
       propsOnRetryOpsReport,
       propsOnReportAgainFromCard,
+      propsOnPullBack,
+      propsChat,
       taskStatus,
     ],
   );
@@ -1439,6 +1448,8 @@ const MessageRow = memo(function MessageRow({
   onOpenOpsReport,
   onRetryOpsReport,
   onReportAgainFromCard,
+  allMessages,
+  onPullBack,
   taskStatus,
   showQueuedRow,
   queuedAgentName,
@@ -1486,6 +1497,8 @@ const MessageRow = memo(function MessageRow({
   onOpenOpsReport?: (m: ChatMsg, opts?: { localEntry?: LocalOpsReportEntry | null; previousReportId?: number | null }) => void;
   onRetryOpsReport?: (clientId: string) => void;
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+  allMessages?: readonly PullBackCheckMessage[];
+  onPullBack?: (messageId: number) => void | Promise<void>;
   taskStatus: (id: number) => TaskStatus | undefined;
   showQueuedRow?: boolean;
   queuedAgentName?: string;
@@ -1569,6 +1582,8 @@ const MessageRow = memo(function MessageRow({
       onOpenOpsReview={handleOpenOpsReview}
       onRetryOpsReport={handleRetryOps}
       onReportAgainFromCard={onReportAgainFromCard}
+      allMessages={allMessages}
+      onPullBack={onPullBack}
     />
   ) : (
     <AssistantBubble

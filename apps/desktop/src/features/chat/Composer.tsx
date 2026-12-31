@@ -19,10 +19,14 @@ import { clearTeammateChatContext, useTeammateChatContext } from "@/features/tea
 import { getDesktopBridge } from "@/platform/bridge.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { ComposerAttachment, ReplyTarget } from "@/state/workspaceStore.ts";
+import type { ScheduledMessageItem } from "@opensecond/client-sync/scheduledAndGestures";
 import { ContextIndicator } from "./ContextIndicator.tsx";
 import type { PreviewableComposerImage } from "./ComposerImageLightbox.tsx";
 
+const loadPhase5 = () => import("./SendOptionsPopover.tsx");
 const LazyComposerImageLightbox = lazy(() => import("./ComposerImageLightbox.tsx").then((m) => ({ default: m.ComposerImageLightbox })));
+const LazySendOptionsPopover = lazy(() => loadPhase5().then((m) => ({ default: m.SendOptionsPopover })));
+const LazyScheduledMessagesTray = lazy(() => loadPhase5().then((m) => ({ default: m.ScheduledMessagesTray })));
 import { QuoteCard } from "./QuoteCard.tsx";
 import { hasQuoteComment } from "./quoteTargets.ts";
 import { RuntimeCapsule } from "./RuntimeCapsule.tsx";
@@ -314,8 +318,54 @@ export function Composer({
   const [transcribing, setTranscribing] = useState(false);
   const [recordSecs, setRecordSecs] = useState(0);
 
+  const connectionMode = useWorkspace((s) => s.connectionMode);
+  const [sendMenuOpen, setSendMenuOpen] = useState(false);
+  const [scheduled, setScheduled] = useState<ScheduledMessageItem[]>([]);
+  const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressFiredRef = useRef(false);
+  const clearLongPress = () => {
+    if (longPressRef.current !== null) clearTimeout(longPressRef.current);
+    longPressRef.current = null;
+  };
+  useEffect(() => {
+    if (target || roomId === null || connectionMode !== "live" || !store.getState().getClient()?.transport?.get) {
+      setScheduled((prev) => (prev.length === 0 ? prev : []));
+      return undefined;
+    }
+    let active = true;
+    loadPhase5()
+      .then((m) => m.fetchScheduledItems(store, roomId))
+      .then((items) => {
+        if (active) setScheduled(items);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [connectionMode, roomId, store, target]);
+  const handleSendWithMode = (mode?: "interrupt" | "queue") => {
+    if (target) target.onSend();
+    else
+      store
+        .getState()
+        .sendMessage(roomKey, mode)
+        .catch(() => undefined);
+  };
+  const handleScheduleSend = (sendAt: string) => {
+    if (target || roomId === null) return;
+    loadPhase5()
+      .then((m) => m.scheduleTalkSend(store, roomId, draft.trim(), attachments, sendAt, setScheduled, pushToast))
+      .catch(() => undefined);
+  };
+  const handleCancelScheduled = (id: number) => {
+    loadPhase5()
+      .then((m) => m.cancelScheduledItem(store, id, () => setScheduled((p) => p.filter((i) => i.id !== id)), pushToast))
+      .catch(() => undefined);
+  };
+
   useEffect(() => {
     return () => {
+      clearLongPress();
       if (timerRef.current !== null) clearInterval(timerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         mediaRecorderRef.current.stop();
@@ -689,29 +739,85 @@ export function Composer({
             </button>
           </Tooltip>
         )}
-        <Tooltip content={submitLabel}>
-          <button
-            type="button"
-            data-testid="send-message-button"
-            aria-label={submitLabel}
-            disabled={!canSubmit}
-            onClick={send}
-            className={cn(
-              "inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-150",
-              canSubmit
-                ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] hover:bg-[var(--eh-cta-hover)] active:scale-[0.96]"
-                : "cursor-not-allowed bg-[var(--eh-surface-raised)] text-[var(--eh-text-faint)]",
-            )}
-          >
-            {sending ? (
-              <Icon name="loader" className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : isWorking && busySendMode === "interrupt" ? (
-              <Icon name="zap" weight="fill" className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Icon name="arrow-up" weight="bold" className="h-[18px] w-[18px]" aria-hidden="true" />
-            )}
-          </button>
-        </Tooltip>
+        <div className="relative inline-flex items-center">
+          {!target && roomId !== null && canSubmit && (
+            <button
+              type="button"
+              data-testid="send-options-trigger"
+              aria-label="Send options"
+              aria-expanded={sendMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setSendMenuOpen((v) => !v)}
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--eh-text-faint)] hover:bg-[var(--eh-hover)]"
+            >
+              <Icon name="chevron-down" className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+          <Tooltip content={submitLabel}>
+            <button
+              type="button"
+              data-testid="send-message-button"
+              aria-label={submitLabel}
+              disabled={!canSubmit}
+              onContextMenu={(e) => {
+                if (!target && roomId !== null && canSubmit) {
+                  e.preventDefault();
+                  setSendMenuOpen((v) => !v);
+                }
+              }}
+              onPointerDown={(e) => {
+                if (!target && roomId !== null && canSubmit && e.button === 0) {
+                  longPressFiredRef.current = false;
+                  longPressRef.current = setTimeout(() => {
+                    longPressFiredRef.current = true;
+                    setSendMenuOpen(true);
+                  }, 450);
+                }
+              }}
+              onPointerUp={clearLongPress}
+              onPointerLeave={clearLongPress}
+              onPointerCancel={clearLongPress}
+              onClick={(e) => {
+                if (longPressFiredRef.current) {
+                  longPressFiredRef.current = false;
+                  return;
+                }
+                if ((e.shiftKey || e.altKey) && !target && roomId !== null && canSubmit) {
+                  e.preventDefault();
+                  setSendMenuOpen((v) => !v);
+                  return;
+                }
+                send();
+              }}
+              className={cn(
+                "inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-150",
+                canSubmit
+                  ? "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] hover:bg-[var(--eh-cta-hover)] active:scale-[0.96]"
+                  : "cursor-not-allowed bg-[var(--eh-surface-raised)] text-[var(--eh-text-faint)]",
+              )}
+            >
+              {sending ? (
+                <Icon name="loader" className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : isWorking && busySendMode === "interrupt" ? (
+                <Icon name="zap" weight="fill" className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Icon name="arrow-up" weight="bold" className="h-[18px] w-[18px]" aria-hidden="true" />
+              )}
+            </button>
+          </Tooltip>
+          {sendMenuOpen && (
+            <Suspense fallback={null}>
+              <LazySendOptionsPopover
+                isBusy={isWorking}
+                scheduled={scheduled}
+                onSendWithMode={handleSendWithMode}
+                onScheduleSend={handleScheduleSend}
+                onCancelScheduled={handleCancelScheduled}
+                onClose={() => setSendMenuOpen(false)}
+              />
+            </Suspense>
+          )}
+        </div>
       </>
     );
 
@@ -803,6 +909,11 @@ export function Composer({
       />
 
       {mentions.ask}
+      {!target && scheduled.length > 0 && (
+        <Suspense fallback={null}>
+          <LazyScheduledMessagesTray items={scheduled} onCancel={handleCancelScheduled} />
+        </Suspense>
+      )}
       {/*
         Plane 2, a 2-zone card: a roomy auto-growing text zone over a quiet toolbar, a 1px heavy ring that turns
         focal while you write, a top highlight and a soft float lift. It grows to 8 lines, then scrolls.

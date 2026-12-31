@@ -1,6 +1,7 @@
 import { isValidElement, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
+import type { PullBackCheckMessage } from "@opensecond/client-sync/scheduledAndGestures";
 import {
   type ActionPromptBlockData,
   type BotHatchedBlockData,
@@ -58,6 +59,7 @@ import {
   parseSpawnedThreadBlock,
 } from "./Phase3Blocks";
 import { QuoteView } from "./QuoteView";
+import { PullBackAction } from "./PullBackAction";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
 import { ThreadUpdateRow } from "./ThreadUpdateRow";
@@ -173,6 +175,10 @@ export interface BubbleProps {
   onRetryOpsReport?: () => void;
   /** Opens the Report to Ops sheet from a resolved incident card. */
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+  /** Full message list used to decide whether this own message can still be pulled back. */
+  allMessages?: readonly PullBackCheckMessage[];
+  /** Recalls an own message before the assistant replies, restoring its text to the composer. */
+  onPullBack?: (messageId: number) => void | Promise<void>;
 }
 
 function PinBadge() {
@@ -311,6 +317,8 @@ export const UserBubble = memo(function UserBubble({
   onOpenOpsReview,
   onRetryOpsReport,
   onReportAgainFromCard,
+  allMessages,
+  onPullBack,
 }: BubbleProps) {
   const { colors, radius, spacing, warm } = useTheme();
   const warmLook = useWarmChat();
@@ -394,6 +402,7 @@ export const UserBubble = memo(function UserBubble({
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="right" onOpen={onOpenThread} />)
         : null}
+      {onPullBack ? <PullBackAction messageId={messageId} allMessages={allMessages} onPullBack={onPullBack} /> : null}
     </View>
   );
 });
