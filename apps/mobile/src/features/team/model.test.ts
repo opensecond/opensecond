@@ -376,7 +376,7 @@ describe("unified list (direct 1:1 threads, device search, folds)", () => {
           task: 42,
           space: 1,
           providerDriver: "claude",
-          projectName: "calico-billing",
+          projectName: "acme-billing",
           deviceName: "Office PC",
           deviceOnline: true,
           branch: "fix/webhook-retry",
@@ -448,7 +448,7 @@ describe("unified list (direct 1:1 threads, device search, folds)", () => {
       [22, "bot", null, "idle"],
     ]);
     expect(part.active[0]).toMatchObject({
-      projectName: "calico-billing",
+      projectName: "acme-billing",
       deviceName: "Office PC",
       prNumber: 412,
       prState: "open",
@@ -477,16 +477,14 @@ describe("unified list (direct 1:1 threads, device search, folds)", () => {
     const pool = [...(part.main ? [part.main] : []), ...part.active, ...part.quietBots, ...part.finished];
 
     expect(buildChatList({ allRows: pool, space: null, query: "office", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([20]);
-    expect(buildChatList({ allRows: pool, space: null, query: "calico-billing", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([
+    expect(buildChatList({ allRows: pool, space: null, query: "acme-billing", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([
       20,
     ]);
     expect(buildChatList({ allRows: pool, space: null, query: "webhook-retry", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([
       20,
     ]);
     expect(buildChatList({ allRows: pool, space: null, query: "#412", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([20]);
-    expect(buildChatList({ allRows: pool, space: null, query: "calico office", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([
-      20,
-    ]);
+    expect(buildChatList({ allRows: pool, space: null, query: "acme office", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([20]);
     expect(buildChatList({ allRows: pool, space: null, query: "macbook", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([25]);
     expect(buildChatList({ allRows: pool, space: null, query: "scout", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([23]);
     expect(buildChatList({ allRows: pool, space: null, query: "opensecond", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([

@@ -358,7 +358,7 @@ describe("Chats UI parts", () => {
           unifiedStatus: "needs_you",
           waiting: 1,
           waitingPreview: "Should retries back off exponentially?",
-          projectName: "calico-billing",
+          projectName: "acme-billing",
           deviceName: "Office PC",
           prNumber: 412,
           prState: "open",
@@ -373,7 +373,7 @@ describe("Chats UI parts", () => {
     expect(needsThread).toContain("Needs you");
     expect(needsThread).toContain("Should retries back off exponentially?");
     expect(needsThread).toContain('data-testid="home-row-meta-20"');
-    expect(needsThread).toContain("calico-billing");
+    expect(needsThread).toContain("acme-billing");
     expect(needsThread).toContain("Office PC");
     expect(needsThread).toContain('data-icon="laptop-outline"');
     expect(needsThread).toContain('data-testid="home-row-pr-20"');

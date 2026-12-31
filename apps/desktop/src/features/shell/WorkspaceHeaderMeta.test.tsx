@@ -35,7 +35,7 @@ function renderWithRoom(room: Partial<RoomRow>) {
 describe("WorkspaceHeader session metadata strip", () => {
   it("renders project, device, branch, diff counts, and open PR pill when room carries metadata", () => {
     renderWithRoom({
-      projectName: "calico-billing",
+      projectName: "acme-billing",
       deviceName: "Office PC",
       deviceOnline: true,
       branch: "feat/retry",
@@ -46,7 +46,7 @@ describe("WorkspaceHeader session metadata strip", () => {
     });
 
     const meta = screen.getByTestId("header-session-meta");
-    expect(meta).toHaveTextContent("calico-billing");
+    expect(meta).toHaveTextContent("acme-billing");
     expect(meta).toHaveTextContent("Office PC");
     expect(meta).toHaveTextContent("feat/retry");
     expect(meta).toHaveTextContent("+42");

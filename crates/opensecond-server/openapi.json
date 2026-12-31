@@ -66057,7 +66057,7 @@
               "string",
               "null"
             ],
-            "description": "Short project/repo folder label shown on unified list rows (e.g. `calico-billing`)."
+            "description": "Short project/repo folder label shown on unified list rows (e.g. `acme-billing`)."
           },
           "deviceName": {
             "type": [

@@ -102,7 +102,7 @@ const ROOMS: RoomRow[] = [
     space: 1,
     kind: "bounded",
     providerDriver: "claude",
-    projectName: "calico-billing",
+    projectName: "acme-billing",
     deviceName: "MacBook",
     prNumber: 412,
     prState: "open",
@@ -205,7 +205,7 @@ describe("UnifiedSidebar unified list (Phase 1B)", () => {
     expect(within(waitingRow).getByTestId("sidebar-model-logo-claude")).toBeInTheDocument();
     expect(within(waitingRow).getByTestId("sidebar-row-20-waiting")).toHaveTextContent("Needs you");
     expect(waitingRow).toHaveTextContent("Retry with exponential backoff?");
-    expect(waitingRow).toHaveTextContent("calico-billing · MacBook");
+    expect(waitingRow).toHaveTextContent("acme-billing · MacBook");
     expect(within(waitingRow).getByTestId("sidebar-row-20-pr")).toHaveTextContent("412");
 
     const workingRow = screen.getByTestId("sidebar-row-11");

@@ -216,12 +216,12 @@ describe("modelPicker", () => {
 
   it("round-trips and safely parses new-thread draft preferences", () => {
     const serialized = serializeNewThreadDraftPrefs({
-      projectPath: "/repo/calico",
+      projectPath: "/repo/acme",
       deviceId: "MacBook",
       worktree: true,
     });
     expect(parseNewThreadDraftPrefs(serialized)).toEqual({
-      projectPath: "/repo/calico",
+      projectPath: "/repo/acme",
       deviceId: "MacBook",
       worktree: true,
     });

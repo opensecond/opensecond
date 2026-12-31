@@ -48,13 +48,11 @@ describe("unifiedList", () => {
   });
 
   it("formats compact location lines consistently", () => {
-    expect(formatLocationLine({ projectName: "calico-billing", deviceName: "MacBook", deviceIsCloud: false })).toBe(
-      "calico-billing · MacBook",
-    );
-    expect(formatLocationLine({ projectName: "calico-billing", deviceName: null, deviceIsCloud: true })).toBe("calico-billing · Cloud");
+    expect(formatLocationLine({ projectName: "acme-billing", deviceName: "MacBook", deviceIsCloud: false })).toBe("acme-billing · MacBook");
+    expect(formatLocationLine({ projectName: "acme-billing", deviceName: null, deviceIsCloud: true })).toBe("acme-billing · Cloud");
     expect(formatLocationLine({ projectName: null, deviceName: null, deviceIsCloud: true })).toBe("Cloud");
     expect(formatLocationLine({ projectName: null, deviceName: "Office PC", deviceIsCloud: false })).toBe("Office PC");
-    expect(formatLocationLine({ projectName: "calico-billing", deviceName: null, deviceIsCloud: false })).toBe("calico-billing");
+    expect(formatLocationLine({ projectName: "acme-billing", deviceName: null, deviceIsCloud: false })).toBe("acme-billing");
     expect(formatLocationLine({ projectName: "  ", deviceName: "", deviceIsCloud: false })).toBeNull();
   });
 
@@ -220,15 +218,15 @@ describe("unifiedList", () => {
   });
 
   it("matches search queries across metadata, #PR, agent names, and filters main when unmatched", () => {
-    const agents = [makeAgent({ id: "a_calico", name: "Calico Reviewer", dmRoomId: 10, lastActiveAt: "2026-12-31T10:00:00Z" })];
+    const agents = [makeAgent({ id: "a_acme", name: "Acme Reviewer", dmRoomId: 10, lastActiveAt: "2026-12-31T10:00:00Z" })];
     const rooms = [
       makeRoom({ id: 1, name: "OpenSecond", last: "Home summary" }),
       makeRoom({
         id: 20,
         name: "Billing retry",
         kind: "bounded",
-        assignedAgentId: "a_calico",
-        projectName: "calico-billing",
+        assignedAgentId: "a_acme",
+        projectName: "acme-billing",
         deviceName: "Office PC",
         branch: "fix/retry-backoff",
         prNumber: 412,
@@ -256,8 +254,8 @@ describe("unifiedList", () => {
     expect(row?.diffAdded).toBe(42);
     expect(row?.diffRemoved).toBe(10);
     expect(row?.diffFiles).toBe(3);
-    expect(matchesUnifiedQuery(row!, "calico-billing")).toBe(true);
-    expect(matchesUnifiedQuery(row!, "a_calico")).toBe(true);
+    expect(matchesUnifiedQuery(row!, "acme-billing")).toBe(true);
+    expect(matchesUnifiedQuery(row!, "a_acme")).toBe(true);
     expect(matchesUnifiedQuery(row!, "missing")).toBe(false);
   });
 });

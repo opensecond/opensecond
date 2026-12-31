@@ -175,7 +175,7 @@ describe("formatSessionMetaLine", () => {
     expect(
       formatSessionMetaLine(
         room(42, {
-          projectName: "calico-billing",
+          projectName: "acme-billing",
           deviceName: "office",
           deviceOnline: true,
           deviceIsCloud: false,
@@ -187,7 +187,7 @@ describe("formatSessionMetaLine", () => {
         }),
       ),
     ).toEqual({
-      locationLabel: "calico-billing · office",
+      locationLabel: "acme-billing · office",
       branch: "feat/retry-backoff",
       diffLabel: "+48 -12",
       prLabel: "#412",

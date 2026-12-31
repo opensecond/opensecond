@@ -21840,7 +21840,7 @@ export interface components {
              */
             prNumber?: number | null;
             project?: components["schemas"]["ProjectId"] | null;
-            /** @description Short project/repo folder label shown on unified list rows (e.g. `calico-billing`). */
+            /** @description Short project/repo folder label shown on unified list rows (e.g. `acme-billing`). */
             projectName?: string | null;
             /** @description AI model provider family slug (`claude`, `openai`, `gemini`, `openrouter`, `ollama`) for direct threads. */
             providerDriver?: string | null;
