@@ -258,6 +258,12 @@ export default defineConfig({
           if (/[\\/]src[\\/]features[\\/]chat[\\/](?:BranchTaskDialog\.tsx|ComposerImageLightbox\.tsx)$/.test(id)) {
             return "chat-dialogs-lazy";
           }
+          if (
+            /[\\/]src[\\/]features[\\/]chat[\\/](?:HatchBotDialog\.tsx|MoveDeviceDialog\.tsx|Phase3InlineBlocks\.tsx)$/.test(id) ||
+            /[\\/]packages[\\/]client-sync[\\/]src[\\/]mentionsAndActions\.ts$/.test(id)
+          ) {
+            return "phase3-chat-lazy";
+          }
           if (/[\\/]src[\\/]features[\\/]chat[\\/](?:PhotoSlicesStrip\.tsx|AnswerPeekBanner\.tsx)$/.test(id)) {
             return "chat-motions-lazy";
           }

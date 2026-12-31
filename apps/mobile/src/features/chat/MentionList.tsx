@@ -1,9 +1,20 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { MOTION, useTheme } from "@/theme";
-import { Icon, MENTION_CHIP_PALETTE, MentionAvatar, Text, castRoleFor, type MentionChipRole, type MentionPresence } from "@/ui";
+import {
+  Icon,
+  MENTION_CHIP_PALETTE,
+  MentionAvatar,
+  Text,
+  castRoleFor,
+  mentionTagColor,
+  type MentionChipRole,
+  type MentionPresence,
+} from "@/ui";
 import { modeBadgeLabel } from "./groupEvents";
 import type { MentionCandidate } from "./mentions";
+
+const MAX_LIST_HEIGHT = 264;
 
 function presenceFromAvailability(status: MentionCandidate["availabilityStatus"]): MentionPresence | undefined {
   if (!status) return undefined;
@@ -14,30 +25,35 @@ function presenceFromAvailability(status: MentionCandidate["availabilityStatus"]
 
 /**
  * The `@` typeahead above the message box: grouped into `In this group` and `Add to group` (1-tap add with canonical
- * v1 defaults: Smart mode, history ON for same-Space agents, OFF for cross-Space Guests).
+ * v1 defaults: Smart mode, history ON for same-Space agents, OFF for cross-Space Guests). Scrollable across 60+ bots
+ * with crisp 44px rows and a pinned `+ New bot` footer.
  */
 export function MentionList({
   items,
   onPick,
   onInviteOutside,
+  onNewBot,
 }: {
   items: readonly MentionCandidate[];
   onPick: (candidate: MentionCandidate) => void;
   onInviteOutside?: () => void;
+  onNewBot?: () => void;
 }) {
   const theme = useTheme();
   const { colors, radius, scheme, spacing, warm } = theme;
   const resolvedScheme: "light" | "dark" = scheme === "dark" ? "dark" : "light";
   const reduced = useReducedMotion();
 
-  if (items.length === 0 && !onInviteOutside) return null;
-  const inGroup = items.filter((c) => c.here).slice(0, 6);
-  const canAdd = items.filter((c) => !c.here).slice(0, Math.max(2, 6 - inGroup.length));
+  if (items.length === 0 && !onInviteOutside && !onNewBot) return null;
+  const inGroup = items.filter((c) => c.here);
+  const canAdd = items.filter((c) => !c.here);
+  const hasFooter = Boolean(onNewBot || onInviteOutside);
   const entering = !reduced && typeof FadeIn?.duration === "function" ? FadeIn.duration(MOTION.fast) : undefined;
 
   const renderRow = (c: MentionCandidate, index: number) => {
     const role: MentionChipRole = c.kind === "person" ? "human" : castRoleFor({ id: c.id, name: c.name });
     const tone = resolvedScheme === "dark" ? MENTION_CHIP_PALETTE[role].dark : MENTION_CHIP_PALETTE[role].light;
+    const tagColor = mentionTagColor(role, resolvedScheme);
     const subtitle = [c.role, c.isGuest && c.homeSpaceName ? c.homeSpaceName : null].filter(Boolean).join(" · ");
     return (
       <Pressable
@@ -48,7 +64,7 @@ export function MentionList({
         accessibilityLabel={c.here ? `Mention ${c.name}` : `Add ${c.name} to group and mention them`}
         style={({ pressed }) => [
           styles.row,
-          { gap: spacing.sm + 2, paddingHorizontal: spacing.md, minHeight: 46 },
+          { gap: spacing.sm + 2, paddingHorizontal: spacing.md, minHeight: 44 },
           index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderLight },
           pressed && { backgroundColor: c.here ? tone.fill : colors.surfaceL3 },
         ]}
@@ -56,8 +72,8 @@ export function MentionList({
         <MentionAvatar role={role} name={c.name} size={24} presence={presenceFromAvailability(c.availabilityStatus)} />
         <View style={styles.fill}>
           <View style={styles.nameRow}>
-            <Text numberOfLines={1} weight="500" style={styles.shrink}>
-              {c.name}
+            <Text numberOfLines={1} weight="500" style={[styles.shrink, { color: tagColor }]}>
+              {`@${c.name}`}
             </Text>
             {c.isGuest ? (
               <View style={[styles.guestBadge, { backgroundColor: colors.statusErrorBg, borderColor: colors.statusError }]}>
@@ -106,47 +122,77 @@ export function MentionList({
         overflow: "hidden",
       }}
     >
-      {inGroup.length > 0 ? (
-        <View testID="mention-group-in">
-          <View style={[styles.sectionHead, { paddingHorizontal: spacing.md }]}>
-            <Text style={[styles.sectionTitle, { color: colors.textTertiary }]}>IN THIS GROUP</Text>
-          </View>
-          {inGroup.map(renderRow)}
-        </View>
+      {items.length > 0 ? (
+        <ScrollView testID="mention-list-scroll" keyboardShouldPersistTaps="always" nestedScrollEnabled style={styles.scroll}>
+          {inGroup.length > 0 ? (
+            <View testID="mention-group-in">
+              <View style={[styles.sectionHead, { paddingHorizontal: spacing.md }]}>
+                <Text style={[styles.sectionTitle, { color: colors.textTertiary }]}>IN THIS GROUP</Text>
+              </View>
+              {inGroup.map(renderRow)}
+            </View>
+          ) : null}
+          {canAdd.length > 0 ? (
+            <View
+              testID="mention-group-add"
+              style={inGroup.length > 0 ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderDefault } : undefined}
+            >
+              <View style={[styles.sectionHead, { paddingHorizontal: spacing.md }]}>
+                <Text style={[styles.sectionTitle, { color: colors.textTertiary }]}>ADD TO GROUP</Text>
+                <Text style={[styles.sectionHint, { color: colors.textTertiary }]}>1-tap add</Text>
+              </View>
+              {canAdd.map(renderRow)}
+            </View>
+          ) : null}
+        </ScrollView>
       ) : null}
-      {canAdd.length > 0 ? (
+      {hasFooter ? (
         <View
-          testID="mention-group-add"
-          style={inGroup.length > 0 ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderDefault } : undefined}
+          testID="mention-list-footer"
+          style={items.length > 0 ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderDefault } : undefined}
         >
-          <View style={[styles.sectionHead, { paddingHorizontal: spacing.md }]}>
-            <Text style={[styles.sectionTitle, { color: colors.textTertiary }]}>ADD TO GROUP</Text>
-            <Text style={[styles.sectionHint, { color: colors.textTertiary }]}>1-tap add</Text>
-          </View>
-          {canAdd.map(renderRow)}
+          {onNewBot ? (
+            <Pressable
+              testID="mobile-mention-new-bot-btn"
+              onPress={onNewBot}
+              accessibilityRole="menuitem"
+              accessibilityLabel="New bot"
+              style={({ pressed }) => [
+                styles.row,
+                { gap: spacing.sm + 2, paddingHorizontal: spacing.md, minHeight: 44 },
+                pressed && { backgroundColor: colors.surfaceRaised },
+              ]}
+            >
+              <Icon name="add-circle-outline" size={20} color={colors.accent} />
+              <Text tone="accent" weight="600">
+                + New bot
+              </Text>
+            </Pressable>
+          ) : null}
+          {onInviteOutside ? (
+            <Pressable
+              onPress={onInviteOutside}
+              accessibilityRole="menuitem"
+              accessibilityLabel="Invite someone outside"
+              style={({ pressed }) => [
+                styles.row,
+                { gap: spacing.md, paddingHorizontal: spacing.md, minHeight: 44 },
+                onNewBot && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderLight },
+                pressed && { backgroundColor: colors.surfaceRaised },
+              ]}
+            >
+              <Icon name="add" size={20} color={colors.accent} />
+              <Text tone="accent">Invite someone outside…</Text>
+            </Pressable>
+          ) : null}
         </View>
-      ) : null}
-      {onInviteOutside ? (
-        <Pressable
-          onPress={onInviteOutside}
-          accessibilityRole="menuitem"
-          accessibilityLabel="Invite someone outside"
-          style={({ pressed }) => [
-            styles.row,
-            { gap: spacing.md, paddingHorizontal: spacing.md, minHeight: 42 },
-            items.length > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderLight },
-            pressed && { backgroundColor: colors.surfaceRaised },
-          ]}
-        >
-          <Icon name="add" size={20} color={colors.accent} />
-          <Text tone="accent">Invite someone outside…</Text>
-        </Pressable>
       ) : null}
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
+  scroll: { maxHeight: MAX_LIST_HEIGHT },
   row: { flexDirection: "row", alignItems: "center", paddingVertical: 6 },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 4 },
