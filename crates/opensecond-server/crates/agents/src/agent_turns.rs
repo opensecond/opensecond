@@ -358,7 +358,7 @@ impl AgentTurns {
         request: &Request,
         current_sticky: Option<&str>,
     ) {
-        if trigger.author != Author::User {
+        if trigger.author != Author::User || !supports_sticky_speaker(room, &request.meta) {
             return;
         }
         let known: Vec<(AgentId, String)> = request
@@ -868,8 +868,11 @@ impl AgentTurns {
                 },
             )
             .await?;
+        let effective_active_speaker = supports_sticky_speaker(room, &meta)
+            .then_some(active_speaker)
+            .flatten();
         let (sticky_override, force_default_mention) =
-            resolve_trigger_override(trigger, active_speaker, &known, &agents, &roster);
+            resolve_trigger_override(trigger, effective_active_speaker, &known, &agents, &roster);
         let ids: Vec<MessageId> = page.iter().map(|m| m.id).collect();
         let hops = self.inner.scopes.store().hops(&ids).await?;
         let mut log = Vec::with_capacity(page.len());
@@ -1280,6 +1283,13 @@ fn context_of(
 
 /// Resolves whether the current user message should route to a sticky non-main speaker or force
 /// a mention back to `@main` on explicit `@OpenSecond`/`@main` handback.
+/// Sticky `@Bot` ownership applies in OpenSecond Main (`RoomId::MAIN`) and bounded 1:1/work
+/// threads (`ScopeLifetime::Bounded`). Multi-agent ongoing channels are governed by their explicit
+/// per-agent roster participation modes (`Active`, `Listen`, `Mention`).
+fn supports_sticky_speaker(room: RoomId, meta: &ScopeMeta) -> bool {
+    room == RoomId::MAIN || meta.lifetime == ScopeLifetime::Bounded
+}
+
 fn resolve_trigger_override(
     trigger: &Message,
     active_speaker: Option<&str>,
@@ -2140,7 +2150,13 @@ mod tests {
             )
             .await
             .unwrap();
-        (dir, db, turns, channel.id, scribe)
+        let thread = turns
+            .scopes()
+            .store()
+            .create_thread(channel.id, "draft release notes", now)
+            .await
+            .unwrap();
+        (dir, db, turns, thread.id, scribe)
     }
 
     async fn post_user(db: &Database, room: RoomId, text: &str) -> Message {
