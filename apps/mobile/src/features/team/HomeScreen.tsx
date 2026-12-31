@@ -40,16 +40,26 @@ import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { useCreateSpace, useSpaces } from "@/state/spaces";
 import { minTap, useTheme } from "@/theme";
 import { Button, EmptyState, GlassCircle, Icon, ListRow, Sheet, TeammateAvatar, Text, TextField, WarmGlow, usePullRefresh } from "@/ui";
-import { ChatsSearchBar, HomeRowView, SpaceChipsRow } from "./HomeParts";
+import { ChatsSearchBar, FinishedFold, HomeRowView, QuietBotsFold, SpaceChipsRow } from "./HomeParts";
 import { HomeStandIn } from "./HomeStates";
 import { IssueStoryModal } from "./IssueStoryModal";
-import { buildChatList, chatCountsSummary, duplicateChatNames, homeRows, homeStage, isMainRow, type ChatListEntry } from "./model";
+import {
+  buildChatList,
+  buildUnifiedHomePartition,
+  chatCountsSummary,
+  duplicateChatNames,
+  homeStage,
+  isMainRow,
+  type ChatListEntry,
+  type HomeRow,
+} from "./model";
 import { buildTeammateRings, buildGroupRings, type TeammateRingSummary } from "./rings";
 import { openGroupStory, openTeammateStory, stepStory, storyConfirmationText, type StorySession } from "./storyModel";
 
-/** Splits Home chat rows by row kind and whether a search snippet is shown. */
-export function getHomeListItemType(entry: { row: { kind: string }; matchedSnippet?: string | null }): string {
-  return `${entry.row.kind}:${entry.matchedSnippet ? "match" : "plain"}`;
+/** Splits Home chat rows by circle owner and whether a search snippet is shown. */
+export function getHomeListItemType(entry: { row: { kind: string; circleOwner?: string }; matchedSnippet?: string | null }): string {
+  const owner = entry.row.circleOwner ?? entry.row.kind;
+  return `${owner}:${entry.matchedSnippet ? "match" : "plain"}`;
 }
 
 /** Runs cached SQLite FTS message search while recording a passive `fts_search` perf span. */
@@ -111,6 +121,8 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState("");
   const [storySession, setStorySession] = useState<StorySession | null>(null);
+  const [quietBotsOpen, setQuietBotsOpen] = useState(false);
+  const [finishedOpen, setFinishedOpen] = useState(false);
 
   const searching = searchFocused || query !== "";
   const trimmedQuery = query.trim();
@@ -124,7 +136,16 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   );
   const mainName = assistantName(state.data);
 
-  const allRows = useMemo(() => homeRows(state.data, gone, null), [state.data, gone]);
+  const globalPartition = useMemo(() => buildUnifiedHomePartition(state.data, gone, null), [state.data, gone]);
+  const spacePartition = useMemo(
+    () => (space === null ? globalPartition : buildUnifiedHomePartition(state.data, gone, space)),
+    [globalPartition, state.data, gone, space],
+  );
+  const allRows = useMemo(() => [...(globalPartition.main ? [globalPartition.main] : []), ...globalPartition.active], [globalPartition]);
+  const searchableRows = useMemo(
+    () => [...allRows, ...globalPartition.quietBots, ...globalPartition.finished],
+    [allRows, globalPartition.quietBots, globalPartition.finished],
+  );
   const rings = useMemo(() => buildTeammateRings(state.data, gone, null), [state.data, gone]);
   const groupRings = useMemo(() => buildGroupRings(state.data, gone, null), [state.data, gone]);
   const mutedRooms = useMemo(() => {
@@ -147,30 +168,39 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
       }),
     [allRows, spaceList, mainRoomId, rings, mutedRooms],
   );
-  const dupNames = useMemo(() => duplicateChatNames(allRows), [allRows]);
+  const dupNames = useMemo(() => duplicateChatNames(searchableRows), [searchableRows]);
 
   const candidateRoomIds = useMemo(() => {
     if (space === null) return undefined;
-    return allRows.filter((r) => isMainRow(r, mainRoomId) || r.space === null || r.space === space).map((r) => r.room);
-  }, [allRows, mainRoomId, space]);
+    return searchableRows.filter((r) => isMainRow(r, mainRoomId) || r.space === null || r.space === space).map((r) => r.room);
+  }, [searchableRows, mainRoomId, space]);
 
   const mirrorHits = useMemo(() => {
     if (trimmedQuery === "" || mirrorRevision < 0) return undefined;
     return searchHomeCachedMessages(syncEngine?.searchCachedMessages, trimmedQuery, candidateRoomIds);
   }, [trimmedQuery, mirrorRevision, candidateRoomIds]);
 
-  const listResult = useMemo(
-    () =>
-      buildChatList({
-        allRows,
-        space,
-        query,
-        mainRoomId,
-        chatMessages,
-        mirrorHits,
-      }),
-    [allRows, space, query, mainRoomId, chatMessages, mirrorHits],
-  );
+  const listResult = useMemo(() => {
+    if (trimmedQuery === "") {
+      return {
+        entries: spacePartition.active.map((row) => ({
+          row,
+          matchedName: false,
+          matchedSnippet: null,
+          matchedMessageId: null,
+        })),
+        otherSpacesCount: 0,
+      };
+    }
+    return buildChatList({
+      allRows: searchableRows,
+      space,
+      query,
+      mainRoomId,
+      chatMessages,
+      mirrorHits,
+    });
+  }, [trimmedQuery, spacePartition.active, searchableRows, space, query, mainRoomId, chatMessages, mirrorHits]);
 
   const orderedTeammates = useMemo(
     () =>
@@ -182,10 +212,10 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
 
   const newChatTeammates = useMemo(
     () =>
-      allRows.filter(
+      [...allRows, ...globalPartition.quietBots].filter(
         (row) => row.kind === "teammate" && !isMainRow(row, mainRoomId) && (space === null || row.space === null || row.space === space),
       ),
-    [allRows, mainRoomId, space],
+    [allRows, globalPartition.quietBots, mainRoomId, space],
   );
 
   const importSlug = teammateImportSlug(query);
@@ -327,6 +357,63 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
       </View>
     ) : null;
 
+  const renderHomeRow = useCallback(
+    (row: HomeRow, matchedSnippet: string | null = null, matchedMessageId: number | null = null) => {
+      const ring = row.agentId ? rings.get(row.agentId) : undefined;
+      const groupRing = row.circleOwner === "group" || row.kind === "channel" ? groupRings.get(row.room) : undefined;
+      const showSpaceTag = space === null && row.space != null && dupNames.has(row.name.trim().toLowerCase());
+      const spaceTag = showSpaceTag ? (spaceNameById.get(row.space!) ?? null) : null;
+      return (
+        <HomeRowView
+          key={row.key}
+          row={row}
+          ring={ring}
+          groupRing={groupRing}
+          spaceTag={spaceTag}
+          query={trimmedQuery}
+          matchedSnippet={matchedSnippet}
+          muted={mutedRooms.has(row.room)}
+          draftPreview={formatDraftPreview(serverDrafts[row.room]?.text ?? "")}
+          onPress={() => openRoomChat(row.room, row.unread, matchedMessageId)}
+          onRingPress={
+            row.agentId
+              ? () => {
+                  const opened = openTeammateStory(row.agentId!, rings);
+                  if (opened) setStorySession(opened);
+                  else openRoomChat(row.room, row.unread);
+                }
+              : row.circleOwner === "model"
+                ? () => openRoomChat(row.room, row.unread)
+                : () => {
+                    const opened = openGroupStory(row.room, groupRings);
+                    if (opened) setStorySession(opened);
+                    else openRoomChat(row.room, row.unread);
+                  }
+          }
+        />
+      );
+    },
+    [rings, groupRings, space, dupNames, spaceNameById, trimmedQuery, mutedRooms, serverDrafts, openRoomChat],
+  );
+
+  const showFolds = trimmedQuery === "" && (spacePartition.quietBots.length > 0 || spacePartition.finished.length > 0);
+  const listFooter = showFolds ? (
+    <View testID="home-folds" style={styles.folds}>
+      <QuietBotsFold
+        rows={spacePartition.quietBots}
+        open={quietBotsOpen}
+        onToggle={() => setQuietBotsOpen((cur) => !cur)}
+        renderRow={(row) => renderHomeRow(row)}
+      />
+      <FinishedFold
+        rows={spacePartition.finished}
+        open={finishedOpen}
+        onToggle={() => setFinishedOpen((cur) => !cur)}
+        renderRow={(row) => renderHomeRow(row)}
+      />
+    </View>
+  ) : undefined;
+
   return (
     <View testID="chats-screen" style={[styles.fill, { backgroundColor: warm.paper }]}>
       <WarmGlow />
@@ -371,41 +458,10 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           data={listResult.entries}
           keyExtractor={(entry) => entry.row.key}
           getItemType={getHomeListItemType}
-          extraData={{ rings, groupRings, mutedRooms, serverDrafts, trimmedQuery, space, dupNames }}
-          renderItem={({ item }) => {
-            const { row, matchedSnippet, matchedMessageId } = item;
-            const ring = row.agentId ? rings.get(row.agentId) : undefined;
-            const groupRing = row.kind === "channel" ? groupRings.get(row.room) : undefined;
-            const showSpaceTag = space === null && row.space != null && dupNames.has(row.name.trim().toLowerCase());
-            const spaceTag = showSpaceTag ? (spaceNameById.get(row.space!) ?? null) : null;
-            return (
-              <HomeRowView
-                row={row}
-                ring={ring}
-                groupRing={groupRing}
-                spaceTag={spaceTag}
-                query={trimmedQuery}
-                matchedSnippet={matchedSnippet}
-                muted={mutedRooms.has(row.room)}
-                draftPreview={formatDraftPreview(serverDrafts[row.room]?.text ?? "")}
-                onPress={() => openRoomChat(row.room, row.unread, matchedMessageId)}
-                onRingPress={
-                  row.agentId
-                    ? () => {
-                        const opened = openTeammateStory(row.agentId!, rings);
-                        if (opened) setStorySession(opened);
-                        else openRoomChat(row.room, row.unread);
-                      }
-                    : () => {
-                        const opened = openGroupStory(row.room, groupRings);
-                        if (opened) setStorySession(opened);
-                        else openRoomChat(row.room, row.unread);
-                      }
-                }
-              />
-            );
-          }}
+          extraData={{ rings, groupRings, mutedRooms, serverDrafts, trimmedQuery, space, dupNames, quietBotsOpen, finishedOpen }}
+          renderItem={({ item }) => renderHomeRow(item.row, item.matchedSnippet, item.matchedMessageId)}
           ListHeaderComponent={listHeader ?? undefined}
+          ListFooterComponent={listFooter}
           ListEmptyComponent={
             trimmedQuery !== "" ? (
               <View testID="chats-search-empty" style={styles.emptySearch}>
@@ -604,6 +660,10 @@ const styles = StyleSheet.create({
   listNotice: {
     gap: 8,
     paddingVertical: 8,
+  },
+  folds: {
+    paddingTop: 6,
+    gap: 2,
   },
   emptySearch: {
     alignItems: "center",

@@ -1,7 +1,10 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import type { AgentMode, RosterAgent, ScopeAgent } from "@/api/types.ts";
 import { DropdownMenu, Icon, Popover, SegmentedControl, Tooltip, cn } from "@/design-system/index.ts";
-import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
+
+const LazyAddExternalPeopleDialog = lazy(() =>
+  import("@/features/shell/ChannelDialogs.tsx").then((m) => ({ default: m.AddExternalPeopleDialog })),
+);
 import {
   AGENT_MODE_LABEL,
   AGENT_MODE_LINE,
@@ -345,7 +348,11 @@ export function AgentRosterPopover({ roomId, renderTrigger, onShowRoutines }: Ag
           </div>
         )}
       </Popover>
-      <AddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />
+      {inviting && (
+        <Suspense fallback={null}>
+          <LazyAddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />
+        </Suspense>
+      )}
     </>
   );
 }

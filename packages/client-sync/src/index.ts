@@ -320,3 +320,15 @@ export {
   type ThreadGroupKey,
   type ThreadGroupLike,
 } from "./threadViewModel";
+export {
+  buildUnifiedList,
+  formatLocationLine,
+  matchesUnifiedQuery,
+  normalizeProviderLogo,
+  type UnifiedListOptions,
+  type UnifiedListPartition,
+  type UnifiedListRow,
+  type UnifiedProviderLogo,
+  type UnifiedRowKind,
+  type UnifiedRowStatus,
+} from "./unifiedList";

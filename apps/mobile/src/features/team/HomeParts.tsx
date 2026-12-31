@@ -1,11 +1,13 @@
-import type { ComponentRef, RefObject } from "react";
+import { formatLocationLine } from "@opensecond/client-sync/unifiedList";
+import type { ComponentRef, RefObject, ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import type { SpaceView } from "@/api";
 import { shortAgo } from "@/features/chat/rooms";
 import { minTap, useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
+import { Icon, TeammateAvatar, Text } from "@/ui";
 import { FaceRing } from "./FaceRing";
 import { GroupRing } from "./GroupRing";
+import { ProviderCircle } from "./ProviderCircle";
 import { rowAttention, splitHighlight, type HomeRow } from "./model";
 import type { GroupRingSummary, TeammateRingSummary } from "./rings";
 
@@ -211,32 +213,81 @@ export function HomeRowView({
   const { colors, warm } = useTheme();
   const ago = shortAgo(row.lastAt);
   const attn = rowAttention(row, muted);
-  const hasWaitingDot = attn?.kind === "waiting";
-  const unreadCount = attn?.kind === "unread" ? attn.count : 0;
+  const isNeedsYou = !row.isIssues && (row.unifiedStatus === "needs_you" || attn?.kind === "waiting");
+  const isWorking = !isNeedsYou && (row.unifiedStatus === "working" || row.state === "working");
+  const unreadCount = !isNeedsYou && attn?.kind === "unread" ? attn.count : 0;
   const hasDraft = Boolean(draftPreview) && !matchedSnippet;
+  const isModelCircle = row.circleOwner === "model";
+  const isBotCircle = row.circleOwner === "bot" || (row.circleOwner == null && row.role !== null);
+  const isChannelTitle =
+    !isModelCircle && !isBotCircle && row.unifiedKind !== "direct_thread" && row.unifiedKind !== "bot_thread" && row.kind === "channel";
+  const locationLine = formatLocationLine({
+    projectName: row.projectName ?? null,
+    deviceName: row.deviceName ?? null,
+    deviceIsCloud: Boolean(row.deviceIsCloud),
+  });
+  const hasPr = row.prNumber != null;
+  const hasMetaRow = Boolean(locationLine) || hasPr;
   const line = matchedSnippet
     ? matchedSnippet
-    : hasWaitingDot
-      ? (row.waitingPreview ?? (row.waiting === 1 ? "Waiting on you" : `${row.waiting} waiting on you`))
+    : isNeedsYou
+      ? (row.waitingPreview ?? row.preview ?? (row.waiting === 1 ? "Waiting on you" : `${row.waiting} waiting on you`))
       : row.preview;
+  const statusSpoken = isNeedsYou ? "Needs you" : isWorking ? "Working" : unreadCount > 0 ? `${unreadCount} unread` : null;
+  const prSpoken = hasPr ? `PR ${row.prNumber}${row.prState ? ` ${row.prState}` : ""}` : null;
   const label = [
     row.name,
     spaceTag ? `in ${spaceTag}` : null,
     hasDraft ? `draft: ${draftPreview}` : line,
-    hasWaitingDot ? "Waiting on you" : unreadCount > 0 ? `${unreadCount} unread` : null,
+    locationLine,
+    prSpoken,
+    statusSpoken,
   ]
     .filter(Boolean)
     .join(". ");
+
+  const locationIcon = !row.deviceName && row.deviceIsCloud ? "cloud-outline" : row.deviceName ? "laptop-outline" : "folder-outline";
+
+  const prPillTone =
+    row.prState === "merged"
+      ? { bg: colors.statusInfoBg ?? colors.surfaceL3, ink: colors.statusInfoText ?? colors.textSecondary }
+      : row.prState === "open"
+        ? { bg: colors.statusSuccessBg ?? colors.surfaceL3, ink: colors.statusSuccessText ?? colors.textSecondary }
+        : { bg: colors.surfaceL3, ink: colors.textTertiary };
 
   const textContent = (
     <View style={styles.rowText}>
       <View style={styles.line}>
         <Text numberOfLines={1} style={[styles.name, { color: colors.text }]}>
-          {row.kind === "channel" ? "# " : ""}
+          {isChannelTitle ? "# " : ""}
           <HighlightedText text={row.name} query={query} highlightColor={warm.chipSelectedInk} />
           {spaceTag ? <Text style={[styles.spaceTag, { color: colors.textTertiary }]}>{`  ${spaceTag}`}</Text> : null}
         </Text>
-        {ago ? <Text style={[styles.time, { color: attn ? warm.chipSelectedInk : colors.textTertiary }]}>{ago}</Text> : null}
+        {isNeedsYou ? (
+          <View
+            testID={`home-row-status-needs-${row.room}`}
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel="Needs you"
+            style={styles.statusInline}
+          >
+            <View testID={`home-row-dot-${row.room}`} style={[styles.dot, { backgroundColor: warm.sun }]} />
+            <Text style={[styles.statusText, { color: warm.waitingInk }]}>Needs you</Text>
+          </View>
+        ) : isWorking ? (
+          <View
+            testID={`home-row-status-working-${row.room}`}
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel="Working"
+            style={styles.statusInline}
+          >
+            <View style={[styles.dot, { backgroundColor: warm.work }]} />
+            <Text style={[styles.statusText, { color: warm.work }]}>Working</Text>
+          </View>
+        ) : ago ? (
+          <Text style={[styles.time, { color: unreadCount > 0 ? warm.chipSelectedInk : colors.textTertiary }]}>{ago}</Text>
+        ) : null}
       </View>
       <View style={styles.line}>
         {hasDraft ? (
@@ -253,15 +304,7 @@ export function HomeRowView({
         ) : (
           <View style={styles.flex} />
         )}
-        {hasWaitingDot ? (
-          <View
-            testID={`home-row-dot-${row.room}`}
-            accessible
-            accessibilityRole="image"
-            accessibilityLabel="Waiting on you"
-            style={[styles.dot, { backgroundColor: warm.sun }]}
-          />
-        ) : unreadCount > 0 ? (
+        {unreadCount > 0 ? (
           <View
             testID={`home-row-unread-${row.room}`}
             accessible
@@ -273,14 +316,42 @@ export function HomeRowView({
           </View>
         ) : null}
       </View>
+      {hasMetaRow ? (
+        <View testID={`home-row-meta-${row.room}`} style={styles.metaLine}>
+          <View style={styles.metaLeft}>
+            {locationLine ? (
+              <>
+                <Icon name={locationIcon} size={12.5} color={colors.textTertiary} />
+                <Text numberOfLines={1} style={[styles.metaText, { color: colors.textTertiary }]}>
+                  <HighlightedText text={locationLine} query={query} highlightColor={warm.chipSelectedInk} />
+                </Text>
+              </>
+            ) : null}
+          </View>
+          {hasPr ? (
+            <View
+              testID={`home-row-pr-${row.room}`}
+              accessible
+              accessibilityRole="text"
+              accessibilityLabel={prSpoken ?? `PR ${row.prNumber}`}
+              style={[styles.prPill, { backgroundColor: prPillTone.bg }]}
+            >
+              <Icon name="git-pull-request-outline" size={11} color={prPillTone.ink} />
+              <Text style={[styles.prText, { color: prPillTone.ink }]}>{row.prNumber}</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 
   return (
     <View testID={`home-row-container-${row.room}`} style={styles.row}>
-      {row.role !== null ? (
+      {isModelCircle ? (
+        <ProviderCircle provider={row.circleProvider} title={row.name} room={row.room} onPress={onPress} />
+      ) : isBotCircle ? (
         <FaceRing
-          role={row.role}
+          role={row.role ?? "coder"}
           name={row.name}
           room={row.room}
           ring={ring}
@@ -308,6 +379,87 @@ export function HomeRowView({
       >
         {textContent}
       </Pressable>
+    </View>
+  );
+}
+
+/**
+ * Inline collapsible fold for idle/tucked bots (`[stacked mini bot faces] N more bots ⌄`).
+ */
+export function QuietBotsFold({
+  rows,
+  open,
+  onToggle,
+  renderRow,
+}: {
+  rows: readonly HomeRow[];
+  open: boolean;
+  onToggle: () => void;
+  renderRow: (row: HomeRow) => ReactNode;
+}) {
+  const { colors, warm } = useTheme();
+  if (rows.length === 0) return null;
+  const label = `${rows.length} more ${rows.length === 1 ? "bot" : "bots"}`;
+  const preview = rows.slice(0, 3);
+  return (
+    <View style={styles.foldSection}>
+      <Pressable
+        testID="home-fold-quiet-bots"
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={label}
+        style={({ pressed }) => [styles.foldRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+      >
+        <View style={styles.stackedFaces}>
+          {preview.map((bot, idx) => (
+            <View
+              key={bot.key}
+              style={[styles.stackedFaceItem, { borderColor: warm.paper, marginLeft: idx === 0 ? 0 : -8, zIndex: preview.length - idx }]}
+            >
+              <TeammateAvatar role={bot.role ?? "coder"} name={bot.name} state="idle" size={22} />
+            </View>
+          ))}
+        </View>
+        <Text style={[styles.foldLabel, { color: colors.textSecondary }]}>{label}</Text>
+        <Icon name={open ? "chevron-up" : "chevron-down"} size={16} color={colors.textTertiary} />
+      </Pressable>
+      {open ? <View style={styles.foldList}>{rows.map(renderRow)}</View> : null}
+    </View>
+  );
+}
+
+/**
+ * Inline collapsible fold for settled/finished threads (`Finished (N) ⌄`).
+ */
+export function FinishedFold({
+  rows,
+  open,
+  onToggle,
+  renderRow,
+}: {
+  rows: readonly HomeRow[];
+  open: boolean;
+  onToggle: () => void;
+  renderRow: (row: HomeRow) => ReactNode;
+}) {
+  const { colors } = useTheme();
+  if (rows.length === 0) return null;
+  const label = `Finished (${rows.length})`;
+  return (
+    <View style={styles.foldSection}>
+      <Pressable
+        testID="home-fold-finished"
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={label}
+        style={({ pressed }) => [styles.foldRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+      >
+        <Text style={[styles.foldLabel, { color: colors.textSecondary }]}>{label}</Text>
+        <Icon name={open ? "chevron-up" : "chevron-down"} size={16} color={colors.textTertiary} />
+      </Pressable>
+      {open ? <View style={styles.foldList}>{rows.map(renderRow)}</View> : null}
     </View>
   );
 }
@@ -447,14 +599,41 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     fontVariant: ["tabular-nums"],
   },
-  row: { flexDirection: "row", alignItems: "center", gap: 14, height: 81, paddingHorizontal: 4, borderRadius: 16 },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    minHeight: 74,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderRadius: 16,
+  },
   rowBody: { flex: 1, alignSelf: "stretch", justifyContent: "center", borderRadius: 14, paddingHorizontal: 4 },
   rowText: { flex: 1, minWidth: 0, justifyContent: "center" },
   line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   name: { flex: 1, fontSize: 17, lineHeight: 22, fontWeight: "600", letterSpacing: -0.37 },
   spaceTag: { fontSize: 13.5, lineHeight: 18, fontWeight: "400", letterSpacing: -0.1 },
   time: { fontSize: 13.5, lineHeight: 18 },
+  statusInline: { flexDirection: "row", alignItems: "center", gap: 5 },
+  statusText: { fontSize: 13, lineHeight: 17, fontWeight: "600" },
   preview: { flex: 1, fontSize: 15, lineHeight: 21, marginTop: 2 },
+  metaLine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 4 },
+  metaLeft: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 },
+  metaText: { flexShrink: 1, fontSize: 12.5, lineHeight: 16 },
+  prPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+  },
+  prText: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
   dot: { width: 8, height: 8, borderRadius: 4 },
   unreadBadge: {
     minWidth: 20,
@@ -470,5 +649,22 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
+  foldSection: { marginTop: 4 },
+  foldRow: {
+    minHeight: minTap,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+  },
+  stackedFaces: { flexDirection: "row", alignItems: "center" },
+  stackedFaceItem: {
+    borderRadius: 999,
+    borderWidth: 2,
+    overflow: "hidden",
+  },
+  foldLabel: { flex: 1, fontSize: 14.5, lineHeight: 19, fontWeight: "500" },
+  foldList: { paddingTop: 2 },
   chip: { flexDirection: "row", alignItems: "center", minHeight: 34 },
 });

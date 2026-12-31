@@ -18,6 +18,7 @@ interface SpotlightEntry {
   section: "Channels" | "Messages" | "Commands" | "Tasks" | "Projects & Goals" | "Views";
   label: string;
   subtitle?: string;
+  keywords?: string;
   badge?: string;
   icon: ReactNode;
   run: () => void;
@@ -189,11 +190,16 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
   const allItems = useMemo<SpotlightEntry[]>(() => {
     const items: SpotlightEntry[] = [];
     for (const room of state?.rooms ?? []) {
+      const device = room.deviceName?.trim() || (room.deviceIsCloud ? "Cloud" : "");
+      const pr = room.prNumber != null ? `#${room.prNumber}` : "";
+      const meta = [room.projectName?.trim(), device, room.branch?.trim(), pr].filter(Boolean);
+      const base = room.doing ?? (room.unread > 0 ? `${room.unread} unread` : null);
       items.push({
         id: `room-${room.id}`,
         section: "Channels",
         label: room.name,
-        subtitle: room.doing ?? (room.unread > 0 ? `${room.unread} unread` : "Channel"),
+        subtitle: [base, meta.join(" · ")].filter(Boolean).join(" · ") || "Channel",
+        keywords: room.prNumber != null ? `${room.prNumber} ${pr}` : undefined,
         badge: room.busy ? "Active" : undefined,
         icon: roomBadge(room.id, room.name, room.notifications),
         run: () => openRoom(room.id),
@@ -517,7 +523,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
       return curated.slice(0, 8).filter((item) => inFilter(item.section, filter));
     }
     const matched = allItems.filter(
-      (item) => inFilter(item.section, filter) && fuzzyMatch(trimmed, [item.label, item.subtitle, item.section, item.badge]),
+      (item) => inFilter(item.section, filter) && fuzzyMatch(trimmed, [item.label, item.subtitle, item.keywords, item.section, item.badge]),
     );
     return matched.slice(0, 24);
   }, [allItems, devToolsEnabled, filter, query]);

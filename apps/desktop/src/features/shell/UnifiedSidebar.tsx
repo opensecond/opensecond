@@ -1,4 +1,11 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  buildUnifiedList,
+  formatLocationLine,
+  type UnifiedListRow,
+  type UnifiedProviderLogo,
+  type UnifiedRowStatus,
+} from "@opensecond/client-sync/unifiedList";
 import type { AgentRow, RoomRow } from "@/api/types.ts";
 import {
   CastGroupTile,
@@ -24,12 +31,13 @@ import {
   type TeammateRingSummary,
 } from "@/features/issues/ringsModel.ts";
 import { openRoomSidebarThread } from "@/features/chat/sidebar/roomSidebarStore.ts";
+import { ProviderGlyph, providerMarkKind } from "@/features/providers/ProviderGlyph.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { castRoleFor } from "./castRole.ts";
 import { externalConnections, isStarred } from "./channels.ts";
 import { budgetAlertCounts, isBudgetBrake, isCalmHomeAgent, leadRollupCue, tuckedAgentsCount } from "./agentSupervision.ts";
 import { useNavRoom } from "./liveAgentWork.ts";
-import { MAIN_AGENT_ID, listSidebarRooms } from "./sidebarRooms.ts";
+import { MAIN_AGENT_ID, isTaskThread } from "./sidebarRooms.ts";
 import { useWorkspaceSpaces } from "./spaces.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 import { useShellCounts } from "./useShellCounts.ts";
@@ -58,19 +66,21 @@ export function relativeAgo(at: string | null | undefined, now = Date.now()): st
   return `${Math.floor(hours / 24)}d`;
 }
 
-/** One row of the flat list: the Lead, a teammate, `# issues`, a channel or a person. */
+/** One row of the unified list: Lead, direct 1:1 thread, bot chat, `# issues`, channel, or person. */
 export interface UnifiedRow {
   key: string;
   room: RoomRow;
   label: string;
-  /** Accountable agent id for teammate rows (`"main"` for Lead). */
+  /** Accountable agent id for bot/teammate rows (`"main"` for Lead). */
   agentId?: string;
-  /** How it is drawn: one teammate (round + ring), `# issues` (square sky emblem), a group, or a person's initials. */
+  /** How the left circle is drawn. */
   face:
     | { kind: "teammate"; role: TeammateRole }
+    | { kind: "model"; provider: UnifiedProviderLogo }
     | { kind: "issues" }
     | { kind: "group"; roles: TeammateRole[] }
     | { kind: "person"; name: string };
+  status: UnifiedRowStatus;
   subtitle: string;
   /** What waits on you there; the subtitle then says what. */
   waiting: number;
@@ -78,108 +88,204 @@ export interface UnifiedRow {
   lastAt: string | null;
   /** The Lead stays first. */
   pinned: boolean;
+  /** Compact metadata line (`projectName · deviceName` or `Cloud`). */
+  location: string | null;
+  prNumber: number | null;
+  prState: "open" | "merged" | "closed" | null;
 }
 
-function subtitleOf(room: RoomRow, waiting: number): string {
-  if (waiting > 0) return room.ask?.trim() || waitingSubtitle(waiting);
-  if (room.busy) return room.doing?.trim() || "Working…";
-  return room.last?.trim() || "";
+export interface UnifiedSidebarPartition {
+  main: UnifiedRow | null;
+  active: UnifiedRow[];
+  quietBots: UnifiedRow[];
+  finished: UnifiedRow[];
+}
+
+const FOLD_CLS =
+  "flex h-9 w-full items-center gap-2 rounded-[10px] px-2.5 text-meta font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)] hover:text-[var(--eh-text)]";
+const PILL_CLS =
+  "min-w-0 flex-auto truncate rounded-full px-2 text-meta transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]";
+const ACT_CLS =
+  "flex h-9 w-full items-center gap-[11px] rounded-[10px] px-2.5 text-row transition-colors duration-150 hover:bg-[var(--eh-nav-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]";
+
+function PrIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="h-3 w-3"
+    >
+      <path d="M4 5v6M12 11V6.5a2 2 0 0 0-2-2H8M9.5 3 8 4.5 9.5 6" />
+      <circle cx="4" cy="3.5" r="1.5" />
+      <circle cx="4" cy="12.5" r="1.5" />
+      <circle cx="12" cy="12.5" r="1.5" />
+    </svg>
+  );
+}
+
+function toUnifiedRow(
+  item: UnifiedListRow,
+  known: ReadonlyMap<string, AgentRow>,
+  allAgents: readonly AgentRow[],
+  approvalsByAgent: ReadonlyMap<string, number>,
+  leadLabel: string,
+): UnifiedRow {
+  const { room } = item;
+  const isMainRow = room.id === 1;
+  const agent = isMainRow ? known.get(MAIN_AGENT_ID) : item.circleAgentId ? known.get(item.circleAgentId) : undefined;
+  const brake = agent ? isBudgetBrake(agent) : false;
+  const escalated = Boolean(agent?.escalationNote) || brake;
+  const waiting = Math.max(
+    item.needs,
+    agent?.pendingApprovals ?? 0,
+    agent ? (approvalsByAgent.get(agent.id) ?? 0) : 0,
+    isMainRow ? (approvalsByAgent.get(MAIN_AGENT_ID) ?? 0) : 0,
+    escalated ? 1 : 0,
+  );
+  const working = waiting === 0 && item.status === "working";
+  const status: UnifiedRowStatus = waiting > 0 ? "needs_you" : working ? "working" : item.status;
+
+  let subtitle = "";
+  if (waiting > 0) {
+    subtitle = agent?.escalationNote || (brake ? "Budget brake reached" : item.subtitle || waitingSubtitle(waiting));
+  } else if (working) {
+    subtitle = item.subtitle || "Working…";
+  } else {
+    subtitle = item.subtitle || "";
+    const cue = agent && !isMainRow ? leadRollupCue(agent, allAgents) : null;
+    if (cue) subtitle = subtitle ? `${cue} · ${subtitle}` : cue;
+  }
+
+  let face: UnifiedRow["face"];
+  if (isIssuesChannel(room)) {
+    face = { kind: "issues" };
+  } else if (isMainRow) {
+    face = { kind: "teammate", role: "lead" };
+  } else if (item.circleOwner === "bot") {
+    face = { kind: "teammate", role: castRoleFor(agent ?? { id: item.circleAgentId ?? "", name: item.title }) };
+  } else if (item.circleOwner === "model") {
+    face = { kind: "model", provider: item.circleProvider ?? "claude" };
+  } else {
+    const roles = (room.agents ?? []).map((a) => castRoleFor(known.get(a.agent) ?? { id: a.agent, name: a.name }));
+    const people = room.externalConnections ?? [];
+    face = roles.length > 0 ? { kind: "group", roles } : { kind: "person", name: people[0]?.name?.trim() || room.name };
+  }
+
+  return {
+    key: isMainRow
+      ? `room-${room.id}`
+      : item.circleOwner === "bot" && item.circleAgentId
+        ? `agent-${item.circleAgentId}`
+        : `room-${room.id}`,
+    room,
+    label: isMainRow ? leadLabel : item.title || agent?.name || room.name,
+    agentId: isMainRow ? MAIN_AGENT_ID : item.circleOwner === "bot" ? (item.circleAgentId ?? undefined) : undefined,
+    face,
+    status,
+    subtitle,
+    waiting,
+    working,
+    lastAt: item.lastAt,
+    pinned: isMainRow,
+    location: formatLocationLine(item),
+    prNumber: item.prNumber,
+    prState: item.prState,
+  };
+}
+
+/** Projects workspace rooms & agents via `@opensecond/client-sync/unifiedList`, keeping calm-home & escalation rules. */
+export function buildUnifiedSidebarPartition(
+  rooms: readonly RoomRow[],
+  agents: readonly AgentRow[] | null | undefined,
+  spaceId: number | null,
+  approvalsByAgent: ReadonlyMap<string, number>,
+  leadLabel: string,
+  hasSharedSpaces: boolean,
+  nowMs = Date.now(),
+): UnifiedSidebarPartition {
+  const agentList = agents ?? [];
+  const known = new Map(agentList.map((a) => [a.id, a]));
+  const roomById = new Map<number, RoomRow>();
+  const enrichedRooms: RoomRow[] = [];
+  for (const r of rooms) {
+    if (isTaskThread(r) && r.kind !== "bounded" && r.providerDriver == null && r.assignedAgentId == null) continue;
+    const next = r.id === 1 ? { ...r, needs: Math.max(r.needs, approvalsByAgent.get(MAIN_AGENT_ID) ?? 0) } : r;
+    roomById.set(next.id, next);
+    enrichedRooms.push(next);
+  }
+  const nowIso = new Date(nowMs).toISOString();
+  const enrichedAgents = agentList.map((a) => {
+    const extra =
+      a.id === MAIN_AGENT_ID
+        ? 0
+        : Math.max(a.pendingApprovals ?? 0, approvalsByAgent.get(a.id) ?? 0, a.escalationNote || isBudgetBrake(a) ? 1 : 0);
+    const dmId = a.id === MAIN_AGENT_ID ? null : (a.dmRoomId ?? a.room);
+    if (dmId != null) {
+      const existing = roomById.get(dmId);
+      if (!existing) {
+        const stub: RoomRow = { id: dmId, name: a.name, unread: 0, needs: extra, busy: false, active: a.enabled, space: a.homeSpace ?? 1 };
+        roomById.set(dmId, stub);
+        enrichedRooms.push(stub);
+      } else if (extra > existing.needs) {
+        existing.needs = extra;
+      }
+    }
+    if (extra === 0 && !isCalmHomeAgent(a)) return { ...a, visibilityMode: "team_drawer" as const };
+    if (
+      (a.surface === "home_direct" || a.visibilityMode === "home_direct") &&
+      !a.lastActiveAt &&
+      (dmId == null || !roomById.get(dmId)?.lastAt)
+    ) {
+      return { ...a, lastActiveAt: nowIso };
+    }
+    return a;
+  });
+  const part = buildUnifiedList({
+    rooms: enrichedRooms,
+    agents: enrichedAgents,
+    spaceId: spaceId === null || !hasSharedSpaces ? null : spaceId,
+    nowMs,
+  });
+  const mapRow = (item: UnifiedListRow) => toUnifiedRow(item, known, agentList, approvalsByAgent, leadLabel);
+  return {
+    main: part.main ? mapRow(part.main) : null,
+    active: part.active.map(mapRow),
+    quietBots: part.quietBots.map(mapRow),
+    finished: part.finished.map(mapRow),
+  };
 }
 
 /**
- * The flat list of the W1 sidebar for one Space: the Lead first, then every teammate, channel and person there, the one
- * that moved last on top. External agents' rooms are teammates here, not Spaces of their own.
+ * The flat active list of the W1 sidebar for one Space (or all Spaces when `spaceId` is null): the Lead first, then active
+ * direct threads, bot chats, and channels.
  */
 export function unifiedRows(
   rooms: readonly RoomRow[],
   agents: readonly AgentRow[] | null | undefined,
-  spaceId: number,
+  spaceId: number | null,
   approvalsByAgent: ReadonlyMap<string, number>,
   leadLabel: string,
   hasSharedSpaces: boolean,
 ): UnifiedRow[] {
-  const { mainRoom, regularRooms, agentRooms } = listSidebarRooms(rooms, agents);
-  const inSpace = (r: RoomRow) => !hasSharedSpaces || (r.space ?? 1) === spaceId;
-  const known = new Map((agents ?? []).map((a) => [a.id, a]));
-  const out: UnifiedRow[] = [];
-
-  if (mainRoom) {
-    const waiting = Math.max(mainRoom.needs, approvalsByAgent.get(MAIN_AGENT_ID) ?? 0);
-    out.push({
-      key: `room-${mainRoom.id}`,
-      room: mainRoom,
-      label: leadLabel,
-      agentId: MAIN_AGENT_ID,
-      face: { kind: "teammate", role: "lead" },
-      subtitle: subtitleOf(mainRoom, waiting),
-      waiting,
-      working: mainRoom.busy,
-      lastAt: mainRoom.lastAt ?? null,
-      pinned: true,
-    });
-  }
-
-  for (const own of agentRooms) {
-    if (!inSpace({ ...own.room, space: own.room.space ?? own.agent.homeSpace ?? 1 })) continue;
-    if (!isCalmHomeAgent(own.agent)) continue;
-    const brake = isBudgetBrake(own.agent);
-    const escalated = Boolean(own.agent.escalationNote) || brake;
-    const waiting = Math.max(own.room.needs, own.agent.pendingApprovals ?? 0, approvalsByAgent.get(own.agent.id) ?? 0, escalated ? 1 : 0);
-    const baseSubtitle =
-      waiting > 0
-        ? own.agent.escalationNote || (brake ? "Budget brake reached" : subtitleOf(own.room, waiting))
-        : subtitleOf(own.room, waiting);
-    const cue = waiting === 0 && !own.room.busy ? leadRollupCue(own.agent, agents ?? []) : null;
-    out.push({
-      key: `agent-${own.agent.id}`,
-      room: own.room,
-      label: own.agent.name,
-      agentId: own.agent.id,
-      face: { kind: "teammate", role: castRoleFor(own.agent) },
-      subtitle: cue ? (baseSubtitle ? `${cue} · ${baseSubtitle}` : cue) : baseSubtitle,
-      waiting,
-      working: own.room.busy,
-      lastAt: own.room.lastAt ?? null,
-      pinned: false,
-    });
-  }
-
-  for (const room of regularRooms) {
-    if (!inSpace(room)) continue;
-    const roles = (room.agents ?? []).map((a) => castRoleFor(known.get(a.agent) ?? { id: a.agent, name: a.name }));
-    const people = room.externalConnections ?? [];
-    const face: UnifiedRow["face"] = isIssuesChannel(room)
-      ? { kind: "issues" }
-      : roles.length > 0
-        ? { kind: "group", roles }
-        : people.length > 0
-          ? { kind: "person", name: people[0]!.name?.trim() || room.name }
-          : { kind: "person", name: room.name };
-    out.push({
-      key: `room-${room.id}`,
-      room,
-      label: room.name,
-      face,
-      subtitle: subtitleOf(room, room.needs),
-      waiting: room.needs,
-      working: room.busy,
-      lastAt: room.lastAt ?? null,
-      pinned: false,
-    });
-  }
-
-  const time = (r: UnifiedRow) => (r.lastAt ? Date.parse(r.lastAt) || 0 : 0);
-  return out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || time(b) - time(a));
+  const part = buildUnifiedSidebarPartition(rooms, agents, spaceId, approvalsByAgent, leadLabel, hasSharedSpaces);
+  return part.main ? [part.main, ...part.active] : part.active;
 }
 
 function RowFace({
   face,
   issuesFaces = [],
   issuesStates = [],
+  size = 40,
 }: {
   face: UnifiedRow["face"];
   issuesFaces?: readonly DesktopGroupFace[];
   issuesStates?: readonly RingIssueState[];
+  size?: number;
 }) {
   if (face.kind === "issues") {
     return (
@@ -188,9 +294,20 @@ function RowFace({
       </span>
     );
   }
-  if (face.kind === "teammate") return <CastTile role={face.role} size={40} radius={999} />;
-  if (face.kind === "group") return <CastGroupTile roles={face.roles} size={40} radius={12} />;
-  return <InitialsTile name={face.name} size={40} radius={12} />;
+  if (face.kind === "teammate") return <CastTile role={face.role} size={size} radius={999} />;
+  if (face.kind === "model") {
+    return (
+      <span
+        data-testid={`sidebar-model-logo-${face.provider}`}
+        aria-hidden="true"
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--eh-tile)] text-[var(--eh-text)]"
+      >
+        <ProviderGlyph kind={providerMarkKind(face.provider)} className="h-[18px] w-[18px]" />
+      </span>
+    );
+  }
+  if (face.kind === "group") return <CastGroupTile roles={face.roles} size={size} radius={12} />;
+  return <InitialsTile name={face.name} size={size} radius={12} />;
 }
 
 function SidebarRow({
@@ -234,7 +351,7 @@ function SidebarRow({
           onOpen();
         }}
         className={cn(
-          "group relative flex h-[60px] cursor-pointer items-center gap-[11px] rounded-[13px] px-2.5 transition-[background-color,box-shadow] duration-150",
+          "group relative flex cursor-pointer items-center gap-[11px] rounded-[13px] px-2.5 py-2 transition-[background-color,box-shadow] duration-150",
           selected
             ? "bg-[var(--eh-card-bg)] shadow-[0_0_0_1px_var(--eh-border-subtle),0_1px_2px_rgba(0,0,0,0.04)]"
             : "hover:bg-[var(--eh-nav-hover)]",
@@ -287,12 +404,21 @@ function SidebarRow({
                   e.stopPropagation();
                   onReviewWaiting();
                 }}
-                className="pointer-events-auto relative z-[2] grid h-4 w-4 shrink-0 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+                className="pointer-events-auto relative z-[2] flex shrink-0 items-center gap-1 rounded-full text-caption font-medium text-[var(--eh-sun-text)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
               >
                 <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-[var(--eh-sun)]" />
+                <span>Needs you</span>
               </button>
             ) : row.working ? (
-              <span role="img" aria-label="Working" className="mr-[4.5px] h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--eh-success)]" />
+              <span
+                role="img"
+                aria-label="Working"
+                className="flex shrink-0 items-center gap-1 text-caption font-medium"
+                style={{ color: "var(--eh-room-cobalt)" }}
+              >
+                <Icon name="loader" className="h-3 w-3 animate-spin" aria-hidden="true" />
+                <span>Working</span>
+              </span>
             ) : ago ? (
               <span className="shrink-0 text-caption font-normal tracking-normal text-[var(--eh-text-faint)] tabular-nums">{ago}</span>
             ) : null}
@@ -302,53 +428,79 @@ function SidebarRow({
               {row.subtitle}
             </p>
           )}
+          {(row.location || row.prNumber != null) && (
+            <div className="flex items-center justify-between gap-2 text-caption text-[var(--eh-text-faint)]">
+              <span className="truncate">{row.location ?? ""}</span>
+              {row.prNumber != null && (
+                <span
+                  data-testid={`sidebar-row-${row.room.id}-pr`}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--eh-pressed)] px-1.5 font-medium tabular-nums"
+                >
+                  <PrIcon />
+                  {row.prNumber}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </ContextMenu>
   );
 }
 
-/** The sidebar's rows for the open Space, the Lead carrying what waits when no row says it itself. */
-export function useUnifiedRows(): UnifiedRow[] {
+/** Partitioned unified rows for `spaceOverride` (defaulting to the active Space), with `# issues` & Lead rollup applied. */
+export function useUnifiedPartition(spaceOverride?: number | null): UnifiedSidebarPartition {
   const state = useWorkspace((s) => s.state);
   const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
   const approvalsByAgent = useApprovalsByAgent();
   const { needsCount } = useShellCounts();
   const hasSharedSpaces = sharedSpaces.length > 0;
+  const effectiveSpaceId = spaceOverride === undefined ? activeSpaceId : spaceOverride;
   const leadLabel = state?.emberName?.custom && state.emberName.name?.trim() ? state.emberName.name.trim() : "OpenSecond";
-  const rows = useMemo(
-    () => unifiedRows(state?.rooms ?? [], state?.agents, activeSpaceId, approvalsByAgent, leadLabel, hasSharedSpaces),
-    [state?.rooms, state?.agents, activeSpaceId, approvalsByAgent, leadLabel, hasSharedSpaces],
+  const part = useMemo(
+    () => buildUnifiedSidebarPartition(state?.rooms ?? [], state?.agents, effectiveSpaceId, approvalsByAgent, leadLabel, hasSharedSpaces),
+    [state?.rooms, state?.agents, effectiveSpaceId, approvalsByAgent, leadLabel, hasSharedSpaces],
   );
   const activeUrl = useWorkspace((s) => s.activeUrl);
-  const boardCounts = useIssuesBoardStore((s) => s.boardCountsBySpace[`${activeUrl}:${activeSpaceId}`]);
+  const boardKey = `${activeUrl}:${effectiveSpaceId ?? activeSpaceId}`;
+  const boardCounts = useIssuesBoardStore((s) => s.boardCountsBySpace[boardKey]);
   const issuesSummary = useMemo(() => {
     if (boardCounts) {
-      const { openCount, needsCount } = boardCounts;
+      const { openCount, needsCount: bn } = boardCounts;
       const preview =
-        openCount === 0
-          ? "No open issues"
-          : needsCount > 0
-            ? `${needsCount} need${needsCount === 1 ? "s" : ""} you, ${openCount} open`
-            : `${openCount} open`;
-      return { openCount, needsCount, preview };
+        openCount === 0 ? "No open issues" : bn > 0 ? `${bn} need${bn === 1 ? "s" : ""} you, ${openCount} open` : `${openCount} open`;
+      return { openCount, needsCount: bn, preview };
     }
-    return issuesChannelSummary(state?.issues, activeSpaceId, hasSharedSpaces);
-  }, [activeSpaceId, boardCounts, hasSharedSpaces, state?.issues]);
-  const shownRows = useMemo(
-    () =>
-      rows.map((r) => {
-        if (r.face.kind === "issues") {
-          return { ...r, subtitle: issuesSummary.preview, waiting: issuesSummary.needsCount };
-        }
-        if (r.pinned && r.waiting === 0 && needsCount > 0) {
-          return { ...r, waiting: needsCount, subtitle: r.subtitle || waitingSubtitle(needsCount) };
-        }
-        return r;
-      }),
-    [rows, needsCount, issuesSummary],
-  );
-  return shownRows;
+    return issuesChannelSummary(state?.issues, effectiveSpaceId ?? activeSpaceId, effectiveSpaceId !== null && hasSharedSpaces);
+  }, [activeSpaceId, boardCounts, effectiveSpaceId, hasSharedSpaces, state?.issues]);
+  return useMemo(() => {
+    const patch = (r: UnifiedRow): UnifiedRow => {
+      if (r.face.kind === "issues") {
+        return {
+          ...r,
+          subtitle: issuesSummary.preview,
+          waiting: issuesSummary.needsCount,
+          status: issuesSummary.needsCount > 0 ? "needs_you" : r.status,
+        };
+      }
+      if (r.pinned && r.waiting === 0 && needsCount > 0) {
+        return { ...r, waiting: needsCount, status: "needs_you", subtitle: r.subtitle || waitingSubtitle(needsCount) };
+      }
+      return r;
+    };
+    return {
+      main: part.main ? patch(part.main) : null,
+      active: part.active.map(patch),
+      quietBots: part.quietBots.map(patch),
+      finished: part.finished.map(patch),
+    };
+  }, [issuesSummary, needsCount, part]);
+}
+
+/** The sidebar's active rows for the open Space, the Lead carrying what waits when no row says it itself. */
+export function useUnifiedRows(): UnifiedRow[] {
+  const part = useUnifiedPartition();
+  return useMemo(() => (part.main ? [part.main, ...part.active] : part.active), [part.active, part.main]);
 }
 
 /**
@@ -370,6 +522,9 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const [creating, setCreating] = useState<"space" | "channel" | null>(null);
   const [notifyRoom, setNotifyRoom] = useState<number | null>(null);
   const [teamOpen, setTeamOpen] = useState(false);
+  const [allSpacesSelected, setAllSpacesSelected] = useState(false);
+  const [quietBotsOpen, setQuietBotsOpen] = useState(false);
+  const [finishedOpen, setFinishedOpen] = useState(false);
   const [openRing, setOpenRing] = useState<{
     agentId: string;
     anchorRect: { top: number; left: number; right: number; bottom: number };
@@ -377,10 +532,37 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   } | null>(null);
   const ensuredSpacesRef = useRef<Set<string>>(new Set());
   const activeUrl = useWorkspace((s) => s.activeUrl);
+  const prevSpaceIdRef = useRef(activeSpaceId);
+  useEffect(() => {
+    if (prevSpaceIdRef.current !== activeSpaceId) {
+      prevSpaceIdRef.current = activeSpaceId;
+      setAllSpacesSelected(false);
+    }
+  }, [activeSpaceId]);
 
-  const shownRows = useUnifiedRows();
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        store.getState().openTaskLauncher({ mode: "create" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isMac, store]);
+
+  const effectiveSpaceId = allSpacesSelected ? null : activeSpaceId;
+  const partition = useUnifiedPartition(effectiveSpaceId);
+  const shownRows = useMemo(
+    () => (partition.main ? [partition.main, ...partition.active] : partition.active),
+    [partition.active, partition.main],
+  );
   const hasSharedSpaces = sharedSpaces.length > 0;
-  const rings = useMemo(() => buildTeammateRings(state, activeSpaceId, hasSharedSpaces), [state, activeSpaceId, hasSharedSpaces]);
+  const rings = useMemo(
+    () => buildTeammateRings(state, activeSpaceId, !allSpacesSelected && hasSharedSpaces),
+    [state, activeSpaceId, allSpacesSelected, hasSharedSpaces],
+  );
   const issuesFaces = useMemo<DesktopGroupFace[]>(() => {
     const enabled = (state?.agents ?? []).filter((a) => a.enabled);
     const ordered = [...enabled].sort((a, b) => Number(b.id === MAIN_AGENT_ID) - Number(a.id === MAIN_AGENT_ID));
@@ -505,6 +687,26 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const modKey = isMac ? "⌘" : "Ctrl ";
   const me = (ownerName?.trim() || "You").slice(0, 1).toUpperCase();
   const pills = [{ id: 1, name: "Personal" }, ...sharedSpaces.map((s) => ({ id: s.id, name: s.name }))];
+  const pillTabs = [{ id: null as number | null, name: "All" }, ...pills];
+  const renderRow = (row: UnifiedRow, withIssues = false) => (
+    <SidebarRow
+      key={row.key}
+      row={row}
+      ring={row.agentId ? rings.get(row.agentId) : undefined}
+      ringOpen={Boolean(openRing && row.agentId && openRing.agentId === row.agentId)}
+      issuesFaces={withIssues && row.face.kind === "issues" ? issuesFaces : undefined}
+      issuesStates={withIssues && row.face.kind === "issues" ? issuesRingStates : undefined}
+      now={now}
+      selected={inRoom(row.room.id)}
+      menu={menuFor(row.room)}
+      onOpen={() => {
+        setOpenRing(null);
+        store.getState().selectRoom(row.room.id);
+      }}
+      onOpenRing={handleOpenRing}
+      onReviewWaiting={() => store.getState().navigate({ kind: "needs" })}
+    />
+  );
 
   const menuFor = (room: RoomRow): MenuEntry[] => {
     const starred = isStarred(state, room.id);
@@ -537,18 +739,24 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
       {isMac && <div aria-hidden="true" className="eh-drag-region h-7 shrink-0" />}
       <div className={cn("flex h-[60px] shrink-0 items-center gap-2 px-3", isMac && "-mt-2.5")}>
         <div role="tablist" aria-label="Spaces" className="flex h-[34px] min-w-0 flex-1 rounded-full bg-[var(--eh-pressed)] p-[3px]">
-          {pills.map((p) => {
-            const on = p.id === activeSpaceId;
+          {pillTabs.map((p) => {
+            const on = p.id === null ? allSpacesSelected : !allSpacesSelected && p.id === activeSpaceId;
             return (
               <button
-                key={p.id}
+                key={p.id ?? "all"}
                 type="button"
                 role="tab"
                 aria-selected={on}
-                data-testid={`space-pill-${p.id}`}
-                onClick={() => store.getState().setActiveSpaceId(p.id)}
+                data-testid={`space-pill-${p.id ?? "all"}`}
+                onClick={() => {
+                  if (p.id === null) setAllSpacesSelected(true);
+                  else {
+                    setAllSpacesSelected(false);
+                    store.getState().setActiveSpaceId(p.id);
+                  }
+                }}
                 className={cn(
-                  "min-w-0 flex-auto truncate rounded-full px-2 text-meta transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]",
+                  PILL_CLS,
                   on
                     ? "bg-[var(--eh-card-bg)] font-semibold text-[var(--eh-text)] shadow-[0_0_0_1px_var(--eh-border-subtle),0_1px_2px_rgba(0,0,0,0.06)]"
                     : "font-medium text-[var(--eh-text-muted)] hover:text-[var(--eh-text)]",
@@ -614,11 +822,21 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
           type="button"
           data-testid="sidebar-nav-search"
           onClick={() => store.getState().setSpotlightOpen(true)}
-          className="flex h-9 w-full items-center gap-[11px] rounded-[10px] px-2.5 text-row font-medium text-[var(--eh-text-muted)] transition-colors duration-150 hover:bg-[var(--eh-nav-hover)] focus-visible:outline-2 focus-visible:outline-[var(--eh-focus-ring)]"
+          className={cn(ACT_CLS, "font-medium text-[var(--eh-text-muted)]")}
         >
           <Icon name="search" className="h-[18px] w-[18px]" aria-hidden="true" />
           <span className="flex-1 text-left">Search</span>
           <kbd className="font-sans text-kbd font-medium text-[var(--eh-text-faint)]">{modKey}K</kbd>
+        </button>
+        <button
+          type="button"
+          data-testid="sidebar-new-thread"
+          onClick={() => store.getState().openTaskLauncher({ mode: "create" })}
+          className={cn(ACT_CLS, "mt-0.5 bg-[var(--eh-pressed)] font-semibold text-[var(--eh-text)]")}
+        >
+          <Icon name="square-pen" className="h-[18px] w-[18px]" aria-hidden="true" />
+          <span className="flex-1 text-left">New thread</span>
+          <kbd className="font-sans text-kbd font-medium text-[var(--eh-text-faint)]">{modKey}N</kbd>
         </button>
       </div>
 
@@ -627,28 +845,55 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
         onKeyDown={handleRowsKeyDown}
         className="mx-3 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto border-t border-[var(--eh-border-subtle)] pt-2.5 pb-3"
       >
-        {shownRows.map((row) => {
-          const ring = row.agentId ? rings.get(row.agentId) : undefined;
-          return (
-            <SidebarRow
-              key={row.key}
-              row={row}
-              ring={ring}
-              ringOpen={Boolean(openRing && row.agentId && openRing.agentId === row.agentId)}
-              issuesFaces={row.face.kind === "issues" ? issuesFaces : undefined}
-              issuesStates={row.face.kind === "issues" ? issuesRingStates : undefined}
-              now={now}
-              selected={inRoom(row.room.id)}
-              menu={menuFor(row.room)}
-              onOpen={() => {
-                setOpenRing(null);
-                store.getState().selectRoom(row.room.id);
-              }}
-              onOpenRing={handleOpenRing}
-              onReviewWaiting={() => store.getState().navigate({ kind: "needs" })}
-            />
-          );
-        })}
+        {shownRows.map((row) => renderRow(row, true))}
+        {partition.quietBots.length > 0 && (
+          <div className="mt-1">
+            <button
+              type="button"
+              data-testid="sidebar-fold-quiet-bots"
+              aria-expanded={quietBotsOpen}
+              onClick={() => setQuietBotsOpen((v) => !v)}
+              className={FOLD_CLS}
+            >
+              <span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+                {partition.quietBots.slice(0, 3).map((b) => (
+                  <span key={b.key} className="rounded-full ring-1 ring-[var(--eh-sidebar-bg)]">
+                    <RowFace face={b.face} size={18} />
+                  </span>
+                ))}
+              </span>
+              <span className="flex-1 truncate text-left tabular-nums">
+                {partition.quietBots.length} more bot{partition.quietBots.length === 1 ? "" : "s"}
+              </span>
+              <Icon
+                name={quietBotsOpen ? "chevron-up" : "chevron-down"}
+                className="h-3.5 w-3.5 text-[var(--eh-text-faint)]"
+                aria-hidden="true"
+              />
+            </button>
+            {quietBotsOpen && partition.quietBots.map((row) => renderRow(row))}
+          </div>
+        )}
+        {partition.finished.length > 0 && (
+          <div className="mt-0.5">
+            <button
+              type="button"
+              data-testid="sidebar-fold-finished"
+              aria-expanded={finishedOpen}
+              onClick={() => setFinishedOpen((v) => !v)}
+              className={FOLD_CLS}
+            >
+              <Icon name="check-circle" className="h-4 w-4 text-[var(--eh-text-faint)]" aria-hidden="true" />
+              <span className="flex-1 truncate text-left tabular-nums">Finished ({partition.finished.length})</span>
+              <Icon
+                name={finishedOpen ? "chevron-up" : "chevron-down"}
+                className="h-3.5 w-3.5 text-[var(--eh-text-faint)]"
+                aria-hidden="true"
+              />
+            </button>
+            {finishedOpen && partition.finished.map((row) => renderRow(row))}
+          </div>
+        )}
         {teamCount > 0 && (
           <button
             type="button"

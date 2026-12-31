@@ -9,7 +9,7 @@ import { previewPickerPage } from "@/state/previewProviders.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { changePicker, loadPicker, resetPickerStore, usePicker } from "./pickerStore.ts";
 import { modelChoices, pickedOf, reasoningOf } from "./providerModel.ts";
-import { accountColors, markOf } from "./ProviderMark.tsx";
+import { accountColors, markOf, providerMarkKind } from "./ProviderMark.tsx";
 
 afterEach(() => {
   cleanup();
@@ -514,7 +514,15 @@ describe("provider marks", () => {
     expect(markOf(inst("acp", "agy", "claude-opus-5-5"))).toBe("gemini");
     expect(markOf(inst("acp", "Agent", "gemini-4-neon"))).toBe("gemini");
     expect(markOf(inst("http", "API key", "claude-opus-5-5"))).toBe("claude");
+    expect(markOf(inst("http", "OpenRouter", "anthropic/claude-4"))).toBe("openrouter");
+    expect(markOf(inst("http", "Local", "ollama/qwen3"))).toBe("ollama");
     expect(markOf(inst("acp", "Local agent"))).toBe("agent");
+    expect(providerMarkKind("openai")).toBe("openai");
+    expect(providerMarkKind("openrouter")).toBe("openrouter");
+    expect(providerMarkKind("ollama")).toBe("ollama");
+    expect(providerMarkKind("gemini")).toBe("gemini");
+    expect(providerMarkKind("claude")).toBe("claude");
+    expect(providerMarkKind("unknown")).toBe("agent");
   });
 
   it("gives accounts with no accent distinct colours, the same account on two devices included", () => {

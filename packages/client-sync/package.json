@@ -28,7 +28,8 @@
     "./workItemSelectors": "./src/workItemSelectors.ts",
     "./workItemPresentation": "./src/workItemPresentation.ts",
     "./needsViewModel": "./src/needsViewModel.ts",
-    "./threadViewModel": "./src/threadViewModel.ts"
+    "./threadViewModel": "./src/threadViewModel.ts",
+    "./unifiedList": "./src/unifiedList.ts"
   },
   "files": [
     "dist",
@@ -117,6 +118,10 @@
       "./threadViewModel": {
         "types": "./dist/threadViewModel.d.ts",
         "import": "./dist/threadViewModel.js"
+      },
+      "./unifiedList": {
+        "types": "./dist/unifiedList.d.ts",
+        "import": "./dist/unifiedList.js"
       }
     }
   },

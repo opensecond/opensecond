@@ -4,6 +4,7 @@ import { TAB_SCREENS } from "@/navigation/tabScreens";
 import {
   DOCK_ITEMS,
   buildChatList,
+  buildUnifiedHomePartition,
   chatCountsSummary,
   duplicateChatNames,
   formatSearchSnippet,
@@ -360,5 +361,137 @@ describe("chats bottom bar counts, disambiguation, and live search", () => {
 
     const searched = buildChatList({ allRows: rowsAfter, space: 1, query: "replied", mainRoomId: 1 });
     expect(searched.entries[0]!.row.groupFaces!.map((f) => f.id)).toEqual(["sam", "theo", "elena"]);
+  });
+});
+
+describe("unified list (direct 1:1 threads, device search, folds)", () => {
+  const nowMs = Date.parse("2026-12-31T12:00:00Z");
+  const unifiedState = (): OpenSecondState =>
+    ({
+      rooms: [
+        room(1, { project: null, name: "Main", last: "Hey there", lastAt: "2026-12-31T11:55:00Z" }),
+        room(20, {
+          name: "Fix Stripe webhook retry",
+          kind: "bounded",
+          task: 42,
+          space: 1,
+          providerDriver: "claude",
+          projectName: "calico-billing",
+          deviceName: "Office PC",
+          deviceOnline: true,
+          branch: "fix/webhook-retry",
+          prNumber: 412,
+          prState: "open",
+          needs: 1,
+          ask: "Should retries back off exponentially?",
+          lastAt: "2026-12-31T11:50:00Z",
+        }),
+        room(21, {
+          name: "Refactor sync parser",
+          kind: "bounded",
+          space: 1,
+          providerDriver: "openai",
+          projectName: "opensecond",
+          deviceIsCloud: true,
+          busy: true,
+          doing: "Running vitest suite",
+          prNumber: 96,
+          prState: "merged",
+          lastAt: "2026-12-31T11:40:00Z",
+        }),
+        room(22, {
+          name: "Noor",
+          space: 1,
+          last: "Booked the dentist for Tuesday",
+          lastAt: "2026-12-31T11:30:00Z",
+        }),
+        room(23, {
+          name: "Scout",
+          space: 1,
+          last: "Old digest from last month",
+          lastAt: "2026-12-01T09:00:00Z",
+        }),
+        room(24, {
+          name: "Archive Bot",
+          space: 1,
+          last: "Standing by",
+          lastAt: "2026-12-31T11:00:00Z",
+        }),
+        room(25, {
+          name: "Ship dark mode tokens",
+          kind: "bounded",
+          task: 88,
+          space: 1,
+          providerDriver: "gemini",
+          projectName: "design-tokens",
+          deviceName: "MacBook",
+          settled: true,
+          last: "Merged into main",
+          lastAt: "2026-12-30T18:00:00Z",
+        }),
+      ],
+      agents: [
+        agent("noor", 22, { name: "Noor", lastActiveAt: "2026-12-31T11:30:00Z" }),
+        agent("scout", 23, { name: "Scout", lastActiveAt: "2026-12-01T09:00:00Z" }),
+        agent("archive-bot", 24, { name: "Archive Bot", surface: "team_drawer", lastActiveAt: "2026-12-31T11:00:00Z" }),
+      ],
+      emberName: { name: "OpenSecond", custom: true },
+    }) as unknown as OpenSecondState;
+
+  it("includes direct 1:1 threads alongside bot chats and folds quiet bots and finished threads", () => {
+    const part = buildUnifiedHomePartition(unifiedState(), new Set(), null, { nowMs });
+
+    expect(part.main?.room).toBe(1);
+    expect(part.active.map((r) => [r.room, r.circleOwner, r.circleProvider, r.unifiedStatus])).toEqual([
+      [20, "model", "claude", "needs_you"],
+      [21, "model", "openai", "working"],
+      [22, "bot", null, "idle"],
+    ]);
+    expect(part.active[0]).toMatchObject({
+      projectName: "calico-billing",
+      deviceName: "Office PC",
+      prNumber: 412,
+      prState: "open",
+      waitingPreview: "Should retries back off exponentially?",
+    });
+    expect(part.active[1]).toMatchObject({
+      deviceIsCloud: true,
+      prNumber: 96,
+      prState: "merged",
+    });
+
+    // Quiet bots fold holds stale bots (>7 days) and team_drawer bots.
+    expect(part.quietBots.map((r) => r.room).sort((a, b) => a - b)).toEqual([23, 24]);
+
+    // Finished fold holds settled threads.
+    expect(part.finished.map((r) => r.room)).toEqual([25]);
+    expect(part.finished[0]).toMatchObject({ circleOwner: "model", circleProvider: "gemini", settled: true });
+
+    // Main is excluded from empty-query home browse but present in searchable pool.
+    const browse = buildChatList({ allRows: part.active, space: null, query: "", mainRoomId: 1 });
+    expect(browse.entries.map((e) => e.row.room)).toEqual([20, 21, 22]);
+  });
+
+  it("matches device, project, branch, #PR, and provider names across active, quiet, and finished rows", () => {
+    const part = buildUnifiedHomePartition(unifiedState(), new Set(), null, { nowMs });
+    const pool = [...(part.main ? [part.main] : []), ...part.active, ...part.quietBots, ...part.finished];
+
+    expect(buildChatList({ allRows: pool, space: null, query: "office", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([20]);
+    expect(buildChatList({ allRows: pool, space: null, query: "calico-billing", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([
+      20,
+    ]);
+    expect(buildChatList({ allRows: pool, space: null, query: "webhook-retry", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([
+      20,
+    ]);
+    expect(buildChatList({ allRows: pool, space: null, query: "#412", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([20]);
+    expect(buildChatList({ allRows: pool, space: null, query: "calico office", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([
+      20,
+    ]);
+    expect(buildChatList({ allRows: pool, space: null, query: "macbook", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([25]);
+    expect(buildChatList({ allRows: pool, space: null, query: "scout", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([23]);
+    expect(buildChatList({ allRows: pool, space: null, query: "opensecond", mainRoomId: 1 }).entries.map((e) => e.row.room)).toEqual([
+      1, 21,
+    ]);
+    expect(searchRows(pool, "office").map((r) => r.room)).toEqual([20]);
   });
 });
