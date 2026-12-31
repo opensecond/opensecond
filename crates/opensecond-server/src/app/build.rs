@@ -47,6 +47,7 @@ use crate::services::rooms::RoomsService;
 use crate::services::runner_dispatch::LateRunnerDispatch;
 use crate::services::schedule_sources::AssistantSchedule;
 use crate::services::scheduled::ScheduledService;
+use crate::services::scheduled_messages::{CompositePeriodicTick, ScheduledMessagesService};
 use crate::services::secret_links::{SecretLinkParts, SecretLinkService};
 use crate::services::settings_build::BuildService;
 use crate::services::talk::{Assistant, TalkParts, TalkService};
@@ -134,6 +135,7 @@ pub(super) struct TalkAndMemory {
     pub(super) wake: WakeService,
     pub(super) agent_conversations: AgentConversations,
     pub(super) scheduled: ScheduledService,
+    pub(super) scheduled_messages: ScheduledMessagesService,
     pub(super) facts: crate::services::facts::FactService,
     pub(super) briefings: Option<opensecond_plugin_briefings::BriefingsPlugin>,
     pub(super) recall: opensecond_plugin_memory::RecallService,
@@ -180,6 +182,7 @@ struct TalkAndWake {
     wake: WakeService,
     agent_conversations: AgentConversations,
     scheduled: ScheduledService,
+    scheduled_messages: ScheduledMessagesService,
 }
 
 impl AppState {
@@ -227,6 +230,7 @@ impl AppState {
         let connections_host = Arc::clone(&msg_compute.connections_host);
         let workspace_transfer_hooks = Arc::clone(&state_backups.workspace_transfer_hooks);
         let memory_tool_host = Arc::clone(&talk_mem.memory_tool_host);
+        let scheduled_messages = talk_mem.scheduled_messages.clone();
         let inner: Arc<Inner> = assemble_inner(
             db,
             auth_mode,
@@ -241,6 +245,7 @@ impl AppState {
                 deps: dependencies,
             },
         );
+        super::register_scheduled_messages(&inner, &scheduled_messages);
         readiness_reader.bind(Arc::downgrade(&inner));
         onboarding_host.bind(Arc::downgrade(&inner));
         ops_host.bind(Arc::downgrade(&inner));
@@ -249,7 +254,10 @@ impl AppState {
         workspace_transfer_hooks.bind(Arc::downgrade(&inner));
         memory_tool_host.bind(Arc::downgrade(&inner));
         inner.chat.sync.bind(Arc::downgrade(&inner));
-        Self { inner }
+        Self {
+            inner,
+            scheduled_messages,
+        }
     }
 }
 
@@ -731,6 +739,12 @@ fn build_talk_and_wake(
         .with_agents(db.agents())
         .with_family(db.family())
         .with_tasks(db.tasks());
+    let scheduled_messages = ScheduledMessagesService::new(
+        db.scheduled_messages(),
+        talk.clone(),
+        f.uploads.clone(),
+        Arc::clone(clock),
+    );
     let wake = WakeService::new(WakeParts {
         settings: db.settings(),
         events: db.events(),
@@ -738,9 +752,13 @@ fn build_talk_and_wake(
         talk: talk.clone(),
         threads: ui.threads.clone(),
         quiet: ui.quiet.clone(),
-        periodic: Some(Arc::new(
-            crate::services::routines::RoutinePeriodicTick::new(ui.routines.clone(), rooms.clone()),
-        )),
+        periodic: Some(Arc::new(CompositePeriodicTick::new(vec![
+            Arc::new(crate::services::routines::RoutinePeriodicTick::new(
+                ui.routines.clone(),
+                rooms.clone(),
+            )),
+            Arc::new(scheduled_messages.clone()),
+        ]))),
         activity: f.core.activity.clone(),
         clock: Arc::clone(clock),
     });
@@ -770,6 +788,7 @@ fn build_talk_and_wake(
         wake,
         agent_conversations,
         scheduled,
+        scheduled_messages,
     }
 }
 
@@ -866,6 +885,7 @@ fn build_talk_and_memory(
         wake: tw.wake,
         agent_conversations: tw.agent_conversations,
         scheduled: tw.scheduled,
+        scheduled_messages: tw.scheduled_messages,
         facts,
         briefings,
         recall,

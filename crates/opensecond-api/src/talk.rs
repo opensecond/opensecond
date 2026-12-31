@@ -137,6 +137,11 @@ pub struct TalkRequest {
     #[serde(default, alias = "client_id", skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(length(chars, min = 1, max = 128)))]
     pub client_id: Option<String>,
+    /// Optional future instant when this message should be delivered instead of sending
+    /// immediately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub send_at: Option<Timestamp>,
 }
 
 impl TalkRequest {
@@ -152,7 +157,15 @@ impl TalkRequest {
             room,
             mode: None,
             client_id: None,
+            send_at: None,
         }
+    }
+
+    /// Schedules the message to be delivered at `send_at` instead of sending immediately.
+    #[must_use]
+    pub fn with_send_at(mut self, send_at: Timestamp) -> Self {
+        self.send_at = Some(send_at);
+        self
     }
 
     /// Sets the client-supplied idempotency key echoed on reply and SSE/sync events.
@@ -221,6 +234,60 @@ pub struct TalkReply {
     /// It is not in the chat until its turn starts (`state.queued` has it meanwhile).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<QueuedId>,
+    /// Set when the message was scheduled for future delivery instead of sent immediately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_id: Option<i64>,
+}
+
+/// A message scheduled for future delivery in a room.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScheduledMessageRow {
+    /// The scheduled message's id.
+    pub id: i64,
+    /// The room the message will be delivered to.
+    pub room_id: RoomId,
+    /// The scheduled message text.
+    pub text: String,
+    /// Files attached to the scheduled message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ChatFile>,
+    /// When the message is scheduled to be delivered.
+    pub deliver_at: Timestamp,
+    /// Delivery status (`"pending"`, `"delivered"`, `"cancelled"`).
+    pub status: String,
+    /// When the scheduled message was created.
+    pub created_at: Timestamp,
+}
+
+/// List of scheduled messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScheduledMessagesResponse {
+    /// Scheduled messages matching the query.
+    pub items: Vec<ScheduledMessageRow>,
+}
+
+/// Result of pulling back a sent user message to edit or discard before a reply arrives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PullBackMessageResponse {
+    /// Whether the message was removed from the chat history.
+    pub recalled: bool,
+    /// Whether an active or queued turn for this message was cancelled.
+    pub cancelled_turn: bool,
+    /// The recalled message's id.
+    pub message_id: MessageId,
+    /// The room the message belonged to.
+    pub room_id: RoomId,
+    /// The recalled message's text, ready to restore into the composer.
+    pub text: String,
+    /// Files that were attached to the recalled message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ChatFile>,
 }
 
 #[cfg(test)]
@@ -268,5 +335,126 @@ mod tests {
         assert_eq!(wire["quotes"][0]["comment"], "first");
         assert!(wire["quotes"][1].get("comment").is_none());
         assert_eq!(serde_json::from_value::<TalkRequest>(wire).unwrap(), req);
+    }
+
+    #[test]
+    fn send_at_and_scheduled_id_are_backward_compatible() {
+        let legacy_req: TalkRequest =
+            serde_json::from_value(serde_json::json!({ "text": "hello", "room": 1 })).unwrap();
+        assert_eq!(legacy_req.send_at, None);
+        assert!(
+            serde_json::to_value(&legacy_req)
+                .unwrap()
+                .get("sendAt")
+                .is_none()
+        );
+
+        let send_at = Timestamp::new("2026-12-31T18:00:00.000Z");
+        let scheduled_req =
+            TalkRequest::text(RoomId::new(3), "later").with_send_at(send_at.clone());
+        let wire = serde_json::to_value(&scheduled_req).unwrap();
+        assert_eq!(wire["sendAt"], "2026-12-31T18:00:00.000Z");
+        assert_eq!(
+            serde_json::from_value::<TalkRequest>(wire).unwrap(),
+            scheduled_req
+        );
+
+        let legacy_reply: TalkReply =
+            serde_json::from_value(serde_json::json!({ "ok": true, "started": true })).unwrap();
+        assert_eq!(legacy_reply.scheduled_id, None);
+        assert!(
+            serde_json::to_value(&legacy_reply)
+                .unwrap()
+                .get("scheduledId")
+                .is_none()
+        );
+
+        let scheduled_reply = TalkReply {
+            ok: true,
+            started: false,
+            id: None,
+            client_id: Some("cid-1".to_owned()),
+            queued: None,
+            scheduled_id: Some(42),
+        };
+        let reply_wire = serde_json::to_value(&scheduled_reply).unwrap();
+        assert_eq!(reply_wire["scheduledId"], 42);
+        assert_eq!(
+            serde_json::from_value::<TalkReply>(reply_wire).unwrap(),
+            scheduled_reply
+        );
+    }
+
+    #[test]
+    fn scheduled_messages_and_pull_back_round_trip() {
+        let file = ChatFile {
+            name: "spec.txt".to_owned(),
+            url: "/uploads/1".to_owned(),
+            kind: crate::chat::FileKind::File,
+            path: Some("1-spec.txt".to_owned()),
+            width: None,
+            height: None,
+            thumbhash: None,
+        };
+        let row = ScheduledMessageRow {
+            id: 7,
+            room_id: RoomId::new(2),
+            text: "follow up".to_owned(),
+            files: Vec::new(),
+            deliver_at: Timestamp::new("2026-12-31T19:00:00.000Z"),
+            status: "pending".to_owned(),
+            created_at: Timestamp::new("2026-12-31T15:00:00.000Z"),
+        };
+        let row_wire = serde_json::to_value(&row).unwrap();
+        assert!(row_wire.get("files").is_none());
+        assert_eq!(row_wire["roomId"], 2);
+        assert_eq!(row_wire["deliverAt"], "2026-12-31T19:00:00.000Z");
+        assert_eq!(row_wire["createdAt"], "2026-12-31T15:00:00.000Z");
+        assert_eq!(
+            serde_json::from_value::<ScheduledMessageRow>(row_wire).unwrap(),
+            row
+        );
+
+        let list = ScheduledMessagesResponse {
+            items: vec![ScheduledMessageRow {
+                files: vec![file.clone()],
+                ..row
+            }],
+        };
+        let list_wire = serde_json::to_value(&list).unwrap();
+        assert_eq!(list_wire["items"][0]["files"][0]["name"], "spec.txt");
+        assert_eq!(
+            serde_json::from_value::<ScheduledMessagesResponse>(list_wire).unwrap(),
+            list
+        );
+
+        let pulled_empty = PullBackMessageResponse {
+            recalled: true,
+            cancelled_turn: true,
+            message_id: MessageId::new(99),
+            room_id: RoomId::new(2),
+            text: "oops".to_owned(),
+            files: Vec::new(),
+        };
+        let empty_wire = serde_json::to_value(&pulled_empty).unwrap();
+        assert!(empty_wire.get("files").is_none());
+        assert_eq!(empty_wire["cancelledTurn"], true);
+        assert_eq!(empty_wire["messageId"], 99);
+        assert_eq!(empty_wire["roomId"], 2);
+        assert_eq!(
+            serde_json::from_value::<PullBackMessageResponse>(empty_wire).unwrap(),
+            pulled_empty
+        );
+
+        let pulled = PullBackMessageResponse {
+            files: vec![file],
+            ..pulled_empty
+        };
+        let pulled_wire = serde_json::to_value(&pulled).unwrap();
+        assert_eq!(pulled_wire["files"][0]["url"], "/uploads/1");
+        assert_eq!(
+            serde_json::from_value::<PullBackMessageResponse>(pulled_wire).unwrap(),
+            pulled
+        );
     }
 }

@@ -86,6 +86,7 @@ mod room_links;
 mod room_notifications;
 mod rooms;
 mod runs;
+mod scheduled_messages;
 mod scopes;
 mod secret_links;
 mod sessions;
@@ -200,6 +201,7 @@ pub use rooms::{
     DeletedRoom, NewThreadRoom, RoomOwnerUpdate, RoomStore, RoomStoreError, ThreadStats,
 };
 pub use runs::{RunForensics, RunStore};
+pub use scheduled_messages::{NewScheduledMessage, ScheduledMessageStore, StoredScheduledMessage};
 pub use scopes::{NewChannel, NewExternal, ScopeStore, ScopeStoreError};
 pub use secret_links::SecretLinkStore;
 pub use sessions::SessionStore;
@@ -606,6 +608,12 @@ impl Database {
     #[must_use]
     pub fn queued_messages(&self) -> QueuedMessageStore {
         QueuedMessageStore::new(self.conn.clone())
+    }
+
+    /// The store of messages scheduled for future delivery.
+    #[must_use]
+    pub fn scheduled_messages(&self) -> ScheduledMessageStore {
+        ScheduledMessageStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// The store of settings.
@@ -1085,7 +1093,7 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(18))
+    migration::Migrator::down(&txn, Some(19))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1105,7 +1113,7 @@ pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), D
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(17))
+    migration::Migrator::down(&txn, Some(18))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1125,7 +1133,7 @@ pub async fn migrate_pre_drop_agent_project_fk_for_test(url: &DatabaseUrl) -> Re
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(3))
+    migration::Migrator::down(&txn, Some(4))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1158,7 +1166,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
 pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
     let conn = open(url, true, Timing::SERVER).await?;
     let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(17))
+    migration::Migrator::down(&txn, Some(18))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;

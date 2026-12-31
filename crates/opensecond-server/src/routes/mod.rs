@@ -60,6 +60,7 @@ mod plugins_runtime;
 mod pools;
 mod proposals;
 mod providers;
+mod pull_back;
 mod push;
 mod room_notifications;
 mod room_target;
@@ -216,6 +217,9 @@ const BEARER: &str = "bearer";
         opensecond_api::builds::RecordBuildProvenanceRequest,
         opensecond_api::builds::ReleaseBuildView,
         opensecond_api::builds::RecordBuildProvenanceResponse,
+        opensecond_api::talk::ScheduledMessageRow,
+        opensecond_api::talk::ScheduledMessagesResponse,
+        opensecond_api::talk::PullBackMessageResponse,
         crate::plugins::runtime_loader::RuntimeUiSlotDecl,
         crate::plugins::runtime_loader::RuntimeExtensionManifest,
         crate::plugins::runtime_loader::RuntimeExtensionEntry,
@@ -339,6 +343,9 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(live::live))
         .routes(routes!(live::focus))
         .routes(routes!(talk::talk))
+        .routes(routes!(talk::list_scheduled_messages))
+        .routes(routes!(talk::cancel_scheduled_message))
+        .routes(routes!(pull_back::pull_back_message))
         .routes(routes!(talk::seen))
         .routes(routes!(task_threads::branch))
         .routes(routes!(task_threads::steer))

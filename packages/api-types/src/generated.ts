@@ -2500,6 +2500,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/messages/{id}/pull-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recalls one of the owner's messages before any assistant or event reply follows it. */
+        post: operations["pull_back_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/messages/{id}/trace": {
         parameters: {
             query?: never;
@@ -4676,6 +4693,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rooms/{id}/scheduled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists pending scheduled messages for a room. */
+        get: operations["list_scheduled_messages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/rooms/{id}/scope": {
         parameters: {
             query?: never;
@@ -5315,6 +5349,23 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scheduled/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancels a pending scheduled message by id. */
+        delete: operations["cancel_scheduled_message"];
         options?: never;
         head?: never;
         patch?: never;
@@ -20985,6 +21036,21 @@ export interface components {
          * @enum {string}
          */
         ProvisionStage: "validating" | "creating_server" | "waiting_for_ip" | "bootstrapping" | "waiting_for_health" | "ready" | "rolling_back" | "failed";
+        /** @description Result of pulling back a sent user message to edit or discard before a reply arrives. */
+        PullBackMessageResponse: {
+            /** @description Whether an active or queued turn for this message was cancelled. */
+            cancelledTurn: boolean;
+            /** @description Files that were attached to the recalled message. */
+            files?: components["schemas"]["ChatFile"][];
+            /** @description The recalled message's id. */
+            messageId: components["schemas"]["MessageId"];
+            /** @description Whether the message was removed from the chat history. */
+            recalled: boolean;
+            /** @description The room the message belonged to. */
+            roomId: components["schemas"]["RoomId"];
+            /** @description The recalled message's text, ready to restore into the composer. */
+            text: string;
+        };
         /** @description `POST /api/devices`: a phone's push address. */
         PushRegistration: {
             /**
@@ -22348,6 +22414,31 @@ export interface components {
          * @example unit
          */
         ScheduledKind: string;
+        /** @description A message scheduled for future delivery in a room. */
+        ScheduledMessageRow: {
+            /** @description When the scheduled message was created. */
+            createdAt: components["schemas"]["Timestamp"];
+            /** @description When the message is scheduled to be delivered. */
+            deliverAt: components["schemas"]["Timestamp"];
+            /** @description Files attached to the scheduled message. */
+            files?: components["schemas"]["ChatFile"][];
+            /**
+             * Format: int64
+             * @description The scheduled message's id.
+             */
+            id: number;
+            /** @description The room the message will be delivered to. */
+            roomId: components["schemas"]["RoomId"];
+            /** @description Delivery status (`"pending"`, `"delivered"`, `"cancelled"`). */
+            status: string;
+            /** @description The scheduled message text. */
+            text: string;
+        };
+        /** @description List of scheduled messages. */
+        ScheduledMessagesResponse: {
+            /** @description Scheduled messages matching the query. */
+            items: components["schemas"]["ScheduledMessageRow"][];
+        };
         /** @description The page. */
         ScheduledPage: {
             /** @description The rows, soonest first. */
@@ -23954,6 +24045,11 @@ export interface components {
             ok: boolean;
             queued?: components["schemas"]["QueuedId"] | null;
             /**
+             * Format: int64
+             * @description Set when the message was scheduled for future delivery instead of sent immediately.
+             */
+            scheduledId?: number | null;
+            /**
              * @description A turn started (or was queued behind the one running): the reply comes with the next
              *     polls.
              */
@@ -23979,6 +24075,7 @@ export interface components {
             replyTo?: components["schemas"]["MessageId"] | null;
             /** @description The room; Main when left out. */
             room?: components["schemas"]["RoomId"];
+            sendAt?: components["schemas"]["Timestamp"] | null;
             /**
              * @description The text. Not blank unless files come with it or a quote carries a comment; at most
              *     100 000 UTF-16 units.
@@ -34447,6 +34544,65 @@ export interface operations {
             };
         };
     };
+    pull_back_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The message's id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Message pulled back and returned for editing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullBackMessageResponse"];
+                };
+            };
+            /** @description Invalid message id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No signed-in device (in either auth mode) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such message */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Message cannot be pulled back */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     trace: {
         parameters: {
             query?: never;
@@ -40762,6 +40918,56 @@ export interface operations {
             };
         };
     };
+    list_scheduled_messages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The room's id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending scheduled messages for the room */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessagesResponse"];
+                };
+            };
+            /** @description Invalid room id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such room */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get__get_api_rooms_id_scope: {
         parameters: {
             query?: never;
@@ -42416,6 +42622,56 @@ export interface operations {
             };
             /** @description Sign-in is enforced and there is no session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel_scheduled_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The scheduled message's id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scheduled message cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkReply"];
+                };
+            };
+            /** @description Invalid scheduled message id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in is enforced and there is no session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such pending scheduled message */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
