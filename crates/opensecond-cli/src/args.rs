@@ -93,6 +93,14 @@ pub(crate) enum Command {
     Tasks(TasksArgs),
     /// One task: its plan as ticks, what it needs from you, its last activity.
     Task(TaskArgs),
+    /// The Spaces on this server, Personal first.
+    Spaces,
+    /// Query or update Space-scoped memory from the terminal or scripts.
+    Memory(MemoryArgs),
+    /// Run a stdio JSON-RPC 2.0 MCP bridge to this server's `/mcp/external` gateway.
+    Mcp(McpArgs),
+    /// Print a ready-to-paste MCP configuration snippet for a coding client.
+    Setup(SetupArgs),
     /// This program's version, and the server's when it says it.
     Version,
     /// Print a completion script for a shell.
@@ -768,6 +776,160 @@ pub(crate) struct ProvisionDestroyArgs {
     /// Also delete the non-secret run record after destroying the server.
     #[arg(long)]
     pub(crate) delete: bool,
+}
+
+/// Supported coding agent clients for `opensecond setup <client>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum SetupClient {
+    /// T3 Code.
+    T3code,
+    /// Claude Code.
+    Claude,
+    /// Cursor.
+    Cursor,
+    /// Antigravity.
+    Agy,
+    /// Zed.
+    Zed,
+    /// Codex.
+    Codex,
+}
+
+/// `opensecond mcp`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct McpArgs {
+    /// Inbound client bearer token (`osmcp_…`), or set `OPENSECOND_INBOUND_TOKEN`.
+    #[arg(long, env = "OPENSECOND_INBOUND_TOKEN")]
+    pub(crate) token: Option<String>,
+    /// Default Space ID injected when a tool call omits `space`.
+    #[arg(long)]
+    pub(crate) space: Option<i64>,
+    /// Search across all caller-authorized opted-in Spaces by default on `memory_recall` and
+    /// `memory_profile`.
+    #[arg(long)]
+    pub(crate) all_spaces: bool,
+    /// Refuse mutating tool calls locally before forwarding to the server.
+    #[arg(long)]
+    pub(crate) readonly: bool,
+}
+
+/// `opensecond setup <client>`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct SetupArgs {
+    /// Client target to render configuration for.
+    #[arg(value_enum)]
+    pub(crate) client: SetupClient,
+    /// Binary name or absolute path placed in stdio snippets.
+    #[arg(long, default_value = "opensecond")]
+    pub(crate) binary: String,
+    /// Optional default Space ID passed to `opensecond mcp`.
+    #[arg(long)]
+    pub(crate) space: Option<i64>,
+    /// Enable `--all-spaces` cross-Space recall by default.
+    #[arg(long)]
+    pub(crate) all_spaces: bool,
+    /// Enforce `--readonly` in the stdio bridge.
+    #[arg(long)]
+    pub(crate) readonly: bool,
+    /// Emit direct Streamable HTTP config targeting `/mcp/external` instead of stdio.
+    #[arg(long)]
+    pub(crate) http: bool,
+}
+
+/// `opensecond memory <subcommand>`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct MemoryArgs {
+    /// Inbound client bearer token (`osmcp_…`), or set `OPENSECOND_INBOUND_TOKEN`.
+    #[arg(long, global = true, env = "OPENSECOND_INBOUND_TOKEN")]
+    pub(crate) token: Option<String>,
+    /// Target Space ID (defaults to the inbound grant's first Space).
+    #[arg(long, global = true)]
+    pub(crate) space: Option<i64>,
+    /// Memory action.
+    #[command(subcommand)]
+    pub(crate) command: MemoryCommand,
+}
+
+/// Subcommands under `opensecond memory`.
+#[derive(Debug, Clone, Subcommand)]
+pub(crate) enum MemoryCommand {
+    /// Read the synthesized non-sensitive owner profile.
+    Profile(MemoryProfileArgs),
+    /// Search memory by words and meaning.
+    Recall(MemoryRecallArgs),
+    /// Store or update a non-sensitive fact.
+    Remember(MemoryRememberArgs),
+    /// List stored facts.
+    Facts(MemoryFactsArgs),
+    /// Forget a non-sensitive fact by ID.
+    Forget(MemoryForgetArgs),
+}
+
+/// `opensecond memory profile`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct MemoryProfileArgs {
+    /// Optional project name to include its slice.
+    #[arg(long)]
+    pub(crate) project: Option<String>,
+    /// Synthesize across all authorized opted-in Spaces.
+    #[arg(long)]
+    pub(crate) all_spaces: bool,
+}
+
+/// `opensecond memory recall`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct MemoryRecallArgs {
+    /// Search query.
+    pub(crate) query: String,
+    /// Maximum hits (1..=30).
+    #[arg(long, default_value_t = 8)]
+    pub(crate) limit: usize,
+    /// Optional source filter (`session`, `summary`, `chat`, `task`, `fact`, `voice`, `note`).
+    #[arg(long)]
+    pub(crate) source: Option<String>,
+    /// Only pieces at or after this ISO date or instant.
+    #[arg(long)]
+    pub(crate) since: Option<String>,
+    /// Only pieces at or before this ISO date or instant.
+    #[arg(long)]
+    pub(crate) until: Option<String>,
+    /// Search across all authorized opted-in Spaces.
+    #[arg(long)]
+    pub(crate) all_spaces: bool,
+}
+
+/// `opensecond memory remember`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct MemoryRememberArgs {
+    /// Fact content text.
+    pub(crate) text: String,
+    /// Short display title.
+    #[arg(long)]
+    pub(crate) title: String,
+    /// Category (`people`, `work`, `preferences`, `home`, `projects`).
+    #[arg(long, default_value = "work")]
+    pub(crate) category: String,
+    /// Optional project name.
+    #[arg(long)]
+    pub(crate) project: Option<String>,
+    /// Optional source provenance label.
+    #[arg(long)]
+    pub(crate) source: Option<String>,
+}
+
+/// `opensecond memory facts`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct MemoryFactsArgs {
+    /// Optional category filter.
+    #[arg(long)]
+    pub(crate) category: Option<String>,
+}
+
+/// `opensecond memory forget`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct MemoryForgetArgs {
+    /// Fact identifier to forget.
+    pub(crate) id: String,
 }
 
 #[cfg(test)]

@@ -5,11 +5,14 @@
 //! Each route is one method taking its request type from [`opensecond_api`]; a new action of
 //! `/api/settings` is one more variant of [`SettingsAction`], with no new method here.
 
+use opensecond_api::auth::AccessToken;
 use opensecond_api::chrome::{ChromeAction, ChromeReply};
 use opensecond_api::error::OkReply;
 use opensecond_api::facts::FactsPage;
+use opensecond_api::inbound;
 use opensecond_api::paths;
 use opensecond_api::settings::{SettingsAction, SettingsRequest};
+use opensecond_api::spaces::SpacesPage;
 use opensecond_api::switches::{SwitchAction, SwitchPage};
 
 use crate::exchange;
@@ -60,6 +63,37 @@ impl Client {
         exchange::json(self.get(paths::FACTS, "")?)
     }
 
+    /// Every Space on this server, Personal Space first (`GET /api/spaces`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SignInRequired`], [`Error::Status`], the transport's and decoding errors.
+    pub fn spaces(&self) -> Result<SpacesPage, Error> {
+        exchange::json(self.get(paths::SPACES, "")?)
+    }
+
+    /// Sends one raw JSON-RPC 2.0 MCP message to `POST /mcp/external` using an explicit
+    /// inbound grant bearer token (`osmcp_…` or resource-bound OAuth JWT).
+    ///
+    /// Returns the raw HTTP status and response bytes so callers (such as `opensecond mcp`)
+    /// can preserve JSON-RPC errors and `202 Accepted` notification responses verbatim.
+    ///
+    /// # Errors
+    ///
+    /// Returns transport or body-reading [`Error`]s when the server cannot be reached.
+    pub fn mcp_external(&self, token: &str, body: &[u8]) -> Result<McpExternalReply, Error> {
+        let bearer = AccessToken::new(token);
+        let mut response = self
+            .http
+            .post_json(inbound::MCP_EXTERNAL, body, Some(&bearer))?;
+        let status = response.status().as_u16();
+        let bytes = exchange::body_bytes(&mut response)?;
+        Ok(McpExternalReply {
+            status,
+            body: bytes,
+        })
+    }
+
     /// Everything the assistant keeps about the person, as one zip (`GET /api/memory/export`,
     /// a signed-in device only): its bytes, up to the client's body limit (64 MiB), and the
     /// file name the server gives it.
@@ -92,6 +126,15 @@ impl Client {
     pub fn chrome(&self, action: &ChromeAction) -> Result<ChromeReply, Error> {
         exchange::json(self.post(paths::CHROME, action)?)
     }
+}
+
+/// Raw HTTP answer from `POST /mcp/external`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpExternalReply {
+    /// HTTP status code (`200`, `202`, `400`, `401`, `403`, ...).
+    pub status: u16,
+    /// Raw response body bytes (empty for `202 Accepted`).
+    pub body: Vec<u8>,
 }
 
 /// A file the server sends to be saved: its bytes, and the name it gives it.

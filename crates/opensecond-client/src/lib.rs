@@ -87,7 +87,7 @@ mod upload;
 mod working;
 mod workspace;
 
-pub use actions::Attachment;
+pub use actions::{Attachment, McpExternalReply};
 pub use client::{Client, StatePoll, StateReply, is_server_path};
 pub use config::ClientConfig;
 pub use config::InvalidBaseUrl;

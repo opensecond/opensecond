@@ -6,11 +6,15 @@ pub(crate) mod doctor;
 pub(crate) mod huts;
 pub(crate) mod install;
 pub(crate) mod login;
+pub(crate) mod mcp;
+pub(crate) mod memory;
 pub(crate) mod migrate;
 pub(crate) mod model;
 pub(crate) mod promote;
 pub(crate) mod provision;
 pub(crate) mod rooms;
+pub(crate) mod setup;
+pub(crate) mod spaces;
 pub(crate) mod status;
 pub(crate) mod tasks;
 pub(crate) mod uninstall;
@@ -52,6 +56,10 @@ pub(crate) fn run(
         Command::Chat(args) => chat::run(connector, global, args, out, terminal),
         Command::Tasks(args) => tasks::list(&*connector.signed_in(global)?, args, out),
         Command::Task(args) => tasks::show(&*connector.signed_in(global)?, args, out),
+        Command::Spaces => spaces::run(&*connector.signed_in(global)?, out),
+        Command::Memory(args) => memory::run(connector, global, args, out),
+        Command::Mcp(args) => mcp::run(connector, global, args),
+        Command::Setup(args) => setup::run(connector, global, args, out),
         Command::Version => version::run(connector, global, out),
         Command::Completions(args) => {
             let mut script = Vec::new();

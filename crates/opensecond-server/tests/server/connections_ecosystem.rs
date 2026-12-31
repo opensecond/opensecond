@@ -943,6 +943,33 @@ pub(crate) async fn external_memory_sharing_enforces_all_four_gates_and_logs_led
     .await;
     assert!(!err && forget_text.contains(&created_id), "{forget_text}");
 
+    // Cross-Space multi-Space recall (`allSpaces: true`) searches only the intersection of
+    // token Spaces and server opted-in Spaces, never leaking non-opted-in Spaces or Gate-4 facts.
+    let (multi_text, err) = tool(
+        &app,
+        &reader.token,
+        "memory_recall",
+        &json!({ "space": office.id, "q": "deploy", "allSpaces": true }),
+    )
+    .await;
+    assert!(!err, "{multi_text}");
+    let multi_json: Value = serde_json::from_str(&multi_text).unwrap();
+    assert_eq!(multi_json["spaces"], json!([office.id]));
+    assert!(!multi_text.contains("Personal Secret"));
+
+    // Explicitly requesting a non-opted-in Space in `spaces` is strictly refused.
+    let (denied_multi, err) = tool(
+        &app,
+        &reader.token,
+        "memory_recall",
+        &json!({ "space": office.id, "q": "deploy", "spaces": [office.id, 1] }),
+    )
+    .await;
+    assert!(
+        err && denied_multi.contains("external_memory_space_denied"),
+        "{denied_multi}"
+    );
+
     // Kill-switch: toggling master OFF immediately cuts off active tokens.
     let disabled: InboundMemoryConfig = app
         .call(

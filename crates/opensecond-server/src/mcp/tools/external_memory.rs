@@ -73,6 +73,58 @@ const fn default_recall_limit() -> usize {
     LIMITS.0
 }
 
+async fn resolve_read_spaces(
+    ctx: &ToolContext,
+    caller: &InboundCaller,
+    default_space: SpaceId,
+    all_spaces: bool,
+    requested: &[i64],
+) -> Result<Vec<SpaceId>, ToolError> {
+    if !all_spaces && requested.is_empty() {
+        return Ok(vec![default_space]);
+    }
+    let connections = ctx
+        .app
+        .connections()
+        .ok_or_else(|| ToolError::refused("Connections service unavailable."))?;
+    let settings = connections
+        .external_memory_settings()
+        .await
+        .map_err(ToolError::failed)?;
+    if !settings.external_memory_enabled {
+        return Err(ToolError::refused(
+            "external_memory_disabled: external memory sharing is off.",
+        ));
+    }
+    let allowed: Vec<SpaceId> = caller
+        .spaces
+        .iter()
+        .copied()
+        .filter(|s| settings.allowed_spaces.contains(s))
+        .collect();
+    if requested.is_empty() {
+        if allowed.is_empty() {
+            return Err(ToolError::refused(
+                "external_memory_space_denied: no opted-in Spaces available for this caller.",
+            ));
+        }
+        return Ok(allowed);
+    }
+    let mut out = Vec::with_capacity(requested.len());
+    for &raw in requested {
+        let sp = SpaceId::new(raw);
+        if !allowed.contains(&sp) {
+            return Err(ToolError::refused(format!(
+                "external_memory_space_denied: Space {raw} is not authorized and opted in for external memory."
+            )));
+        }
+        if !out.contains(&sp) {
+            out.push(sp);
+        }
+    }
+    Ok(out)
+}
+
 /// Synthesizes the non-sensitive Space-scoped owner profile for `/mcp/external`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ExternalMemoryProfile;
@@ -83,6 +135,16 @@ pub(crate) struct ExternalMemoryProfileArgs {
     /// Optional project name to include its non-sensitive slice.
     #[garde(length(min = 1, max = 200))]
     project: Option<String>,
+    /// When `true`, synthesize across all caller-authorized opted-in Spaces (still excluding
+    /// sensitive, `health`, and `money` facts).
+    #[serde(default, rename = "allSpaces", alias = "all_spaces")]
+    #[garde(skip)]
+    all_spaces: bool,
+    /// Optional explicit list of Space IDs to synthesize across (every ID must be authorized and
+    /// opted in for external memory).
+    #[serde(default)]
+    #[garde(length(max = 64))]
+    spaces: Vec<i64>,
 }
 
 impl Tool for ExternalMemoryProfile {
@@ -94,7 +156,8 @@ impl Tool for ExternalMemoryProfile {
 
     fn description(&self) -> &'static str {
         "Read the synthesized non-sensitive owner profile (and optional project slice) for the \
-         selected opted-in Space. Sensitive, health, and money facts are always excluded."
+         selected opted-in Space, or across all opted-in Spaces when `allSpaces: true`. Sensitive, \
+         health, and money facts are always excluded."
     }
 
     async fn call(
@@ -102,18 +165,28 @@ impl Tool for ExternalMemoryProfile {
         ctx: &ToolContext,
         args: ExternalMemoryProfileArgs,
     ) -> Result<ToolOutput, ToolError> {
-        let (_caller, space) = require_inbound(ctx)?;
+        let (caller, space) = require_inbound(ctx)?;
+        let target_spaces =
+            resolve_read_spaces(ctx, caller, space, args.all_spaces, &args.spaces).await?;
         let facts = ctx
             .app
             .facts()
             .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
-        let safe_facts: Vec<_> = facts
-            .facts_in_space(None, Some(space))
-            .await
-            .map_err(fact_error)?
-            .into_iter()
-            .filter(is_external_readable_fact)
-            .collect();
+        let mut safe_facts = Vec::new();
+        let mut seen_ids = HashSet::new();
+        for &sp in &target_spaces {
+            for fact in facts
+                .facts_in_space(None, Some(sp))
+                .await
+                .map_err(fact_error)?
+                .into_iter()
+                .filter(is_external_readable_fact)
+            {
+                if seen_ids.insert(fact.id.clone()) {
+                    safe_facts.push(fact);
+                }
+            }
+        }
         let today = ctx
             .app
             .clock()
@@ -121,14 +194,17 @@ impl Tool for ExternalMemoryProfile {
             .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .date()
             .to_string();
+        let space_filter = (target_spaces.len() == 1).then(|| target_spaces[0].get());
         let rendered = build_prompt_profile_in_space(
             &safe_facts,
             args.project.as_deref(),
             &today,
-            Some(space.get()),
+            space_filter,
         );
+        let space_ids: Vec<i64> = target_spaces.iter().map(|s| s.get()).collect();
         ToolOutput::json(&json!({
             "space": space.get(),
+            "spaces": space_ids,
             "project": args.project,
             "profile": rendered.profile.body,
             "projectSlice": rendered.project_slice,
@@ -211,6 +287,16 @@ pub(crate) struct ExternalMemoryRecallArgs {
     /// Only pieces at or before this ISO date or instant.
     #[garde(length(max = 64))]
     until: Option<String>,
+    /// When `true`, search across all caller-authorized opted-in Spaces (still enforcing Gates
+    /// 1–4 in every Space).
+    #[serde(default, rename = "allSpaces", alias = "all_spaces")]
+    #[garde(skip)]
+    all_spaces: bool,
+    /// Optional explicit list of Space IDs to search across (every ID must be authorized and
+    /// opted in for external memory).
+    #[serde(default)]
+    #[garde(length(max = 64))]
+    spaces: Vec<i64>,
 }
 
 impl Tool for ExternalMemoryRecall {
@@ -221,8 +307,9 @@ impl Tool for ExternalMemoryRecall {
     }
 
     fn description(&self) -> &'static str {
-        "Search memory in the selected opted-in Space by words and meaning. Sensitive, health, \
-         and money facts are always excluded."
+        "Search memory in the selected opted-in Space (or across all opted-in Spaces when \
+         `allSpaces: true`) by words and meaning. Sensitive, health, and money facts are always \
+         excluded."
     }
 
     async fn call(
@@ -230,19 +317,9 @@ impl Tool for ExternalMemoryRecall {
         ctx: &ToolContext,
         args: ExternalMemoryRecallArgs,
     ) -> Result<ToolOutput, ToolError> {
-        let (_caller, space) = require_inbound(ctx)?;
-        let filter = Filter {
-            source: args.source.map(|kind| kind.as_str().to_owned()),
-            since: args.since.as_deref().and_then(read_bound),
-            until: args.until.as_deref().and_then(read_bound),
-            without_notes: false,
-            room: None,
-            space: Some(space),
-            exclude_sensitive_facts: true,
-            after_chat_message_id: None,
-            at_or_after_chat_ts: None,
-            allowed_fact_category: None,
-        };
+        let (caller, space) = require_inbound(ctx)?;
+        let target_spaces =
+            resolve_read_spaces(ctx, caller, space, args.all_spaces, &args.spaces).await?;
         let recall = ctx
             .app
             .recall()
@@ -251,41 +328,69 @@ impl Tool for ExternalMemoryRecall {
             .app
             .facts()
             .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
-        let scope = opensecond_core::memory::recall::ReadableScope::Space {
-            space,
-            room_cutoff: None,
-        };
-        let mut found = recall
-            .search(&args.q, args.limit, &filter, &scope)
-            .await
-            .map_err(ToolError::failed)?;
 
-        // Defense-in-depth Gate 4 post-filter for fact hits.
-        let safe_fact_ids: HashSet<String> = facts_service
-            .facts_in_space(None, Some(space))
-            .await
-            .map_err(fact_error)?
-            .into_iter()
-            .filter(is_external_readable_fact)
-            .map(|f| f.id)
-            .collect();
-        found.hits.retain(|hit| {
-            if hit.source != opensecond_core::memory::recall::source::FACT {
-                return true;
+        let mut merged_hits = Vec::new();
+        let mut seen_refs = HashSet::new();
+        let mut rendered_sections = Vec::new();
+
+        for &sp in &target_spaces {
+            let filter = Filter {
+                source: args.source.map(|kind| kind.as_str().to_owned()),
+                since: args.since.as_deref().and_then(read_bound),
+                until: args.until.as_deref().and_then(read_bound),
+                without_notes: false,
+                room: None,
+                space: Some(sp),
+                exclude_sensitive_facts: true,
+                after_chat_message_id: None,
+                at_or_after_chat_ts: None,
+                allowed_fact_category: None,
+            };
+            let scope = opensecond_core::memory::recall::ReadableScope::Space {
+                space: sp,
+                room_cutoff: None,
+            };
+            let mut found = recall
+                .search(&args.q, args.limit, &filter, &scope)
+                .await
+                .map_err(ToolError::failed)?;
+
+            // Defense-in-depth Gate 4 post-filter for fact hits in every Space.
+            let safe_fact_ids: HashSet<String> = facts_service
+                .facts_in_space(None, Some(sp))
+                .await
+                .map_err(fact_error)?
+                .into_iter()
+                .filter(is_external_readable_fact)
+                .map(|f| f.id)
+                .collect();
+            found.hits.retain(|hit| {
+                if hit.source != opensecond_core::memory::recall::source::FACT {
+                    return true;
+                }
+                let base = base_reference(&hit.reference);
+                !opensecond_core::memory::facts::SENSITIVE.iter().any(|cat| {
+                    base.starts_with(cat) && base.as_bytes().get(cat.len()) == Some(&b'/')
+                }) && safe_fact_ids.contains(base)
+            });
+
+            if !found.hits.is_empty() {
+                rendered_sections.push(render(&found));
             }
-            let base = base_reference(&hit.reference);
-            !opensecond_core::memory::facts::SENSITIVE
-                .iter()
-                .any(|cat| base.starts_with(cat) && base.as_bytes().get(cat.len()) == Some(&b'/'))
-                && safe_fact_ids.contains(base)
-        });
+            for hit in found.hits {
+                if seen_refs.insert((sp.get(), hit.source.clone(), hit.reference.clone())) {
+                    merged_hits.push((sp, hit));
+                }
+            }
+        }
 
-        let hits: Vec<_> = found
-            .hits
+        merged_hits.truncate(args.limit);
+        let hits: Vec<_> = merged_hits
             .iter()
-            .map(|hit| {
+            .map(|(sp, hit)| {
                 json!({
                     "id": hit.id,
+                    "space": sp.get(),
                     "source": hit.source,
                     "reference": hit.reference,
                     "at": hit.at.map(opensecond_core::memory::iso),
@@ -295,11 +400,13 @@ impl Tool for ExternalMemoryRecall {
                 })
             })
             .collect();
+        let space_ids: Vec<i64> = target_spaces.iter().map(|s| s.get()).collect();
         ToolOutput::json(&json!({
             "space": space.get(),
+            "spaces": space_ids,
             "query": args.q,
             "hits": hits,
-            "rendered": render(&found),
+            "rendered": rendered_sections.join("\n\n"),
         }))
     }
 }

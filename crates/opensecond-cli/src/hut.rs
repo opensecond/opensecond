@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use opensecond_api::auth::AuthStatus;
 use opensecond_api::chat::{ChatPage, HistoryQuery};
 use opensecond_api::connect::MachineIdentity;
+use opensecond_api::facts::FactsPage;
 use opensecond_api::health::Health;
 use opensecond_api::ids::DeviceId;
 use opensecond_api::ids::RoomId;
@@ -19,6 +20,7 @@ use opensecond_api::provisioning::{
     ProvisionRunSnapshot, ProvisionRunsPage, RenderProvisionRequest, RenderProvisionResponse,
 };
 use opensecond_api::runner::pairing::{RunnerCode, RunnersPage};
+use opensecond_api::spaces::SpacesPage;
 use opensecond_api::state::State;
 use opensecond_api::talk::{TalkReply, TalkRequest};
 use opensecond_api::task_page::TaskPage;
@@ -27,7 +29,7 @@ use opensecond_api::workspace::{
     StartMigrationRequest, TransferCodeRequest, TransferCodeResponse, WorkspaceMigrationEvent,
     WorkspaceMigrationJob,
 };
-use opensecond_client::{Client, Error, LiveEnd, StatePoll, StateReply};
+use opensecond_client::{Client, Error, LiveEnd, McpExternalReply, StatePoll, StateReply};
 use opensecond_identity::MachineId;
 
 /// A hut's server, as the commands use it.
@@ -140,6 +142,12 @@ pub(crate) trait Hut: Send + Sync {
         id: &str,
         api_token: Option<&str>,
     ) -> Result<DeleteProvisionRunResponse, Error>;
+    /// Every Space on this server, Personal Space first (`GET /api/spaces`).
+    fn spaces(&self) -> Result<SpacesPage, Error>;
+    /// Stored facts and trial rules (`GET /api/facts`).
+    fn facts(&self) -> Result<FactsPage, Error>;
+    /// Sends one raw JSON-RPC 2.0 MCP message to `POST /mcp/external` with an inbound token.
+    fn mcp_external(&self, token: &str, body: &[u8]) -> Result<McpExternalReply, Error>;
 }
 
 impl Hut for Client {
@@ -329,5 +337,17 @@ impl Hut for Client {
         api_token: Option<&str>,
     ) -> Result<DeleteProvisionRunResponse, Error> {
         Client::delete_provisioning_run(self, id, api_token)
+    }
+
+    fn spaces(&self) -> Result<SpacesPage, Error> {
+        Client::spaces(self)
+    }
+
+    fn facts(&self) -> Result<FactsPage, Error> {
+        Client::facts(self)
+    }
+
+    fn mcp_external(&self, token: &str, body: &[u8]) -> Result<McpExternalReply, Error> {
+        Client::mcp_external(self, token, body)
     }
 }
