@@ -248,6 +248,9 @@ pub fn agent_row(agent: &Agent, pending: u32) -> api::AgentRow {
         budget_spent_cents: agent.budget_spent_cents,
         budget: None,
         work_summary: None,
+        avatar: None,
+        accent: None,
+        last_active_at: None,
     }
 }
 

@@ -84,6 +84,7 @@ pub use opensecond_server_chat::refs;
 pub(crate) mod reply_files;
 pub use opensecond_server_tasks::report;
 pub(crate) mod room_asks;
+pub(crate) mod room_meta;
 pub use opensecond_server_chat::room_context;
 pub use opensecond_server_chat::room_notifications;
 pub mod room_target;

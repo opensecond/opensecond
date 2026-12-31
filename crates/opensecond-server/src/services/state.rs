@@ -705,7 +705,7 @@ impl StateService {
         let (thread, mut task_threads, rollups) = self
             .load_thread_rows(room, &all_rooms, &thread_stats, &plan, &mut chat)
             .await?;
-        let mut rows = self.room_rows(&snapshot, &plan, now);
+        let mut rows = self.room_rows(&snapshot, &plan, now).await;
         for row in &mut rows {
             if let Some(&extra) = rollups.get(&crate::convert::room_from_api(row.id)) {
                 row.unread = row.unread.saturating_add(extra);
@@ -909,6 +909,13 @@ impl StateService {
                 .copied()
                 .map(crate::services::agents::wire::work_summary_to_api);
         }
+        populate_agent_last_active_at_state(
+            &mut agents,
+            &rows,
+            &plan.issues,
+            &task_threads,
+            &name_to_id,
+        );
         let live_busy =
             live.is_some() || !queued.is_empty() || thread.as_ref().is_some_and(|t| t.running);
         let (
@@ -1166,9 +1173,9 @@ impl StateService {
         errors
     }
 
-    /// Every room's line for the switcher, in its order, with its project and its asks from
-    /// the board `plan`.
-    fn room_rows(
+    /// Every room's line for the switcher, in its order, with its project, asks, and unified
+    /// live/device/provider metadata.
+    async fn room_rows(
         &self,
         snapshot: &opensecond_db::Snapshot,
         plan: &crate::services::tasks::PlanState,
@@ -1194,6 +1201,26 @@ impl StateService {
             &plan.issues,
             today,
         );
+        let default_provider_driver = self
+            .sections
+            .ember_models
+            .default()
+            .await
+            .ok()
+            .flatten()
+            .map(|choice| choice.provider.as_str().to_owned());
+        crate::services::room_meta::enrich_room_rows(
+            &mut rows,
+            &crate::services::room_meta::RoomMetaContext {
+                live: &self.live,
+                room_targets: &self.sections.room_targets,
+                runners: &self.sections.runners,
+                threads: &[],
+                default_provider_driver: default_provider_driver.as_deref(),
+                now,
+            },
+        )
+        .await;
         sort_rooms(&mut rows);
         rows
     }
@@ -1274,6 +1301,21 @@ impl StateService {
                 .as_ref()
                 .map(|id| api::ids::ConfiguredAgentId::new(id.as_str())),
             can_report: false,
+            assigned_agent_id: None,
+            provider_driver: None,
+            project_name: None,
+            device_name: None,
+            device_online: None,
+            device_last_seen: None,
+            device_is_cloud: false,
+            branch: None,
+            worktree: false,
+            diff_added: None,
+            diff_removed: None,
+            diff_files: None,
+            pr_number: None,
+            pr_state: None,
+            settled: false,
         }
     }
 
@@ -1454,6 +1496,68 @@ fn snapshot_pins(snapshot: &opensecond_db::Snapshot) -> Vec<api::chat::PinnedMes
         .collect()
 }
 
+/// Updates `AgentRow::last_active_at` to the latest of each agent's DM room `last_at` and the
+/// latest `updated` / thread `last_at` of issues assigned to that agent.
+fn populate_agent_last_active_at_state(
+    agents: &mut [api::agents::AgentRow],
+    rows: &[RoomRow],
+    issues: &[api::tasks::Issue],
+    task_threads: &[api::task_thread::AnchorThread],
+    name_to_id: &BTreeMap<String, String>,
+) {
+    let room_last_at: BTreeMap<i64, api::time::Timestamp> = rows
+        .iter()
+        .filter_map(|r| r.last_at.as_ref().map(|ts| (r.id.get(), ts.clone())))
+        .collect();
+    let thread_last_by_task: BTreeMap<i64, api::time::Timestamp> = task_threads
+        .iter()
+        .filter_map(|t| t.last_at.as_ref().map(|ts| (t.task.get(), ts.clone())))
+        .collect();
+    let mut latest_by_agent: BTreeMap<String, api::time::Timestamp> = BTreeMap::new();
+    let bump = |map: &mut BTreeMap<String, api::time::Timestamp>,
+                agent_id: &str,
+                ts: &api::time::Timestamp| {
+        if let Some(existing) = map.get_mut(agent_id) {
+            if ts > existing {
+                existing.clone_from(ts);
+            }
+        } else {
+            map.insert(agent_id.to_owned(), ts.clone());
+        }
+    };
+    for issue in issues {
+        let Some(agent_id) =
+            crate::services::executions::resolve_agent_id(issue.agent.as_deref(), name_to_id)
+        else {
+            continue;
+        };
+        bump(&mut latest_by_agent, agent_id, &issue.updated);
+        if let Some(thread_room) = issue.thread_room
+            && let Some(ts) = room_last_at.get(&thread_room.get())
+        {
+            bump(&mut latest_by_agent, agent_id, ts);
+        }
+        if let Some(ts) = thread_last_by_task.get(&issue.id.get()) {
+            bump(&mut latest_by_agent, agent_id, ts);
+        }
+    }
+    for agent in agents {
+        let mut best = agent.last_active_at.clone();
+        if let Some(dm_id) = agent.dm_room_id.or(agent.room)
+            && let Some(ts) = room_last_at.get(&dm_id.get())
+            && best.as_ref().is_none_or(|cur| ts > cur)
+        {
+            best = Some(ts.clone());
+        }
+        if let Some(ts) = latest_by_agent.get(agent.id.as_str())
+            && best.as_ref().is_none_or(|cur| ts > cur)
+        {
+            best = Some(ts.clone());
+        }
+        agent.last_active_at = best;
+    }
+}
+
 /// Main first, then the rooms most recently talked in, then the rooms with nothing said by name.
 fn sort_rooms(rows: &mut [RoomRow]) {
     rows.sort_by(|a, b| {
@@ -1560,6 +1664,21 @@ mod tests {
             group_brief_updated_by: None,
             lead_agent_id: None,
             can_report: false,
+            assigned_agent_id: None,
+            provider_driver: None,
+            project_name: None,
+            device_name: None,
+            device_online: None,
+            device_last_seen: None,
+            device_is_cloud: false,
+            branch: None,
+            worktree: false,
+            diff_added: None,
+            diff_removed: None,
+            diff_files: None,
+            pr_number: None,
+            pr_state: None,
+            settled: false,
         }
     }
 

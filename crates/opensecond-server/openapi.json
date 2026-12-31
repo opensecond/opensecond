@@ -30774,6 +30774,31 @@
                 "type": "null"
               }
             ]
+          },
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional custom avatar slug or emoji for the unified list circle."
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional accent color token or hex string for `@mention` tinting."
+          },
+          "lastActiveAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp of the agent's most recent chat or thread activity (used for quiet-bot folding)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -65064,6 +65089,118 @@
           "canReport": {
             "type": "boolean",
             "description": "Whether the owner can report messages in this room to the configured `#ops` channel."
+          },
+          "assignedAgentId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConfiguredAgentId",
+                "description": "Optional bot/agent currently owning or assigned to this thread (`None` for direct model threads)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerDriver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "AI model provider family slug (`claude`, `openai`, `gemini`, `openrouter`, `ollama`) for direct threads."
+          },
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short project/repo folder label shown on unified list rows (e.g. `calico-billing`)."
+          },
+          "deviceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Execution device/machine label shown on unified list rows (e.g. `MacBook`, `Office PC`, `Cloud`)."
+          },
+          "deviceOnline": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the execution device is currently online, when known."
+          },
+          "deviceLastSeen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Last seen timestamp of the execution device when offline, when known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deviceIsCloud": {
+            "type": "boolean",
+            "description": "Whether the thread executes on the always-on server/Cloud host rather than a personal device."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Active git branch name when running in a repository workspace."
+          },
+          "worktree": {
+            "type": "boolean",
+            "description": "Whether the thread uses an isolated git worktree (\"Own copy\")."
+          },
+          "diffAdded": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Cumulative lines added in the active workspace diff, when known.",
+            "minimum": 0
+          },
+          "diffRemoved": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Cumulative lines removed in the active workspace diff, when known.",
+            "minimum": 0
+          },
+          "diffFiles": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Number of modified files in the active workspace diff, when known.",
+            "minimum": 0
+          },
+          "prNumber": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Linked pull request number (e.g. `412`), when known.",
+            "minimum": 0
+          },
+          "prState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked pull request state (`open`, `merged`, `closed`), when known."
+          },
+          "settled": {
+            "type": "boolean",
+            "description": "Whether this thread is settled/finished and belongs in the `Finished (N)` fold."
           }
         }
       },
@@ -70316,6 +70453,31 @@
               {
                 "$ref": "#/components/schemas/NotificationMode",
                 "description": "Default notification preference."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional custom avatar slug or emoji for the unified list circle."
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional accent color token or hex string for `@mention` tinting."
+          },
+          "lastActiveAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp",
+                "description": "Timestamp of the agent's most recent chat or thread activity (used for quiet-bot folding)."
               },
               {
                 "type": "null"

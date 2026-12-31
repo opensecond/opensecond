@@ -7739,6 +7739,10 @@ export interface components {
         AgentRoleTier: "chief" | "lead" | "specialist";
         /** @description The state's line for one agent (`agents` in `GET /api/state`). */
         AgentRow: {
+            /** @description Optional accent color token or hex string for `@mention` tinting. */
+            accent?: string | null;
+            /** @description Optional custom avatar slug or emoji for the unified list circle. */
+            avatar?: string | null;
             budget?: components["schemas"]["AgentBudgetSummary"] | null;
             /**
              * Format: int64
@@ -7770,6 +7774,7 @@ export interface components {
             homeSpace?: number;
             /** @description Its id. */
             id: components["schemas"]["ConfiguredAgentId"];
+            lastActiveAt?: components["schemas"]["Timestamp"] | null;
             /**
              * Format: int32
              * @description Maximum bounded Threads simultaneously `running` for this Agent (`1..=32`).
@@ -21491,10 +21496,35 @@ export interface components {
             /** @description The first of those, as one line: what to do. */
             ask?: string | null;
             askId?: components["schemas"]["TaskId"] | null;
+            assignedAgentId?: components["schemas"]["ConfiguredAgentId"] | null;
+            /** @description Active git branch name when running in a repository workspace. */
+            branch?: string | null;
             /** @description The assistant is working there now. */
             busy: boolean;
             /** @description Whether the owner can report messages in this room to the configured `#ops` channel. */
             canReport?: boolean;
+            /** @description Whether the thread executes on the always-on server/Cloud host rather than a personal device. */
+            deviceIsCloud?: boolean;
+            deviceLastSeen?: components["schemas"]["Timestamp"] | null;
+            /** @description Execution device/machine label shown on unified list rows (e.g. `MacBook`, `Office PC`, `Cloud`). */
+            deviceName?: string | null;
+            /** @description Whether the execution device is currently online, when known. */
+            deviceOnline?: boolean | null;
+            /**
+             * Format: int32
+             * @description Cumulative lines added in the active workspace diff, when known.
+             */
+            diffAdded?: number | null;
+            /**
+             * Format: int32
+             * @description Number of modified files in the active workspace diff, when known.
+             */
+            diffFiles?: number | null;
+            /**
+             * Format: int32
+             * @description Cumulative lines removed in the active workspace diff, when known.
+             */
+            diffRemoved?: number | null;
             /** @description What it is doing, one line, while busy. */
             doing?: string | null;
             /** @description The people from outside its Space let into it. */
@@ -21530,7 +21560,20 @@ export interface components {
             notifications?: components["schemas"]["RoomNotificationPrefs"] | null;
             parent?: components["schemas"]["RoomId"] | null;
             pausedUntil?: components["schemas"]["Day"] | null;
+            /**
+             * Format: int64
+             * @description Linked pull request number (e.g. `412`), when known.
+             */
+            prNumber?: number | null;
             project?: components["schemas"]["ProjectId"] | null;
+            /** @description Short project/repo folder label shown on unified list rows (e.g. `calico-billing`). */
+            projectName?: string | null;
+            /** @description AI model provider family slug (`claude`, `openai`, `gemini`, `openrouter`, `ollama`) for direct threads. */
+            providerDriver?: string | null;
+            /** @description Linked pull request state (`open`, `merged`, `closed`), when known. */
+            prState?: string | null;
+            /** @description Whether this thread is settled/finished and belongs in the `Finished (N)` fold. */
+            settled?: boolean;
             /**
              * Format: int64
              * @description Its Space (ADR 0045; `1`: the Personal Space).
@@ -21554,6 +21597,8 @@ export interface components {
              *     out when none is named.
              */
             working?: string[];
+            /** @description Whether the thread uses an isolated git worktree ("Own copy"). */
+            worktree?: boolean;
         };
         /**
          * @description One of: created, updated, archived, restored, deleted. A newer server may send another word; clients keep it as it is.
@@ -23468,10 +23513,14 @@ export interface components {
         };
         /** @description Compact non-secret summary of a visible agent folded into `GET /api/sync?includeSummaries=true`. */
         SyncAgentSummary: {
+            /** @description Optional accent color token or hex string for `@mention` tinting. */
+            accent?: string | null;
             /** @description Agent id. */
             agentId: components["schemas"]["ConfiguredAgentId"];
             /** @description Live availability status. */
             availabilityStatus: components["schemas"]["AgentAvailabilityStatus"];
+            /** @description Optional custom avatar slug or emoji for the unified list circle. */
+            avatar?: string | null;
             /** @description Deduplicated non-secret capability tags (`tool:<name>`, `mcp:<name>`, `channel:<kind>`, `worker_shell`). */
             capabilities?: string[];
             /** @description Whether the agent is enabled. */
@@ -23481,6 +23530,7 @@ export interface components {
              * @description Owning Space id.
              */
             homeSpaceId: number;
+            lastActiveAt?: components["schemas"]["Timestamp"] | null;
             /** @description Human-readable model/compute label (no secrets or credentials). */
             modelLabel?: string | null;
             /** @description Display name. */
