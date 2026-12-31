@@ -20,10 +20,10 @@ use opensecond_db::{
 };
 use opensecond_plugin_memory::MemoryPlugin;
 pub use opensecond_plugin_memory::{
-    EMBED_MARK, EmbedError, Embedder, Forgotten, HttpEmbedder, MAX_PER_PASS, MemoryStorageError,
-    NoEmbedder, RECALL_EVERY, RecallError, RecallIndexBatch, RecallParts, RecallService,
-    RecallStorage, RecallTaskLineRecord, RecallTaskRecord, RecallTranscriptOffset, SLICE_BYTES,
-    SaidRecord,
+    EMBED_MARK, EmbedError, Embedder, Forgotten, HttpEmbedder, HttpRecallReranker, MAX_PER_PASS,
+    MemoryStorageError, NoEmbedder, NoReranker, RECALL_EVERY, RecallError, RecallIndexBatch,
+    RecallParts, RecallReranker, RecallService, RecallStorage, RecallTaskLineRecord,
+    RecallTaskRecord, RecallTranscriptOffset, RerankedText, SLICE_BYTES, SaidRecord,
 };
 
 use crate::services::facts::FactService;

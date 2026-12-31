@@ -822,6 +822,18 @@ pub struct RecallConfig {
         value_name = "NAME"
     )]
     pub embed_model: Option<String>,
+    /// A cross-encoder reranker's OpenAI/Cohere-style endpoint (`http://127.0.0.1:18996`,
+    /// serving `POST /v1/rerank`), for Stage-2 neural reranking of recall hits and calibrated
+    /// abstention on turn-context episodes. None: recall uses Stage-1 hybrid ranking only.
+    #[arg(long = "rerank-url", env = "OPENSECOND_RERANK_URL", value_name = "URL")]
+    pub rerank_url: Option<String>,
+    /// The model name to pass to the Stage-2 reranker endpoint (defaults to `bge-reranker-v2-m3`).
+    #[arg(
+        long = "rerank-model",
+        env = "OPENSECOND_RERANK_MODEL",
+        value_name = "NAME"
+    )]
+    pub rerank_model: Option<String>,
     /// A folder of agent session transcripts (`.jsonl` files, in a folder per project) for
     /// recall to index. None: none are indexed.
     #[arg(

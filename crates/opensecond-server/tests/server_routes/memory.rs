@@ -1348,3 +1348,181 @@ async fn task_history_sync_skips_bookkeeping_lines_and_advances_mark() {
     assert_eq!(found.hits.len(), 1);
     assert_eq!(found.hits[0].text, "Real finding recorded");
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    clippy::disallowed_methods,
+    reason = "end-to-end Stage-2 reranker, 2-hop bridge expansion, abstention, and Space-isolation test"
+)]
+async fn recall_reranker_reorders_expands_two_hop_and_abstains_without_leaking_spaces() {
+    use axum::{Json, Router, routing::post};
+    use opensecond_server::services::recall::{HttpRecallReranker, RecallReranker};
+
+    // Mock OpenAI/Cohere-compatible /v1/rerank server:
+    // - boosts the document containing "Zurich" for queries mentioning "Dr. Elena Vasquez"
+    // - returns low logits (<-10) for queries containing "unanswerable" to trigger abstention.
+    let app = Router::new().route(
+        "/v1/rerank",
+        post(|Json(body): Json<Value>| async move {
+            let query = body
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let docs = body
+                .get("documents")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let results: Vec<Value> = docs
+                .iter()
+                .enumerate()
+                .map(|(index, doc)| {
+                    let text = doc.as_str().unwrap_or_default();
+                    let score = if query.contains("unanswerable") {
+                        -11.0
+                    } else if text.contains("Zurich") {
+                        5.2
+                    } else if text.contains("Solstice") {
+                        2.1
+                    } else {
+                        -5.5
+                    };
+                    json!({ "index": index, "relevance_score": score })
+                })
+                .collect();
+            Json(json!({ "results": results }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = tokio::spawn(async move {
+        drop(axum::serve(listener, app).await);
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let (db, base_service, _facts) = recall(dir.path(), Arc::new(NoEmbedder)).await;
+    let reranker = Arc::new(
+        HttpRecallReranker::new(
+            &format!("http://{addr}"),
+            Some("bge-reranker-v2-m3".to_owned()),
+        )
+        .unwrap(),
+    );
+    let service = base_service.with_reranker(reranker as Arc<dyn RecallReranker>);
+    assert_eq!(
+        service.reranker_name().as_deref(),
+        Some("bge-reranker-v2-m3")
+    );
+
+    let at = |minute: i64| jiff::Timestamp::from_second(1_796_000_000 + minute * 60).unwrap();
+    // Create a second isolated Space + Room to guarantee 2-hop expansion never crosses Spaces.
+    let other_space = db
+        .spaces()
+        .create(
+            &opensecond_db::NewSpace {
+                name: "Isolated Lab".to_owned(),
+                ..opensecond_db::NewSpace::default()
+            },
+            at(0),
+        )
+        .await
+        .unwrap();
+    let other_room = db
+        .rooms()
+        .create_owner_in_space("Secret Room", None, other_space.id, at(0))
+        .await
+        .unwrap();
+
+    // Personal Space:
+    // - Hop 1 connects Dr. Elena Vasquez -> Project Solstice
+    // - Hop 2 connects Project Solstice -> Zurich (no mention of Elena!)
+    // - Distractor mentions Elena repeatedly but has no headquarters answer
+    for (n, text) in [
+        "Dr. Elena Vasquez leads Project Solstice for our astronomy group.",
+        "Project Solstice headquarters is located in Zurich near the lake.",
+        "Dr. Elena Vasquez sent a quick reminder about Dr. Elena Vasquez's calendar.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        db.messages()
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: text.to_owned(),
+                    reply_to: None,
+                },
+                at(i64::try_from(n).unwrap()),
+            )
+            .await
+            .unwrap();
+    }
+    // Separate Space: mentions Project Solstice + secret token — must NEVER leak into Personal!
+    db.messages()
+        .append(
+            NewMessage {
+                room: other_room.id,
+                author: Author::User,
+                text: "Project Solstice classified secret vault in Zurich OTHER_SPACE_LEAK"
+                    .to_owned(),
+                reply_to: None,
+            },
+            at(10),
+        )
+        .await
+        .unwrap();
+
+    service.index().await.unwrap();
+    let personal_scope = opensecond_core::memory::recall::ReadableScope::Space {
+        space: opensecond_core::SpaceId::PERSONAL,
+        room_cutoff: None,
+    };
+
+    // 1) 2-hop bridge expansion + Stage-2 reranking surfaces the Zurich Hop-2 doc at #1,
+    //    and strictly excludes OTHER_SPACE_LEAK!
+    let found = service
+        .search(
+            "Where is Dr. Elena Vasquez project located?",
+            5,
+            &Filter::default(),
+            &personal_scope,
+        )
+        .await
+        .unwrap();
+    assert_ne!(found.hits.len(), 0);
+    assert!(
+        found.hits[0].text.contains("Zurich"),
+        "expected Hop-2 Zurich doc ranked #1 by Stage-2 reranker, got: {:?}",
+        found.hits.iter().map(|d| &d.text).collect::<Vec<_>>()
+    );
+    assert!(
+        found
+            .hits
+            .iter()
+            .all(|d| !d.text.contains("OTHER_SPACE_LEAK")),
+        "2-hop expansion must never leak across Space boundaries"
+    );
+
+    // 2) Turn-context episode search with unanswerable query abstains cleanly via Stage-2.
+    let abstained = service
+        .search_episodes(&EpisodeQuery {
+            query: "unanswerable Dr. Elena Vasquez".to_owned(),
+            limit: 5,
+            sources: vec!["chat".to_owned()],
+            budget: std::time::Duration::from_millis(500),
+            embed_budget: std::time::Duration::from_millis(100),
+            scope: personal_scope,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        abstained.hits.len(),
+        0,
+        "expected calibrated post-rerank abstention to suppress hits, got: {:?}",
+        abstained.hits
+    );
+
+    srv.abort();
+}
