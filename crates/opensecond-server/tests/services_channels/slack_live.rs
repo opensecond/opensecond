@@ -16,6 +16,9 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use jiff::SignedDuration;
 use opensecond_core::messaging::slack::SlackMessage;
+use opensecond_plugin_messaging::{MESSAGING_PLUGIN_ID, PluginSlackStorage, SlackStorage as _};
+use opensecond_plugin_sdk::PluginStoreHandle;
+use opensecond_server::plugins::DbPluginStorage;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
 use tokio_tungstenite::tungstenite::Message;
@@ -156,7 +159,9 @@ async fn kept(kit: &Kit, id: &str) -> SlackMessage {
     let db = opensecond_db::Database::connect(&kit.app.url)
         .await
         .unwrap();
-    let store = db.slack();
+    let store = PluginSlackStorage::new(PluginStoreHandle::new(Arc::new(DbPluginStorage::new(
+        db.plugin_store(MESSAGING_PLUGIN_ID).unwrap(),
+    ))));
     until(|| {
         let store = store.clone();
         async move { store.get(id).await.unwrap().is_some() }
@@ -208,8 +213,11 @@ async fn a_live_message_is_acknowledged_at_once_and_kept() {
     let db = opensecond_db::Database::connect(&kit.app.url)
         .await
         .unwrap();
-    assert!(db.slack().get("n-acme").await.unwrap().is_none());
-    assert!(db.slack().get("n-beta").await.unwrap().is_some());
+    let store = PluginSlackStorage::new(PluginStoreHandle::new(Arc::new(DbPluginStorage::new(
+        db.plugin_store(MESSAGING_PLUGIN_ID).unwrap(),
+    ))));
+    assert!(store.get("n-acme").await.unwrap().is_none());
+    assert!(store.get("n-beta").await.unwrap().is_some());
     // One socket per workspace, however often the workspaces are connected again.
     assert_eq!(kit.slack.calls("apps.connections.open").len(), 1);
 }

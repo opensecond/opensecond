@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use opensecond_plugin_sdk::send_oks::{self, ChatOk, SendOks, TextOk};
 
 use super::{Guard, GuardError};
-use crate::services::messaging::guard::{Card, CardAnswer};
+use opensecond_plugin_messaging::guard::{Card, CardAnswer};
 
 /// What the owner's tap came to, as the app shows it on the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

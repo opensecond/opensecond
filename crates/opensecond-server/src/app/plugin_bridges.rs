@@ -25,6 +25,7 @@ use opensecond_plugin_family::{
     FamilyHostBridge, FamilyStorageError, FamilyTalkError, FamilyThemeError, FamilyThemePort,
 };
 use opensecond_plugin_health::{HealthActivitySink, HealthStorageError};
+use opensecond_plugin_messaging::news::NEWS_WAKES;
 use opensecond_plugin_notes::{NoteRecallBridge, NoteStorageError};
 use opensecond_plugin_routines::{
     PluginRoutineStorage, QUIET_KEY, Quiet, Routine, RoutineControlBridge, RoutineEventBridge,
@@ -40,7 +41,6 @@ use crate::services::activity::ActivityLog;
 use crate::services::connections::ConnectionService;
 use crate::services::live::LiveHub;
 use crate::services::meeting_prep::MeetingPrep;
-use crate::services::messaging::news::NEWS_WAKES;
 use crate::services::presence::Presence;
 use crate::services::recall::RecallService;
 use crate::services::talk::{Said, TalkError, TalkService};
@@ -430,7 +430,16 @@ impl RoutineControlBridge for KernelRoutineControl {
     fn set_news_wakes(&self, on: bool) -> BoxFuture<'_, Result<(), RoutineStorageError>> {
         Box::pin(async move {
             let db_key = SettingKey::<bool>::new(NEWS_WAKES.name());
+            let plugin_key = SettingKey::<bool>::named(format!(
+                "plugin:{}:{}",
+                opensecond_plugin_messaging::MESSAGING_PLUGIN_ID,
+                NEWS_WAKES.name()
+            ));
             self.routines.set_switch_key(NEWS_WAKES.name(), on).await?;
+            self.settings
+                .set(&plugin_key, &on)
+                .await
+                .map_err(|err| RoutineStorageError(err.to_string()))?;
             self.settings
                 .set(&db_key, &on)
                 .await

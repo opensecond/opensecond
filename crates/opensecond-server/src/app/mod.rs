@@ -6,14 +6,16 @@ mod deps;
 mod kernels;
 mod plugin_accessors;
 mod plugin_bridges;
+mod plugin_bridges_w23;
 mod plugins;
 mod router;
 mod wiring;
 
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
-pub use deps::{Dependencies, GuardDeps};
+pub use deps::{Dependencies, GuardDeps, PersonalDependencies};
 pub(crate) use kernels::Inner;
+pub use plugin_bridges_w23::intake_router;
 pub use router::router;
 
 use crate::services::scheduled_messages::ScheduledMessagesService;

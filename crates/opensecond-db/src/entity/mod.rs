@@ -18,9 +18,13 @@ pub(crate) mod approval_policy;
 pub(crate) mod approval_request;
 pub(crate) mod approval_slack_post;
 pub(crate) mod approver;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod call;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod call_hint;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod call_line;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod chrome_device;
 pub(crate) mod compute_policy;
 pub(crate) mod compute_target_health;
@@ -64,7 +68,6 @@ pub(crate) mod live_activity_start_token;
 pub(crate) mod log_line;
 pub(crate) mod machine_latest;
 pub(crate) mod machine_point;
-pub(crate) mod mail_message;
 pub(crate) mod mark;
 pub(crate) mod message;
 pub(crate) mod message_block;
@@ -106,7 +109,6 @@ pub(crate) mod secret_link;
 pub(crate) mod session;
 pub(crate) mod setting;
 pub(crate) mod sidecar_vector;
-pub(crate) mod slack_message;
 pub(crate) mod space;
 pub(crate) mod space_binding;
 pub(crate) mod space_compute_config;
@@ -118,7 +120,5 @@ pub(crate) mod thread_delegation_group;
 pub(crate) mod transcript_offset;
 pub(crate) mod trusted_requester;
 pub(crate) mod usage;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod voice_note;
-pub(crate) mod wa_chat;
-pub(crate) mod wa_msg;
-pub(crate) mod wa_sent;

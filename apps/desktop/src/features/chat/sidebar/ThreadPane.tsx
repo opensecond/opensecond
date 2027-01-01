@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { isMissingRoute } from "@/api/client.ts";
 import type {
   ChatFile,
@@ -27,6 +27,9 @@ import {
   useToast,
 } from "@/design-system/index.ts";
 import { copyToClipboard } from "@/features/phase3Data.ts";
+import { BROWSER_PAGE_ROUTE_ID, isBrowserPluginEnabled, navigateToBrowserRoute } from "@/plugins/browser/index.ts";
+import { isCloudVmPluginEnabled } from "@/plugins/cloudVm/index.ts";
+import { getDesktopKernel, getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import {
   createInitialSessionState,
@@ -962,7 +965,18 @@ export function ThreadPane({
   }, [fetchedTask, thread.kind, thread.planSteps]);
 
   const outputs = useMemo(() => collectThreadOutputs(fetchedTask, thread), [fetchedTask, thread]);
-  const liveScreenTarget = useMemo(() => resolveDesktopLiveScreen(state), [state]);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const cloudVmEnabled = useMemo(() => {
+    void kernelVersion;
+    return getDesktopKernel() === null || isCloudVmPluginEnabled();
+  }, [kernelVersion]);
+  const liveScreenTarget = useMemo(() => {
+    void kernelVersion;
+    return resolveDesktopLiveScreen(state, {
+      browserEnabled: isBrowserPluginEnabled(),
+      cloudVmEnabled,
+    });
+  }, [cloudVmEnabled, kernelVersion, state]);
 
   const matchingApproval = useMemo(() => {
     if (!approvals?.length || thread.taskId == null) return null;
@@ -1223,9 +1237,10 @@ export function ThreadPane({
   const handleOpenLiveScreen = async () => {
     if (!liveScreenTarget) return;
     if (liveScreenTarget.kind === "browser") {
-      store.getState().navigate({ kind: "browser" });
+      navigateToBrowserRoute(store.getState().navigate, BROWSER_PAGE_ROUTE_ID);
       return;
     }
+    if (!cloudVmEnabled) return;
     let snapshot = fallbackCloudVmSnapshot(liveScreenTarget.vmId, liveScreenTarget.hostname);
     const client = liveClient();
     if (client) {
@@ -2125,7 +2140,7 @@ export function ThreadPane({
         </div>
       </div>
 
-      {liveScreenOpen && liveScreenVm && (
+      {cloudVmEnabled && liveScreenOpen && liveScreenVm && (
         <Suspense fallback={null}>
           {(() => {
             const client = store.getState().getClient();

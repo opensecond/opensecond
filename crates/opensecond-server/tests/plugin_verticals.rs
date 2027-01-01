@@ -37,10 +37,10 @@ use opensecond_plugin_health::dto::{
 };
 use opensecond_plugin_health::{HealthProject, WalkTaskError, WalkTasks};
 use opensecond_plugin_sdk::TurnContextInput;
+use opensecond_server::app::PersonalDependencies;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
-use opensecond_server::services::personal::PersonalDependencies;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;

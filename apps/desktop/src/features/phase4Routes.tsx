@@ -3,7 +3,6 @@ import type { DesktopRoute } from "@/app/routes.ts";
 import type { ThemePage } from "@/design-system/theme/types.ts";
 import type { HutStatusSnapshot } from "@/shared/ipc.ts";
 
-const BrowserPage = lazy(() => import("@/plugins/browser/DesktopBrowserPage.tsx").then((m) => ({ default: m.DesktopBrowserPage })));
 const ConnectionsPage = lazy(() => import("./connections/ConnectionsPage.tsx").then((m) => ({ default: m.ConnectionsPage })));
 const PeoplePage = lazy(() => import("./people/PeoplePage.tsx").then((m) => ({ default: m.PeoplePage })));
 const NodeDetailsView = lazy(() => import("./chat/NodeDetailsView.tsx").then((m) => ({ default: m.NodeDetailsView })));
@@ -100,8 +99,6 @@ export function renderPhase4Route(route: DesktopRoute, ctx: Phase4RouteContext):
       );
     case "connections":
       return <ConnectionsPage />;
-    case "browser":
-      return <BrowserPage />;
     default:
       return null;
   }

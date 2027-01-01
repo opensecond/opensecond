@@ -1,16 +1,18 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { CloudVmSnapshot, MacStatus, MachinesPage, ProvisionRunSnapshot, RunnerRow } from "@/api/types.ts";
 import { Badge, Button, Card, CardBody, EmptyState, Icon, cn } from "@/design-system/index.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
-import { CloudVmCard } from "@opensecond/ext-cloud-vm/desktop";
 import { PREVIEW_MACHINES, PREVIEW_RUNNERS } from "@/features/phase4PreviewData.ts";
 import { isSingleLocalDevice, resolveHomeDeviceId, resolveMachineRole } from "@/features/settings/hutRole.ts";
+import { isCloudVmPluginEnabled } from "@/plugins/cloudVm/index.ts";
+import { getDesktopKernel, getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddHutDialog } from "./AddHutDialog.tsx";
 import { HutCard } from "./HutCard.tsx";
 
 const LazyMoveServerDialog = lazy(() => import("./MoveServerDialog.tsx").then((m) => ({ default: m.MoveServerDialog })));
 const LazyCloudProvisionerDialog = lazy(() => import("./CloudProvisionerDialog.tsx").then((m) => ({ default: m.CloudProvisionerDialog })));
+const LazyCloudVmCard = lazy(() => import("@opensecond/ext-cloud-vm/desktop").then((m) => ({ default: m.CloudVmCard })));
 const LazyLiveScreenModal = lazy(() => import("@opensecond/ext-cloud-vm/desktop").then((m) => ({ default: m.LiveScreenModal })));
 
 /** Compute plane (Machines): this computer's role, paired hosts, hardware telemetry, and runner pairing. */
@@ -23,6 +25,11 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const primaryUrl = useWorkspace((s) => s.primaryUrl);
   const fallbackUrl = useWorkspace((s) => s.fallbackUrl);
   const hutStatus = useWorkspace((s) => s.hutStatus);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const cloudVmEnabled = useMemo(() => {
+    void kernelVersion;
+    return getDesktopKernel() === null || isCloudVmPluginEnabled();
+  }, [kernelVersion]);
 
   const [page, setPage] = useState<MachinesPage | null>(() => (connectionMode === "preview" ? PREVIEW_MACHINES : null));
   const [runners, setRunners] = useState<readonly RunnerRow[]>(() => (connectionMode === "preview" ? PREVIEW_RUNNERS : []));
@@ -55,7 +62,7 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
       client.listRunners(),
       client.getMacStatus(),
       client.listProvisionRuns(),
-      client.listCloudVms(),
+      cloudVmEnabled ? client.listCloudVms() : Promise.resolve({ vms: [] }),
     ]);
     if (machinesRes.status === "fulfilled") {
       setPage(machinesRes.value);
@@ -73,10 +80,13 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
     if (runsRes.status === "fulfilled" && Array.isArray(runsRes.value?.runs)) {
       setProvisionRuns(runsRes.value.runs);
     }
-    if (cloudVmsRes.status === "fulfilled" && Array.isArray(cloudVmsRes.value?.vms)) {
+    if (!cloudVmEnabled) {
+      setCloudVms([]);
+      setLiveScreenVm(null);
+    } else if (cloudVmsRes.status === "fulfilled" && Array.isArray(cloudVmsRes.value?.vms)) {
       setCloudVms(cloudVmsRes.value.vms);
     }
-  }, [connectionMode, store]);
+  }, [cloudVmEnabled, connectionMode, store]);
 
   const handleWakeCloudVm = useCallback(
     async (id: string) => {
@@ -351,27 +361,29 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
           </Card>
         )}
 
-        {cloudVms.length > 0 && (
+        {cloudVmEnabled && cloudVms.length > 0 && (
           <section data-testid="huts-cloud-vms" className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-micro font-semibold uppercase tracking-[0.04em] text-[var(--eh-text-faint)]">Cloud VMs</span>
               <span className="text-caption text-[var(--eh-text-muted)]">{cloudVms.length} managed</span>
             </div>
             <div className="flex flex-col gap-2.5">
-              {cloudVms.map((vm) => (
-                <CloudVmCard
-                  key={vm.id}
-                  vm={vm}
-                  busy={cloudVmBusyId === vm.id}
-                  onWake={(id) => {
-                    handleWakeCloudVm(id).catch(() => undefined);
-                  }}
-                  onSleep={(id, mode) => {
-                    handleSleepCloudVm(id, mode).catch(() => undefined);
-                  }}
-                  onOpenScreen={(selected) => setLiveScreenVm(selected)}
-                />
-              ))}
+              <Suspense fallback={null}>
+                {cloudVms.map((vm) => (
+                  <LazyCloudVmCard
+                    key={vm.id}
+                    vm={vm}
+                    busy={cloudVmBusyId === vm.id}
+                    onWake={(id) => {
+                      handleWakeCloudVm(id).catch(() => undefined);
+                    }}
+                    onSleep={(id, mode) => {
+                      handleSleepCloudVm(id, mode).catch(() => undefined);
+                    }}
+                    onOpenScreen={(selected) => setLiveScreenVm(selected)}
+                  />
+                ))}
+              </Suspense>
             </div>
           </section>
         )}
@@ -465,7 +477,7 @@ export function HutsPage({ embedded = false }: { embedded?: boolean } = {}) {
           />
         </Suspense>
       )}
-      {liveScreenVm && (
+      {cloudVmEnabled && liveScreenVm && (
         <Suspense fallback={null}>
           {(() => {
             const client = store.getState().getClient();

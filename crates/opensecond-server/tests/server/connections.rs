@@ -185,11 +185,23 @@ pub(crate) async fn connections_are_one_list_and_every_call_goes_through_the_gat
     let app = TestApp::new().await;
     let session = app.sign_in().await;
     let db = Database::connect(&app.url).await.unwrap();
-    let profile = db
-        .chrome()
-        .insert("work", "Work", "hash-1", app.clock_now())
-        .await
-        .unwrap();
+    let chrome_store = opensecond_plugin_hands::PluginChromeProfileStore::new(
+        opensecond_plugin_sdk::PluginStoreHandle::new(std::sync::Arc::new(
+            opensecond_server::plugins::DbPluginStorage::new(
+                db.plugin_store(opensecond_plugin_hands::HANDS_PLUGIN_ID)
+                    .unwrap(),
+            ),
+        )),
+    );
+    let profile = opensecond_plugin_hands::ChromeProfileStore::insert(
+        &chrome_store,
+        "work",
+        "Work",
+        "hash-1",
+        app.clock_now(),
+    )
+    .await
+    .unwrap();
     let chrome_id = format!("chrome:{}", profile.id);
     let office: SpaceView = app
         .call(
@@ -381,7 +393,9 @@ pub(crate) async fn connections_are_one_list_and_every_call_goes_through_the_gat
         .read_as();
     assert_eq!(group(&tightened, "pay"), GroupPolicy::Never);
     assert_eq!(group(&tightened, "change"), GroupPolicy::Ask);
-    db.chrome().set_token(profile.id, "hash-2").await.unwrap();
+    opensecond_plugin_hands::ChromeProfileStore::set_token(&chrome_store, profile.id, "hash-2")
+        .await
+        .unwrap();
     let after: ConnectionView = app.call(Call::get(&one).token(&session)).await.read_as();
     assert_eq!(
         group(&after, "change"),

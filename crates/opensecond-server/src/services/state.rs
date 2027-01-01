@@ -18,13 +18,17 @@ use opensecond_db::{
     RoomLine, RoomStore, SnapshotStore, SuggestedReplyStore,
 };
 
+use opensecond_plugin_calls::{CALLS_PLUGIN_ID, CallService};
+use opensecond_plugin_hands::{BrowserService, HANDS_PLUGIN_ID};
+use opensecond_plugin_provisioning::CloudVmService;
+use opensecond_plugin_screen::LiveScreenService;
+use opensecond_plugin_voice::VoiceService;
+
 use crate::config::AuthMode;
 use crate::convert::{device_to_api, room_to_api, timestamp_to_api};
 use crate::services::accounts::AccountService;
 use crate::services::auth::{AuthError, AuthService};
 use crate::services::awareness::AwarenessService;
-use crate::services::browser::BrowserService;
-use crate::services::calls::CallService;
 use crate::services::chat::{chat_lines, one_line};
 use crate::services::context::ContextService;
 use crate::services::display::DisplayService;
@@ -36,7 +40,6 @@ use crate::services::runners::RunnerService;
 use crate::services::settings_build::BuildService;
 use crate::services::theme::ThemeService;
 use crate::services::threads::{ThreadError, ThreadService};
-use crate::services::voice::VoiceService;
 use crate::services::wake::WakeService;
 
 /// Characters of a room's last message shown in the switcher.
@@ -146,9 +149,9 @@ pub struct Sections {
     /// `queued` and `busySendMode`: the open room's queued messages and busy send setting.
     pub talk: crate::services::talk::TalkService,
     /// `cloudVms`: additive summary of managed zero-open-ports cloud VMs.
-    pub cloud_vm: crate::services::cloud_vm::CloudVmService,
+    pub cloud_vm: CloudVmService,
     /// `liveScreen`: additive summary of open live-screen sessions.
-    pub live_screen: crate::services::live_screen::LiveScreenService,
+    pub live_screen: LiveScreenService,
     /// Report to Ops host bridge used to populate `RoomRow::can_report`.
     pub ops_host: Arc<crate::plugins::KernelOpsHost>,
 }
@@ -600,11 +603,29 @@ impl StateService {
                     self.sections.accounts.assistant(),
                     self.sections.voice.ready(),
                     self.sections.voice.last_call(),
-                    self.sections.calls.recording(),
+                    async {
+                        if self
+                            .app()
+                            .is_some_and(|a| a.plugins().is_plugin_enabled(CALLS_PLUGIN_ID))
+                        {
+                            self.sections.calls.recording().await
+                        } else {
+                            Ok(None)
+                        }
+                    },
                     self.sections.health_reader.sync_snapshot(),
                     self.health_now(),
                     self.sections.browser.summary(),
-                    self.sections.browser.chrome().summary(),
+                    async {
+                        if self
+                            .app()
+                            .is_some_and(|a| a.plugins().is_plugin_enabled(HANDS_PLUGIN_ID))
+                        {
+                            self.sections.browser.chrome().summary().await
+                        } else {
+                            Ok(Vec::new())
+                        }
+                    },
                     self.sections.cloud_vm.state_summary(),
                     self.sections.live_screen.state_summary(),
                 )

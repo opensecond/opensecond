@@ -27,10 +27,10 @@ use opensecond_api::provisioning::{
 };
 use opensecond_core::workspace_transfer::parse_transfer_code;
 use opensecond_db::{Database, SettingKey};
+use opensecond_plugin_provisioning::ProvisioningConfig;
 use opensecond_provisioner::OrchestratorConfig;
 use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::provisioning::ProvisioningConfig;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -524,7 +524,7 @@ async fn assert_secrets_absent_from_db(app: &TestApp, secrets: &[&str]) {
     let db = Database::connect(&app.url).await.unwrap();
     let stored: Option<Value> = db
         .settings()
-        .get(&SettingKey::new("provisioningRuns"))
+        .get(&SettingKey::new("plugin:provisioning:provisioningRuns"))
         .await
         .unwrap();
     db.close().await.unwrap();

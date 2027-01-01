@@ -13,9 +13,14 @@ use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::messaging::voice::{SeenNote, VoiceSource};
 use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{ManualClock, RoomId};
-use opensecond_db::messaging::Outcome;
-use opensecond_db::{Database, NewBoundedThread};
+use opensecond_db::{Database, NewBoundedThread, PluginMigrationInput};
+use opensecond_plugin_messaging::{
+    MESSAGING_PLUGIN_ID, MessagingPlugin, PluginVoiceNoteStorage, VoiceNoteOutcome,
+    VoiceNoteStorage as _,
+};
 use opensecond_plugin_notes::{MemoryNoteStorage, NoteService, NoteStorage as _, OwnerNoteSave};
+use opensecond_plugin_sdk::{OpenSecondPlugin as _, PluginStoreHandle};
+use opensecond_server::plugins::DbPluginStorage;
 use opensecond_server::services::facts::{
     FactService, ProjectChange, SetFact, SetPerson, build_fact_service,
 };
@@ -84,13 +89,30 @@ impl Hut {
             clock.clone(),
             jiff::tz::TimeZone::UTC,
         );
+        let msg_db_store = db.plugin_store(MESSAGING_PLUGIN_ID).unwrap();
+        let msg_migrations: Vec<PluginMigrationInput> = MessagingPlugin::new()
+            .migrations()
+            .into_iter()
+            .map(|m| PluginMigrationInput {
+                version: m.version,
+                name: m.name,
+                sql: m.sql,
+            })
+            .collect();
+        msg_db_store
+            .apply_migrations(&msg_migrations, at("2026-09-01T00:00:00Z"))
+            .await
+            .unwrap();
+        let voice_store = PluginVoiceNoteStorage::new(PluginStoreHandle::new(Arc::new(
+            DbPluginStorage::new(msg_db_store),
+        )));
         let mut recall = build_recall_service(
             KernelRecallParts {
                 store: db.recall(),
                 conversation: db.conversation(),
                 notes: Some(Arc::new(notes_service)),
                 facts: facts.clone(),
-                voice: db.voice_notes(),
+                voice: Some(Arc::new(voice_store.clone())),
                 scopes: None,
                 embedder,
                 transcripts: Some(transcripts.clone()),
@@ -255,11 +277,11 @@ impl Hut {
                 msg_at: Some(at(&voice.at)),
                 msg: None,
             };
-            db.voice_notes().seen(&seen, at(&voice.at)).await.unwrap();
-            db.voice_notes()
+            voice_store.seen(&seen, at(&voice.at)).await.unwrap();
+            voice_store
                 .finish(
                     &voice.key,
-                    &Outcome::Done {
+                    &VoiceNoteOutcome::Done {
                         text: voice.text.clone(),
                         seconds: None,
                     },

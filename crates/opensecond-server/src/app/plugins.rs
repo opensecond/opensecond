@@ -5,14 +5,30 @@ use std::sync::Arc;
 
 use opensecond_core::{Clock, RandomSource};
 use opensecond_db::Database;
+use opensecond_plugin_calls::{CallService, LiveCallService};
 use opensecond_plugin_dark::DarkService;
 use opensecond_plugin_family::{
     FamilyPlugin, FamilyService, FamilyThemePort, NoFamilyTheme, PluginFamilyStorage,
     SdkFamilyRoomBridge,
 };
-use opensecond_plugin_hands::mac::MacHelper;
+use opensecond_plugin_hands::browser::desk::{CardGate, NoDesk, StepGate, TaskDesk};
+use opensecond_plugin_hands::browser::engine::BrowserEngine;
+use opensecond_plugin_hands::browser::files::Places;
+use opensecond_plugin_hands::browser::surface::Kit;
+use opensecond_plugin_hands::chrome::{
+    ChromeParts, ChromeProfileDiscoverer, ChromeService, LocalChromeDiscoverer,
+};
+use opensecond_plugin_hands::mac::{MacHelper, MacService};
+use opensecond_plugin_hands::{
+    BrowserParts, BrowserService, HANDS_PLUGIN_ID, HandsService, PluginChromeProfileStore,
+    PluginHandsSettings,
+};
+use opensecond_plugin_messaging::Messaging;
+use opensecond_plugin_provisioning::CloudVmService;
 use opensecond_plugin_routines::{PluginRoutineStorage, RoutineService};
+use opensecond_plugin_screen::LiveScreenService;
 use opensecond_plugin_sdk::PluginStoreHandle;
+use opensecond_plugin_voice::VoiceService;
 
 use super::build::{Foundation, TalkAndMemory, UiServices};
 use super::deps::Dependencies;
@@ -20,6 +36,11 @@ use super::plugin_bridges::{
     KernelCalendarActivity, KernelCloudCalendar, KernelFamilyHost, KernelFamilyTheme,
     KernelHealthActivity, KernelNoteRecall, KernelRoutineControl, KernelRoutineEvents,
     KernelRoutineSignals, SyncedRoutineStorage,
+};
+use super::plugin_bridges_w23::{
+    GuardDesk, GuardGate, KernelBrowserGateControl, KernelCloudVmStateNotifier,
+    KernelMessagingConnectionHost, KernelRemoteChromeDiscovery, KernelScreenStateNotifier,
+    KernelVoiceTalkBridge, build_hands_kit, plugin_store_handle,
 };
 use super::wiring::{MessagingAndCompute, StateAndBackups, WiredRunners};
 use crate::plugins::{
@@ -29,13 +50,6 @@ use crate::plugins::{
 use crate::services::accounts::AccountService;
 use crate::services::activity::ActivityLog;
 use crate::services::approvals::ApprovalService;
-use crate::services::browser::BrowserService;
-use crate::services::browser::desk::{CardGate, NoDesk, StepGate, TaskDesk};
-use crate::services::browser::engine::BrowserEngine;
-use crate::services::browser::files::Places;
-use crate::services::browser::surface::Kit;
-use crate::services::browser::{GuardDesk, GuardGate};
-use crate::services::chrome::{ChromeProfileDiscoverer, LocalChromeDiscoverer};
 use crate::services::environments::EnvironmentService;
 use crate::services::guard::Guard;
 use crate::services::jobs::JobService;
@@ -68,15 +82,17 @@ pub(super) fn build_browser_and_hands(
     f: &Foundation,
     push: &crate::services::push::PushService,
     deps: &mut Dependencies,
-) -> (BrowserService, crate::services::hands::HandsService) {
+) -> (BrowserService, HandsService) {
     let clock: &Arc<dyn Clock> = &deps.clock;
     let browser_secrets = deps.secrets_dir.clone();
     let browser_url = deps
         .chrome_url
         .take()
         .unwrap_or_else(|| deps.public_url.clone());
+    let hands_store = plugin_store_handle(db, HANDS_PLUGIN_ID);
     let (browser, kit) = browser_service(
         db,
+        hands_store.clone(),
         BrowserWiring {
             engine: Arc::clone(&deps.browser),
             live_view: deps.browser_view.take(),
@@ -90,7 +106,7 @@ pub(super) fn build_browser_and_hands(
             mac: Arc::clone(&deps.mac),
             chrome_discoverer: deps.chrome_discoverer.take(),
         },
-        crate::services::browser::build_kit(
+        build_hands_kit(
             Arc::new(NoDesk),
             Arc::new(CardGate::new(Arc::new(NoDesk), Arc::clone(clock))),
             Some(push.clone()),
@@ -100,10 +116,10 @@ pub(super) fn build_browser_and_hands(
         ),
         &deps.random,
     );
-    let hands = crate::services::hands::build_hands_service(
+    let hands = HandsService::new(
         Arc::clone(&deps.mac),
         kit,
-        db.settings(),
+        Arc::new(PluginHandsSettings::new(hands_store)),
         &data_dir_of(db),
     );
     (browser, hands)
@@ -217,11 +233,9 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginSe
         .plugins
         .plugin_as::<opensecond_plugin_voice::VoicePlugin>(opensecond_plugin_voice::VOICE_PLUGIN_ID)
     {
-        plugin.bind_service(f.personal.voice.clone());
-        plugin.bind_talk(Arc::new(
-            crate::services::voice::KernelVoiceTalkBridge::new(tm.talk.clone()),
-        ));
-        services.insert(f.personal.voice.clone());
+        plugin.bind_service(f.voice.clone());
+        plugin.bind_talk(Arc::new(KernelVoiceTalkBridge::new(tm.talk.clone())));
+        services.insert(f.voice.clone());
     }
     let meeting_prep = crate::services::meeting_prep::build_meeting_prep(
         calendar_plugin,
@@ -335,9 +349,9 @@ fn bind_ui_appearance_plugins(f: &Foundation, ui: &UiServices, services: &mut Pl
         .plugins
         .plugin_as::<opensecond_plugin_calls::CallsPlugin>(opensecond_plugin_calls::CALLS_PLUGIN_ID)
     {
-        plugin.bind_services(f.personal.calls.clone(), f.personal.live_calls.clone());
-        services.insert(f.personal.calls.clone());
-        services.insert(f.personal.live_calls.clone());
+        plugin.bind_services(f.calls.clone(), f.live_calls.clone());
+        services.insert(f.calls.clone());
+        services.insert(f.live_calls.clone());
     }
 }
 
@@ -354,27 +368,22 @@ fn bind_ops_and_host_plugins(ctx: &BindContext<'_>, services: &mut PluginService
     let clock = &deps.clock;
     if let Some(plugin) = f
         .plugins
-        .plugin_as::<opensecond_plugin_hands::HandsPlugin>(opensecond_plugin_hands::HANDS_PLUGIN_ID)
+        .plugin_as::<opensecond_plugin_hands::HandsPlugin>(HANDS_PLUGIN_ID)
     {
         plugin.bind_services(
             ui.browser.clone(),
             ui.browser.chrome().clone(),
             ui.hands.clone(),
             mc.mac_service.clone(),
-            Arc::new(crate::services::chrome::KernelRemoteChromeDiscovery::new(
-                wr.runner_service.clone(),
-            )),
-            Arc::new(crate::services::hands::KernelBrowserGateControl::new(
-                f.core.guard.clone(),
-            )),
+            Arc::new(KernelRemoteChromeDiscovery::new(wr.runner_service.clone())),
+            Arc::new(KernelBrowserGateControl::new(f.core.guard.clone())),
         );
         services.insert(ui.browser.clone());
         services.insert(ui.browser.chrome().clone());
         services.insert(mc.mac_service.clone());
     }
-    let messaging_connection_host = Arc::new(
-        crate::services::messaging::KernelMessagingConnectionHost::new(mc.connections.clone()),
-    );
+    let messaging_connection_host =
+        Arc::new(KernelMessagingConnectionHost::new(mc.connections.clone()));
     if let Some(plugin) = f
         .plugins
         .plugin_as::<opensecond_plugin_messaging::MessagingPlugin>(
@@ -606,6 +615,7 @@ pub(super) fn data_dir_of(db: &Database) -> PathBuf {
 /// wiring's).
 pub(super) fn browser_service(
     db: &Database,
+    hands_store: PluginStoreHandle,
     wiring: BrowserWiring,
     mut kit: Kit,
     random: &Arc<dyn RandomSource>,
@@ -629,29 +639,27 @@ pub(super) fn browser_service(
     let discoverer = wiring
         .chrome_discoverer
         .unwrap_or_else(|| Arc::new(LocalChromeDiscoverer::new(wiring.home.clone())));
-    let chrome = crate::services::chrome::build_chrome_service(
-        crate::services::chrome::KernelChromeParams {
-            store: db.chrome(),
-            kit: kit.clone(),
-            random: Arc::clone(random),
-            base_url: wiring.chrome_url.trim_end_matches('/').to_owned(),
-            extension_zip: wiring.extension_zip,
-            mac: wiring.mac,
-            discoverer,
-        },
-    );
-    let browser = crate::services::browser::build_browser_service(
-        wiring.engine,
-        kit.clone(),
-        db.settings(),
-        Places {
+    let chrome = ChromeService::new(ChromeParts {
+        store: Arc::new(PluginChromeProfileStore::new(hands_store.clone())),
+        kit: kit.clone(),
+        random: Arc::clone(random),
+        base_url: wiring.chrome_url.trim_end_matches('/').to_owned(),
+        extension_zip: wiring.extension_zip,
+        mac: wiring.mac,
+        discoverer,
+    });
+    let browser = BrowserService::new(BrowserParts {
+        engine: wiring.engine,
+        kit: kit.clone(),
+        settings: Arc::new(PluginHandsSettings::new(hands_store)),
+        places: Places {
             home: wiring.home,
             data_dir: data_dir_of(db),
             secrets_dir: wiring.secrets_dir,
         },
-        wiring.live_view,
+        live_view: wiring.live_view,
         chrome,
-    );
+    });
     (browser, kit)
 }
 
@@ -671,8 +679,8 @@ pub(super) fn wire_state_versioner(
     threads: &ThreadService,
     runners: &RunnerService,
     runner_links: &RunnerLinks,
-    cloud_vm: &crate::services::cloud_vm::CloudVmService,
-    live_screen: &crate::services::live_screen::LiveScreenService,
+    cloud_vm: &CloudVmService,
+    live_screen: &LiveScreenService,
 ) {
     live.use_versioner(versioner.clone());
     rooms.events().use_versioner(versioner.clone());
@@ -683,12 +691,8 @@ pub(super) fn wire_state_versioner(
     threads.use_versioner(versioner.clone());
     runners.use_versioner(versioner.clone());
     runner_links.use_versioner(versioner.clone());
-    cloud_vm.use_state_notifier(crate::services::cloud_vm::cloud_vm_state_notifier(
-        versioner.clone(),
-    ));
-    live_screen.use_state_notifier(crate::services::live_screen::live_screen_state_notifier(
-        versioner.clone(),
-    ));
+    cloud_vm.use_state_notifier(Arc::new(KernelCloudVmStateNotifier(versioner.clone())));
+    live_screen.use_state_notifier(Arc::new(KernelScreenStateNotifier(versioner.clone())));
 }
 
 impl super::AppState {
@@ -738,5 +742,56 @@ impl super::AppState {
             .service::<opensecond_plugin_routines::RoutinesPlugin>()
             .filter(|plugin| plugin.plugin_store().is_some())
             .and_then(opensecond_plugin_routines::RoutinesPlugin::service)
+    }
+
+    /// The owner's Mac, through its helper, when the Hands plugin is registered.
+    #[must_use]
+    pub fn mac(&self) -> Option<&MacService> {
+        self.inner.plugins.service::<MacService>()
+    }
+
+    /// Live-screen session, single-use token, and `Selkies` signaling service, when enabled.
+    #[must_use]
+    pub fn live_screen(&self) -> Option<&LiveScreenService> {
+        self.inner.plugins.service::<LiveScreenService>()
+    }
+
+    /// Recorded and shared calls, and their transcripts, when the Calls plugin is registered.
+    #[must_use]
+    pub fn calls(&self) -> Option<&CallService> {
+        self.inner.plugins.service::<CallService>()
+    }
+
+    /// Calls being recorded: their live transcript and copilot, when the Calls plugin is
+    /// registered.
+    #[must_use]
+    pub fn live_calls(&self) -> Option<&LiveCallService> {
+        self.inner.plugins.service::<LiveCallService>()
+    }
+
+    /// Voice calls and dictation, when the Voice plugin is registered.
+    #[must_use]
+    pub fn voice(&self) -> Option<&VoiceService> {
+        self.inner.plugins.service::<VoiceService>()
+    }
+
+    /// The owner's messages from outside the app, and the assistant's own WhatsApp number, when
+    /// the Messaging plugin is registered.
+    #[must_use]
+    pub fn messaging(&self) -> Option<&Messaging> {
+        self.inner.plugins.service::<Messaging>()
+    }
+
+    /// The browser the assistant drives, when the Hands plugin is registered.
+    #[must_use]
+    pub fn browser(&self) -> Option<&BrowserService> {
+        self.inner.plugins.service::<BrowserService>()
+    }
+
+    /// The owner's Chrome profiles with the browser extension, when the Hands plugin is
+    /// registered.
+    #[must_use]
+    pub fn chrome(&self) -> Option<&ChromeService> {
+        self.inner.plugins.service::<ChromeService>()
     }
 }

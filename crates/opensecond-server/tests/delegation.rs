@@ -42,12 +42,12 @@ use opensecond_db::{Database, DatabaseUrl, NewBoundedThread};
 use opensecond_plugin_sdk::{
     TOPIC_BUDGET_BRAKE, TOPIC_DELEGATION_ROLLED_UP, TOPIC_THREAD_ASSIGNED, TOPIC_THREAD_DELEGATED,
 };
+use opensecond_server::app::PersonalDependencies;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::{KernelEvent, builtin_plugins};
 use opensecond_server::services::delegation::DelegateCaller;
 use opensecond_server::services::execution_gate::LeaseRevoker;
-use opensecond_server::services::personal::PersonalDependencies;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};

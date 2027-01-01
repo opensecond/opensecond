@@ -72,8 +72,9 @@ function NavDrawer({ visible, onClose }: { visible: boolean; onClose: () => void
   const { colors, spacing } = useTheme();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const diaryEnabled = usePluginEnabled("diary");
+  const browserEnabled = usePluginEnabled("browser");
   const { groups, footer } = navDrawerGroups({
-    isPluginEnabled: (id) => (id === "diary" ? diaryEnabled : mobileKernel.isPluginEnabled(id)),
+    isPluginEnabled: (id) => (id === "diary" ? diaryEnabled : id === "browser" ? browserEnabled : mobileKernel.isPluginEnabled(id)),
   });
 
   const go = (item: DrawerItem) => {

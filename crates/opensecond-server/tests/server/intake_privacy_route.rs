@@ -8,17 +8,21 @@
 use opensecond_api::intake_privacy::IntakePrivacyView;
 use opensecond_api::paths;
 use opensecond_core::RoomId;
-use opensecond_db::Database;
-use opensecond_route::PruneReason;
-use opensecond_server::services::messaging::router::{
-    INTAKE_PRIVACY, IntakeAction, IntakeEvent, IntakeRouter, resolved_action,
+use opensecond_db::{Database, SettingKey};
+use opensecond_plugin_messaging::router::{
+    IntakeAction, IntakeEvent, IntakePrivacyConfig, resolved_action,
 };
+use opensecond_route::PruneReason;
+use opensecond_server::app::intake_router;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
 
+const INTAKE_PRIVACY: SettingKey<IntakePrivacyConfig> =
+    SettingKey::new(opensecond_plugin_sdk::intake_privacy::INTAKE_PRIVACY_SETTING_KEY);
+
 async fn decide(db: &Database, chat: &str) -> opensecond_route::DecisionTrace<IntakeAction> {
-    let engine = IntakeRouter::new(db).load_engine().await.unwrap();
+    let engine = intake_router(db).load_engine().await.unwrap();
     let event = IntakeEvent::from_chat(chat, "Family", "WhatsApp", true, None, None);
     engine.decide(&event, 1_000)
 }

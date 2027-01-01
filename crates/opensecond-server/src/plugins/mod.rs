@@ -1046,56 +1046,87 @@ impl PluginRegistry {
                 .apply_migrations(&db_migrations, self.clock.now())
                 .await
                 .map_err(|err| PluginError::Migration(err.to_string()))?;
-            if id == opensecond_plugin_tasks::TASKS_PLUGIN_ID {
-                match self.db.migrate_legacy_tasks_to_plugin_tables().await {
-                    Ok(report) => {
-                        if report.rows_copied > 0 {
-                            tracing::info!(
-                                rows_copied = report.rows_copied,
-                                "migrated legacy Core task rows into tasks plugin tables"
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        tracing::error!(
-                            %err,
-                            "failed migrating legacy Core task rows into tasks plugin tables"
-                        );
-                        return Err(PluginError::Storage(err.to_string()));
-                    }
-                }
-            } else if matches!(
-                id.as_str(),
-                opensecond_plugin_notes::NOTES_PLUGIN_ID
-                    | opensecond_plugin_calendar::CALENDAR_PLUGIN_ID
-                    | opensecond_plugin_health::HEALTH_PLUGIN_ID
-                    | opensecond_plugin_family::FAMILY_PLUGIN_ID
-                    | opensecond_plugin_routines::ROUTINES_PLUGIN_ID
-            ) {
-                match self.db.migrate_legacy_verticals_to_plugin_tables().await {
-                    Ok(report) => {
-                        if report.rows_copied > 0 {
-                            tracing::info!(
-                                plugin = %id,
-                                rows_copied = report.rows_copied,
-                                "migrated legacy Core vertical rows into plugin tables"
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        tracing::error!(
-                            plugin = %id,
-                            %err,
-                            "failed migrating legacy Core vertical rows into plugin tables"
-                        );
-                        return Err(PluginError::Storage(err.to_string()));
-                    }
-                }
+            self.migrate_legacy_plugin_tables(&id).await?;
+        }
+
+        if id == opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID {
+            let report = self
+                .db
+                .migrate_legacy_provisioning_settings()
+                .await
+                .map_err(|err| {
+                    tracing::error!(
+                        plugin = %id,
+                        %err,
+                        "failed migrating legacy Core provisioning settings"
+                    );
+                    PluginError::Storage(err.to_string())
+                })?;
+            if report.rows_copied > 0 {
+                tracing::info!(
+                    plugin = %id,
+                    rows_copied = report.rows_copied,
+                    "migrated legacy Core provisioning settings into plugin namespace"
+                );
             }
         }
 
         let ctx = self.build_context(manifest, store, true);
         plugin.init(&ctx).await
+    }
+
+    async fn migrate_legacy_plugin_tables(&self, id: &str) -> Result<(), PluginError> {
+        if id == opensecond_plugin_tasks::TASKS_PLUGIN_ID {
+            let report = self
+                .db
+                .migrate_legacy_tasks_to_plugin_tables()
+                .await
+                .map_err(|err| {
+                    tracing::error!(
+                        %err,
+                        "failed migrating legacy Core task rows into tasks plugin tables"
+                    );
+                    PluginError::Storage(err.to_string())
+                })?;
+            if report.rows_copied > 0 {
+                tracing::info!(
+                    rows_copied = report.rows_copied,
+                    "migrated legacy Core task rows into tasks plugin tables"
+                );
+            }
+        } else if matches!(
+            id,
+            opensecond_plugin_notes::NOTES_PLUGIN_ID
+                | opensecond_plugin_calendar::CALENDAR_PLUGIN_ID
+                | opensecond_plugin_health::HEALTH_PLUGIN_ID
+                | opensecond_plugin_family::FAMILY_PLUGIN_ID
+                | opensecond_plugin_routines::ROUTINES_PLUGIN_ID
+                | opensecond_plugin_hands::HANDS_PLUGIN_ID
+                | opensecond_plugin_calls::CALLS_PLUGIN_ID
+                | opensecond_plugin_voice::VOICE_PLUGIN_ID
+                | opensecond_plugin_messaging::MESSAGING_PLUGIN_ID
+        ) {
+            let report = self
+                .db
+                .migrate_legacy_verticals_to_plugin_tables()
+                .await
+                .map_err(|err| {
+                    tracing::error!(
+                        plugin = %id,
+                        %err,
+                        "failed migrating legacy Core vertical rows into plugin tables"
+                    );
+                    PluginError::Storage(err.to_string())
+                })?;
+            if report.rows_copied > 0 {
+                tracing::info!(
+                    plugin = %id,
+                    rows_copied = report.rows_copied,
+                    "migrated legacy Core vertical rows into plugin tables"
+                );
+            }
+        }
+        Ok(())
     }
 
     fn register_builtin_runtime(

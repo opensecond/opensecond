@@ -12,8 +12,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
-use opensecond_server::services::browser::desk::{Card, NoteBy, TaskDesk};
-use opensecond_server::services::browser::engine::{
+use opensecond_plugin_hands::browser::desk::{Card, NoteBy, TaskDesk};
+use opensecond_plugin_hands::browser::engine::{
     BrowserEngine, ElementQuery, EngineError, EngineFuture, FileAsk, FilePayload, FileVia, Nav,
     PageQuery, Tab, TabId,
 };
@@ -294,7 +294,7 @@ impl BrowserEngine for FakeBrowser {
                 None => json!({ "error": "the site answered 404 Not Found" }),
             },
             PageQuery::Run { function, arg } => {
-                use opensecond_server::services::browser::whatsapp as wa;
+                use opensecond_plugin_hands::browser::whatsapp as wa;
                 if function == wa::STATE {
                     json!(if state.wa_linked { "linked" } else { "login" })
                 } else if function == wa::TYPED {

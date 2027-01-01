@@ -3,7 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAccountAuth } from "@/account/accountStatus";
 import { accountConfig } from "@/config/account";
 import { handoffLine } from "@opensecond/ext-browser/model";
-import { useBrowserDevice } from "@/features/browser/browserDevice";
+import { useBrowserDevice } from "@/plugins/browser/browserDevice";
 import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPage";
 import type { RootScreenProps } from "@/navigation/types";
 import { PluginSlot, usePluginEnabled } from "@/plugins";
@@ -34,16 +34,17 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   const spaces = useSpaces();
   const homeDeviceName = usePrefs((s) => s.homeDeviceName);
   const diaryEnabled = usePluginEnabled("diary");
+  const browserEnabled = usePluginEnabled("browser");
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
   const slowConnecting = diagnosis === "slow_connecting";
   const offline = diagnosis === "server_unreachable";
   const evening = scheme === "dark";
   const teammates = state.data?.agents?.length ?? 0;
-  const device = useBrowserDevice();
+  const device = useBrowserDevice(browserEnabled);
   // Handed to you, the browser waits on you (the sun); otherwise it is open while Chrome is connected.
-  const browserWaits = handoffLine(state.data?.browser, device) !== null;
-  const browserOpen = state.data?.browser?.connected === true;
+  const browserWaits = browserEnabled && handoffLine(state.data?.browser, device) !== null;
+  const browserOpen = browserEnabled && state.data?.browser?.connected === true;
   const home = homeState(offline, state.data !== undefined, noInternet, slowConnecting);
   const subline = spacesLine((spaces.data?.spaces ?? []).map((s) => s.name));
   const footBottom = Math.max(insets.bottom - 4, 16);
@@ -127,22 +128,24 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
           onPress={() => navigation.navigate("Agents")}
         />
         <SettingsRow key="apps" variant="plain" icon="grid-outline" title="Apps" onPress={() => navigation.navigate("Apps")} />
-        <SettingsRow
-          key="browser"
-          variant="plain"
-          icon="globe-outline"
-          title="Live browser"
-          accessibilityLabel={browserWaits ? "Live browser, waits on you" : browserOpen ? "Live browser, open" : "Live browser"}
-          meta={
-            browserWaits || browserOpen ? (
-              <View style={styles.meta}>
-                <View style={[styles.dot, { backgroundColor: browserWaits ? warm.sun : warm.okDot }]} />
-                <Text style={[styles.metaText, { color: colors.textTertiary }]}>{browserWaits ? "Yours" : "Open"}</Text>
-              </View>
-            ) : undefined
-          }
-          onPress={() => navigation.navigate("Browser")}
-        />
+        {browserEnabled ? (
+          <SettingsRow
+            key="browser"
+            variant="plain"
+            icon="globe-outline"
+            title="Live browser"
+            accessibilityLabel={browserWaits ? "Live browser, waits on you" : browserOpen ? "Live browser, open" : "Live browser"}
+            meta={
+              browserWaits || browserOpen ? (
+                <View style={styles.meta}>
+                  <View style={[styles.dot, { backgroundColor: browserWaits ? warm.sun : warm.okDot }]} />
+                  <Text style={[styles.metaText, { color: colors.textTertiary }]}>{browserWaits ? "Yours" : "Open"}</Text>
+                </View>
+              ) : undefined
+            }
+            onPress={() => navigation.navigate("Browser")}
+          />
+        ) : null}
         <SettingsRow key="rooms" variant="plain" icon="albums-outline" title="Channels" onPress={() => navigation.navigate("Rooms")} />
       </SettingsCard>
 

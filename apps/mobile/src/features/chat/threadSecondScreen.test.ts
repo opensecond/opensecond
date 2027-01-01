@@ -61,6 +61,35 @@ describe("resolveThreadLiveScreen", () => {
     });
     expect(resolveThreadLiveScreen(undefined, null)).toBeNull();
   });
+
+  it("hides browser and cloudVm targets when their respective plugins are disabled", () => {
+    const both = {
+      browser: { connected: true },
+      cloudVms: {
+        total: 1,
+        running: 1,
+        displayAsleep: 0,
+        hibernated: 0,
+        waking: 0,
+        zeroOpenPorts: true,
+        vms: [
+          { id: "vm-2", hostname: "cloud-vm", state: "running", hasDisplay: true, activeViewers: 0, zeroOpenPorts: true, updatedAt: "" },
+        ],
+      },
+    } as unknown as OpenSecondState;
+
+    expect(resolveThreadLiveScreen(both, "Sign in", { browserEnabled: false, cloudVmEnabled: true })).toEqual({
+      kind: "cloudVm",
+      vmId: "vm-2",
+      hostname: "cloud-vm",
+      label: "Live screen",
+    });
+    expect(resolveThreadLiveScreen(both, "Sign in", { browserEnabled: false, cloudVmEnabled: false })).toBeNull();
+    expect(resolveThreadLiveScreen(both, null, { browserEnabled: true, cloudVmEnabled: false })).toEqual({
+      kind: "browser",
+      label: "Live screen",
+    });
+  });
 });
 
 describe("threadWaitingApproval", () => {

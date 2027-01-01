@@ -3,29 +3,83 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use jiff::tz::TimeZone;
 use opensecond_core::{Clock, OsRandom, RandomSource, SystemClock};
 
+use opensecond_plugin_calendar::{CalendarItems, CalendarProvider, NoCalendar};
+use opensecond_plugin_calls::live_call::{Copilot, LiveTranscriber, NoCopilot, NoLiveTranscriber};
+use opensecond_plugin_calls::{CallTranscriber, CallsConfig, NoTranscriber};
 use opensecond_plugin_dark::DarkModels;
 use opensecond_plugin_family::{FamilyDirectory, NoFamily, NoReminders, RoomReminders};
+use opensecond_plugin_hands::browser::desk::{StepGate, TaskDesk};
+use opensecond_plugin_hands::browser::engine::{BrowserEngine, NoBrowser};
+use opensecond_plugin_hands::chrome::ChromeProfileDiscoverer;
 use opensecond_plugin_hands::mac::{MacHelper, NoMacHelper};
+use opensecond_plugin_health::WalkTasks;
+use opensecond_plugin_messaging::MessagingDeps;
+use opensecond_plugin_provisioning::ProvisioningConfig;
+use opensecond_plugin_voice::{NoVoice, RealtimeVoice, SpeechToText, VoiceConfig};
 
 use crate::identity::Machine;
 use crate::services::agent_provider::bridge::BridgeAccess;
 use crate::services::agent_provider::{ClaudeCliProbe, NoClaudeProbe, NoProviderApi, ProviderApi};
 use crate::services::agents::slack::{AgentSlack, NoAgentSlack};
 use crate::services::approvals::channels::ApprovalDeps;
-use crate::services::browser::desk::{StepGate, TaskDesk};
-use crate::services::browser::engine::{BrowserEngine, NoBrowser};
-use crate::services::chrome::ChromeProfileDiscoverer;
 use crate::services::coding_app::{CodingThreadApp, NoCodingApp};
 use crate::services::guard::{GuardConfig, Judge, NoJudge, RepoRemotes};
-use crate::services::messaging::MessagingDeps;
-use crate::services::personal::PersonalDependencies;
 use crate::services::push::PushSenders;
 use crate::services::recall::{Embedder, NoEmbedder, RecallReranker};
 use crate::services::runner_api::{NoRunners, RunnerApi};
 use crate::services::scheduled::ScheduleSource;
 use crate::services::talk::{Assistant, Silent};
+
+/// The providers the personal plugins (calls, voice, calendar, health) are built from; a test
+/// swaps any of them.
+#[derive(Clone, Debug)]
+pub struct PersonalDependencies {
+    /// Where the owner's calendar and reminders come from.
+    pub calendar: Arc<dyn CalendarProvider>,
+    /// What the owner has to work on, for the calendar; none: empty.
+    pub calendar_items: Option<Arc<dyn CalendarItems>>,
+    /// What transcribes a recorded call.
+    pub call_transcriber: Arc<dyn CallTranscriber>,
+    /// What hears a call's chunks while it is recorded.
+    pub live_transcriber: Arc<dyn LiveTranscriber>,
+    /// What gives a live call's hints.
+    pub copilot: Arc<dyn Copilot>,
+    /// Dictation's speech to text.
+    pub speech: Arc<dyn SpeechToText>,
+    /// Voice calls' realtime voice.
+    pub realtime: Arc<dyn RealtimeVoice>,
+    /// The health project's walk tasks; none: empty.
+    pub walk_tasks: Option<Arc<dyn WalkTasks>>,
+    /// The server's time zone: whose days the calendar's are.
+    pub zone: TimeZone,
+    /// How long a recorded call's audio is kept.
+    pub calls: CallsConfig,
+    /// The labels of the person's lines in a voice call's transcript.
+    pub voice: VoiceConfig,
+}
+
+impl Default for PersonalDependencies {
+    /// None of the providers, the system's time zone, 14 days of call audio, and both labels of
+    /// the person's lines.
+    fn default() -> Self {
+        Self {
+            calendar: Arc::new(NoCalendar),
+            calendar_items: None,
+            call_transcriber: Arc::new(NoTranscriber),
+            live_transcriber: Arc::new(NoLiveTranscriber),
+            copilot: Arc::new(NoCopilot),
+            speech: Arc::new(NoVoice),
+            realtime: Arc::new(NoVoice),
+            walk_tasks: None,
+            zone: TimeZone::system(),
+            calls: CallsConfig::default(),
+            voice: VoiceConfig::default(),
+        }
+    }
+}
 
 /// What the services are built from, besides the database: the dependencies a test swaps.
 #[derive(Clone, Debug)]
@@ -53,7 +107,7 @@ pub struct Dependencies {
     /// The coding-thread app on the person's machines.
     pub coding_app: Arc<dyn CodingThreadApp>,
     /// The server's time zone: days, the week, deadlines, routines and quiet hours are its.
-    pub zone: jiff::tz::TimeZone,
+    pub zone: TimeZone,
     /// The server user's home: a task's files may come from under it, and files sent to a
     /// runner may be in it.
     pub home: Option<PathBuf>,
@@ -103,11 +157,11 @@ pub struct Dependencies {
     /// The browser's live view address, for the app.
     pub browser_view: Option<String>,
     /// The tasks, as the browser and the Mac tools reach them; none (the default): the
-    /// server's own tasks ([`crate::services::browser::GuardDesk`]).
+    /// server's own tasks (`GuardDesk`).
     pub desk: Option<Arc<dyn TaskDesk>>,
     /// The owner's OK on final steps; none: the guard rails' Go ahead cards
-    /// ([`crate::services::browser::GuardGate`]), or, over a desk given here, Go ahead cards
-    /// on the step's task ([`crate::services::browser::desk::CardGate`]).
+    /// (`GuardGate`), or, over a desk given here, Go ahead cards
+    /// on the step's task (`CardGate`).
     pub gate: Option<Arc<dyn StepGate>>,
     /// The owner's home folder: where browser uploads may come from and downloads go; none:
     /// `home`.
@@ -168,7 +222,7 @@ pub struct Dependencies {
     /// Open-core hosting mode and optional distribution-supplied hosted provider configuration.
     pub hosting: crate::config::HostingConfig,
     /// Open-core self-hosted server provisioning configuration and test overrides.
-    pub provisioning: crate::services::provisioning::ProvisioningConfig,
+    pub provisioning: ProvisioningConfig,
 }
 
 /// The guard rails' setup and outside services: what a test swaps.
@@ -211,7 +265,7 @@ impl Default for Dependencies {
             public_url: "http://127.0.0.1:18990".to_owned(),
             mac: Arc::new(NoMacHelper),
             coding_app: Arc::new(NoCodingApp),
-            zone: jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC),
+            zone: TimeZone::try_system().unwrap_or(TimeZone::UTC),
             home: std::env::var_os("HOME").map(PathBuf::from),
             task_plans: false,
             program_key: None,
@@ -258,7 +312,7 @@ impl Default for Dependencies {
             relay_domain: None,
             directory_url: None,
             hosting: crate::config::HostingConfig::default(),
-            provisioning: crate::services::provisioning::ProvisioningConfig::default(),
+            provisioning: ProvisioningConfig::default(),
         }
     }
 }

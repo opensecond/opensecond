@@ -703,7 +703,7 @@ async fn recall(dir: &Path, embedder: Arc<dyn Embedder>) -> (Database, RecallSer
             conversation: db.conversation(),
             notes: None,
             facts: facts.clone(),
-            voice: db.voice_notes(),
+            voice: None,
             scopes: None,
             embedder,
             transcripts: Some(dir.join("transcripts")),
@@ -1025,7 +1025,7 @@ async fn another_embedding_model_embeds_every_piece_again() {
                 db.events(),
                 None,
             ),
-            voice: db.voice_notes(),
+            voice: None,
             scopes: None,
             embedder: Arc::new(Named {
                 name: "large",

@@ -184,8 +184,8 @@ vi.mock("@/services", () => ({
   },
   talkStore: {},
 }));
-vi.mock("@/features/browser/browserDevice", () => ({ useBrowserDevice: () => null }));
-vi.mock("@/features/browser/useBrowserInput", () => ({ useBrowserInput: () => ({ mutate: vi.fn(), isPending: false }) }));
+vi.mock("@/plugins/browser/browserDevice", () => ({ useBrowserDevice: () => null }));
+vi.mock("@/plugins/browser/useBrowserInput", () => ({ useBrowserInput: () => ({ mutate: vi.fn(), isPending: false }) }));
 vi.mock("@/features/ember/RuntimeSheet", () => ({ RuntimeSheet: () => null }));
 vi.mock("@/features/ember/TargetSheet", () => ({ TargetSheet: () => null }));
 vi.mock("@/features/connection/ConnectionPill", () => ({ ConnectionPill: capture("ConnectionPill"), useConnectionStatus: () => null }));

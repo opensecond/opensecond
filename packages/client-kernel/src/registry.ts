@@ -823,7 +823,7 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
   };
 
   const resolveSlots = <TComponent = unknown>(slotKind: ClientSlotKind): readonly ClientSlotEntry<TComponent>[] => {
-    const matched: { entry: ClientSlotEntry<TComponent>; order: number }[] = [];
+    const matched: { entry: ClientSlotEntry<TComponent>; pluginOrder: number; order: number }[] = [];
     for (const stored of slots.values()) {
       const pluginEntry = plugins.get(stored.pluginId);
       if (!pluginEntry || !pluginEntry.enabled) continue;
@@ -836,10 +836,13 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
           declaration: decl,
           loader: stored.loader as ClientSlotLoader<TComponent>,
         },
+        pluginOrder: pluginEntry.order,
         order: stored.order,
       });
     }
-    matched.sort((a, b) => b.entry.declaration.priority - a.entry.declaration.priority || a.order - b.order);
+    matched.sort(
+      (a, b) => b.entry.declaration.priority - a.entry.declaration.priority || a.pluginOrder - b.pluginOrder || a.order - b.order,
+    );
     return matched.map((item) => item.entry);
   };
 

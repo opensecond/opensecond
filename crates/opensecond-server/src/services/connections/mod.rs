@@ -113,7 +113,7 @@ pub(crate) async fn skipped_for_routine(
 #[derive(Clone, Debug)]
 pub struct KernelConnectionsMailAuth(pub ConnectionService);
 
-impl crate::services::messaging::gmail::MailAuth for KernelConnectionsMailAuth {
+impl opensecond_plugin_messaging::gmail::MailAuth for KernelConnectionsMailAuth {
     fn accounts(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(self.0.mail_auth_accounts())
     }
@@ -135,7 +135,7 @@ impl crate::services::messaging::gmail::MailAuth for KernelConnectionsMailAuth {
 #[derive(Clone, Debug)]
 pub struct KernelConnectionsSlackPoster(pub ConnectionService);
 
-impl crate::services::messaging::slack::SlackPoster for KernelConnectionsSlackPoster {
+impl opensecond_plugin_messaging::slack::SlackPoster for KernelConnectionsSlackPoster {
     fn post<'a>(
         &'a self,
         short: &'a str,
@@ -151,7 +151,7 @@ impl crate::services::messaging::slack::SlackPoster for KernelConnectionsSlackPo
 #[derive(Clone, Debug)]
 pub struct KernelConnectionsSendLedger(pub ConnectionService);
 
-impl crate::services::messaging::context::SendLedger for KernelConnectionsSendLedger {
+impl opensecond_plugin_messaging::context::SendLedger for KernelConnectionsSendLedger {
     fn sent<'a>(
         &'a self,
         connection: &'a str,
