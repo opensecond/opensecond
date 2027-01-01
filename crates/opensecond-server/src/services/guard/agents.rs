@@ -97,7 +97,7 @@ impl Guard {
     /// [`DbError`].
     pub async fn task_owner(&self, task: TaskId) -> Result<TaskOwner, DbError> {
         match self.inner.agents.get() {
-            Some(hook) => scope::task_owner(&self.inner.store, &hook.agents, task).await,
+            Some(hook) => scope::task_owner(&self.inner.rooms, &hook.agents, task).await,
             None => Ok(TaskOwner::Owner),
         }
     }
@@ -112,7 +112,7 @@ impl Guard {
             return Ok(Scope::Owner);
         };
         Ok(
-            match scope::task_owner(&self.inner.store, &hook.agents, task).await? {
+            match scope::task_owner(&self.inner.rooms, &hook.agents, task).await? {
                 TaskOwner::Owner => Scope::Owner,
                 TaskOwner::Agent(agent) => Scope::Agent(agent, hook),
                 TaskOwner::Orphaned => Scope::Orphaned,

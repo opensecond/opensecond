@@ -14,11 +14,9 @@ use opensecond_core::agents::AgentId;
 use opensecond_core::approvals::{ActionKind, Decision};
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::session::SEEN_RESOLUTION;
-use opensecond_core::task::{Owner, Who};
 use opensecond_core::{Clock as _, ManualClock, RoomId};
-use opensecond_db::{Database, NewTask};
+use opensecond_db::Database;
 use opensecond_server::services::approvals::{Asked, StepAsk};
-use opensecond_server::services::tasks::AskInput;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
@@ -230,53 +228,12 @@ async fn every_major_mutation_immediately_invalidates_state_etag() {
     (state, etag) = assert_invalidates(&app, &session, "room=1", &etag, "create agent").await;
     assert!(state.agents.iter().any(|a| a.id.as_str() == "helper-bot"));
 
-    // 5. Creating a task and adding an ask.
-    let created_task = app
-        .state
-        .tasks()
-        .create(
-            NewTask {
-                title: "Verify cache invalidation".to_owned(),
-                body: Some("Initial body".to_owned()),
-                owner: Some(Owner::Assistant),
-                ..NewTask::default()
-            },
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
-    let state;
-    (state, etag) = assert_invalidates(&app, &session, "room=1", &etag, "create task").await;
-    assert!(
-        state
-            .issues
-            .iter()
-            .any(|i| i.id.get() == created_task.id.get())
-    );
-
-    app.state
-        .tasks()
-        .ask(
-            created_task.id,
-            AskInput {
-                question: "Proceed with release?".to_owned(),
-                options: vec![opensecond_core::task::ask::OptionIn::Plain(
-                    "Yes".to_owned(),
-                )],
-                ..AskInput::default()
-            },
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
-    (_, etag) = assert_invalidates(&app, &session, "room=1", &etag, "task ask").await;
-
-    // 6. Creating & updating a canonical thread (both work-faceted and pure Core bounded).
+    // 5. Creating & updating a canonical pure Core bounded thread.
     let thread_res = app
         .call(
             Call::post("/api/threads")
                 .token(&session)
-                .json(&json!({ "title": "Thread Cache Check", "brief": "Cache check" })),
+                .json(&json!({ "title": "Thread Cache Check" })),
         )
         .await;
     assert_eq!(thread_res.status, 200, "{}", thread_res.text);

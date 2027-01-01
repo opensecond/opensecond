@@ -813,6 +813,25 @@ impl PluginRegistry {
                 .apply_migrations(&db_migrations, self.clock.now())
                 .await
                 .map_err(|err| PluginError::Migration(err.to_string()))?;
+            if id == opensecond_plugin_tasks::TASKS_PLUGIN_ID {
+                match self.db.migrate_legacy_tasks_to_plugin_tables().await {
+                    Ok(report) => {
+                        if report.rows_copied > 0 {
+                            tracing::info!(
+                                rows_copied = report.rows_copied,
+                                "migrated legacy Core task rows into tasks plugin tables"
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        tracing::error!(
+                            %err,
+                            "failed migrating legacy Core task rows into tasks plugin tables"
+                        );
+                        return Err(PluginError::Storage(err.to_string()));
+                    }
+                }
+            }
         }
 
         let ctx = self.build_context(&manifest, store, true);
@@ -825,48 +844,23 @@ impl PluginRegistry {
 
         let mut tool_registrar = PluginToolRegistrar::new(&manifest);
         plugin.register_tools(&mut tool_registrar)?;
-        self.tools
-            .register_plugin_tools(tool_registrar.into_tools())?;
+        let mut plugin_tools = tool_registrar.into_tools();
+        if id == opensecond_plugin_tasks::TASKS_PLUGIN_ID {
+            // Core owns the pure settings-backed watch/loop/concern tools (`watch.rs`).
+            plugin_tools
+                .retain(|entry| !crate::mcp::tools::CORE_WATCH_TOOLS.contains(&entry.tool.name()));
+        }
+        self.tools.register_plugin_tools(plugin_tools)?;
 
         let router = plugin.register_routes(PluginRouter::new());
-        let route_prefix = if router.is_empty() {
-            None
-        } else {
-            if !manifest.has_capability(Capability::RegisterRoutes) {
-                return Err(PluginError::CapabilityDenied {
-                    plugin_id: id,
-                    capability: Capability::RegisterRoutes,
-                });
-            }
-            if let Some(custom_prefix) = plugin.route_prefix() {
-                let valid_prefix = custom_prefix.starts_with("/api/") || custom_prefix == "/family";
-                if !valid_prefix || custom_prefix.ends_with('/') {
-                    return Err(PluginError::Internal(format!(
-                        "plugin '{id}' declared invalid custom route_prefix '{custom_prefix}'"
-                    )));
-                }
-                if !seen_route_prefixes.insert(custom_prefix.to_owned()) {
-                    return Err(PluginError::Internal(format!(
-                        "plugin '{id}' declared duplicate route_prefix '{custom_prefix}'"
-                    )));
-                }
-                mounted_routes.push(MountedRoute {
-                    plugin_id: id,
-                    nest_prefix: None,
-                    router: router.into_inner(),
-                });
-                Some(custom_prefix.to_owned())
-            } else {
-                let default_prefix = format!("/api/plugins/{id}");
-                seen_route_prefixes.insert(default_prefix.clone());
-                mounted_routes.push(MountedRoute {
-                    plugin_id: id,
-                    nest_prefix: Some(default_prefix.clone()),
-                    router: router.into_inner(),
-                });
-                Some(default_prefix)
-            }
-        };
+        let route_prefix = Self::mount_plugin_routes(
+            &id,
+            &manifest,
+            plugin.route_prefix(),
+            router,
+            mounted_routes,
+            seen_route_prefixes,
+        )?;
 
         Ok(RegisteredPlugin {
             plugin: Arc::clone(plugin),
@@ -874,6 +868,52 @@ impl PluginRegistry {
             enabled: true,
             route_prefix,
         })
+    }
+
+    fn mount_plugin_routes(
+        id: &str,
+        manifest: &PluginManifest,
+        custom_prefix: Option<&str>,
+        router: PluginRouter,
+        mounted_routes: &mut Vec<MountedRoute>,
+        seen_route_prefixes: &mut HashSet<String>,
+    ) -> Result<Option<String>, PluginError> {
+        if router.is_empty() {
+            return Ok(None);
+        }
+        if !manifest.has_capability(Capability::RegisterRoutes) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: id.to_owned(),
+                capability: Capability::RegisterRoutes,
+            });
+        }
+        if let Some(custom_prefix) = custom_prefix {
+            let valid_prefix = custom_prefix.starts_with("/api/") || custom_prefix == "/family";
+            if !valid_prefix || custom_prefix.ends_with('/') {
+                return Err(PluginError::Internal(format!(
+                    "plugin '{id}' declared invalid custom route_prefix '{custom_prefix}'"
+                )));
+            }
+            if !seen_route_prefixes.insert(custom_prefix.to_owned()) {
+                return Err(PluginError::Internal(format!(
+                    "plugin '{id}' declared duplicate route_prefix '{custom_prefix}'"
+                )));
+            }
+            mounted_routes.push(MountedRoute {
+                plugin_id: id.to_owned(),
+                nest_prefix: None,
+                router: router.into_inner(),
+            });
+            return Ok(Some(custom_prefix.to_owned()));
+        }
+        let default_prefix = format!("/api/plugins/{id}");
+        seen_route_prefixes.insert(default_prefix.clone());
+        mounted_routes.push(MountedRoute {
+            plugin_id: id.to_owned(),
+            nest_prefix: Some(default_prefix.clone()),
+            router: router.into_inner(),
+        });
+        Ok(Some(default_prefix))
     }
 
     async fn boot_external_plugins(
@@ -1074,7 +1114,7 @@ impl PluginRegistry {
             .with_clock(Arc::clone(&self.clock))
             .with_time_zone(zone);
         if manifest.has_capability(Capability::ReadTasks) {
-            builder = builder.with_task_reader(Arc::new(KernelTaskReader::new(self.db.tasks())));
+            builder = builder.with_task_reader(Arc::new(KernelTaskReader::new()));
         }
         if manifest.has_capability(Capability::ReadRooms) {
             builder = builder.with_room_reader(Arc::new(
@@ -1206,7 +1246,7 @@ impl PluginRegistry {
             .is_empty()
     }
 
-    /// Lifecycle hook bus shared with `TalkService`, `TaskService`, and signal producers.
+    /// Lifecycle hook bus shared with `TalkService` and signal producers.
     #[must_use]
     pub fn hooks(&self) -> &HookBus {
         &self.hooks

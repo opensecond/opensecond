@@ -11,13 +11,12 @@
 use std::sync::Arc;
 
 use opensecond_core::agents::AgentId;
-use opensecond_core::task::{TaskId, Who};
+use opensecond_core::task::TaskId;
 use opensecond_server::services::guard::agents::AgentCheck;
 use opensecond_server::services::guard::go_ahead::{GateCard, GateResult};
 use serde_json::json;
 
 use crate::agent_desk::AgentDesk;
-use crate::common::text;
 use crate::guard_common::FakeJudge;
 
 const PAGE: &str = "Example blog · https://blog.example/new";
@@ -30,17 +29,28 @@ fn card(question: &str) -> GateCard {
     }
 }
 
-/// A task of the agent's, made in its room for `who`.
-async fn agents_task(desk: &AgentDesk, who: &str) -> TaskId {
-    let made = desk
-        .call(
-            "task_create",
-            json!({ "title": "Publish the launch post", "requested_by": who,
-                "brief": "Publish the launch post on the example blog, word for word." }),
+/// A task of the agent's, backed by a thread room under its primary room.
+async fn agents_task(desk: &AgentDesk, _who: &str) -> TaskId {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static NEXT_ID: AtomicI64 = AtomicI64::new(100);
+    let task_id = TaskId::new(NEXT_ID.fetch_add(1, Ordering::Relaxed));
+    let db = opensecond_db::Database::connect(&desk.app.url)
+        .await
+        .unwrap();
+    db.rooms()
+        .create_thread(
+            opensecond_db::NewThreadRoom {
+                parent: desk.room,
+                task: task_id,
+                anchor: None,
+                name: "Publish the launch post".to_owned(),
+                project: None,
+            },
+            desk.app.clock_now(),
         )
-        .await;
-    assert!(text(&made).contains("created"), "{made:?}");
-    desk.app.state.tasks().in_room(desk.room).await.unwrap()[0].id
+        .await
+        .unwrap();
+    task_id
 }
 
 async fn gate(desk: &AgentDesk, task: TaskId, what: &str, composed: &[&str]) -> GateResult {
@@ -66,11 +76,6 @@ async fn an_agents_post_waits_on_its_approver_and_goes_through_once_approved() {
         "{held}"
     );
     assert!(!held.contains("example-lead") && !held.contains("U0APPROVER"));
-    // No owner's card was asked.
-    assert_ne!(
-        desk.app.state.tasks().status_of(task).await.unwrap(),
-        Some(opensecond_core::task::Status::Waiting)
-    );
     let agent = AgentId::parse("client-a").unwrap();
     let request = desk
         .app
@@ -259,36 +264,32 @@ async fn no_grant_of_the_owners_ever_opens_an_agents_task_and_a_default_task_is_
     assert!(matches!(&hard, GateResult::Text(t) if t.contains("money or account security")));
 
     // The default agent's task: the owner's rules, untouched.
-    let owners = desk
-        .app
-        .state
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "The owner's own job".to_owned(),
-                ..opensecond_db::NewTask::default()
-            },
-            Who::Person,
+    let owners_id = TaskId::new(99_999);
+    guard
+        .grant_job(
+            owners_id,
+            "approved by your request at 10:00",
+            Some(desk.app.clock_now()),
         )
         .await
         .unwrap();
     assert_eq!(
         guard
-            .agent_step(owners.id, "Post", PAGE, &["hi".to_owned()])
+            .agent_step(owners_id, "Post", PAGE, &["hi".to_owned()])
             .await
             .unwrap(),
         AgentCheck::Owner
     );
     assert_eq!(
         guard
-            .agent_outward(owners.id, "npm publish", "/tmp")
+            .agent_outward(owners_id, "npm publish", "/tmp")
             .await
             .unwrap(),
         AgentCheck::Owner
     );
     assert!(
         guard
-            .job_grant(owners.id)
+            .job_grant(owners_id)
             .await
             .unwrap()
             .unwrap()

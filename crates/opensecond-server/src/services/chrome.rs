@@ -1,8 +1,9 @@
 //! Kernel adapter bridging `opensecond-plugin-hands`'s Chrome service to `ChromeStore` and
 //! `RunnerService`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
@@ -22,7 +23,19 @@ use crate::services::runners::RunnerService;
 
 /// Kernel adapter exposing `ChromeStore` to `opensecond-plugin-hands`.
 #[derive(Clone, Debug)]
-struct KernelChromeStore(ChromeStore);
+struct KernelChromeStore {
+    store: ChromeStore,
+    task_browsers: Arc<Mutex<BTreeMap<i64, i64>>>,
+}
+
+impl KernelChromeStore {
+    fn new(store: ChromeStore) -> Self {
+        Self {
+            store,
+            task_browsers: Arc::default(),
+        }
+    }
+}
 
 fn record_of(row: ChromeProfileRow) -> ChromeProfileRecord {
     ChromeProfileRecord {
@@ -44,7 +57,7 @@ impl ChromeProfileStore for KernelChromeStore {
     fn profiles(&self) -> BoxFuture<'_, Result<Vec<ChromeProfileRecord>, HandsStorageError>> {
         Box::pin(async move {
             Ok(self
-                .0
+                .store
                 .profiles()
                 .await
                 .map_err(|err| HandsStorageError(err.to_string()))?
@@ -60,7 +73,7 @@ impl ChromeProfileStore for KernelChromeStore {
     ) -> BoxFuture<'_, Result<Option<ChromeProfileRecord>, HandsStorageError>> {
         Box::pin(async move {
             Ok(self
-                .0
+                .store
                 .profile(id)
                 .await
                 .map_err(|err| HandsStorageError(err.to_string()))?
@@ -74,7 +87,7 @@ impl ChromeProfileStore for KernelChromeStore {
     ) -> BoxFuture<'a, Result<Option<ChromeProfileRecord>, HandsStorageError>> {
         Box::pin(async move {
             Ok(self
-                .0
+                .store
                 .by_token(hash)
                 .await
                 .map_err(|err| HandsStorageError(err.to_string()))?
@@ -90,7 +103,7 @@ impl ChromeProfileStore for KernelChromeStore {
         at: Timestamp,
     ) -> BoxFuture<'a, Result<ChromeProfileRecord, HandsStorageError>> {
         Box::pin(async move {
-            self.0
+            self.store
                 .insert(name, label, hash, at)
                 .await
                 .map(record_of)
@@ -104,7 +117,7 @@ impl ChromeProfileStore for KernelChromeStore {
         hash: &'a str,
     ) -> BoxFuture<'a, Result<(), HandsStorageError>> {
         Box::pin(async move {
-            self.0
+            self.store
                 .set_token(id, hash)
                 .await
                 .map_err(|err| HandsStorageError(err.to_string()))
@@ -113,7 +126,7 @@ impl ChromeProfileStore for KernelChromeStore {
 
     fn revoke(&self, id: i64, at: Timestamp) -> BoxFuture<'_, Result<(), HandsStorageError>> {
         Box::pin(async move {
-            self.0
+            self.store
                 .revoke(id, at)
                 .await
                 .map_err(|err| HandsStorageError(err.to_string()))
@@ -127,7 +140,7 @@ impl ChromeProfileStore for KernelChromeStore {
         label: &'a str,
     ) -> BoxFuture<'a, Result<(), HandsStorageError>> {
         Box::pin(async move {
-            self.0
+            self.store
                 .rename(id, name, label)
                 .await
                 .map_err(|err| HandsStorageError(err.to_string()))
@@ -140,7 +153,7 @@ impl ChromeProfileStore for KernelChromeStore {
         about: ChromeProfileAbout,
     ) -> BoxFuture<'_, Result<(), HandsStorageError>> {
         Box::pin(async move {
-            self.0
+            self.store
                 .about(
                     id,
                     ChromeAbout {
@@ -162,7 +175,7 @@ impl ChromeProfileStore for KernelChromeStore {
         machine: &'a str,
     ) -> BoxFuture<'a, Result<(), HandsStorageError>> {
         Box::pin(async move {
-            self.0
+            self.store
                 .set_machine(id, machine)
                 .await
                 .map_err(|err| HandsStorageError(err.to_string()))
@@ -171,7 +184,7 @@ impl ChromeProfileStore for KernelChromeStore {
 
     fn seen(&self, id: i64, at: Timestamp) -> BoxFuture<'_, Result<(), HandsStorageError>> {
         Box::pin(async move {
-            self.0
+            self.store
                 .seen(id, at)
                 .await
                 .map_err(|err| HandsStorageError(err.to_string()))
@@ -179,53 +192,58 @@ impl ChromeProfileStore for KernelChromeStore {
     }
 
     fn task_browser(&self, task: i64) -> BoxFuture<'_, Result<Option<i64>, HandsStorageError>> {
-        Box::pin(async move {
-            self.0
-                .task_browser(task)
-                .await
-                .map_err(|err| HandsStorageError(err.to_string()))
-        })
+        let found = self
+            .task_browsers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&task)
+            .copied();
+        Box::pin(async move { Ok(found) })
     }
 
     fn set_task_browser(
         &self,
         task: i64,
         device: i64,
-        at: Timestamp,
+        _at: Timestamp,
     ) -> BoxFuture<'_, Result<(), HandsStorageError>> {
-        Box::pin(async move {
-            self.0
-                .set_task_browser(task, device, at)
-                .await
-                .map_err(|err| HandsStorageError(err.to_string()))
-        })
+        self.task_browsers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(task, device);
+        Box::pin(async { Ok(()) })
     }
 
     fn clear_task_browser(&self, task: i64) -> BoxFuture<'_, Result<(), HandsStorageError>> {
-        Box::pin(async move {
-            self.0
-                .clear_task_browser(task)
-                .await
-                .map_err(|err| HandsStorageError(err.to_string()))
-        })
+        self.task_browsers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&task);
+        Box::pin(async { Ok(()) })
     }
 
     fn tasks_of(&self, device: i64) -> BoxFuture<'_, Result<Vec<i64>, HandsStorageError>> {
-        Box::pin(async move {
-            self.0
-                .tasks_of(device)
-                .await
-                .map_err(|err| HandsStorageError(err.to_string()))
-        })
+        let tasks: Vec<i64> = self
+            .task_browsers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter_map(|(&task, &dev)| (dev == device).then_some(task))
+            .collect();
+        Box::pin(async move { Ok(tasks) })
     }
 
     fn move_tasks(&self, from: i64, to: i64) -> BoxFuture<'_, Result<(), HandsStorageError>> {
-        Box::pin(async move {
-            self.0
-                .move_tasks(from, to)
-                .await
-                .map_err(|err| HandsStorageError(err.to_string()))
-        })
+        let mut map = self
+            .task_browsers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for dev in map.values_mut() {
+            if *dev == from {
+                *dev = to;
+            }
+        }
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -295,7 +313,7 @@ pub struct KernelChromeParams {
 #[must_use]
 pub fn build_chrome_service(params: KernelChromeParams) -> ChromeService {
     ChromeService::new(ChromeParts {
-        store: Arc::new(KernelChromeStore(params.store)),
+        store: Arc::new(KernelChromeStore::new(params.store)),
         kit: params.kit,
         random: params.random,
         base_url: params.base_url,

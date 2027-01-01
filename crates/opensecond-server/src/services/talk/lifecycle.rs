@@ -334,7 +334,6 @@ impl TalkService {
                         queued.cancel.cancel();
                     }
                     entry.outbox.clear();
-                    entry.proposals.clear();
                     entry.replies.clear();
                     entry.blocks.clear();
                     entry.notify.notify_waiters();

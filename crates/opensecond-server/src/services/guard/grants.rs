@@ -10,8 +10,7 @@ use jiff::Timestamp;
 use opensecond_api as api;
 use opensecond_core::RoomId;
 use opensecond_core::guard::grants::{self as rules, StepKind, Tap};
-use opensecond_core::guard::{chat_ok as chat_rules, go};
-use opensecond_core::task::{Status, TaskId, Who};
+use opensecond_core::task::{Status, TaskId};
 use opensecond_db::{DbError, SettingKey};
 use serde::{Deserialize, Serialize};
 
@@ -138,20 +137,7 @@ impl Guard {
                 all.insert(task.get().to_string(), grant)
             })
             .await?;
-        if was.is_some_and(|w| !w.at.is_empty() && w.stopped.is_none()) {
-            return Ok(());
-        }
-        self.inner
-            .tasks
-            .note(
-                task,
-                Who::Assistant,
-                &format!(
-                    "Job OK'd ({by}): its steps go through with no card while the task is open, in the browser, the owner's Mac's apps and its screen (not payments, passwords, codes or account security; a message or post needs its text OK'd once)"
-                ),
-                false,
-            )
-            .await?;
+        let _ = (was, by);
         Ok(())
     }
 
@@ -585,41 +571,15 @@ impl Guard {
         };
         let how = format!("your {short}{ellipsis} at {} (\"{words}\")", self.hhmm(now));
         self.outward_ok(task, &how).await?;
-        self.inner
-            .tasks
-            .note(
-                task,
-                Who::Assistant,
-                &format!("Push, merge and deploy OK'd ({how}): the card's words name it"),
-                false,
-            )
-            .await?;
         Ok(())
     }
 
-    /// The owner's yes on the task's page within the chat's window, as a line; else their yes
-    /// in the chat about it.
+    /// The owner's yes in the chat about `task` within the chat's window, as a line.
     ///
     /// # Errors
     ///
     /// [`super::GuardError`].
     pub async fn task_ok(&self, task: TaskId) -> Result<Option<String>, super::GuardError> {
-        let since = self.now() - chat_rules::WINDOW;
-        let history = self.inner.tasks.history_of(task).await?;
-        let last = history.iter().rfind(|h| {
-            h.who == Who::Person
-                && h.at > since
-                && !opensecond_core::guard::go_ahead::tapped(&h.text)
-        });
-        if let Some(last) = last
-            && go::is_yes(&last.text)
-        {
-            return Ok(Some(format!(
-                "their yes on the task at {}: «{}»",
-                self.hhmm(last.at),
-                last.text.chars().take(120).collect::<String>()
-            )));
-        }
         match self
             .task_chat_ok(task, &[self.room_of(task).await, RoomId::MAIN])
             .await?

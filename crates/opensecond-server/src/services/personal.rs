@@ -13,16 +13,16 @@ use opensecond_db::Database;
 
 use crate::services::activity::ActivityLog;
 use crate::services::calendar::{
-    CalendarItems, CalendarParts, CalendarProvider, CalendarService, NoCalendar,
+    CalendarItems, CalendarParts, CalendarProvider, CalendarService, NoCalendar, NoItems,
     build_calendar_service,
 };
 use crate::services::calls::{
     CallService, CallTranscriber, CallsConfig, KernelCallParams, KernelLiveCallParams,
     NoTranscriber, build_call_service, build_live_call_service,
 };
-use crate::services::health_data::{HealthDataService, WalkTasks, build_health_data_service};
-use crate::services::personal_tasks::PersonalTasks;
-use crate::services::tasks::TaskService;
+use crate::services::health_data::{
+    HealthDataService, NoWalkTasks, WalkTasks, build_health_data_service,
+};
 use crate::services::uploads::UploadService;
 use crate::services::voice::{
     NoVoice, RealtimeVoice, SpeechToText, VoiceConfig, VoiceParts, VoiceService,
@@ -38,8 +38,7 @@ use opensecond_plugin_hands::mac::{MacHelper, MacService};
 pub struct PersonalDependencies {
     /// Where the owner's calendar and reminders come from.
     pub calendar: Arc<dyn CalendarProvider>,
-    /// What the owner has to work on, for the calendar; none: the server's tasks
-    /// ([`PersonalTasks`]).
+    /// What the owner has to work on, for the calendar; none: empty ([`NoItems`]).
     pub calendar_items: Option<Arc<dyn CalendarItems>>,
     /// What transcribes a recorded call.
     pub call_transcriber: Arc<dyn CallTranscriber>,
@@ -51,7 +50,7 @@ pub struct PersonalDependencies {
     pub speech: Arc<dyn SpeechToText>,
     /// Voice calls' realtime voice.
     pub realtime: Arc<dyn RealtimeVoice>,
-    /// The health project's walk tasks; none: the server's tasks ([`PersonalTasks`]).
+    /// The health project's walk tasks; none: empty ([`NoWalkTasks`]).
     pub walk_tasks: Option<Arc<dyn WalkTasks>>,
     /// The server's time zone: whose days the calendar's are.
     pub zone: TimeZone,
@@ -99,15 +98,10 @@ pub struct PersonalServices {
 impl PersonalServices {
     /// The services over `db`, from `dependencies`, writing to the server's `activity` log,
     /// telling the time with `clock`, making ids with `random`, reaching the Mac's recorder
-    /// through `mac`, reading the server's `tasks` where `dependencies` names no others.
+    /// through `mac`.
     #[must_use]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "wires every personal service once in AppState::new"
-    )]
     pub fn new(
         db: &Database,
-        tasks: &TaskService,
         activity: &ActivityLog,
         clock: &Arc<dyn Clock>,
         random: &Arc<dyn RandomSource>,
@@ -128,9 +122,8 @@ impl PersonalServices {
             calls: config,
             voice: voice_config,
         } = dependencies;
-        let own = || Arc::new(PersonalTasks::new(tasks.clone()));
-        let calendar_items = calendar_items.unwrap_or_else(|| own() as _);
-        let walk_tasks = walk_tasks.unwrap_or_else(|| own() as _);
+        let calendar_items = calendar_items.unwrap_or_else(|| Arc::new(NoItems));
+        let walk_tasks = walk_tasks.unwrap_or_else(|| Arc::new(NoWalkTasks));
         let calls = build_call_service(KernelCallParams {
             calls: db.calls(),
             rooms: db.rooms(),

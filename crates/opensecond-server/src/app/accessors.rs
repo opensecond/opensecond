@@ -34,12 +34,10 @@ use crate::services::live::LiveHub;
 use crate::services::machines::MachineService;
 use crate::services::nodes::NodeService;
 use crate::services::pairing::PairingService;
-use crate::services::plan::PlanService;
 use crate::services::pools::PoolService;
 use crate::services::presence::Presence;
 use crate::services::push::PushService;
 use crate::services::push::live_activity::LiveActivityService;
-use crate::services::report::ReportLog;
 use crate::services::rooms::RoomsService;
 use crate::services::runner_dispatch::RunnerTaskDispatcher;
 use crate::services::runner_links::RunnerLinks;
@@ -52,13 +50,10 @@ use crate::services::setup::SetupService;
 use crate::services::state::StateService;
 use crate::services::switches::SwitchService;
 use crate::services::talk::TalkService;
-use crate::services::task_threads::TaskThreadService;
-use crate::services::tasks::TaskService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::TransferService;
 use crate::services::uploads::UploadService;
 use crate::services::wake::WakeService;
-use crate::services::workers_view::{AssistantTasks, WorkerSessions};
 
 impl AppState {
     /// Configured hosting settings for onboarding `hosting_choices`.
@@ -362,12 +357,6 @@ impl AppState {
         &self.inner.auth.secret_links
     }
 
-    /// Report mode's notes of requests without a session.
-    #[must_use]
-    pub fn report_log(&self) -> &ReportLog {
-        &self.inner.auth.report_log
-    }
-
     /// What the app shows and hides.
     #[must_use]
     pub fn display(&self) -> &DisplayService {
@@ -494,18 +483,6 @@ impl AppState {
         &self.inner.core.activity
     }
 
-    /// The person's plan: goals, the Focus list, open loops, the concern, background jobs.
-    #[must_use]
-    pub fn plan(&self) -> &PlanService {
-        &self.inner.threads.plan
-    }
-
-    /// The tasks, their projects and areas.
-    #[must_use]
-    pub fn tasks(&self) -> &TaskService {
-        &self.inner.threads.tasks
-    }
-
     /// The Scheduled page.
     #[must_use]
     pub fn scheduled(&self) -> &ScheduledService {
@@ -572,66 +549,16 @@ impl AppState {
         &self.inner.runners.transfer
     }
 
-    /// The assistant's workers, as the sessions `w-<task>` show them.
-    #[must_use]
-    pub fn worker_sessions(&self) -> &dyn WorkerSessions {
-        self.inner.execution.worker_sessions.as_ref()
-    }
-
-    /// Slack-style task threads, branching, session promotion, and steering.
-    #[must_use]
-    pub fn task_threads(&self) -> &TaskThreadService {
-        &self.inner.threads.task_threads
-    }
-
     /// Canonical unified Thread HTTP service (`/api/threads/*`).
     #[must_use]
     pub fn canonical_threads(&self) -> crate::services::canonical_threads::CanonicalThreadService {
         crate::services::canonical_threads::CanonicalThreadService::new(self.clone())
     }
 
-    /// Backing transactional store for the canonical work-item lifecycle.
-    #[must_use]
-    pub fn work_items_store(&self) -> &opensecond_db::WorkItemStore {
-        &self.inner.threads.work_items
-    }
-
     /// Repository- and commit-scoped release build provenance store.
     #[must_use]
     pub fn release_builds_store(&self) -> &opensecond_db::ReleaseBuildStore {
         &self.inner.threads.release_builds
-    }
-
-    /// Canonical work-item lifecycle HTTP/MCP service (`/api/issues/board`, `/api/threads/{id}/work/*`).
-    #[must_use]
-    pub fn work_items(&self) -> crate::services::work_items::WorkItemService {
-        crate::services::work_items::WorkItemService::new(self.clone())
-    }
-
-    /// Space `# issues` tracker service (constructed on demand over existing stores).
-    #[must_use]
-    pub fn issues(&self) -> crate::services::issues::IssuesService {
-        crate::services::issues::IssuesService::new(crate::services::issues::IssuesParts {
-            tasks_store: self.tasks().store().clone(),
-            tasks: self.tasks().clone(),
-            task_threads: self.task_threads().clone(),
-            rooms_store: self.rooms().store().clone(),
-            rooms: self.rooms().clone(),
-            scopes: self.agent_turns().scopes().store().clone(),
-            agents: self.agents().store().clone(),
-            messages: self.messages().clone(),
-            blocks: self.talk().blocks().clone(),
-            room_notifications: self.room_notifications().store().clone(),
-            talk: self.talk().clone(),
-            versioner: self.state_versioner().clone(),
-            clock: Arc::clone(&self.inner.core.clock),
-        })
-    }
-
-    /// The tasks the assistant proposed in the chat: starting and setting them aside.
-    #[must_use]
-    pub fn proposals(&self) -> &crate::services::proposals::ProposalService {
-        &self.inner.threads.proposals
     }
 
     /// Node cards, sideways links, permissioned node reads, context assembly, and roll-ups.
@@ -691,12 +618,6 @@ impl AppState {
     #[must_use]
     pub fn jobs(&self) -> &JobService {
         &self.inner.runners.jobs
-    }
-
-    /// The assistant's own background tasks.
-    #[must_use]
-    pub fn assistant_tasks(&self) -> &dyn AssistantTasks {
-        self.inner.execution.assistant_tasks.as_ref()
     }
 
     /// Whether tasks carry plans (`--task-plans`): their fields, the plan tools and the

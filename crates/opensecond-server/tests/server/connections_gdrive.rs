@@ -26,8 +26,8 @@ use opensecond_connector_google_drive::{DRIVE_FULL_SCOPE, DRIVE_READONLY_SCOPE};
 use opensecond_connector_oauth::DEFAULT_OAUTH_ACCESS_TOKEN_KEY;
 use opensecond_core::RoomId;
 use opensecond_core::scope::Visibility;
-use opensecond_core::task::{Owner, Who};
-use opensecond_db::{Database, NewChannel, NewTask};
+use opensecond_core::task::TaskId;
+use opensecond_db::{Database, NewChannel};
 use opensecond_server::config::AuthMode;
 use serde_json::{Value, json};
 
@@ -593,20 +593,7 @@ pub(crate) async fn google_drive_connects_enforces_folder_scope_and_gates_writes
     );
 
     // Task dependency tracking & PATCH folder scope validation.
-    let task = app
-        .state
-        .tasks()
-        .create(
-            NewTask {
-                title: "Gather Drive receipts".to_owned(),
-                owner: Some(Owner::Assistant),
-                ..NewTask::default()
-            },
-            Who::Person,
-        )
-        .await
-        .unwrap()
-        .id;
+    let task = TaskId::new(1);
     let (_, list_dep_err) = said(
         &app.call_tool_in(
             office_room,

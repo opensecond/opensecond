@@ -103,7 +103,7 @@ impl BudgetLedgerService {
     }
 
     /// Settles an active reservation against `actual_cents`, crediting **only** the executing leaf
-    /// Agent and rolling `thread_work.budget_spent_cents` up `parent_thread_id`.
+    /// Agent and rolling `room_threads.budget_spent_cents` up `parent_thread_id`.
     ///
     /// Emits `kernel.budget.brake` if soft warning or hard brake thresholds are reached.
     ///

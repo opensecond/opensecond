@@ -159,12 +159,6 @@ pub(super) async fn provenance(
         }
     };
 
-    if !outcome.affected_thread_ids.is_empty() {
-        app.work_items()
-            .cascade_publish(&outcome.affected_thread_ids, "build")
-            .await;
-    }
-
     Json(RecordBuildProvenanceResponse {
         build: map_build_view(&outcome.build),
         created: outcome.created,

@@ -234,11 +234,6 @@ pub(crate) fn agent_kept(
 ) -> impl FnOnce(&Database, Arc<ManualClock>) -> Arc<dyn Assistant> {
     let cli = Arc::clone(cli);
     move |db, clock| {
-        let plan = opensecond_server::services::plan::PlanService::new(
-            db.settings(),
-            db.log(),
-            Arc::clone(&clock) as _,
-        );
         let rules = opensecond_server::services::learning::build_learning_service(
             db.corrections(),
             db.settings(),
@@ -252,13 +247,11 @@ pub(crate) fn agent_kept(
                 db.events(),
                 None,
             ),
-            db.projects(),
             Arc::clone(&clock) as _,
             jiff::tz::TimeZone::UTC,
         );
         let runtime = Arc::new(
             ClaudeAssistant::new(config, cli, db.settings(), db.rooms(), clock)
-                .with_jobs(plan)
                 .with_rules(rules)
                 .with_profile(profile)
                 .with_ledger(db.prefix_ledger()),

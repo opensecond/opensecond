@@ -39,12 +39,10 @@ mod document;
 mod ember_name;
 mod engine_setup;
 mod events;
-mod goals;
 mod health;
 mod history;
 mod inbound;
 mod intake_privacy;
-mod issues;
 mod jobs;
 mod link;
 pub(crate) mod live;
@@ -58,7 +56,6 @@ mod plugins;
 mod plugins_external;
 mod plugins_runtime;
 mod pools;
-mod proposals;
 mod providers;
 mod pull_back;
 mod push;
@@ -75,14 +72,10 @@ mod spaces;
 mod state;
 mod sync;
 mod talk;
-mod task_threads;
-mod task_views;
-mod tasks;
 mod threads;
 mod trace;
 mod uploads;
 mod waitlist;
-mod work_items;
 mod workspace_transfer;
 
 /// The name of the bearer security scheme the protected routes name.
@@ -122,6 +115,8 @@ const BEARER: &str = "bearer";
         opensecond_api::agents::HatchAgentResponse,
         opensecond_api::canonical_threads::MoveThreadDeviceRequest,
         opensecond_api::canonical_threads::MoveThreadDeviceResponse,
+        opensecond_api::runner::actions::MovedSession,
+        opensecond_api::task_thread::TrackSessionReply,
         opensecond_api::scopes::AgentMode,
         opensecond_api::agents::AgentAvailabilityStatus,
         opensecond_api::needs_you::UrgencyTier,
@@ -343,14 +338,12 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(live::live))
         .routes(routes!(live::focus))
         .routes(routes!(talk::talk))
+        .routes(routes!(talk::scheduled))
         .routes(routes!(talk::list_scheduled_messages))
         .routes(routes!(talk::cancel_scheduled_message))
         .routes(routes!(pull_back::pull_back_message))
         .routes(routes!(talk::seen))
-        .routes(routes!(task_threads::branch))
-        .routes(routes!(task_threads::steer))
-        .routes(routes!(proposals::start))
-        .routes(routes!(proposals::dismiss))
+        .routes(routes!(canonical_threads::branch))
         .routes(routes!(threads::activity))
         .routes(routes!(document::openapi_json))
         .routes(routes!(settings::settings))
@@ -461,48 +454,13 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(canonical_threads::send_message))
         .routes(routes!(canonical_threads::send_now))
         .routes(routes!(canonical_threads::reply))
-        .routes(routes!(canonical_threads::update_work))
         .routes(routes!(canonical_threads::assign))
         .routes(routes!(canonical_threads::move_thread_device))
         .routes(routes!(message_actions::resolve_action_prompt))
-        .routes(routes!(work_items::stage))
-        .routes(routes!(work_items::accept))
-        .routes(routes!(work_items::add_check))
-        .routes(routes!(work_items::update_check, work_items::delete_check))
-        .routes(routes!(work_items::upsert_assignment))
-        .routes(routes!(work_items::remove_assignment))
-        .routes(routes!(work_items::add_relation))
-        .routes(routes!(work_items::remove_relation))
-        .routes(routes!(work_items::revert_before_ship))
-        .routes(routes!(work_items::link_pr))
         .routes(routes!(builds::provenance))
         .routes(routes!(delegation::delegate))
         .routes(routes!(delegation::list))
         .routes(routes!(delegation::cancel))
-        .routes(routes!(tasks::list, tasks::create))
-        .routes(routes!(issues::board))
-        .routes(routes!(issues::ensure_channel))
-        .routes(routes!(issues::check_duplicate))
-        .routes(routes!(issues::track))
-        .routes(routes!(issues::resolve_duplicate))
-        .routes(routes!(tasks::detail, tasks::rename))
-        .routes(routes!(tasks::message))
-        .routes(routes!(tasks::artifact))
-        .routes(routes!(tasks::thumb))
-        .routes(routes!(tasks::scheduled))
-        .routes(routes!(goals::compass))
-        .routes(routes!(goals::patch))
-        .routes(routes!(
-            goals::links,
-            goals::link,
-            goals::set_links,
-            goals::unlink
-        ))
-        .routes(routes!(goals::snooze))
-        .routes(routes!(task_views::query))
-        .routes(routes!(task_views::parse))
-        .routes(routes!(task_views::list, task_views::create))
-        .routes(routes!(task_views::change, task_views::drop))
         .routes(routes!(events::events))
 }
 
@@ -655,9 +613,12 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
 }
 
 fn allows_viewer_on_post(plugin_id: &str, method: &Method, path: &str) -> bool {
-    plugin_id == opensecond_plugin_hands::HANDS_PLUGIN_ID
+    (plugin_id == opensecond_plugin_hands::HANDS_PLUGIN_ID
         && method == Method::POST
-        && path == "/api/mac/lock"
+        && path == "/api/mac/lock")
+        || (plugin_id == "tasks"
+            && method == Method::POST
+            && matches!(path, "/api/tasks/query" | "/api/tasks/parse"))
 }
 
 async fn plugin_route_auth(
@@ -748,57 +709,9 @@ fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
     router
 }
 
-/// Returns `true` for task-domain HTTP endpoints owned by the `tasks` plugin.
-fn is_tasks_domain_path(path: &str) -> bool {
-    let exact_or_prefix = |prefix: &str| {
-        path == prefix
-            || path
-                .strip_prefix(prefix)
-                .is_some_and(|rest| rest.starts_with('/'))
-    };
-    if exact_or_prefix("/api/tasks")
-        || exact_or_prefix("/api/task-views")
-        || exact_or_prefix("/api/goals")
-        || exact_or_prefix("/api/issues")
-    {
-        return true;
-    }
-    if let Some(rest) = path.strip_prefix("/api/threads/")
-        && let Some((id, tail)) = rest.split_once('/')
-        && !id.is_empty()
-        && (tail == "work" || tail.starts_with("work/"))
-    {
-        return true;
-    }
-    if let Some(rest) = path.strip_prefix("/api/rooms/")
-        && let Some((id, tail)) = rest.split_once('/')
-        && !id.is_empty()
-        && tail.starts_with("proposals/")
-    {
-        return true;
-    }
-    false
-}
-
-/// Returns `404 Not Found` for task-domain endpoints when the `tasks` plugin is omitted.
-async fn gate_tasks_domain_routes(request: Request<Body>, next: Next) -> Response {
-    if is_tasks_domain_path(request.uri().path()) {
-        return ApiError::NotFound.into_response();
-    }
-    next.run(request).await
-}
-
 /// Every route for `state`, including mounted plugin sub-routers.
 pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
     let (router, _) = api_for(state).split_for_parts();
-    let router = if state
-        .plugins()
-        .has_plugin(opensecond_plugin_tasks::TASKS_PLUGIN_ID)
-    {
-        router
-    } else {
-        router.layer(axum::middleware::from_fn(gate_tasks_domain_routes))
-    };
     router.fallback(not_found)
 }
 
@@ -892,60 +805,4 @@ pub(super) fn fault(error: opensecond_db::DbError) -> ApiError {
 /// Any path no route has.
 async fn not_found() -> ApiError {
     ApiError::NotFound
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_tasks_domain_path;
-
-    #[test]
-    fn tasks_domain_path_matching_handles_exact_nested_and_unrelated_paths() {
-        for path in [
-            "/api/tasks",
-            "/api/tasks/query",
-            "/api/tasks/parse",
-            "/api/tasks/42",
-            "/api/tasks/42/message",
-            "/api/task-views",
-            "/api/task-views/7",
-            "/api/goals",
-            "/api/goals/compass",
-            "/api/goals/3/links",
-            "/api/goals/3/nudge/snooze",
-            "/api/issues",
-            "/api/issues/board",
-            "/api/issues/track",
-            "/api/threads/12/work",
-            "/api/threads/12/work/stage",
-            "/api/threads/12/work/checks/4",
-            "/api/rooms/9/proposals/2/start",
-            "/api/rooms/9/proposals/2/dismiss",
-        ] {
-            assert!(is_tasks_domain_path(path), "expected match for {path}");
-        }
-
-        for path in [
-            "/health",
-            "/api/state",
-            "/api/spaces",
-            "/api/channels",
-            "/api/talk",
-            "/api/history",
-            "/api/tasks-other",
-            "/api/task-views-other",
-            "/api/goals-other",
-            "/api/issues-other",
-            "/api/threads",
-            "/api/threads/12",
-            "/api/threads/12/messages",
-            "/api/threads/12/worker",
-            "/api/threads//work",
-            "/api/rooms/9/messages",
-            "/api/rooms/9/scope",
-            "/api/rooms//proposals/1/start",
-            "/api/plugins",
-        ] {
-            assert!(!is_tasks_domain_path(path), "expected no match for {path}");
-        }
-    }
 }

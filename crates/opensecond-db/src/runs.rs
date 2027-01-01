@@ -16,7 +16,7 @@ use sea_orm::{
     EntityName, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::entity::{import_row, import_table, run, thread, thread_work};
+use crate::entity::{import_row, import_table, room, run, thread};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -401,10 +401,10 @@ impl RunStore {
     ///
     /// [`DbError`].
     pub async fn move_to(&self, id: RunId, task: TaskId) -> Result<bool, DbError> {
-        let thread_id = thread_work::Entity::find()
+        let thread_id = room::Entity::find()
             .select_only()
-            .column(thread_work::Column::RoomId)
-            .filter(thread_work::Column::TaskId.eq(task.get()))
+            .column(room::Column::Id)
+            .filter(room::Column::Task.eq(task.get()))
             .into_tuple::<i64>()
             .one(&self.conn)
             .await?;
@@ -571,10 +571,10 @@ async fn insert(conn: &impl ConnectionTrait, new: NewRun, now: Timestamp) -> Res
         .map(|asked| asked.split_whitespace().collect::<Vec<_>>().join(" "))
         .map(|asked| asked.chars().take(ASKED).collect::<String>())
         .filter(|asked| !asked.is_empty());
-    let thread_id = match thread_work::Entity::find()
+    let thread_id = match room::Entity::find()
         .select_only()
-        .column(thread_work::Column::RoomId)
-        .filter(thread_work::Column::TaskId.eq(new.task.get()))
+        .column(room::Column::Id)
+        .filter(room::Column::Task.eq(new.task.get()))
         .into_tuple::<i64>()
         .one(conn)
         .await?

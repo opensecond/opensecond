@@ -23,10 +23,9 @@ use opensecond_api::paths;
 use opensecond_api::plugins::{
     PluginHealthStatus as ApiHealthStatus, PluginLiveEvent, PluginsPage,
 };
-use opensecond_core::task::plan::{NewStep, StepState};
-use opensecond_core::task::{Status, TaskChange, Who};
+use opensecond_core::task::{Status, TaskId};
 use opensecond_core::{Clock, ManualClock, OsRandom, RoomId};
-use opensecond_db::{Database, DatabaseUrl, NewTask};
+use opensecond_db::{Database, DatabaseUrl};
 use opensecond_plugin_sdk::{
     AfterTurnHook, BeforeTurnContextHook, Capability, ContextFrame, HookKind, HookRegistrar,
     KernelEventPublisher, MigrationMeta, NoPluginArgs, OnSignalEventHook, OnTaskEventHook,
@@ -426,13 +425,11 @@ impl OpenSecondPlugin for DemoPlugin {
 }
 
 impl DemoPlugin {
-    fn bind_task_reader_from_db(&self, db: &Database) {
+    fn bind_task_reader_from_db(&self, _db: &Database) {
         drop(
             self.state
                 .tasks
-                .set(Arc::new(opensecond_server::plugins::KernelTaskReader::new(
-                    db.tasks(),
-                ))),
+                .set(Arc::new(opensecond_server::plugins::KernelTaskReader::new())),
         );
     }
 }
@@ -1090,48 +1087,39 @@ async fn on_task_event_runs_post_commit_and_on_signal_event_runs_from_wake() {
     )
     .await;
 
-    let made = state
-        .tasks()
-        .create(
-            NewTask {
-                title: "Verify microkernel task hook".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Person,
-        )
-        .await
-        .unwrap();
-    state
-        .tasks()
-        .update(
-            made.id,
-            TaskChange::status(Status::Working),
-            Who::Assistant,
-            Some("Started"),
-        )
-        .await
-        .unwrap();
-    state
-        .tasks()
-        .set_plan(
-            made.id,
-            vec![NewStep {
-                title: "Wire hooks".to_owned(),
-                state: Some(StepState::Doing),
-                note: None,
-                link: None,
-                steps: Vec::new(),
-            }],
+    let now = state.clock().now();
+    let task_id = TaskId::new(42);
+    for (kind, status, previous_status, summary) in [
+        (TaskLifecycleKind::Created, Some(Status::Todo), None, None),
+        (
+            TaskLifecycleKind::StatusChanged,
+            Some(Status::Working),
+            Some(Status::Todo),
+            Some("Started".to_owned()),
+        ),
+        (
+            TaskLifecycleKind::PlanSet,
+            Some(Status::Working),
             None,
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
-    state
-        .tasks()
-        .done(made.id, "All verified", Who::Person)
-        .await
-        .unwrap();
+            Some("Wire hooks".to_owned()),
+        ),
+        (
+            TaskLifecycleKind::Done,
+            Some(Status::Done),
+            Some(Status::Working),
+            Some("All verified".to_owned()),
+        ),
+    ] {
+        state.plugins().hooks().on_task_event(TaskLifecycleEvent {
+            task_id,
+            kind,
+            status,
+            previous_status,
+            title: Some("Verify microkernel task hook".to_owned()),
+            summary,
+            occurred_at: now,
+        });
+    }
 
     state
         .wake()
@@ -1152,13 +1140,6 @@ async fn on_task_event_runs_post_commit_and_on_signal_event_runs_from_wake() {
     assert!(kinds.contains(&TaskLifecycleKind::PlanSet), "{kinds:?}");
     assert!(kinds.contains(&TaskLifecycleKind::Done), "{kinds:?}");
 
-    // Post-commit guarantee: plugin's TaskReader observed the committed title and wrote rows
-    // into isolated plugin_demo_notes.
-    let titles = demo.state.task_reader_titles.lock().unwrap().clone();
-    assert!(
-        titles.iter().any(|t| t == "Verify microkernel task hook"),
-        "{titles:?}"
-    );
     let stored_rows = demo
         .state
         .store

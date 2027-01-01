@@ -32,8 +32,6 @@ use crate::services::jobs::JobService;
 use crate::services::live::LiveHub;
 use crate::services::machines::MachineService;
 use crate::services::paired_runners::PairedRunners;
-use crate::services::plan::PlanService;
-use crate::services::report::ReportLog;
 use crate::services::rooms::RoomsService;
 use crate::services::runner_api::{HttpRunners, LinkedRunners, NoRunners, RunnerApi};
 use crate::services::runner_links::RunnerLinks;
@@ -41,11 +39,9 @@ use crate::services::runner_pairing::{RunnerPairingParts, RunnerPairingService};
 use crate::services::runner_registry::RunnerRegistry;
 use crate::services::runners::{RunnerParts, RunnerService};
 use crate::services::switches::{SwitchParts, SwitchService};
-use crate::services::tasks::TaskService;
 use crate::services::theme::ThemeService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::{Roots, TransferParts, TransferService};
-use crate::services::workers_view::AssistantTasks;
 use opensecond_plugin_hands::mac::MacHelper;
 
 pub(super) struct BindContext<'a> {
@@ -105,8 +101,7 @@ pub(super) fn build_browser_and_hands(
     (browser, hands)
 }
 
-pub(super) fn bind_plugins(ctx: &BindContext<'_>) -> ReportLog {
-    let clock = &ctx.deps.clock;
+pub(super) fn bind_plugins(ctx: &BindContext<'_>) {
     let mut services = PluginServiceMap::default();
     bind_personal_and_side_plugins(ctx, &mut services);
     bind_ops_and_host_plugins(ctx, &mut services);
@@ -146,99 +141,12 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) -> ReportLog {
         .plugins
         .plugin_as::<opensecond_plugin_tasks::TasksPlugin>(opensecond_plugin_tasks::TASKS_PLUGIN_ID)
     {
-        let host = Arc::new(crate::services::tasks_plugin::KernelTasksHost::new(
-            ctx.db.tasks(),
-            ctx.foundation.core.plan.clone(),
-            ctx.db.work_items(),
-            ctx.db.spaces(),
-            ctx.db.rooms(),
-            ctx.db.messages(),
-            ctx.db.message_proposals(),
-            Arc::clone(clock),
-        ));
-        let service = opensecond_plugin_tasks::TasksPluginService::new(host);
-        plugin.bind_service(service.clone());
-        services.insert(service);
-        ctx.foundation
-            .plugins
-            .state_registry()
-            .register_message_decorator(Arc::new(TasksMessageBlockDecorator {
-                tasks: ctx.db.tasks(),
-                rooms: ctx.db.rooms(),
-                agents: ctx.db.agents(),
-                proposals: ctx.db.message_proposals(),
-                task_service: ctx.foundation.core.tasks.clone(),
-                live: ctx.foundation.live.clone(),
-            }));
+        let registry = ctx.foundation.plugins.state_registry();
+        registry.register_state_contributor(plugin.state_contributor());
+        registry.register_needs_you_contributor(plugin.needs_you_contributor());
+        registry.register_message_decorator(plugin.message_block_decorator());
     }
     ctx.foundation.plugins.register_services(services);
-    match ctx.talk_mem.briefings.as_ref() {
-        Some(plugin) => ReportLog::with_tracker(
-            Arc::clone(clock),
-            Arc::new(BriefingsReportTracker(plugin.report_tracker())),
-        ),
-        None => ReportLog::new(Arc::clone(clock)),
-    }
-}
-
-#[derive(Debug)]
-struct BriefingsReportTracker(opensecond_plugin_briefings::report::ReportTracker);
-
-impl opensecond_server_tasks::report::ReportTrackerPort for BriefingsReportTracker {
-    fn note_at(&self, now: jiff::Timestamp, peer: Option<std::net::IpAddr>, path: &str) -> bool {
-        self.0.note_at(now, peer, path)
-    }
-}
-
-#[derive(Debug)]
-struct TasksMessageBlockDecorator {
-    tasks: opensecond_db::TaskStore,
-    rooms: opensecond_db::RoomStore,
-    agents: opensecond_db::AgentStore,
-    proposals: opensecond_db::MessageProposalStore,
-    task_service: TaskService,
-    live: LiveHub,
-}
-
-impl opensecond_plugin_sdk::MessageBlockDecorator for TasksMessageBlockDecorator {
-    fn plugin_id(&self) -> &'static str {
-        opensecond_plugin_tasks::TASKS_PLUGIN_ID
-    }
-
-    fn decorate<'a>(
-        &'a self,
-        lines: &'a mut [opensecond_api::chat::ChatMessage],
-    ) -> futures_util::future::BoxFuture<'a, Result<(), opensecond_plugin_sdk::PluginError>> {
-        Box::pin(async move {
-            let non_mine_ids: Vec<opensecond_core::MessageId> = lines
-                .iter()
-                .filter(|line| !line.mine)
-                .map(|line| crate::convert::message_from_api(line.id))
-                .collect();
-            if !non_mine_ids.is_empty() {
-                let proposals_map = self
-                    .proposals
-                    .of_messages(&non_mine_ids)
-                    .await
-                    .map_err(|e| opensecond_plugin_sdk::PluginError::Storage(e.to_string()))?;
-                crate::services::message_blocks::apply_proposals(proposals_map, lines);
-            }
-            crate::services::message_blocks::hydrate_decisions(&self.tasks, lines)
-                .await
-                .map_err(|e| opensecond_plugin_sdk::PluginError::Storage(e.to_string()))?;
-            crate::services::message_blocks::hydrate_issue_blocks(
-                &self.tasks,
-                &self.rooms,
-                &self.agents,
-                Some(&self.task_service),
-                Some(&self.live),
-                lines,
-            )
-            .await
-            .map_err(|e| opensecond_plugin_sdk::PluginError::Storage(e.to_string()))?;
-            Ok(())
-        })
-    }
 }
 
 fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginServiceMap) {
@@ -292,9 +200,11 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginSe
     }
     let meeting_prep = crate::services::meeting_prep::build_meeting_prep(
         f.personal.calendar.clone(),
-        f.core.tasks.clone(),
+        db.rooms(),
+        db.messages(),
         db.settings(),
         Arc::clone(clock),
+        deps.zone.clone(),
         tm.briefings.as_ref(),
     );
     if let Some(briefings) = tm.briefings.as_ref() {
@@ -480,12 +390,12 @@ pub(super) struct RunnerInputs<'a> {
     pub(super) home: Option<PathBuf>,
     pub(super) private: crate::services::private::PrivatePaths,
     pub(super) runners: Arc<dyn RunnerApi>,
-    pub(super) assistant_tasks: &'a Arc<dyn AssistantTasks>,
-    pub(super) tasks: &'a TaskService,
     /// The configured addresses a new runner is given, best first.
     pub(super) advertised: Vec<String>,
     /// The server's own address, its links' base.
     pub(super) own: String,
+    /// Whether direct runner sessions open a Core bounded thread and issue a scoped `/mcp/runner` lease.
+    pub(super) task_plans: bool,
 }
 
 /// The runners' services, wired together.
@@ -501,18 +411,6 @@ pub(super) struct RunnerArea {
     pub(super) environments: EnvironmentService,
 }
 
-/// Each runner's name in words, by its machine id, for the Tasks list's hut filter.
-fn hut_names(runners: &RunnerService) -> std::collections::BTreeMap<String, String> {
-    runners
-        .machines()
-        .into_iter()
-        .map(|m| {
-            let place = runners.place(&m);
-            (m, place)
-        })
-        .collect()
-}
-
 /// The runners' services: their sessions, machines, accounts, files, jobs, switches and the
 /// Environments page.
 pub(super) fn runner_area(inputs: RunnerInputs<'_>) -> RunnerArea {
@@ -526,10 +424,9 @@ pub(super) fn runner_area(inputs: RunnerInputs<'_>) -> RunnerArea {
         home,
         private,
         runners: configured,
-        assistant_tasks,
-        tasks,
         advertised,
         own,
+        task_plans,
     } = inputs;
     let paired = PairedRunners::new(db.paired_runners());
     let (runners, runner_links) = linked_runners(&configured, &paired);
@@ -562,9 +459,8 @@ pub(super) fn runner_area(inputs: RunnerInputs<'_>) -> RunnerArea {
         activity: activity.clone(),
         transfer: transfer.clone(),
         clock: Arc::clone(clock),
-        tasks: tasks.clone(),
+        task_plans,
     });
-    tasks.name_huts(hut_names(&runner_service));
     let machines = MachineService::new(
         db.machines(),
         db.threads(),
@@ -585,7 +481,7 @@ pub(super) fn runner_area(inputs: RunnerInputs<'_>) -> RunnerArea {
         runners: runner_service.clone(),
         threads: threads.clone(),
         accounts: accounts.clone(),
-        session: Arc::clone(assistant_tasks),
+        session: Arc::new(crate::services::switches::NoAssistantTasks),
         activity: activity.clone(),
         clock: Arc::clone(clock),
     });
@@ -751,8 +647,6 @@ pub(super) fn wire_state_versioner(
     approvals: &ApprovalService,
     room_notifications: &crate::services::room_notifications::RoomNotificationService,
     room_context: &crate::services::room_context::RoomContextService,
-    tasks: &TaskService,
-    plan: &PlanService,
     plugins: &PluginRegistry,
     threads: &ThreadService,
     runners: &RunnerService,
@@ -765,8 +659,6 @@ pub(super) fn wire_state_versioner(
     approvals.events().use_versioner(versioner.clone());
     room_notifications.events().use_versioner(versioner.clone());
     room_context.events().use_versioner(versioner.clone());
-    tasks.use_versioner(versioner.clone());
-    plan.use_versioner(versioner.clone());
     plugins.events().use_versioner(versioner.clone());
     threads.use_versioner(versioner.clone());
     runners.use_versioner(versioner.clone());

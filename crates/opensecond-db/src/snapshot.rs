@@ -217,11 +217,12 @@ impl SnapshotStore {
 
 #[cfg(test)]
 mod tests {
+    use opensecond_core::agents::AgentId;
     use opensecond_core::message::{Author, NewMessage};
-    use opensecond_core::task::{Owner, Who};
+    use opensecond_core::task::ThreadAssignee;
     use sea_orm::EntityTrait;
 
-    use crate::{Database, DatabaseUrl, NewTask};
+    use crate::{Database, DatabaseUrl, NewBoundedThread};
 
     #[tokio::test]
     #[expect(
@@ -261,7 +262,7 @@ mod tests {
                     reply_to: None,
                 },
                 &[],
-                Some(&opensecond_core::agents::AgentId::MAIN),
+                Some(&AgentId::MAIN),
                 1,
                 None,
                 now,
@@ -278,7 +279,7 @@ mod tests {
                     reply_to: None,
                 },
                 &[],
-                Some(&opensecond_core::agents::AgentId::MAIN),
+                Some(&AgentId::MAIN),
                 1,
                 None,
                 now,
@@ -298,21 +299,21 @@ mod tests {
         EntityTrait::insert(trace_row).exec(&db.conn).await.unwrap();
         let _ = first;
 
-        // Bounded task thread (not in top-level `rooms`).
-        let task = db
-            .tasks()
-            .create(
-                NewTask {
-                    title: "Thread".to_owned(),
-                    owner: Some(Owner::Assistant),
-                    ..NewTask::default()
+        // Bounded thread (not in top-level `rooms`).
+        let thread_room = db
+            .rooms()
+            .create_bounded_thread(
+                NewBoundedThread {
+                    parent: opensecond_core::RoomId::MAIN,
+                    anchor: None,
+                    name: "Thread".to_owned(),
+                    assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                    root_thread_id: None,
                 },
-                Who::Assistant,
                 now,
             )
             .await
             .unwrap();
-        let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap();
         db.messages()
             .append_attributed_with_files(
                 NewMessage {
@@ -322,7 +323,7 @@ mod tests {
                     reply_to: None,
                 },
                 &[],
-                Some(&opensecond_core::agents::AgentId::MAIN),
+                Some(&AgentId::MAIN),
                 1,
                 None,
                 now,

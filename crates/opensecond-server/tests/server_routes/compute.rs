@@ -757,8 +757,8 @@ pub(crate) async fn mcp_runner_and_hut_enforce_gate_statuses() {
     use opensecond_core::execution::{
         EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
     };
-    use opensecond_core::task::Who;
-    use opensecond_db::NewTask;
+    use opensecond_core::task::ThreadAssignee;
+    use opensecond_db::NewBoundedThread;
 
     let app = TestApp::new().await;
     let session = app.sign_in().await;
@@ -777,19 +777,21 @@ pub(crate) async fn mcp_runner_and_hut_enforce_gate_statuses() {
         200
     );
     let agent_id = AgentId::parse("gate-bot").unwrap();
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Gate status check".to_owned(),
-                ..NewTask::default()
+    let thread_room = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: opensecond_core::RoomId::MAIN,
+                anchor: None,
+                name: "Gate status check".to_owned(),
+                assignee: ThreadAssignee::Agent(agent_id.clone()),
+                root_thread_id: None,
             },
-            Who::Person,
             app.clock_now(),
         )
         .await
-        .unwrap();
-    let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+        .unwrap()
+        .id;
     let sid = "r-deadbeef00112233";
 
     let runner_tok = app
@@ -814,7 +816,7 @@ pub(crate) async fn mcp_runner_and_hut_enforce_gate_statuses() {
                 is_guest: false,
             },
             EndpointKind::Runner,
-            Some(task.id),
+            None,
             Some("box".to_owned()),
             None,
         )
@@ -842,7 +844,7 @@ pub(crate) async fn mcp_runner_and_hut_enforce_gate_statuses() {
                 is_guest: false,
             },
             EndpointKind::Hut,
-            Some(task.id),
+            None,
             Some("box".to_owned()),
         )
         .unwrap();
@@ -877,7 +879,7 @@ pub(crate) async fn mcp_runner_and_hut_enforce_gate_statuses() {
     // Re-enable agent and bump DB fence -> 409 on /mcp/runner and /mcp/hut.
     agent.enabled = true;
     db.agents().update(&agent, app.clock_now()).await.unwrap();
-    db.tasks().bump_fence_token_for_task(task.id).await.unwrap();
+    db.rooms().bump_fence_token(thread_room).await.unwrap();
     assert_eq!(
         app.call(
             Call::post(paths::MCP_RUNNER)

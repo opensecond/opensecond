@@ -392,7 +392,6 @@ fn on_gemini(
                 db.events(),
                 None,
             ),
-            db.projects(),
             Arc::clone(&clock) as _,
             jiff::tz::TimeZone::UTC,
         );

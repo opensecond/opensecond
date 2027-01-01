@@ -703,7 +703,6 @@ async fn recall(dir: &Path, embedder: Arc<dyn Embedder>) -> (Database, RecallSer
             conversation: db.conversation(),
             notes: db.notes(),
             facts: facts.clone(),
-            tasks: db.tasks(),
             voice: db.voice_notes(),
             scopes: None,
             embedder,
@@ -1026,7 +1025,6 @@ async fn another_embedding_model_embeds_every_piece_again() {
                 db.events(),
                 None,
             ),
-            tasks: db.tasks(),
             voice: db.voice_notes(),
             scopes: None,
             embedder: Arc::new(Named {
@@ -1291,62 +1289,6 @@ async fn a_turn_searches_episodes_within_its_budget_and_by_words_when_the_model_
         .await
         .unwrap();
     assert_eq!(found.hits.len(), 0, "{:?}", found.hits);
-}
-
-#[tokio::test]
-async fn task_history_sync_skips_bookkeeping_lines_and_advances_mark() {
-    let dir = tempfile::tempdir().unwrap();
-    let (db, service, _facts) = recall(dir.path(), Arc::new(NoEmbedder)).await;
-    let task = db
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "Verify parser".to_owned(),
-                body: Some("Initial brief".to_owned()),
-                ..opensecond_db::NewTask::default()
-            },
-            opensecond_core::task::Who::Person,
-            "2026-11-24T10:00:00Z".parse().unwrap(),
-        )
-        .await
-        .unwrap();
-    db.tasks()
-        .note(
-            task.id,
-            opensecond_core::task::Who::Worker,
-            "   ",
-            "2026-11-24T10:01:00Z".parse().unwrap(),
-        )
-        .await
-        .unwrap();
-    db.tasks()
-        .note(
-            task.id,
-            opensecond_core::task::Who::Worker,
-            "Real finding recorded",
-            "2026-11-24T10:02:00Z".parse().unwrap(),
-        )
-        .await
-        .unwrap();
-
-    service.sync().await.unwrap();
-    // Summary + real note indexed; creation bookkeeping and blank line skipped.
-    assert_eq!(db.recall().count_of("task").await.unwrap(), 2);
-    assert!(db.recall().mark("events").await.unwrap().is_some());
-    let found = service
-        .search(
-            "Real finding recorded",
-            8,
-            &Filter::default(),
-            &opensecond_core::memory::recall::ReadableScope::Space {
-                space: opensecond_core::SpaceId::PERSONAL,
-                room_cutoff: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(found.hits.len(), 1);
-    assert_eq!(found.hits[0].text, "Real finding recorded");
 }
 
 #[tokio::test]

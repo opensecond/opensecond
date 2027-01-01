@@ -43,20 +43,54 @@ const INTERNAL_SERVER_DAG: &[(&str, &[&str])] = &[
             "opensecond-server-chat",
         ],
     ),
-    (
-        "tasks",
-        &[
-            "opensecond-server-foundation",
-            "opensecond-server-infra",
-            "opensecond-server-security",
-            "opensecond-server-chat",
-        ],
-    ),
 ];
 const ALLOWED_PLUGIN_AS_FILES: &[&str] = &[
     "crates/opensecond-server/src/app/plugins.rs",
     "crates/opensecond-server/src/app/build.rs",
     "crates/opensecond-server/src/plugins/mod.rs",
+];
+const ALLOWED_TASKS_PLUGIN_IMPORT_FILES: &[&str] = &[
+    "crates/opensecond-server/src/plugins/mod.rs",
+    "crates/opensecond-server/src/app/plugins.rs",
+];
+const FORBIDDEN_CORE_DB_TASKS_SYMBOLS: &[&str] = &[
+    "thread_work",
+    "thread_work_seq",
+    "work_item_assignments",
+    "work_item_evidence",
+    "work_item_checks",
+    "work_item_relations",
+    "work_item_events",
+    "plan_steps",
+    "task_views",
+    "message_proposals",
+    "goal_links",
+    "chrome_tasks",
+    "TaskStore",
+    "WorkItemStore",
+    "ProjectStore",
+    "AreaStore",
+    "GoalLinkStore",
+    "TaskViewStore",
+    "MessageProposalStore",
+    "WorkerStore",
+];
+const FORBIDDEN_CORE_SERVER_TASKS_SYMBOLS: &[&str] = &[
+    "TaskStore",
+    "WorkItemStore",
+    "ProjectStore",
+    "TaskService",
+    "WorkItemService",
+    "PlanService",
+    "IssueService",
+    "ProposalService",
+    "TaskThreadService",
+    "KernelTasksHost",
+    "is_tasks_domain_path",
+    "opensecond_server_tasks",
+    "thread_work",
+    "work_item_",
+    "plugin_tasks_",
 ];
 const EXTENSIONS_GIT_PREFIX: &str = "git+https://github.com/opensecond/extensions";
 const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
@@ -615,7 +649,11 @@ fn check_runner_dependencies(metadata: &Metadata) -> Vec<String> {
     violations
 }
 
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_rs_files_skipping(
+    dir: &Path,
+    skip_dirs: &[&Path],
+    out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     let entries =
         fs::read_dir(dir).map_err(|err| format!("failed to read `{}`: {err}", dir.display()))?;
     for entry in entries {
@@ -623,12 +661,129 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
             entry.map_err(|err| format!("failed to read entry in `{}`: {err}", dir.display()))?;
         let path = entry.path();
         if path.is_dir() {
-            collect_rs_files(&path, out)?;
+            if skip_dirs.contains(&path.as_path()) {
+                continue;
+            }
+            collect_rs_files_skipping(&path, skip_dirs, out)?;
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
             out.push(path);
         }
     }
     Ok(())
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    collect_rs_files_skipping(dir, &[], out)
+}
+
+fn scan_rs_files_for_forbidden_symbols(
+    workspace_root: &Path,
+    files: &[PathBuf],
+    forbidden: &[&str],
+    allowed_tasks_plugin_imports: &[&str],
+    violations: &mut Vec<String>,
+) {
+    for path in files {
+        let Some(parts) = relative_components(workspace_root, path) else {
+            violations.push(format!(
+                "source file `{}` is not inside workspace root `{}`",
+                path.display(),
+                workspace_root.display()
+            ));
+            continue;
+        };
+        let rel = parts.join("/");
+        let source = match fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(err) => {
+                violations.push(format!("failed to read `{rel}`: {err}"));
+                continue;
+            }
+        };
+        let allow_tasks_plugin_import = allowed_tasks_plugin_imports.contains(&rel.as_str());
+        for (idx, line) in source.lines().enumerate() {
+            let line_no = idx + 1;
+            let trimmed = line.trim();
+            for &symbol in forbidden {
+                if line.contains(symbol) {
+                    violations.push(format!("{rel}:{line_no}: forbidden `{symbol}`: {trimmed}"));
+                }
+            }
+            if !allow_tasks_plugin_import && line.contains("opensecond_plugin_tasks") {
+                violations.push(format!(
+                    "{rel}:{line_no}: `opensecond_plugin_tasks` import is restricted to the plugin composition root: {trimmed}"
+                ));
+            }
+        }
+    }
+}
+
+fn check_core_empty_of_tasks_domain_artifacts(workspace_root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+
+    let tasks_crate_dir = workspace_root.join("crates/opensecond-server/crates/tasks");
+    if tasks_crate_dir.exists() {
+        violations.push(
+            "removed internal crate directory `crates/opensecond-server/crates/tasks` must not exist"
+                .to_owned(),
+        );
+    }
+
+    for rel in ["Cargo.toml", "crates/opensecond-server/Cargo.toml"] {
+        let manifest_path = workspace_root.join(rel);
+        match fs::read_to_string(&manifest_path) {
+            Ok(source) => {
+                for (idx, line) in source.lines().enumerate() {
+                    if line.contains("opensecond-server-tasks") {
+                        violations.push(format!(
+                            "{rel}:{}: forbidden reference to `opensecond-server-tasks`: {}",
+                            idx + 1,
+                            line.trim()
+                        ));
+                    }
+                }
+            }
+            Err(err) => violations.push(format!("failed to read `{rel}`: {err}")),
+        }
+    }
+
+    let db_src = workspace_root.join("crates/opensecond-db/src");
+    let db_migration_dir = db_src.join("migration");
+    let mut db_files = Vec::new();
+    match collect_rs_files_skipping(&db_src, &[db_migration_dir.as_path()], &mut db_files) {
+        Ok(()) => {
+            db_files.sort();
+            scan_rs_files_for_forbidden_symbols(
+                workspace_root,
+                &db_files,
+                FORBIDDEN_CORE_DB_TASKS_SYMBOLS,
+                &[],
+                &mut violations,
+            );
+        }
+        Err(err) => violations.push(err),
+    }
+
+    let mut server_files = Vec::new();
+    for dir_rel in [
+        "crates/opensecond-server/src",
+        "crates/opensecond-server/crates",
+    ] {
+        let dir = workspace_root.join(dir_rel);
+        if let Err(err) = collect_rs_files(&dir, &mut server_files) {
+            violations.push(err);
+        }
+    }
+    server_files.sort();
+    scan_rs_files_for_forbidden_symbols(
+        workspace_root,
+        &server_files,
+        FORBIDDEN_CORE_SERVER_TASKS_SYMBOLS,
+        ALLOWED_TASKS_PLUGIN_IMPORT_FILES,
+        &mut violations,
+    );
+
+    violations
 }
 
 fn check_server_plugin_as_downcasts(workspace_root: &Path) -> Vec<String> {
@@ -1003,6 +1158,17 @@ fn core_db_never_joins_or_queries_plugin_tables() {
             "crates/opensecond-db/src/lab.rs must not reference `{forbidden}`"
         );
     }
+}
+
+#[test]
+fn core_is_empty_of_tasks_domain_artifacts() {
+    let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
+    let violations = check_core_empty_of_tasks_domain_artifacts(&root);
+    assert!(
+        violations.is_empty(),
+        "core tasks-domain boundary violations:\n- {}",
+        violations.join("\n- ")
+    );
 }
 
 #[cfg(test)]
@@ -1449,7 +1615,6 @@ mod synthetic_checks {
                 "infra",
                 "chat",
                 "agents",
-                "tasks",
                 "server",
                 "memory"
             ],
@@ -1497,21 +1662,10 @@ mod synthetic_checks {
                     ]
                 },
                 {
-                    "id": "tasks",
-                    "name": "opensecond-server-tasks",
-                    "manifest_path": "/ws/crates/opensecond-server/crates/tasks/Cargo.toml",
-                    "dependencies": [
-                        { "name": "opensecond-server-foundation", "kind": null },
-                        { "name": "opensecond-server-infra", "kind": null },
-                        { "name": "opensecond-server-chat", "kind": null }
-                    ]
-                },
-                {
                     "id": "server",
                     "name": "opensecond-server",
                     "manifest_path": "/ws/crates/opensecond-server/Cargo.toml",
                     "dependencies": [
-                        { "name": "opensecond-server-tasks", "kind": null },
                         { "name": "opensecond-server-agents", "kind": null }
                     ]
                 },
@@ -1529,8 +1683,7 @@ mod synthetic_checks {
                     { "id": "infra", "dependencies": ["foundation"], "deps": [{ "pkg": "foundation" }] },
                     { "id": "chat", "dependencies": ["foundation", "infra"], "deps": [{ "pkg": "foundation" }, { "pkg": "infra" }] },
                     { "id": "agents", "dependencies": ["foundation", "infra", "security", "chat"], "deps": [{ "pkg": "foundation" }, { "pkg": "infra" }, { "pkg": "security" }, { "pkg": "chat" }] },
-                    { "id": "tasks", "dependencies": ["foundation", "infra", "chat"], "deps": [{ "pkg": "foundation" }, { "pkg": "infra" }, { "pkg": "chat" }] },
-                    { "id": "server", "dependencies": ["tasks", "agents"], "deps": [{ "pkg": "tasks" }, { "pkg": "agents" }] },
+                    { "id": "server", "dependencies": ["agents"], "deps": [{ "pkg": "agents" }] },
                     { "id": "memory", "dependencies": [], "deps": [] }
                 ]
             }
@@ -1566,13 +1719,13 @@ mod synthetic_checks {
     }
 
     #[test]
-    fn rejects_internal_server_cross_layer_tasks_to_agents() {
+    fn rejects_internal_server_cross_layer_chat_to_agents() {
         let mut value = internal_server_dag_metadata();
-        value["packages"][5]["dependencies"]
+        value["packages"][3]["dependencies"]
             .as_array_mut()
             .unwrap()
             .push(json!({ "name": "opensecond-server-agents", "kind": null }));
-        value["resolve"]["nodes"][5]["dependencies"]
+        value["resolve"]["nodes"][3]["dependencies"]
             .as_array_mut()
             .unwrap()
             .push(json!("agents"));
@@ -1580,9 +1733,9 @@ mod synthetic_checks {
         let violations = check_internal_server_dag(&parse_metadata(&value));
         assert!(
             violations.iter().any(|msg| msg
-                .contains("`opensecond-server-tasks` violates internal server DAG")
+                .contains("`opensecond-server-chat` violates internal server DAG")
                 && msg.contains("opensecond-server-agents")),
-            "expected tasks -> agents violation, got: {violations:?}"
+            "expected chat -> agents violation, got: {violations:?}"
         );
     }
 
@@ -1632,7 +1785,7 @@ mod synthetic_checks {
     #[test]
     fn rejects_workspace_two_node_dev_dep_cycle() {
         let mut value = internal_server_dag_metadata();
-        value["packages"][5]["dependencies"]
+        value["packages"][4]["dependencies"]
             .as_array_mut()
             .unwrap()
             .push(json!({ "name": "opensecond-server", "kind": "dev" }));
@@ -1640,7 +1793,7 @@ mod synthetic_checks {
         let violations = check_workspace_cycles(&parse_metadata(&value));
         assert!(
             violations.iter().any(|msg| msg
-                .contains("opensecond-server -> opensecond-server-tasks -> opensecond-server")),
+                .contains("opensecond-server -> opensecond-server-agents -> opensecond-server")),
             "expected 2-node dev-dep cycle, got: {violations:?}"
         );
     }

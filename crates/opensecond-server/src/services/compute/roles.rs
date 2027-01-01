@@ -316,11 +316,11 @@ impl ComputeService {
         &self,
         task_id: opensecond_core::task::TaskId,
     ) -> Result<(AgentId, SpaceId), ComputeError> {
-        let Some(task) = self.parts.db.tasks().get(task_id).await? else {
+        let Some(room) = self.parts.db.rooms().of_task(task_id).await? else {
             return Ok((AgentId::MAIN, SpaceId::PERSONAL));
         };
-        let agent = self.task_agent(&task).await?;
-        let space = self.task_space_id(&task).await?;
+        let agent = self.scope_agent(room.id).await?;
+        let space = self.room_space_id(room.id).await?;
         Ok((agent, space))
     }
 
@@ -340,9 +340,8 @@ impl ComputeService {
             let Some(row) = rooms.get(current).await? else {
                 break;
             };
-            if let Some(tid) = row.task
-                && let Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) =
-                    self.parts.db.tasks().assignee_of_task(tid).await?
+            if let Some(opensecond_core::task::ThreadAssignee::Agent(id)) =
+                rooms.assignee_of_room(current).await?
             {
                 return Ok(id);
             }

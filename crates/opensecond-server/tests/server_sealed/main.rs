@@ -51,12 +51,6 @@ mod fake_personal;
 )]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_routes, and server_sealed test binaries"
-)]
-#[path = "../server/fake_workers.rs"]
-mod fake_workers;
 #[path = "../server/openapi_common.rs"]
 mod openapi_common;
 

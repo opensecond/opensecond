@@ -42,19 +42,16 @@ use crate::services::live::LiveHub;
 use crate::services::nodes::NodeService;
 use crate::services::pairing::PairingService;
 use crate::services::personal::PersonalServices;
-use crate::services::plan::PlanService;
 use crate::services::presence::Presence;
 use crate::services::push::PushService;
 use crate::services::push::live_activity::LiveActivityService;
 use crate::services::rooms::RoomsService;
-use crate::services::runner_dispatch::LateRunnerDispatch;
 use crate::services::schedule_sources::AssistantSchedule;
 use crate::services::scheduled::ScheduledService;
 use crate::services::scheduled_messages::{CompositePeriodicTick, ScheduledMessagesService};
 use crate::services::secret_links::{SecretLinkParts, SecretLinkService};
 use crate::services::settings_build::BuildService;
 use crate::services::talk::{Assistant, TalkParts, TalkService};
-use crate::services::tasks::{ArtifactFiles, TaskParts, TaskService, TaskWorkers};
 use crate::services::theme::ThemeService;
 use crate::services::threads::ThreadService;
 use crate::services::uploads::UploadService;
@@ -73,13 +70,10 @@ pub(super) struct CorePrimitives {
     pub(super) direct_scheme: Scheme,
     pub(super) configured_public_url: Option<String>,
     pub(super) builtin_ai: crate::services::builtin_ai::BuiltinAi,
-    pub(super) late_dispatch: LateRunnerDispatch,
     pub(super) execution_tokens: ExecutionTokenRegistry,
     pub(super) execution_gate: ExecutionGateService,
     pub(super) provider_store: ProviderStore,
     pub(super) activity: ActivityLog,
-    pub(super) plan: PlanService,
-    pub(super) tasks: TaskService,
     pub(super) guard: Guard,
     pub(super) auth: AuthService,
     pub(super) pairing: PairingService,
@@ -161,7 +155,6 @@ struct ExecAndUrls {
     direct_scheme: Scheme,
     configured_public_url: Option<String>,
     builtin_ai: crate::services::builtin_ai::BuiltinAi,
-    late_dispatch: LateRunnerDispatch,
     execution_tokens: ExecutionTokenRegistry,
     execution_gate: ExecutionGateService,
     provider_store: ProviderStore,
@@ -218,7 +211,7 @@ impl AppState {
             &mut dependencies,
         );
         state_backups.state.use_compute(msg_compute.compute.clone());
-        let report_log = bind_plugins(&BindContext {
+        bind_plugins(&BindContext {
             db,
             foundation: &foundation,
             ui: &ui,
@@ -248,7 +241,6 @@ impl AppState {
                 runners,
                 state_backups,
                 msg_compute,
-                report_log,
                 deps: dependencies,
             },
         );
@@ -290,12 +282,10 @@ fn build_exec_and_urls(db: &Database, deps: &mut Dependencies) -> ExecAndUrls {
     });
     builtin_ai.attach(db.settings());
     let runner_own = public_url.clone();
-    let late_dispatch = LateRunnerDispatch::default();
     let execution_tokens =
         ExecutionTokenRegistry::new(random, clock, db.token_leases(), db.rooms());
     let execution_gate =
-        ExecutionGateService::new(db.agents(), db.tasks(), execution_tokens.clone())
-            .with_rooms(db.rooms())
+        ExecutionGateService::new(db.agents(), db.rooms(), execution_tokens.clone())
             .with_budget_ledger(db.budget_ledger())
             .with_agent_base_tools(crate::plugins::ToolRegistry::core_agent_base_names);
     let (secrets_dir_for_messaging, public_url_for_messaging) =
@@ -324,7 +314,6 @@ fn build_exec_and_urls(db: &Database, deps: &mut Dependencies) -> ExecAndUrls {
         direct_scheme,
         configured_public_url,
         builtin_ai,
-        late_dispatch,
         execution_tokens,
         execution_gate,
         provider_store,
@@ -336,39 +325,13 @@ fn build_core_primitives(db: &Database, deps: &mut Dependencies) -> CorePrimitiv
     let clock = Arc::clone(&deps.clock);
     let random = Arc::clone(&deps.random);
     let secrets_dir = deps.secrets_dir.clone();
-    let workers: Arc<dyn TaskWorkers> = deps
-        .workers
-        .take()
-        .unwrap_or_else(|| Arc::new(exec.late_dispatch.clone()));
     let mut private_files = std::mem::take(&mut deps.private_files);
     private_files.extend(crate::services::transfer::beside_database(db.path()));
     let activity = ActivityLog::new(db.clone(), Arc::clone(&clock));
-    let plan = PlanService::new(db.settings(), db.log(), Arc::clone(&clock));
-    let thumbs = db
-        .path()
-        .parent()
-        .map_or_else(|| PathBuf::from("thumbs"), |dir| dir.join("thumbs"));
-    let tasks = TaskService::new(TaskParts {
+    let guard = Guard::new(GuardParts {
         db: db.clone(),
         clock: Arc::clone(&clock),
         zone: deps.zone.clone(),
-        plan: plan.clone(),
-        activity: activity.clone(),
-        files: ArtifactFiles::new(
-            deps.home.clone(),
-            &secrets_dir,
-            thumbs,
-            Arc::clone(&deps.thumbnailer),
-        ),
-        workers,
-        task_plans: deps.task_plans,
-        stall_after: deps.stall_after,
-    });
-    let guard = Guard::new(GuardParts {
-        db: db.clone(),
-        tasks: tasks.clone(),
-        clock: Arc::clone(&clock),
-        zone: tasks.zone().clone(),
         config: GuardConfig {
             home: deps.guard.config.home.clone().or_else(|| deps.home.clone()),
             ..deps.guard.config.clone()
@@ -394,7 +357,7 @@ fn build_core_primitives(db: &Database, deps: &mut Dependencies) -> CorePrimitiv
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let work_dir = data_dir.join(crate::services::agents::scope::WORK_FOLDER);
-    let agent_roots = AgentRoots::new(data_dir, work_dir, db.tasks()).with_rooms(db.rooms());
+    let agent_roots = AgentRoots::new(data_dir, work_dir, db.rooms());
     CorePrimitives {
         state_public_url: exec.state_public_url,
         has_relay: exec.has_relay,
@@ -408,13 +371,10 @@ fn build_core_primitives(db: &Database, deps: &mut Dependencies) -> CorePrimitiv
         direct_scheme: exec.direct_scheme,
         configured_public_url: exec.configured_public_url,
         builtin_ai: exec.builtin_ai,
-        late_dispatch: exec.late_dispatch,
         execution_tokens: exec.execution_tokens,
         execution_gate: exec.execution_gate,
         provider_store: exec.provider_store,
         activity,
-        plan,
-        tasks,
         guard,
         auth,
         pairing,
@@ -435,7 +395,7 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
     let approvals = ApprovalService::new(ApprovalParts {
         approvals: db.approvals(),
         agents: db.agents(),
-        tasks: db.tasks(),
+        rooms: db.rooms(),
         clock: Arc::clone(&clock),
         random: Arc::clone(&random),
         zone: deps.zone.clone(),
@@ -470,18 +430,11 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
     let history = HistoryService::new(db.snapshots(), Arc::clone(&clock))
         .with_refs(db.message_refs())
         .with_traces(db.message_traces())
-        .with_proposals(db.message_proposals())
         .with_suggested_replies(db.suggested_replies())
         .with_blocks(db.message_blocks())
-        .with_tasks(db.tasks())
-        .with_rooms(db.rooms())
-        .with_agents(db.agents())
-        .with_task_service(core.tasks.clone())
-        .with_live(live.clone())
         .with_decorators(plugins.state_registry().clone());
     let personal = PersonalServices::new(
         db,
-        &core.tasks,
         &core.activity,
         &clock,
         &random,
@@ -670,24 +623,16 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
     );
     let assistant_weak = Arc::downgrade(&deps.assistant);
     let node_service = NodeService::new(db, Arc::clone(clock));
-    f.core.tasks.use_nodes(node_service.clone());
-    f.core.tasks.use_hooks(Arc::new(f.plugins.hooks().clone()));
-    f.core.tasks.use_live(f.live.clone());
-    f.core.tasks.use_push(dp.push.clone());
     f.approvals.use_push(dp.push.clone());
     let live_activities = LiveActivityService::new(
         db,
-        f.core.tasks.clone(),
         f.live.clone(),
         f.plugins.events().clone(),
         dp.push.apns(),
         Arc::clone(clock),
     );
     f.plugins
-        .use_ask_resolver(Arc::new(crate::plugins::KernelAskResolver::new(
-            db.tasks(),
-            f.core.tasks.clone(),
-        )));
+        .use_ask_resolver(Arc::new(crate::plugins::KernelAskResolver::new()));
     UiServices {
         room_context: dp.room_context,
         display: dp.display,
@@ -735,7 +680,6 @@ fn build_talk_and_wake(
         activity: f.core.activity.clone(),
         refs: db.message_refs(),
         traces: db.message_traces(),
-        proposals: db.message_proposals(),
         suggested_replies: db.suggested_replies(),
         blocks: db.message_blocks(),
         settings: db.settings(),
@@ -743,20 +687,17 @@ fn build_talk_and_wake(
         events: db.events(),
         learning: ui.learning.clone(),
         agents: db.agents(),
-        tasks: db.tasks(),
         files: db.files(),
         held: db.queued_messages(),
         uploads: f.uploads.clone(),
         private: f.core.private.clone(),
     });
     let rooms = RoomsService::new(db.rooms(), db.messages(), db.events(), Arc::clone(clock))
-        .with_projects(db.projects())
         .with_spaces(db.spaces())
         .with_scopes(db.scopes())
         .with_cards(db.room_cards())
         .with_agents(db.agents())
-        .with_family(db.family())
-        .with_tasks(db.tasks());
+        .with_family(db.family());
     let scheduled_messages = ScheduledMessagesService::new(
         db.scheduled_messages(),
         talk.clone(),
@@ -797,9 +738,8 @@ fn build_talk_and_wake(
     schedule.push(Arc::new(AssistantSchedule::new(
         wake.clone(),
         ui.routines.clone(),
-        db.tasks(),
     )));
-    let scheduled = ScheduledService::new(schedule, db.tasks());
+    let scheduled = ScheduledService::new(schedule);
     TalkAndWake {
         talk,
         rooms,
@@ -846,7 +786,6 @@ fn build_talk_and_memory(
             conversation: db.conversation(),
             notes: db.notes(),
             facts: facts.clone(),
-            tasks: db.tasks(),
             voice: db.voice_notes(),
             scopes: Some(db.scopes()),
             embedder: Arc::clone(&deps.embedder),
@@ -875,12 +814,10 @@ fn build_talk_and_memory(
     }
     f.plugins.use_memory_reader(Arc::new(
         crate::plugins::KernelMemoryReader::new(ui.learning.clone(), facts.clone())
-            .with_recall(recall.clone())
-            .with_projects(db.projects()),
+            .with_recall(recall.clone()),
     ));
     let profile = crate::services::profile::build_profile_service(
         facts.clone(),
-        db.projects(),
         Arc::clone(clock),
         deps.zone.clone(),
     );

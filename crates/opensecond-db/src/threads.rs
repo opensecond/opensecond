@@ -365,25 +365,6 @@ impl ThreadStore {
             txn.commit().await?;
             return Ok(opensecond_core::RoomId::new(rid));
         }
-        // Check if linked via `links` table.
-        if let Some(rid) = crate::entity::link::Entity::find()
-            .select_only()
-            .column(crate::entity::link::Column::ThreadId)
-            .filter(crate::entity::link::Column::Kind.eq("thread"))
-            .filter(crate::entity::link::Column::Reference.eq(id))
-            .into_tuple::<i64>()
-            .one(&txn)
-            .await?
-        {
-            thread::Entity::update_many()
-                .col_expr(thread::Column::ThreadId, Expr::value(rid))
-                .filter(thread::Column::Machine.eq(machine))
-                .filter(thread::Column::Id.eq(id))
-                .exec(&txn)
-                .await?;
-            txn.commit().await?;
-            return Ok(opensecond_core::RoomId::new(rid));
-        }
         let main_space =
             crate::entity::room::Entity::find_by_id(opensecond_core::RoomId::MAIN.get())
                 .one(&txn)
@@ -413,6 +394,15 @@ impl ThreadStore {
             ..Default::default()
         }
         .insert(&txn)
+        .await?;
+        crate::rooms::ensure_room_thread_in_tx(
+            &txn,
+            opensecond_core::RoomId::new(room_row.id),
+            &opensecond_core::task::ThreadAssignee::Agent(opensecond_core::agents::AgentId::MAIN),
+            1,
+            None,
+            now,
+        )
         .await?;
         thread::Entity::update_many()
             .col_expr(thread::Column::ThreadId, Expr::value(room_row.id))

@@ -11,9 +11,9 @@ use opensecond_api::talk::BusySendMode;
 use opensecond_core::message::Message;
 use opensecond_core::{Clock, MessageId, QueuedId, RoomId, Token};
 use opensecond_db::{
-    AgentStore, DbError, EventStore, FileStore, MessageBlockStore, MessageProposalStore,
-    MessageRefStore, MessageStore, MessageTraceStore, QueuedMessageStore, RoomStore, SettingKey,
-    SettingStore, SuggestedReplyStore, TaskStore,
+    AgentStore, DbError, EventStore, FileStore, MessageBlockStore, MessageRefStore, MessageStore,
+    MessageTraceStore, QueuedMessageStore, RoomStore, SettingKey, SettingStore,
+    SuggestedReplyStore,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -436,6 +436,14 @@ pub trait Assistant: fmt::Debug + Send + Sync {
 
     /// Binds [`crate::services::room_context::RoomContextService`].
     fn use_room_context(&self, _context: crate::services::room_context::RoomContextService) {}
+
+    /// Binds [`ActivityLog`].
+    fn use_activity(&self, _activity: ActivityLog) {}
+
+    /// Running and recently finished background jobs reported by the assistant runtime.
+    fn background_tasks(&self) -> Vec<opensecond_api::background::BackgroundTask> {
+        Vec::new()
+    }
 }
 
 /// The assistant until the agent runtime lands: it answers nothing.
@@ -539,8 +547,6 @@ pub struct TalkParts {
     pub refs: MessageRefStore,
     /// The answers' tool traces.
     pub traces: MessageTraceStore,
-    /// The tasks the assistant proposed with its answers.
-    pub proposals: MessageProposalStore,
     /// The one-tap answers offered with the latest answers.
     pub suggested_replies: SuggestedReplyStore,
     /// Structured interactive cards kept with the assistant's answers.
@@ -555,8 +561,6 @@ pub struct TalkParts {
     pub learning: LearningService,
     /// The configured agents.
     pub agents: AgentStore,
-    /// Task store used to resolve authoritative persisted `thread_work.fence_token`.
-    pub tasks: TaskStore,
     /// Which files each message came with.
     pub files: FileStore,
     /// The person's messages held back behind a running turn.

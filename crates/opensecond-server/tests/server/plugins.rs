@@ -41,7 +41,7 @@ pub(crate) async fn plugins_route_lists_registered_plugins_and_requires_sign_in(
         ("connections", Some("/api/connections")),
         ("provisioning", Some("/api/provisioning")),
         ("screen", Some("/api/screen")),
-        ("tasks", Some("/api/plugins/tasks")),
+        ("tasks", Some("/api/tasks")),
     ] {
         let plugin = page.plugins.iter().find(|p| p.id == id).unwrap();
         assert!(plugin.enabled, "{id} should be enabled");

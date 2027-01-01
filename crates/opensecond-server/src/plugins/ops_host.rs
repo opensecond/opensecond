@@ -589,10 +589,6 @@ impl OpsReportHost for KernelOpsHost {
             let task_id = room
                 .task
                 .or_else(|| run_forensics.as_ref().and_then(|r| r.task));
-            let task = match task_id {
-                Some(tid) => self.db.tasks().get(tid).await.ok().flatten(),
-                None => None,
-            };
             let anchored_child = self
                 .db
                 .rooms()
@@ -609,16 +605,12 @@ impl OpsReportHost for KernelOpsHost {
             } else {
                 anchored_child.map(|child| room_to_api(child.id))
             };
-            let linked = if task.is_some()
-                || task_id.is_some()
-                || thread_room_id.is_some()
-                || parent_room.is_some()
-            {
+            let linked = if task_id.is_some() || thread_room_id.is_some() || parent_room.is_some() {
                 Some(IncidentLinkedWork {
                     task_id: task_id.map(|t| ApiTaskId::new(t.get())),
-                    task_key: task.as_ref().map(opensecond_core::task::Task::key),
-                    task_title: task.as_ref().map(|t| t.title.clone()),
-                    task_status: task.as_ref().map(|t| t.status.as_str().to_owned()),
+                    task_key: None,
+                    task_title: None,
+                    task_status: None,
                     thread_room_id,
                     parent_room_id: parent_room.as_ref().map(|p| room_to_api(p.id)),
                     parent_room_name: parent_room.map(|p| p.name),

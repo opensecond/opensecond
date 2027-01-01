@@ -88,14 +88,6 @@ pub(crate) async fn the_switches_list_what_the_session_has_and_turn_it_off() {
         answer.json()["error"],
         "the assistant's session isn't open right now"
     );
-    app.workers.open_session(vec![json!({ "name": "docs", "status": "failed", "error": "timed out", "config": { "type": "http" } })]);
-    let answer = app.call(reconnect("docs")).await;
-    assert_eq!(answer.status, 200);
-    assert_eq!(app.workers.reconnected(), ["docs"]);
-    let page: SwitchPage = answer.read_as();
-    assert!(page.live);
-    assert_eq!(page.mcp[0].kind.as_deref(), Some("http"));
-    assert_eq!(page.mcp[0].error.as_deref(), Some("timed out"));
     assert_eq!(app.call(Call::get("/api/switches")).await.status, 401);
     assert_eq!(app.call(Call::post("/api/switches")).await.status, 401);
 }

@@ -16,9 +16,8 @@ use opensecond_core::compute::{
     SwarmDecision, SwarmDemand, SwarmMode, WorkerProfile, decide_swarm_mode,
     render_swarm_budget_block,
 };
-use opensecond_core::task::Who;
-use opensecond_core::task::plan::NewStep;
-use opensecond_db::{Database, NewTask, SettingKey};
+use opensecond_core::task::{Owner, Status, Task, TaskId};
+use opensecond_db::{Database, SettingKey};
 use opensecond_server::services::compute::handoff::{HandoffPlan, HandoffPlanRequest};
 use opensecond_server::services::compute::roles::{ChatAsk, WorkResolution};
 use opensecond_server::services::compute::{
@@ -27,6 +26,55 @@ use opensecond_server::services::compute::{
 use serde_json::json;
 
 use crate::common::TestApp;
+
+fn sample_task(id: i64, title: &str, body: Option<&str>, now: Timestamp) -> Task {
+    Task {
+        id: TaskId::new(id),
+        title: title.to_owned(),
+        body: body.map(str::to_owned),
+        owner: Owner::Assistant,
+        status: Status::Todo,
+        goal: None,
+        project: None,
+        pid: None,
+        hard: false,
+        size: None,
+        priority: 0,
+        due: None,
+        today: false,
+        parked_until: None,
+        decide_by: None,
+        decision: None,
+        action: None,
+        created: now,
+        updated: now,
+        done_at: None,
+        last: None,
+        parent: None,
+        progress: None,
+        total: None,
+        unit: None,
+        tracked: false,
+        eta: None,
+        ultra: false,
+        model: None,
+        area: None,
+        finding: false,
+        landed: None,
+        fixed_by: None,
+        runner: None,
+        next: None,
+        worker: None,
+        session: None,
+        requested: None,
+        requested_by: None,
+        verified_requester: None,
+        space: Some(SpaceId::PERSONAL),
+        room: None,
+        assignee_agent_id: None,
+        fence_token: 1,
+    }
+}
 
 fn sample_claude(device: &str, id: &str) -> ComputeTarget {
     ComputeTarget {
@@ -259,18 +307,7 @@ async fn hysteresis_failover_and_recovery_prevents_thrashing() {
         .unwrap();
 
     // Healthy state selects primary tier (`claude-a`).
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Implement routing".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Assistant,
-            now,
-        )
-        .await
-        .unwrap();
+    let task = sample_task(1, "Implement routing", None, now);
     let first = app
         .state
         .compute()
@@ -349,53 +386,12 @@ async fn lossless_cross_engine_handoff_preserves_worktree_plan_and_scrubs_secret
 
     let db = Database::connect(&app.url).await.unwrap();
     let now = app.clock_now();
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Refactor auth flow".to_owned(),
-                body: Some("Complete the backend migration safely.".to_owned()),
-                ..NewTask::default()
-            },
-            Who::Assistant,
-            now,
-        )
-        .await
-        .unwrap();
-    db.tasks()
-        .set_plan(
-            task.id,
-            &[
-                NewStep {
-                    title: "Update core schema".to_owned(),
-                    state: None,
-                    note: None,
-                    link: None,
-                    steps: Vec::new(),
-                },
-                NewStep {
-                    title: "Run integration suite".to_owned(),
-                    state: None,
-                    note: None,
-                    link: None,
-                    steps: Vec::new(),
-                },
-            ],
-            None,
-            Who::Assistant,
-            now,
-        )
-        .await
-        .unwrap();
-    db.tasks()
-        .note(
-            task.id,
-            Who::Assistant,
-            "Debug note with sensitive redacted-canary-value-99421 inside trace",
-            now,
-        )
-        .await
-        .unwrap();
+    let task = sample_task(
+        2,
+        "Refactor auth flow",
+        Some("Complete the backend migration safely."),
+        now,
+    );
 
     let policy = ComputePolicy {
         id: "handoff-policy".to_owned(),
@@ -490,16 +486,6 @@ async fn lossless_cross_engine_handoff_preserves_worktree_plan_and_scrubs_secret
             assert_eq!(handoff.fence_token, 7);
             assert_eq!(handoff.worktree_path.as_deref(), Some("/tmp/wt-task-auth"));
             assert_eq!(handoff.branch.as_deref(), Some("feat/auth-migration"));
-            assert!(
-                handoff.user_turn_envelope.contains("Update core schema"),
-                "{}",
-                handoff.user_turn_envelope
-            );
-            assert!(
-                handoff.user_turn_envelope.contains("Run integration suite"),
-                "{}",
-                handoff.user_turn_envelope
-            );
             assert!(
                 handoff
                     .user_turn_envelope
@@ -776,18 +762,7 @@ async fn two_role_brain_lowers_events_routes_work_and_enforces_strict_provider()
     );
 
     // Work role resolves ahead of the mixed Claude-first Space policy.
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Build two-role picker".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Assistant,
-            now,
-        )
-        .await
-        .unwrap();
+    let task = sample_task(3, "Build two-role picker", None, now);
     let work_res = compute
         .resolve_agent_work(
             &opensecond_core::agents::AgentId::MAIN,

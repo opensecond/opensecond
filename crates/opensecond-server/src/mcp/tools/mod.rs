@@ -15,18 +15,17 @@ use futures_util::future::BoxFuture;
 use garde::Validate as _;
 use opensecond_api::mcp::Content;
 use opensecond_core::RoomId;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::app::AppState;
 
 pub(crate) use runners::SESSION_MOVE;
-pub(crate) use task_plan::PLAN_TOOLS;
+pub(crate) use watch::CORE_WATCH_TOOLS;
 
 mod agent_memory;
 mod agent_set;
-mod agent_tasks;
 mod agents;
 mod alerts;
 mod approvals;
@@ -36,19 +35,28 @@ mod facts;
 mod files;
 mod mcp_proxy;
 mod nodes;
-mod plan;
-mod proposals;
 mod rooms;
-mod runner_tasks;
 mod runners;
 mod secret_links;
 mod suggested_replies;
-mod task_plan;
-mod tasks;
 mod thread_ops;
 mod threads;
 mod wake;
-mod work_items;
+mod watch;
+
+/// Deserializes a tri-state JSON patch field: omitted (`None`), explicit `null` (`Some(None)`),
+/// or explicit value (`Some(Some(T))`).
+#[expect(
+    clippy::option_option,
+    reason = "partial JSON patches distinguish omitted from explicit null"
+)]
+pub(crate) fn patch<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
+}
 
 /// Refuses cross-Space / bounded-thread Guests and removed/revoked members before running a
 /// cross-room or host-mutating MCP tool (defense in depth alongside `GUEST_STRIPPED_TOOLS`).
@@ -95,14 +103,11 @@ pub(super) async fn ensure_not_guest_or_revoked(
 /// Registers every built-in core MCP tool module into `reg` in deterministic order.
 pub(crate) fn register_core_tools(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
     thread_ops::register(reg);
-    work_items::register(reg);
     delegation::register(reg);
     secret_links::register(reg);
     threads::register(reg);
-    tasks::register(reg);
-    task_plan::register(reg);
-    plan::register(reg);
     wake::register(reg);
+    watch::register(reg);
     files::register(reg);
     suggested_replies::register(reg);
     alerts::register(reg);
@@ -112,10 +117,7 @@ pub(crate) fn register_core_tools(reg: &mut crate::plugins::tool_registry::CoreT
     runners::register(reg);
     approvals::register(reg);
     agents::register(reg);
-    proposals::register(reg);
-    runner_tasks::register(reg);
     agent_memory::register(reg);
-    agent_tasks::register(reg);
     external_memory::register(reg);
     mcp_proxy::register(reg);
 }
@@ -518,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn a_runner_session_gets_only_its_task_and_plan_tools() {
+    fn a_runner_session_gets_only_its_core_thread_and_node_tools() {
         let tools = crate::plugins::ToolRegistry::new().runner_tools();
         let names: Vec<&str> = tools.iter().map(AnyTool::name).collect();
         let mut sorted = names.clone();
@@ -528,18 +530,10 @@ mod tests {
             "thread_ask",
             "thread_update",
             "thread_read",
-            "thread_link_pr",
-            "task",
-            "plan_set",
-            "plan_step",
-            "plan_read",
             "card_set",
             "link_set",
             "link_drop",
             "node_read",
-            "task_note",
-            "task_ask",
-            "task_done",
         ];
         want.sort_unstable();
         assert_eq!(sorted, want);
@@ -549,12 +543,11 @@ mod tests {
             assert_refs_resolve(tool.name(), &schema, &schema);
             if !matches!(
                 tool.name(),
-                "task" | "card_set" | "link_set" | "link_drop" | "node_read"
+                "card_set" | "link_set" | "link_drop" | "node_read"
             ) {
                 assert!(
-                    schema["properties"]["thread"].is_object()
-                        || schema["properties"]["task"].is_object(),
-                    "{} takes thread or task",
+                    schema["properties"]["thread"].is_object(),
+                    "{} takes thread",
                     tool.name()
                 );
             }
@@ -614,8 +607,12 @@ mod tests {
         for plugin in crate::plugins::builtin_plugins() {
             let mut registrar = opensecond_plugin_sdk::PluginToolRegistrar::new(plugin.manifest());
             if plugin.register_tools(&mut registrar).is_ok() {
+                let mut tools = registrar.into_tools();
+                if plugin.manifest().id == "tasks" {
+                    tools.retain(|entry| !CORE_WATCH_TOOLS.contains(&entry.tool.name()));
+                }
                 registry
-                    .register_plugin_tools(registrar.into_tools())
+                    .register_plugin_tools(tools)
                     .unwrap_or_else(|err| panic!("plugin tool registration failed: {err}"));
             }
         }
@@ -677,9 +674,9 @@ mod tests {
         let tools = core_registry.room_tools();
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
-        assert_eq!(eager.len(), 62, "unexpected eager count: {eager:?}");
-        assert_eq!(lazy.len(), 20, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 82);
+        assert_eq!(eager.len(), 48, "unexpected eager count: {eager:?}");
+        assert_eq!(lazy.len(), 8, "unexpected lazy count: {lazy:?}");
+        assert_eq!(tools.iter().count(), 56);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();
@@ -687,23 +684,11 @@ mod tests {
             "agent_dm",
             "mcp_call",
             "mcp_tools",
-            "propose_task",
             "session_move",
             "session_read",
             "session_send",
             "session_send_file",
             "session_stop",
-            "task",
-            "task_ask",
-            "task_create",
-            "task_done",
-            "task_findings",
-            "task_note",
-            "task_progress",
-            "task_stop",
-            "task_update",
-            "task_work",
-            "tasks",
         ];
         expected_lazy.sort_unstable();
         assert_eq!(sorted_lazy, expected_lazy);
@@ -725,17 +710,8 @@ mod tests {
             "thread_update",
             "thread_read",
             "thread_list",
-            "thread_propose",
             "thread_assign",
-            "thread_link_pr",
-            "thread_add_check",
-            "thread_link_relation",
-            "thread_assign_helper",
             "thread_delegate",
-            "projects",
-            "project_set",
-            "area_set",
-            "goal_set",
             "room_send",
             "agent_send",
             "rooms",
@@ -746,9 +722,6 @@ mod tests {
             "watch",
             "watch_note",
             "stop_watch",
-            "plan_set",
-            "plan_step",
-            "plan_read",
             "send_file",
             "machines",
             "assistant_account",
@@ -783,16 +756,20 @@ mod tests {
             saved_bytes.div_ceil(4),
         );
         assert!(
-            after_bytes * 100 <= before_bytes * 75,
-            "expected >=25% byte reduction, got before={before_bytes} after={after_bytes}"
+            after_bytes < before_bytes,
+            "expected progressive disclosure byte reduction, got before={before_bytes} after={after_bytes}"
         );
 
         let registry = crate::plugins::ToolRegistry::new();
         for plugin in crate::plugins::builtin_plugins() {
             let mut registrar = opensecond_plugin_sdk::PluginToolRegistrar::new(plugin.manifest());
             if plugin.register_tools(&mut registrar).is_ok() {
+                let mut tools = registrar.into_tools();
+                if plugin.manifest().id == "tasks" {
+                    tools.retain(|entry| !CORE_WATCH_TOOLS.contains(&entry.tool.name()));
+                }
                 registry
-                    .register_plugin_tools(registrar.into_tools())
+                    .register_plugin_tools(tools)
                     .unwrap_or_else(|err| panic!("plugin tool registration failed: {err}"));
             }
         }

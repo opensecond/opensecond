@@ -19,7 +19,7 @@ use opensecond_core::execution::EndpointKind;
 use opensecond_core::execution_gate::GUEST_STRIPPED_TOOLS;
 
 use crate::app::AppState;
-use crate::mcp::tools::{PLAN_TOOLS, SESSION_MOVE, ToolContext, ToolSet};
+use crate::mcp::tools::{SESSION_MOVE, ToolContext, ToolSet};
 use crate::mcp::{self, Answer};
 use crate::services::execution_gate::ExecutionGateError;
 use crate::services::runners::SessionId;
@@ -156,7 +156,7 @@ pub(super) async fn mcp_room(
     let tools = if app.task_plans() {
         tools
     } else {
-        tools.without(&PLAN_TOOLS).without(&[SESSION_MOVE])
+        tools.without(&[SESSION_MOVE])
     };
     let ctx = ToolContext {
         app,
@@ -386,11 +386,7 @@ pub(super) async fn mcp_runner(
         Ok(body) => body,
         Err(rejection) => return too_big(&rejection),
     };
-    let mut tools = if app.task_plans() {
-        app.plugins().tools().runner_tools()
-    } else {
-        app.plugins().tools().runner_tools().without(&PLAN_TOOLS)
-    };
+    let mut tools = app.plugins().tools().runner_tools();
     if is_guest {
         tools = tools.without(GUEST_STRIPPED_TOOLS);
     }
@@ -505,12 +501,10 @@ pub(super) async fn mcp_hut(
             tools_of_agent(&app, &identity.actor_agent_id, is_guest).await,
         ),
     };
-    let tools = if app.task_plans() {
+    let tools = if app.task_plans() || worker.is_some() {
         tools
-    } else if worker.is_some() {
-        tools.without(&PLAN_TOOLS)
     } else {
-        tools.without(&PLAN_TOOLS).without(&[SESSION_MOVE])
+        tools.without(&[SESSION_MOVE])
     };
     let tools = if is_guest {
         tools.without(GUEST_STRIPPED_TOOLS)

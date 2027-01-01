@@ -1,14 +1,16 @@
 //! Kernel host adapter bridging `opensecond-plugin-briefings`'s [`MeetingPrep`] to
-//! `SettingStore`, `CalendarService`, and `TaskService`.
+//! `SettingStore`, `CalendarService`, and Core bounded thread rooms.
 
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use opensecond_core::Clock;
-use opensecond_core::task::{Owner, Who};
-use opensecond_db::{NewTask, SettingKey, SettingStore};
+use opensecond_core::agents::AgentId;
+use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::task::ThreadAssignee;
+use opensecond_core::{Clock, RoomId};
+use opensecond_db::{MessageStore, NewBoundedThread, RoomStore, SettingKey, SettingStore};
 use opensecond_plugin_briefings::BriefingsPlugin;
 pub use opensecond_plugin_briefings::{
     BriefingsHostError, MEETING_PREP_KEY, MeetingPrep, MeetingPrepHost, PrepError, TICK,
@@ -16,9 +18,8 @@ pub use opensecond_plugin_briefings::{
 use serde_json::{Map, Value};
 
 use crate::services::calendar::CalendarService;
-use crate::services::tasks::TaskService;
 
-/// Whether meetings get a prep task; on unless set to `false`.
+/// Whether meetings get a prep thread; on unless set to `false`.
 pub const MEETING_PREP: SettingKey<bool> = SettingKey::new(MEETING_PREP_KEY);
 const PREPPED: SettingKey<Vec<String>> = SettingKey::new("prepped");
 
@@ -26,16 +27,19 @@ const PREPPED: SettingKey<Vec<String>> = SettingKey::new("prepped");
 #[must_use]
 pub fn build_meeting_prep(
     calendar: CalendarService,
-    tasks: TaskService,
+    rooms: RoomStore,
+    messages: MessageStore,
     settings: SettingStore,
     clock: Arc<dyn Clock>,
+    zone: TimeZone,
     briefings: Option<&BriefingsPlugin>,
 ) -> MeetingPrep {
-    let zone = tasks.zone().clone();
     let host: Arc<dyn MeetingPrepHost> = Arc::new(KernelMeetingPrepHost {
         calendar,
-        tasks,
+        rooms,
+        messages,
         settings,
+        clock: Arc::clone(&clock),
         zone,
     });
     match briefings {
@@ -47,8 +51,10 @@ pub fn build_meeting_prep(
 #[derive(Clone, Debug)]
 struct KernelMeetingPrepHost {
     calendar: CalendarService,
-    tasks: TaskService,
+    rooms: RoomStore,
+    messages: MessageStore,
     settings: SettingStore,
+    clock: Arc<dyn Clock>,
     zone: TimeZone,
 }
 
@@ -121,21 +127,38 @@ impl MeetingPrepHost for KernelMeetingPrepHost {
         body: String,
     ) -> BoxFuture<'_, Result<i64, BriefingsHostError>> {
         Box::pin(async move {
-            let task = self
-                .tasks
-                .create(
-                    NewTask {
-                        title,
-                        body: Some(body),
-                        owner: Some(Owner::Assistant),
-                        priority: Some(1),
-                        ..NewTask::default()
+            let now = self.clock.now();
+            let room = self
+                .rooms
+                .create_bounded_thread(
+                    NewBoundedThread {
+                        parent: RoomId::MAIN,
+                        anchor: None,
+                        name: title,
+                        assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                        root_thread_id: None,
                     },
-                    Who::Assistant,
+                    now,
                 )
                 .await
                 .map_err(|err| BriefingsHostError(err.to_string()))?;
-            Ok(task.id.get())
+            if !body.trim().is_empty()
+                && let Err(error) = self
+                    .messages
+                    .append(
+                        NewMessage {
+                            room: room.id,
+                            author: Author::Event,
+                            text: body,
+                            reply_to: None,
+                        },
+                        now,
+                    )
+                    .await
+            {
+                tracing::warn!(room = %room.id, %error, "could not append meeting prep body message");
+            }
+            Ok(room.id.get())
         })
     }
 }

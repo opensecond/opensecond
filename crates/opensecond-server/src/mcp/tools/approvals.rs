@@ -10,13 +10,13 @@
 use std::path::PathBuf;
 
 use jiff::Timestamp;
-use opensecond_core::ApprovalId;
 use opensecond_core::agents::{Agent, plain};
 use opensecond_core::approvals::{ActionKind, ApprovalRequest as Request, RequestState};
 use opensecond_core::task::TaskId;
+use opensecond_core::{ApprovalId, RoomId};
 use serde::Deserialize;
 
-use super::agent_set::{calling_agent, own_task};
+use super::agent_set::{calling_agent, own_thread};
 use super::{Tool, ToolContext, ToolError, ToolOutput};
 use crate::services::approvals::{ApprovalError, Asked, StepAsk, StepUse, UseOutcome};
 
@@ -49,11 +49,9 @@ async fn enabled_agent(ctx: &ToolContext) -> Result<Agent, ToolError> {
     }
 }
 
-/// `at` on the server's clock, `16:34`.
-fn hhmm(ctx: &ToolContext, at: Timestamp) -> String {
-    ctx.app
-        .tasks()
-        .zone()
+/// `at` on the server's local timezone, `16:34`.
+fn hhmm(at: Timestamp) -> String {
+    jiff::tz::TimeZone::system()
         .to_datetime(at)
         .strftime("%H:%M")
         .to_string()
@@ -132,8 +130,31 @@ impl Tool for ApprovalRequest {
             )));
         }
         let task = args.task.map(TaskId::new);
-        if let Some(task) = task {
-            own_task(ctx, &agent, task).await?;
+        if let Some(id) = args.task {
+            let room_id = RoomId::new(id);
+            if ctx
+                .app
+                .rooms()
+                .store()
+                .is_bounded(room_id)
+                .await
+                .map_err(ToolError::failed)?
+            {
+                own_thread(ctx, &agent, room_id).await?;
+            } else if let Some(room) = ctx
+                .app
+                .rooms()
+                .store()
+                .of_task(TaskId::new(id))
+                .await
+                .map_err(ToolError::failed)?
+            {
+                own_thread(ctx, &agent, room.id).await?;
+            } else if !agent.id.is_main() {
+                return Err(ToolError::refused(format!(
+                    "thread-{id} isn't assigned to you."
+                )));
+            }
         }
         let in_guest_room = ctx
             .identity
@@ -200,7 +221,7 @@ pub(crate) struct RequestIdArgs {
 }
 
 /// One of the agent's requests, as it may read it: never who the approver is.
-fn status_text(ctx: &ToolContext, request: &Request) -> String {
+fn status_text(request: &Request) -> String {
     let mut parts = vec![format!(
         "Request {}: a {} to {} (\"{}\"), {} on {}.",
         request.id,
@@ -222,11 +243,11 @@ fn status_text(ctx: &ToolContext, request: &Request) -> String {
         parts.push(format!(
             "Decided ({}) at {}.",
             decided.decision,
-            hhmm(ctx, decided.at)
+            hhmm(decided.at)
         ));
     }
     if let Some(used) = &request.used {
-        parts.push(format!("Used at {} by {}.", hhmm(ctx, used.at), used.by));
+        parts.push(format!("Used at {} by {}.", hhmm(used.at), used.by));
     }
     if let Some(at) = request.expires_at() {
         parts.push(format!(
@@ -261,7 +282,7 @@ impl Tool for ApprovalStatus {
             .status(&agent.id, ApprovalId::new(args.id))
             .await
             .map_err(approval_error)?;
-        Ok(ToolOutput::text(status_text(ctx, &request)))
+        Ok(ToolOutput::text(status_text(&request)))
     }
 }
 
@@ -364,9 +385,7 @@ impl Tool for ApprovalUse {
                 let at = request
                     .decided
                     .as_ref()
-                    .map_or_else(String::new, |decided| {
-                        format!(" at {}", hhmm(ctx, decided.at))
-                    });
+                    .map_or_else(String::new, |decided| format!(" at {}", hhmm(decided.at)));
                 Ok(ToolOutput::text(format!(
                     "Used request {}, approved by {}{at}: go ahead with exactly this step, once.",
                     request.id,

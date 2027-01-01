@@ -1,8 +1,8 @@
-//! What waits on which connection (ADR 0046 Section 4): `dependency_links`, one row per task,
-//! plan step or routine and the connection and capability it needs; and `connection_outages`,
+//! What waits on which connection (ADR 0046 Section 4): `dependency_links`, one row per thread
+//! or routine and the connection and capability it needs; and `connection_outages`,
 //! each connection the server last saw out, so the lifecycle acts on each change once.
 //!
-//! A link is `observed` when the gate let a call through for a task (and the step it was on),
+//! A link is `observed` when the gate let a call through for a thread,
 //! or `declared` by a routine from what it reads. Declared links are kept in step with the
 //! connections there are: [`DependencyStore::declare`] replaces a subject's declared links
 //! with exactly the ones given, and never touches an observed one.
@@ -18,16 +18,14 @@ use sea_orm::{
 };
 
 use crate::DbError;
-use crate::entity::{connection_outage, dependency_link, thread_work};
+use crate::entity::{connection_outage, dependency_link, room};
 use crate::time::{instant, millis};
 
 /// What needs a connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SubjectKind {
-    /// A task (its id: `42`).
-    Task,
-    /// One step of a task's plan (its id: `42:3`).
-    PlanStep,
+    /// A bounded thread (its room id: `42`).
+    Thread,
     /// A routine (its id: `morning_brief`).
     Routine,
 }
@@ -37,8 +35,7 @@ impl SubjectKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Task => "task",
-            Self::PlanStep => "plan_step",
+            Self::Thread => "thread",
             Self::Routine => "routine",
         }
     }
@@ -46,7 +43,7 @@ impl SubjectKind {
     /// The kind `word` names, if any.
     #[must_use]
     pub fn parse(word: &str) -> Option<Self> {
-        [Self::Task, Self::PlanStep, Self::Routine]
+        [Self::Thread, Self::Routine]
             .into_iter()
             .find(|kind| kind.as_str() == word)
     }
@@ -324,10 +321,10 @@ impl DependencyStore {
         use sea_orm::QuerySelect as _;
         let alert_thread_id = match outage.alert_task {
             Some(task_id) => {
-                thread_work::Entity::find()
+                room::Entity::find()
                     .select_only()
-                    .column(thread_work::Column::RoomId)
-                    .filter(thread_work::Column::TaskId.eq(task_id))
+                    .column(room::Column::Id)
+                    .filter(room::Column::Task.eq(task_id))
                     .into_tuple::<i64>()
                     .one(&self.conn)
                     .await?
@@ -445,19 +442,14 @@ async fn resolve_dep_thread_id(
     subject_id: &str,
 ) -> Result<Option<i64>, DbError> {
     use sea_orm::QuerySelect as _;
-    let task_id: Option<i64> = match subject_kind {
-        SubjectKind::Task => subject_id.parse().ok(),
-        SubjectKind::PlanStep => subject_id
-            .split(':')
-            .next()
-            .and_then(|head| head.parse().ok()),
+    let room_id: Option<i64> = match subject_kind {
+        SubjectKind::Thread => subject_id.parse().ok(),
         SubjectKind::Routine => None,
     };
-    match task_id {
-        Some(tid) => thread_work::Entity::find()
+    match room_id {
+        Some(rid) => room::Entity::find_by_id(rid)
             .select_only()
-            .column(thread_work::Column::RoomId)
-            .filter(thread_work::Column::TaskId.eq(tid))
+            .column(room::Column::Id)
             .into_tuple::<i64>()
             .one(conn)
             .await
@@ -524,26 +516,32 @@ mod tests {
     async fn observed_links_are_kept_once_and_used_again() {
         let (_dir, store) = store().await;
         store
-            .observe(SubjectKind::Task, "7", "gmail:work", "read", at(1))
+            .observe(SubjectKind::Thread, "7", "gmail:work", "read", at(1))
             .await
             .unwrap();
         store
-            .observe(SubjectKind::Task, "7", "gmail:work", "read", at(5))
+            .observe(SubjectKind::Thread, "7", "gmail:work", "read", at(5))
             .await
             .unwrap();
         store
-            .observe(SubjectKind::PlanStep, "7:2", "gmail:work", "read", at(5))
+            .observe(
+                SubjectKind::Routine,
+                "morning_brief",
+                "gmail:work",
+                "read",
+                at(5),
+            )
             .await
             .unwrap();
         let links = store.links_to("gmail:work").await.unwrap();
         assert_eq!(links.len(), 2);
-        let task = links
+        let thread = links
             .iter()
-            .find(|l| l.subject_kind == SubjectKind::Task)
+            .find(|l| l.subject_kind == SubjectKind::Thread)
             .unwrap();
-        assert_eq!(task.origin, LinkOrigin::Observed);
-        assert_eq!(task.created_at, at(1), "first seen");
-        assert_eq!(task.last_used_at, Some(at(5)), "used again");
+        assert_eq!(thread.origin, LinkOrigin::Observed);
+        assert_eq!(thread.created_at, at(1), "first seen");
+        assert_eq!(thread.last_used_at, Some(at(5)), "used again");
         store.forget_connection("gmail:work").await.unwrap();
         assert_eq!(store.links().await.unwrap().len(), 0);
     }

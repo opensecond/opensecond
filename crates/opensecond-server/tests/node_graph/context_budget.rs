@@ -80,19 +80,7 @@ async fn context_budget_prioritizes_ancestors_anchor_chain_links_cap_and_isolate
         .await
         .read_as();
     let thread_id = RoomId::new(branched.room.get());
-    let task_id = TaskId::new(branched.task.get());
-
-    // Branch brief automatically includes parent's node card.
-    let task_row = db.tasks().get(task_id).await.unwrap().unwrap();
-    assert!(
-        task_row
-            .body
-            .as_deref()
-            .unwrap_or_default()
-            .contains("Work parent decisions"),
-        "{:?}",
-        task_row.body
-    );
+    let _task_id = TaskId::new(branched.task.get());
 
     // Create 10 linked peer nodes (1 depends_on, 9 relates_to) so >8 hits names-only overflow.
     let mut peer_ids = Vec::new();

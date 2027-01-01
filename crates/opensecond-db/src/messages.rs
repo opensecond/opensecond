@@ -939,7 +939,7 @@ impl MessageStore {
     /// event. Returns `Ok(true)` if the row existed and was deleted, or `Ok(false)` if not found.
     ///
     /// Child rows in `message_files`, `message_blocks`, `message_quotes`, `message_reply_quotes`,
-    /// `pinned_messages`, `message_traces`, `message_proposals`, `message_suggested_replies`,
+    /// `pinned_messages`, `message_traces`, `message_suggested_replies`,
     /// `message_hops`, and `message_refs` cascade-delete, while `messages.reply_to_id` and
     /// `thread_delegation_groups.rollup_message_id` are set to `NULL` by SQLite foreign keys.
     ///

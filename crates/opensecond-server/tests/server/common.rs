@@ -29,7 +29,6 @@ use opensecond_server::services::dark::DarkModels;
 use opensecond_server::services::pairing::PairingError;
 use opensecond_server::services::push::PushSenders;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
-use opensecond_server::services::tasks::{TaskWorkers, Thumbnailer};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::watch;
@@ -42,7 +41,6 @@ use crate::fake_mac::FakeMac;
 use crate::fake_model::FakeModel;
 use crate::fake_personal::Fakes;
 use crate::fake_runner::FakeRunner;
-use crate::fake_workers::FakeWorkers;
 
 /// Every (method, path, status) a request sent through a `TestApp` got, in this process.
 static STATUSES_GOT: Mutex<BTreeSet<(String, String, u16)>> = Mutex::new(BTreeSet::new());
@@ -91,56 +89,6 @@ type Change<'a> = Box<dyn FnOnce(Dependencies, &std::path::Path) -> Dependencies
 /// limit itself is tested in the app's unit tests, with a limit of its own).
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A workers' area that only notes which tasks it was asked to start and stop.
-#[derive(Debug, Default)]
-pub(crate) struct FakeTaskWorkers {
-    /// The tasks a worker was started on, in order.
-    pub(crate) started: Mutex<Vec<i64>>,
-    /// The tasks whose worker was stopped, in order.
-    pub(crate) stopped: Mutex<Vec<i64>>,
-    /// The worker units that no longer run: every other one runs, on the account `a-1`.
-    pub(crate) gone: Mutex<Vec<String>>,
-}
-
-impl TaskWorkers for FakeTaskWorkers {
-    fn start(&self, task: opensecond_core::task::TaskId) -> BoxFuture<'_, Result<(), String>> {
-        self.started.lock().unwrap().push(task.get());
-        Box::pin(async { Ok(()) })
-    }
-
-    fn stop(&self, task: opensecond_core::task::TaskId) -> BoxFuture<'_, Result<(), String>> {
-        self.stopped.lock().unwrap().push(task.get());
-        Box::pin(async { Ok(()) })
-    }
-
-    fn working(
-        &self,
-        _task: opensecond_core::task::TaskId,
-        unit: &str,
-    ) -> Option<opensecond_server::services::tasks::WorkerNow> {
-        (!self.gone.lock().unwrap().iter().any(|gone| gone == unit)).then(|| {
-            opensecond_server::services::tasks::WorkerNow {
-                account: Some("a-1".to_owned()),
-            }
-        })
-    }
-}
-
-/// A thumbnailer that writes a few bytes where the thumbnail goes, instead of running ffmpeg.
-#[derive(Debug)]
-pub(crate) struct FakeThumbs;
-
-impl Thumbnailer for FakeThumbs {
-    fn make<'a>(
-        &'a self,
-        _: &'a std::path::Path,
-        dest: &'a std::path::Path,
-        _: bool,
-    ) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async move { std::fs::write(dest, b"jpeg").map_err(|e| e.to_string()) })
-    }
-}
-
 /// The token and key files a test app is configured with, in its own directory.
 pub(crate) const PRIVATE_FILES: [&str; 3] =
     ["runner-tokens", "coding-app-tokens", "mac-helper-token"];
@@ -177,8 +125,7 @@ impl Drop for CloseDbOnDrop {
 }
 
 /// The app over a fresh database in its own directory, deleted when this is dropped. Its home
-/// (where a task's files may come from, and files sent to a runner) is `home` in that
-/// directory, its thumbnails are [`FakeThumbs`]' and the tasks' workers [`FakeTaskWorkers`]'.
+/// (where files sent to a runner may come from) is `home` in that directory.
 pub(crate) struct TestApp {
     /// The clock every service reads; tests move it.
     pub(crate) clock: Arc<ManualClock>,
@@ -192,12 +139,8 @@ pub(crate) struct TestApp {
     pub(crate) mac: Arc<FakeMac>,
     /// The coding-thread app the server follows.
     pub(crate) coding_app: Arc<FakeCodingApp>,
-    /// The workers' area the tasks start and stop workers in.
-    pub(crate) task_workers: Arc<FakeTaskWorkers>,
     /// The runners the server reaches.
     pub(crate) runners: Arc<FakeRunner>,
-    /// The assistant's workers and background tasks.
-    pub(crate) workers: Arc<FakeWorkers>,
     root: std::path::PathBuf,
     /// The browser the assistant drives.
     pub(crate) browser: Arc<FakeBrowser>,
@@ -332,13 +275,11 @@ impl TestApp {
         let assistant = Arc::new(Scripted::default());
         let mac = Arc::new(FakeMac::default());
         let coding_app = Arc::new(FakeCodingApp::default());
-        let task_workers = Arc::new(FakeTaskWorkers::default());
         let answering: Arc<dyn Assistant> = match agent {
             Some(agent) => agent(&db, Arc::clone(&clock), dir.path()),
             None => Arc::clone(&assistant) as _,
         };
         let runners = Arc::new(FakeRunner::default());
-        let workers = Arc::new(FakeWorkers::default());
         let browser = Arc::new(FakeBrowser::default());
         let desk = Arc::new(FakeDesk::default());
         let dark_cloud = Arc::new(FakeModel::default());
@@ -352,13 +293,9 @@ impl TestApp {
             secrets_dir: dir.path().join("secrets"),
             mac: Arc::clone(&mac) as _,
             coding_app: Arc::clone(&coding_app) as _,
-            workers: Some(Arc::clone(&task_workers) as _),
-            thumbnailer: Arc::new(FakeThumbs),
             runners: Arc::clone(&runners) as _,
             home: Some(dir.path().join("home")),
             runner_mcp: Some(dir.path().join("runner-mcp.json")),
-            worker_sessions: Arc::clone(&workers) as _,
-            assistant_tasks: Arc::clone(&workers) as _,
             private_files: PRIVATE_FILES
                 .iter()
                 .map(|name| dir.path().join(name))
@@ -390,9 +327,7 @@ impl TestApp {
             assistant,
             mac,
             coding_app,
-            task_workers,
             runners,
-            workers,
             root: dir.path().to_path_buf(),
             browser,
             desk,
@@ -972,24 +907,26 @@ impl TestApp {
         use opensecond_core::task::ThreadAssignee;
         let db = Database::connect(&self.url).await.unwrap();
         let space_id = db
-            .tasks()
-            .space_of_room(room)
+            .rooms()
+            .space_of(room)
             .await
             .unwrap()
             .unwrap_or(opensecond_core::SpaceId::PERSONAL);
         let dm_agent = db.agents().by_dm_room(room).await.unwrap();
-        let task_id = db.rooms().get(room).await.unwrap().and_then(|r| r.task);
-        let assignee = match task_id {
-            Some(tid) => db
-                .tasks()
-                .assignee_of_task(tid)
-                .await
-                .unwrap()
-                .map(|(_, a)| a),
-            None => None,
+        let room_row = db.rooms().get(room).await.unwrap();
+        let task_id = room_row.as_ref().and_then(|r| r.task);
+        let is_bounded = db.rooms().is_bounded(room).await.unwrap();
+        let assignee = if is_bounded {
+            db.rooms().assignee_of_room(room).await.unwrap()
+        } else {
+            None
         };
-        let fence_opt = db.tasks().fence_token_of(room).await.unwrap();
-        let thread_id = fence_opt.map(|_| room);
+        let fence_opt = db.rooms().fence_token_of(room).await.unwrap();
+        let thread_id = if is_bounded || fence_opt.is_some() {
+            Some(room)
+        } else {
+            None
+        };
         let fence_token = fence_opt.unwrap_or(1);
         let (actor_agent_id, lane) = if room == RoomId::MAIN {
             (
@@ -1005,7 +942,7 @@ impl TestApp {
                 id.clone(),
                 opensecond_server::services::agent_turns::direct_dm_lane(room, id),
             )
-        } else if task_id.is_some() {
+        } else if is_bounded {
             let id = match assignee {
                 Some(ThreadAssignee::Agent(id)) => id,
                 Some(ThreadAssignee::Human) | None => AgentId::MAIN,
@@ -1063,31 +1000,27 @@ impl TestApp {
         use opensecond_core::task::ThreadAssignee;
         let db = Database::connect(&self.url).await.unwrap();
         let space_id = db
-            .tasks()
-            .space_of_room(room)
+            .rooms()
+            .space_of(room)
             .await
             .unwrap()
             .unwrap_or(opensecond_core::SpaceId::PERSONAL);
         let dm_agent = db.agents().by_dm_room(room).await.unwrap();
-        let task_id = db.rooms().get(room).await.unwrap().and_then(|r| r.task);
+        let room_row = db.rooms().get(room).await.unwrap();
+        let task_id = room_row.as_ref().and_then(|r| r.task);
+        let is_bounded = db.rooms().is_bounded(room).await.unwrap();
         let actor_agent_id = if let Some(agent) = dm_agent {
             agent.id
-        } else if let Some(tid) = task_id {
-            match db
-                .tasks()
-                .assignee_of_task(tid)
-                .await
-                .unwrap()
-                .map(|(_, a)| a)
-            {
+        } else if is_bounded {
+            match db.rooms().assignee_of_room(room).await.unwrap() {
                 Some(ThreadAssignee::Agent(id)) => id,
                 Some(ThreadAssignee::Human) | None => AgentId::MAIN,
             }
         } else {
             AgentId::MAIN
         };
-        let fence_token = db.tasks().fence_token_of(room).await.unwrap().unwrap_or(1);
-        let lane = if task_id.is_some() {
+        let fence_token = db.rooms().fence_token_of(room).await.unwrap().unwrap_or(1);
+        let lane = if is_bounded {
             ExecutionLaneKey::ThreadWork {
                 thread_id: room,
                 agent_id: actor_agent_id.clone(),
@@ -1119,11 +1052,11 @@ impl TestApp {
             .unwrap()
     }
 
-    /// Issues a persisted `/mcp/runner` bearer token bound to `task`'s thread room, agent,
+    /// Issues a persisted `/mcp/runner` bearer token bound to a bounded thread `room`, its agent,
     /// Space, session id, machine, and fence.
     pub(crate) async fn issue_runner_token(
         &self,
-        task: opensecond_core::task::TaskId,
+        room: RoomId,
         session_id: &str,
         machine: &str,
     ) -> opensecond_core::Token {
@@ -1133,27 +1066,19 @@ impl TestApp {
         };
         use opensecond_core::task::ThreadAssignee;
         let db = Database::connect(&self.url).await.unwrap();
-        let (room, assignee) = db
-            .tasks()
-            .assignee_of_task(task)
-            .await
-            .unwrap()
-            .expect("task must exist");
+        let room_row = db.rooms().get(room).await.unwrap();
+        let task_id = room_row.as_ref().and_then(|r| r.task);
+        let assignee = db.rooms().assignee_of_room(room).await.unwrap();
         let space_id = db
-            .tasks()
-            .space_of_room(room)
+            .rooms()
+            .space_of(room)
             .await
             .unwrap()
             .unwrap_or(opensecond_core::SpaceId::PERSONAL);
-        let fence_token = db
-            .tasks()
-            .fence_token_of_task(task)
-            .await
-            .unwrap()
-            .unwrap_or(1);
+        let fence_token = db.rooms().fence_token_of(room).await.unwrap().unwrap_or(1);
         let actor_agent_id = match assignee {
-            ThreadAssignee::Agent(id) => id,
-            ThreadAssignee::Human => AgentId::MAIN,
+            Some(ThreadAssignee::Agent(id)) => id,
+            Some(ThreadAssignee::Human) | None => AgentId::MAIN,
         };
         self.state
             .execution_tokens()
@@ -1176,7 +1101,7 @@ impl TestApp {
                     is_guest: false,
                 },
                 EndpointKind::Runner,
-                Some(task),
+                task_id,
                 Some(machine.to_owned()),
                 None,
             )

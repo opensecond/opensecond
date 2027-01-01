@@ -1,6 +1,5 @@
 //! Runner session queries, row mapping, pickers, account refresh, and health ticks.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::PoisonError;
 use std::time::Duration;
 
@@ -85,12 +84,9 @@ impl RunnerService {
     ///
     /// [`DbError`].
     pub async fn sessions(&self, filter: Filter) -> Result<Vec<api::work::RunnerSession>, DbError> {
-        let plans = self.parts.tasks.keeps_plans();
-        let linked: Option<Vec<String>> = match filter.task.filter(|task| *task != 0) {
-            Some(_) if !plans => return Ok(Vec::new()),
-            Some(task) => Some(self.parts.tasks.linked_sessions(TaskId::new(task)).await?),
-            None => None,
-        };
+        if filter.task.is_some_and(|task| task != 0) {
+            return Ok(Vec::new());
+        }
         let mut threads: Vec<CodingThread> = self
             .runner_threads()
             .await?
@@ -100,56 +96,23 @@ impl RunnerService {
                     .room
                     .is_none_or(|room| room == RoomId::MAIN || room_of(thread) == room)
                     && (!filter.direct || thread.direct)
-                    && linked.as_ref().is_none_or(|ids| ids.contains(&thread.id))
             })
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
         threads.truncate(LIST_LENGTH);
         let accounts = self.parts.usage.all().await?;
-        let tasks = if plans || self.threads.get().is_some() {
-            let ids: Vec<String> = threads.iter().map(|thread| thread.id.clone()).collect();
-            self.parts.tasks.sessions_tasks(&ids).await?
-        } else {
-            BTreeMap::new()
-        };
-        let thread_rooms = self.thread_rooms_map(&tasks).await?;
-        Ok(threads
-            .iter()
-            .map(|thread| {
-                let list = tasks.get(&thread.id);
-                let thread_room = list.and_then(|ids| {
-                    ids.iter()
-                        .find_map(|task_id| thread_rooms.get(task_id).copied())
-                });
-                self.row(thread, &accounts, list, thread_room)
-            })
-            .collect())
-    }
-
-    async fn thread_rooms_map(
-        &self,
-        tasks: &BTreeMap<String, Vec<TaskId>>,
-    ) -> Result<BTreeMap<TaskId, RoomId>, DbError> {
-        let Some(rt) = self.threads.get() else {
-            return Ok(BTreeMap::new());
-        };
-        let task_ids: Vec<TaskId> = tasks
-            .values()
-            .flatten()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        if task_ids.is_empty() {
-            return Ok(BTreeMap::new());
+        let mut out = Vec::with_capacity(threads.len());
+        for thread in &threads {
+            let room = self
+                .parts
+                .store
+                .thread_room_of(&thread.id, Some(&thread.machine))
+                .await
+                .ok()
+                .flatten();
+            out.push(self.row(thread, &accounts, None, room));
         }
-        Ok(rt
-            .rooms
-            .of_tasks(&task_ids)
-            .await?
-            .into_iter()
-            .map(|(task, room)| (task, room.id))
-            .collect())
+        Ok(out)
     }
 
     /// The state's `sessions`: every room's, the running and queued ones first, then the
@@ -205,31 +168,18 @@ impl RunnerService {
             .filter(|thread| thread.direct)
             .take(STATE_MINE)
             .collect();
-        let plans = self.parts.tasks.keeps_plans();
         let accounts = self.parts.usage.all().await?;
-        let tasks = if plans || self.threads.get().is_some() {
-            let ids: Vec<String> = state_threads
-                .iter()
-                .chain(mine_threads.iter())
-                .map(|thread| thread.id.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            self.parts.tasks.sessions_tasks(&ids).await?
-        } else {
-            BTreeMap::new()
-        };
-        let thread_rooms = self.thread_rooms_map(&tasks).await?;
-        let map_row = |thread: &CodingThread| {
-            let list = tasks.get(&thread.id);
-            let thread_room = list.and_then(|ids| {
-                ids.iter()
-                    .find_map(|task_id| thread_rooms.get(task_id).copied())
-            });
-            self.row(thread, &accounts, list, thread_room)
-        };
-        let all_state: Vec<api::work::RunnerSession> =
-            state_threads.drain(..).map(|t| map_row(&t)).collect();
+        let mut all_state = Vec::with_capacity(state_threads.len());
+        for t in state_threads.drain(..) {
+            let room = self
+                .parts
+                .store
+                .thread_room_of(&t.id, Some(&t.machine))
+                .await
+                .ok()
+                .flatten();
+            all_state.push(self.row(&t, &accounts, None, room));
+        }
         let busy =
             |row: &api::work::RunnerSession| matches!(row.status.as_str(), "running" | "queued");
         let running = all_state.iter().filter(|row| busy(row)).count();
@@ -239,7 +189,17 @@ impl RunnerService {
             .chain(rest)
             .take(STATE_SESSIONS.max(running))
             .collect();
-        let my_sessions = mine_threads.drain(..).map(|t| map_row(&t)).collect();
+        let mut my_sessions = Vec::with_capacity(mine_threads.len());
+        for t in mine_threads.drain(..) {
+            let room = self
+                .parts
+                .store
+                .thread_room_of(&t.id, Some(&t.machine))
+                .await
+                .ok()
+                .flatten();
+            my_sessions.push(self.row(&t, &accounts, None, room));
+        }
         Ok((state_sessions, my_sessions))
     }
 

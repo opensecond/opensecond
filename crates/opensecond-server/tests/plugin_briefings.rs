@@ -7,7 +7,6 @@
 )]
 
 use std::collections::BTreeSet;
-use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,7 +21,7 @@ use jiff::{SignedDuration, Timestamp};
 use opensecond_api::mcp::{CallToolResult, InitializeResult, RpcResponse, ToolsList};
 use opensecond_api::paths;
 use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginSlotKind, PluginsPage};
-use opensecond_core::task::{TaskId, Who};
+use opensecond_core::task::TaskId;
 use opensecond_core::{Clock as _, DeviceDetails, ManualClock, OsRandom, RoomId};
 use opensecond_db::{Database, DatabaseUrl};
 use opensecond_plugin_briefings::BRIEFINGS_PLUGIN_ID;
@@ -702,46 +701,6 @@ async fn nightly_shim_delegates_to_plugin_and_records_runs() {
 }
 
 #[tokio::test]
-async fn report_log_shim_shares_tracker_with_briefings_digest() {
-    let (_dir, clock, _assistant, _calendar, state) = setup_app().await;
-    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
-
-    let peer_ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7));
-    let peer = Some(peer_ip);
-    assert!(state.report_log().note(peer, "/api/state"));
-    assert!(!state.report_log().note(peer, "/api/tasks"));
-
-    clock.advance(SignedDuration::from_mins(60));
-    assert!(state.report_log().note(peer, "/api/settings"));
-
-    let bearer = sign_in_bearer(&state).await;
-    let (st, summary_body) = get_json(&router, "/api/plugins/briefings/summary", &bearer).await;
-    assert_eq!(st, 200);
-    let summary: BriefingsSummaryResponse = serde_json::from_str(&summary_body).unwrap();
-    assert_eq!(summary.report_digest.total_noted, 2);
-    assert_eq!(summary.report_digest.total_suppressed, 1);
-    assert_eq!(summary.report_digest.unique_peers, 1);
-    assert_eq!(summary.report_digest.recent.len(), 2);
-
-    let (st, digest_body) = post_json(
-        &router,
-        "/api/plugins/briefings/digests",
-        &bearer,
-        json!({
-            "kind": "report_digest",
-            "persist": false
-        }),
-    )
-    .await;
-    assert_eq!(st, 200);
-    let digest: BriefingsDigestResponse = serde_json::from_str(&digest_body).unwrap();
-    assert!(!digest.persisted);
-    assert!(digest.markdown.contains(&peer_ip.to_string()));
-    assert!(digest.markdown.contains("Total noted hits: 2"));
-    assert!(digest.markdown.contains("Hourly suppressed repeats: 1"));
-}
-
-#[tokio::test]
 async fn hooks_before_turn_context_task_event_and_signal_event() {
     let (_dir, clock, assistant, calendar, state) = setup_app().await;
     let bearer = sign_in_bearer(&state).await;
@@ -825,14 +784,17 @@ async fn hooks_before_turn_context_task_event_and_signal_event() {
     let prep_task_id = summary.active_preps[0].task_id.unwrap();
 
     state
-        .tasks()
-        .done(
-            TaskId::new(prep_task_id),
-            "Prepared talking points",
-            Who::Person,
-        )
-        .await
-        .unwrap();
+        .plugins()
+        .hooks()
+        .on_task_event(opensecond_plugin_sdk::TaskLifecycleEvent {
+            task_id: TaskId::new(prep_task_id),
+            kind: opensecond_plugin_sdk::TaskLifecycleKind::Done,
+            status: Some(opensecond_core::task::Status::Done),
+            previous_status: Some(opensecond_core::task::Status::Todo),
+            title: Some("Design Review".to_owned()),
+            summary: Some("Prepared talking points".to_owned()),
+            occurred_at: clock.now(),
+        });
     state.plugins().hooks().drain(Duration::from_secs(2)).await;
 
     let (st, after_task_body) = get_json(&router, "/api/plugins/briefings/summary", &bearer).await;

@@ -755,7 +755,7 @@ async fn a_background_task_is_stopped_through_its_room_s_session() {
     use std::sync::{Arc, Mutex};
 
     use opensecond_server::services::claude::ClaudeAssistant;
-    use opensecond_server::services::workers_view::AssistantTasks;
+    use opensecond_server::services::switches::AssistantTasks;
 
     let cli = FakeCli::new(|_, line| {
         if !is_user(line) {

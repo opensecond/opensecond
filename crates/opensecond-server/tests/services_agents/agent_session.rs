@@ -15,7 +15,7 @@ use opensecond_core::compute::{
 };
 use opensecond_core::scope::{AgentMode, Visibility};
 use opensecond_core::{RoomId, SpaceId};
-use opensecond_db::{NewChannel, NewSpace, NewTask, NewThreadRoom};
+use opensecond_db::{NewBoundedThread, NewChannel, NewSpace};
 use opensecond_server::services::acp::engine::EngineSwitch;
 #[cfg(unix)]
 use opensecond_server::services::claude::FIXED_CORE;
@@ -778,27 +778,15 @@ async fn task_thread_preserves_explicit_brain_model_outside_catalog() {
         )
         .await
         .unwrap();
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Verify brain model".to_owned(),
-                ..NewTask::default()
-            },
-            opensecond_core::task::Who::Assistant,
-            now,
-        )
-        .await
-        .unwrap();
     let task_room = db
         .rooms()
-        .create_thread(
-            NewThreadRoom {
+        .create_bounded_thread(
+            NewBoundedThread {
                 parent: RoomId::MAIN,
-                task: task.id,
                 anchor: None,
                 name: "Verify brain model".to_owned(),
-                project: None,
+                assignee: opensecond_core::task::ThreadAssignee::Agent(spec_d.clone()),
+                root_thread_id: None,
             },
             now,
         )

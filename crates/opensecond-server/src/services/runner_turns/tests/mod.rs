@@ -28,7 +28,6 @@ use crate::services::room_target::{RoomTargetParts, RoomTargetService};
 use crate::services::runner_api::{RunnerApi, RunnerError, Verb};
 use crate::services::runner_links::RunnerLinks;
 use crate::services::runners::{RunnerParts, RunnerService};
-use crate::services::tasks::{ArtifactFiles, NoWorkers, TaskParts, TaskService, Thumbnailer};
 use crate::services::threads::ThreadService;
 use crate::services::transfer::{Roots, TransferParts, TransferService};
 
@@ -38,15 +37,6 @@ struct MutableClock(Mutex<Timestamp>);
 impl Clock for MutableClock {
     fn now(&self) -> Timestamp {
         *self.0.lock().unwrap()
-    }
-}
-
-#[derive(Debug)]
-struct NoThumbs;
-
-impl Thumbnailer for NoThumbs {
-    fn make<'a>(&'a self, _: &'a Path, _: &'a Path, _: bool) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async { Err("none".to_owned()) })
     }
 }
 
@@ -255,29 +245,6 @@ impl RunnerApi for FakeHutRunner {
     }
 }
 
-fn setup_tasks(db: &Database, dyn_clock: Arc<dyn Clock>) -> (ActivityLog, TaskService) {
-    let activity = ActivityLog::new(db.clone(), Arc::clone(&dyn_clock));
-    let plan =
-        crate::services::plan::PlanService::new(db.settings(), db.log(), Arc::clone(&dyn_clock));
-    let tasks = TaskService::new(TaskParts {
-        db: db.clone(),
-        clock: dyn_clock,
-        zone: jiff::tz::TimeZone::UTC,
-        plan,
-        activity: activity.clone(),
-        files: ArtifactFiles::new(
-            None,
-            Path::new("/tmp"),
-            PathBuf::from("/tmp/thumbs"),
-            Arc::new(NoThumbs),
-        ),
-        workers: Arc::new(NoWorkers),
-        task_plans: false,
-        stall_after: jiff::SignedDuration::from_hours(1),
-    });
-    (activity, tasks)
-}
-
 fn test_providers(
     db: &Database,
     runners: &RunnerService,
@@ -337,7 +304,7 @@ async fn setup_huts_with_uploads(
     let dyn_clock: Arc<dyn Clock> = clock;
     let random: Arc<dyn RandomSource> = Arc::new(OsRandom);
     let api: Arc<dyn RunnerApi> = runner;
-    let (activity, tasks) = setup_tasks(db, Arc::clone(&dyn_clock));
+    let activity = ActivityLog::new(db.clone(), Arc::clone(&dyn_clock));
     let threads = ThreadService::new(db.threads(), Arc::clone(&dyn_clock), Arc::new(NoCodingApp));
     let transfer_dir = uploads_dir.clone().unwrap_or_else(|| PathBuf::from("/tmp"));
     let transfer = TransferService::new(TransferParts {
@@ -360,7 +327,7 @@ async fn setup_huts_with_uploads(
         activity,
         transfer: transfer.clone(),
         clock: Arc::clone(&dyn_clock),
-        tasks,
+        task_plans: false,
     });
     runners.tick_one("workstation").await;
     let (targets, models, execution_tokens, room) =

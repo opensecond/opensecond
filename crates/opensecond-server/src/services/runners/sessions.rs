@@ -4,17 +4,14 @@ use opensecond_api as api;
 use opensecond_api::chat::ChatFile;
 use opensecond_api::wire::session_meta;
 use opensecond_core::runner::asked;
-use opensecond_core::task::session as task_session;
-use opensecond_core::task::session::session_label;
-use opensecond_core::task::{Owner, TaskId, Who};
+use opensecond_core::task::TaskId;
 use opensecond_core::thread::{CodingThread, ThreadStatus};
 use serde_json::{Map, Value, json};
 
 use super::RunnerService;
-use super::parse::{direct_body, is_acp_model, object, task_error};
+use super::parse::{direct_body, is_acp_model, object};
 use super::types::{DirectSession, Opened, SEE_THE_FILES, SessionError, SessionId, WorkSession};
 use crate::services::runner_api::{RunnerError, Verb, by};
-use crate::services::tasks::{SessionMove, SessionMoveError, SessionTask, session_rule};
 
 impl RunnerService {
     /// The person's reply in the session `id`: `text` (or, with files alone, a line saying so)
@@ -199,51 +196,35 @@ impl RunnerService {
                     .then(|| ask.files.first().map(|file| file.name.clone()))
                     .flatten()
             });
-        let task = self.direct_task(&ask, &message).await?;
-        if let Some(title) = title {
+        if let Some(title) = title.clone() {
             body.insert("title".to_owned(), Value::String(title));
         }
         let mut meta = Map::new();
         meta.insert(session_meta::DIRECT.to_owned(), Value::Bool(true));
-        if let Some(task) = task {
-            meta.insert(session_meta::TASK.to_owned(), json!(task.get()));
-        }
-        let issued_lease = if self.parts.tasks.keeps_plans() || task.is_some() {
-            self.issue_runner_mcp_lease(&ask.machine, task, &mut meta)
+        let issued_lease = if self.parts.task_plans {
+            let direct_room_id = self
+                .create_direct_thread_room(title.as_deref(), &message)
+                .await;
+            self.issue_runner_mcp_lease(&ask.machine, None, direct_room_id, &mut meta)
                 .await
         } else {
             None
         };
         body.insert("meta".to_owned(), Value::Object(meta));
         body.insert("by".to_owned(), Value::String(by::PERSON.to_owned()));
-        let handle = self.direct_thread_handle(task).await;
-        let first = |message: &str| match handle.as_deref() {
-            Some(handle) => format!("{message}\n\n{}", session_rule(handle)),
-            None => message.to_owned(),
-        };
         if ask.files.is_empty() {
-            body.insert("prompt".to_owned(), Value::String(first(&message)));
+            body.insert("prompt".to_owned(), Value::String(message.clone()));
         }
         let opened = match self.open(&ask.machine, body).await {
             Ok(opened) => opened,
             Err(error) => {
                 self.revoke_runner_mcp_lease(issued_lease).await;
-                if let Some(task) = task {
-                    self.not_started(task, &error).await;
-                }
                 return Err(error);
             }
         };
         if let Some(id) = opened.get("id").and_then(Value::as_str) {
             self.finalize_runner_mcp_lease(&ask.machine, id, issued_lease)
                 .await;
-            if let Some(task) = task {
-                self.parts
-                    .tasks
-                    .made_for_session(task, id)
-                    .await
-                    .map_err(task_error)?;
-            }
         } else {
             self.revoke_runner_mcp_lease(issued_lease).await;
         }
@@ -264,94 +245,13 @@ impl RunnerService {
             &message
         };
         let sent = self
-            .send_turn(&ask.machine, &id, &first(message), by::PERSON, &ask.files)
+            .send_turn(&ask.machine, &id, message, by::PERSON, &ask.files)
             .await?;
         opened.insert(
             "turn".to_owned(),
             sent.get("turn").cloned().unwrap_or(Value::Null),
         );
         Ok(opened)
-    }
-
-    async fn direct_task(
-        &self,
-        ask: &DirectSession,
-        message: &str,
-    ) -> Result<Option<TaskId>, SessionError> {
-        if !self.parts.tasks.keeps_plans() {
-            return Ok(None);
-        }
-        let place = self.place(&ask.machine);
-        let title = task_session::title_from(message)
-            .or_else(|| ask.title.as_deref().and_then(task_session::title_from))
-            .unwrap_or_else(|| task_session::session_title("", &place));
-        let made = self
-            .parts
-            .tasks
-            .make_session_task(SessionTask {
-                title,
-                owner: Owner::Person,
-                why: task_session::opened_from(&place),
-                session: None,
-            })
-            .await
-            .map_err(task_error)?;
-        Ok(Some(made.id))
-    }
-
-    /// Puts away `task`, made for a session the runner didn't open (`error`).
-    pub(crate) async fn not_started(&self, task: TaskId, error: &SessionError) {
-        if let Err(failed) = self
-            .parts
-            .tasks
-            .session_not_started(task, &error.to_string())
-            .await
-        {
-            tracing::warn!(task = %task.key(), error = %failed, "a session's task could not be put away");
-        }
-    }
-
-    /// Moves the session `id` to the task `to`, as `by` asked, on a server that keeps plans.
-    ///
-    /// # Errors
-    ///
-    /// [`SessionMoveError::NotKept`], [`SessionMoveError::NoSession`], or
-    /// [`TaskService::move_session`](crate::services::tasks::TaskService::move_session)'s.
-    pub async fn move_session(
-        &self,
-        id: &SessionId,
-        to: TaskId,
-        by: Who,
-    ) -> Result<Vec<TaskId>, SessionMoveError> {
-        if !self.parts.tasks.keeps_plans() {
-            return Err(SessionMoveError::NotKept);
-        }
-        let Some(thread) = self.session(id.as_str()).await? else {
-            return Err(SessionMoveError::NoSession(id.to_string()));
-        };
-        let _one = self.tasking.lock().await;
-        let from = self
-            .parts
-            .tasks
-            .move_session(SessionMove {
-                session: thread.id.clone(),
-                machine: thread.machine.clone(),
-                title: thread.title.clone(),
-                to,
-                by,
-            })
-            .await?;
-        if !from.is_empty() {
-            let keys: Vec<String> = from.iter().map(|task| task.key()).collect();
-            self.note(format!(
-                "Moved runner session {} from {} to {}",
-                session_label(&thread.id, &thread.title),
-                keys.join(", "),
-                to.key()
-            ))
-            .await;
-        }
-        Ok(from)
     }
 
     async fn build_work_body(
@@ -442,7 +342,7 @@ impl RunnerService {
     pub async fn start_work(&self, ask: WorkSession, why: &str) -> Result<Opened, SessionError> {
         let (mut body, mut meta, task_id) = self.build_work_body(&ask).await?;
         let issued_lease = self
-            .issue_runner_mcp_lease(&ask.machine, task_id, &mut meta)
+            .issue_runner_mcp_lease(&ask.machine, task_id, None, &mut meta)
             .await;
         body.insert("meta".to_owned(), Value::Object(meta));
         let opened = match self.open(&ask.machine, body).await {
@@ -588,6 +488,42 @@ impl RunnerService {
                         && e.get("available") == Some(&Value::Bool(true))
                 })
             })
+    }
+
+    async fn create_direct_thread_room(
+        &self,
+        title: Option<&str>,
+        message: &str,
+    ) -> Option<opensecond_core::RoomId> {
+        let threads = self.threads.get()?;
+        let raw_title = title
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .or_else(|| message.lines().map(str::trim).find(|line| !line.is_empty()))
+            .unwrap_or("Session");
+        let name = opensecond_core::message::preview(raw_title, 120);
+        match threads
+            .rooms
+            .create_bounded_thread(
+                opensecond_db::NewBoundedThread {
+                    parent: opensecond_core::RoomId::MAIN,
+                    anchor: None,
+                    name,
+                    assignee: opensecond_core::task::ThreadAssignee::Agent(
+                        opensecond_core::agents::AgentId::MAIN,
+                    ),
+                    root_thread_id: None,
+                },
+                self.parts.clock.now(),
+            )
+            .await
+        {
+            Ok(room) => Some(room.id),
+            Err(error) => {
+                tracing::warn!(%error, "could not create Core bounded thread for direct runner session");
+                None
+            }
+        }
     }
 
     async fn open(

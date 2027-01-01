@@ -208,9 +208,9 @@ impl SpaceStore {
         from_row(model).map(Some)
     }
 
-    /// Deletes the Space `id` and every binding to it (its tasks move to the Personal Space and the
-    /// goals linked to it lose that link); whether there was one. The Personal
-    /// Space, and a Space rooms still belong to, are never deleted.
+    /// Deletes the Space `id` and every binding to it (its bounded thread rooms move to the
+    /// Personal Space); whether there was one. The Personal Space, and a Space rooms still belong
+    /// to, are never deleted.
     ///
     /// # Errors
     ///
@@ -244,8 +244,7 @@ impl SpaceStore {
             .filter(room::Column::SpaceId.eq(id.get()))
             .all(&txn)
             .await?;
-        // Its task/bounded thread rooms go to the Personal Space; the goals linked to it lose
-        // that link.
+        // Its bounded thread rooms move to the Personal Space.
         room::Entity::update_many()
             .col_expr(
                 room::Column::SpaceId,
@@ -269,13 +268,6 @@ impl SpaceStore {
             .await
             .map_err(SpaceRemoval::Db)?;
         }
-        crate::goal_links::drop_target(
-            &txn,
-            opensecond_core::task::compass::LinkKind::Space,
-            id.get(),
-        )
-        .await
-        .map_err(SpaceRemoval::Db)?;
         space_binding::Entity::delete_many()
             .filter(space_binding::Column::SpaceId.eq(id.get()))
             .exec(&txn)

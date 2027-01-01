@@ -33,6 +33,8 @@ pub(crate) const EAGER_PLUGIN_ROOM_TOOLS: &[&str] = &[
     "add_reminder",
     "notes",
     "note_search",
+    // Tasks / Thread proposals
+    "thread_propose",
 ];
 
 /// Endpoint projection scopes where a built-in core MCP tool can be registered.
@@ -48,8 +50,6 @@ pub(crate) enum CoreToolScope {
     AgentBase,
     /// Room tools a configured agent may opt into by listing their name.
     AgentOptInRoom,
-    /// Agent-scoped task tools a configured agent may opt into by listing their name.
-    AgentOptInTask,
     /// Bounded task sessions for a configured agent.
     AgentTask,
     /// Space-scoped external memory tools served on `/mcp/external`.
@@ -74,7 +74,6 @@ struct CoreTools {
     agent_base_names: Vec<String>,
     agent_base_set: HashSet<String>,
     agent_opt_in_room_by_name: HashMap<String, Arc<dyn AnyTool>>,
-    agent_opt_in_task_by_name: HashMap<String, Arc<dyn AnyTool>>,
     agent_task: Vec<Arc<dyn AnyTool>>,
     external_memory: Vec<Arc<dyn AnyTool>>,
     collision_names: HashSet<String>,
@@ -89,7 +88,6 @@ impl std::fmt::Debug for CoreTools {
             .field("runner", &self.runner.len())
             .field("agent_base", &self.agent_base.len())
             .field("agent_opt_in_room", &self.agent_opt_in_room_by_name.len())
-            .field("agent_opt_in_task", &self.agent_opt_in_task_by_name.len())
             .field("agent_task", &self.agent_task.len())
             .field("external_memory", &self.external_memory.len())
             .field("collision_names", &self.collision_names.len())
@@ -106,7 +104,6 @@ pub(crate) struct CoreToolRegistrar {
     runner: Vec<Arc<dyn AnyTool>>,
     agent_base: Vec<Arc<dyn AnyTool>>,
     agent_opt_in_room: Vec<Arc<dyn AnyTool>>,
-    agent_opt_in_task: Vec<Arc<dyn AnyTool>>,
     agent_task: Vec<Arc<dyn AnyTool>>,
     external_memory: Vec<Arc<dyn AnyTool>>,
     seen_per_scope: HashSet<(CoreToolScope, String)>,
@@ -178,7 +175,6 @@ impl CoreToolRegistrar {
                 CoreToolScope::Runner => self.runner.push(Arc::clone(entry)),
                 CoreToolScope::AgentBase => self.agent_base.push(Arc::clone(entry)),
                 CoreToolScope::AgentOptInRoom => self.agent_opt_in_room.push(Arc::clone(entry)),
-                CoreToolScope::AgentOptInTask => self.agent_opt_in_task.push(Arc::clone(entry)),
                 CoreToolScope::AgentTask => self.agent_task.push(Arc::clone(entry)),
                 CoreToolScope::ExternalMemory => self.external_memory.push(Arc::clone(entry)),
             }
@@ -202,11 +198,6 @@ impl CoreToolRegistrar {
 
         let agent_opt_in_room_by_name: HashMap<String, Arc<dyn AnyTool>> = self
             .agent_opt_in_room
-            .into_iter()
-            .map(|t| (t.name().to_owned(), t))
-            .collect();
-        let agent_opt_in_task_by_name: HashMap<String, Arc<dyn AnyTool>> = self
-            .agent_opt_in_task
             .into_iter()
             .map(|t| (t.name().to_owned(), t))
             .collect();
@@ -237,7 +228,6 @@ impl CoreToolRegistrar {
             agent_base_names,
             agent_base_set,
             agent_opt_in_room_by_name,
-            agent_opt_in_task_by_name,
             agent_task: self.agent_task,
             external_memory: self.external_memory,
             collision_names,
@@ -449,8 +439,6 @@ impl ToolRegistry {
             let name = name.as_str();
             if acts_as_owner(name) {
                 tracing::warn!(agent = %agent.id, tool = name, "a tool that acts as the owner is never an agent's");
-            } else if let Some(scoped) = self.core.agent_opt_in_task_by_name.get(name) {
-                tools.push(Arc::clone(scoped));
             } else if let Some(room_tool) = self.core.agent_opt_in_room_by_name.get(name) {
                 tools.push(Arc::clone(room_tool));
             } else if !self.core.agent_base_set.contains(name) {
@@ -742,7 +730,9 @@ mod tests {
     #[test]
     fn core_projections_share_arcs_and_expose_helpers() {
         let registry = ToolRegistry::new();
-        assert_eq!(ToolRegistry::core_agent_base_names().len(), 19);
+        let base_names = ToolRegistry::core_agent_base_names();
+        assert!(base_names.iter().any(|name| name == "approval_request"));
+        assert!(base_names.iter().any(|name| name == "room_send"));
         let first = registry.core_room_tool("send_file").unwrap();
         let second = registry.core_room_tool("send_file").unwrap();
         assert!(Arc::ptr_eq(&first, &second));

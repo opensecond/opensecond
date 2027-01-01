@@ -39,15 +39,6 @@ impl Action for Interrupt {
         if body.get("interrupt") != Some(&Value::Bool(true)) {
             return Ok(());
         }
-        if ctx
-            .app
-            .task_threads()
-            .interrupt_thread(ctx.room)
-            .await
-            .map_err(ActionError::failed)?
-        {
-            return Ok(());
-        }
         ctx.app
             .talk()
             .interrupt(ctx.room)
@@ -228,30 +219,23 @@ impl Action for QueueRunNow {
         true
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some((room, message)) = parse_queue_target(body, "queueRunNow")? else {
-            return Ok(());
-        };
-        if matches!(
-            ctx.app.task_threads().route_for(room).await,
-            Ok(Some(crate::services::task_threads::ThreadRoute::Steer))
-        ) {
-            ctx.app
-                .task_threads()
-                .send_now(room, Some(opensecond_core::MessageId::new(message.get())))
-                .await
-                .map_err(ActionError::failed)?;
-            ctx.app.sync().publish_room(room, None, false).await;
-            return Ok(());
-        }
-        if !ctx.app.talk().run_queued_now(room, message) {
-            tracing::debug!(
-                room = room.get(),
-                message = message.get(),
-                "queueRunNow target was no longer queued"
-            );
-        }
-        Ok(())
+    fn apply(
+        &self,
+        ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> {
+        let result = parse_queue_target(body, "queueRunNow").map(|target| {
+            if let Some((room, message)) = target
+                && !ctx.app.talk().run_queued_now(room, message)
+            {
+                tracing::debug!(
+                    room = room.get(),
+                    message = message.get(),
+                    "queueRunNow target was no longer queued"
+                );
+            }
+        });
+        std::future::ready(result)
     }
 }
 

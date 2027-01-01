@@ -88,6 +88,42 @@ impl Recorded {
                     .collect();
                 known.insert(key, vector);
             }
+            // Corpus tasks are now ingested as Core bounded thread rooms (`chat` docs) rather
+            // than deleted Core `tasks` tables, so alias each bounded-thread message's embed text
+            // to the pre-recorded task / task-line vector in `vectors.bin`.
+            let (corpus, _) = crate::corpus::load();
+            for (idx, task) in corpus.tasks.iter().enumerate() {
+                let key = format!("T-{}", idx + 1);
+                let body_text = if task.body.trim().is_empty() {
+                    task.title.clone()
+                } else {
+                    format!("{}\n{}", task.title, task.body)
+                };
+                let old_task_embed = opensecond_core::memory::recall::embed_text(
+                    &format!("{key} {} (todo)", task.title),
+                    &format!("{}\n{}", task.title, task.body),
+                );
+                let new_task_embed = opensecond_core::memory::recall::embed_text(
+                    &format!("User to assistant ({} room)", task.title),
+                    &body_text,
+                );
+                if let Some(vec) = known.get(&hash(&old_task_embed)).cloned() {
+                    known.entry(hash(&new_task_embed)).or_insert(vec);
+                }
+                for line in &task.lines {
+                    let old_line_embed = opensecond_core::memory::recall::embed_text(
+                        &format!("{key} {} · worker", task.title),
+                        &line.text,
+                    );
+                    let new_line_embed = opensecond_core::memory::recall::embed_text(
+                        &format!("Assistant to user ({} room)", task.title),
+                        &line.text,
+                    );
+                    if let Some(vec) = known.get(&hash(&old_line_embed)).cloned() {
+                        known.entry(hash(&new_line_embed)).or_insert(vec);
+                    }
+                }
+            }
         }
         Self {
             dimension,

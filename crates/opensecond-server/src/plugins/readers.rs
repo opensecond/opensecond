@@ -22,8 +22,8 @@ use opensecond_core::session::DeviceSummary;
 use opensecond_core::task::{ProjectId, TaskId};
 use opensecond_core::{MessageId, RoomId, SpaceId, is_mobile_platform};
 use opensecond_db::{
-    Database, DependencyStore, MessageStore, PRIMARY_MACHINE_ID, PluginStore, ProjectStore,
-    RoomStore, ScopeStore, SqlValue, TaskStore, WORKSPACE_ROLE,
+    Database, DependencyStore, MessageStore, PRIMARY_MACHINE_ID, PluginStore, RoomStore,
+    ScopeStore, SqlValue, WORKSPACE_ROLE,
 };
 use opensecond_plugin_sdk::{
     AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot,
@@ -46,89 +46,36 @@ use crate::services::learning::LearningService;
 use crate::services::pairing::CodeMaker;
 use crate::services::recall::RecallService;
 
-/// Read-only adapter exposing [`TaskStore`] via [`TaskReader`].
-#[derive(Clone, Debug)]
-pub struct KernelTaskReader {
-    tasks: TaskStore,
-}
+/// Empty [`TaskReader`] implementation when Core holds no task tables (tasks live in the
+/// `tasks` microkernel plugin).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct KernelTaskReader;
 
 impl KernelTaskReader {
-    /// Wraps `tasks`.
+    /// Creates an empty [`KernelTaskReader`].
     #[must_use]
-    pub fn new(tasks: TaskStore) -> Self {
-        Self { tasks }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
 impl TaskReader for KernelTaskReader {
-    fn get_task(&self, id: TaskId) -> BoxFuture<'_, Result<Option<TaskSummary>, PluginError>> {
-        Box::pin(async move {
-            let task = self
-                .tasks
-                .get(id)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
-            Ok(task.map(|t| TaskSummary {
-                id: t.id,
-                title: t.title,
-                status: t.status,
-                updated_at: t.updated,
-                parent: t.parent,
-                project: t.pid,
-                space: t.space,
-            }))
-        })
+    fn get_task(&self, _id: TaskId) -> BoxFuture<'_, Result<Option<TaskSummary>, PluginError>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn list_open_tasks(
         &self,
-        limit: usize,
+        _limit: usize,
     ) -> BoxFuture<'_, Result<Vec<TaskSummary>, PluginError>> {
-        Box::pin(async move {
-            let mut tasks = self
-                .tasks
-                .open()
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
-            tasks.sort_by_key(|a| std::cmp::Reverse(a.updated));
-            tasks.truncate(limit);
-            Ok(tasks
-                .into_iter()
-                .map(|t| TaskSummary {
-                    id: t.id,
-                    title: t.title,
-                    status: t.status,
-                    updated_at: t.updated,
-                    parent: t.parent,
-                    project: t.pid,
-                    space: t.space,
-                })
-                .collect())
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn task_plan(
         &self,
-        id: TaskId,
+        _id: TaskId,
     ) -> BoxFuture<'_, Result<Vec<TaskPlanStepSummary>, PluginError>> {
-        Box::pin(async move {
-            let plan = self
-                .tasks
-                .plan(id)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
-            Ok(plan
-                .map_or_default(|p| p.steps)
-                .into_iter()
-                .map(|s| TaskPlanStepSummary {
-                    id: s.id,
-                    parent: s.parent,
-                    title: s.title,
-                    state: s.state,
-                    note: s.note,
-                })
-                .collect())
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 
@@ -510,14 +457,13 @@ impl CalendarReader for EmptyCalendarReader {
     }
 }
 
-/// Read-only adapter exposing [`LearningService`], [`FactService`], [`RecallService`], and
-/// [`ProjectStore`] via [`MemoryReader`].
+/// Read-only adapter exposing [`LearningService`], [`FactService`], and [`RecallService`]
+/// via [`MemoryReader`].
 #[derive(Clone, Debug)]
 pub struct KernelMemoryReader {
     learning: LearningService,
     facts: FactService,
     recall: Option<RecallService>,
-    projects: Option<ProjectStore>,
 }
 
 impl KernelMemoryReader {
@@ -528,7 +474,6 @@ impl KernelMemoryReader {
             learning,
             facts,
             recall: None,
-            projects: None,
         }
     }
 
@@ -536,13 +481,6 @@ impl KernelMemoryReader {
     #[must_use]
     pub fn with_recall(mut self, recall: RecallService) -> Self {
         self.recall = Some(recall);
-        self
-    }
-
-    /// Attaches [`ProjectStore`] for resolving project names in profile previews.
-    #[must_use]
-    pub fn with_projects(mut self, projects: ProjectStore) -> Self {
-        self.projects = Some(projects);
         self
     }
 }
@@ -660,17 +598,8 @@ impl MemoryReader for KernelMemoryReader {
         })
     }
 
-    fn project_name(&self, id: ProjectId) -> BoxFuture<'_, Result<Option<String>, PluginError>> {
-        Box::pin(async move {
-            let Some(projects) = &self.projects else {
-                return Ok(None);
-            };
-            let project = projects
-                .get(id)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
-            Ok(project.map(|p| p.name))
-        })
+    fn project_name(&self, _id: ProjectId) -> BoxFuture<'_, Result<Option<String>, PluginError>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -850,12 +779,7 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
             let ai = read_ai_readiness(&app).await?;
             let (non_ai_connections_count, catalog_total_count, featured_connectors) =
                 read_connections(&app).await?;
-            let tasks_count = self
-                .db
-                .tasks()
-                .count_all()
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            let (tasks_count, goals_count) = read_tasks_slice_counts(&app).await;
             let agents = app
                 .agents()
                 .store()
@@ -913,13 +837,6 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
                 ),
                 None => 0,
             };
-            let goals_count = saturating_u32(
-                app.plan()
-                    .goals()
-                    .await
-                    .map_err(|err| PluginError::Storage(err.to_string()))?
-                    .len(),
-            );
             let main_room_message_count = self
                 .db
                 .messages()
@@ -932,7 +849,7 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
                 non_ai_connections_count,
                 featured_connectors,
                 catalog_total_count,
-                tasks_count: u32::try_from(tasks_count).unwrap_or(u32::MAX),
+                tasks_count,
                 custom_agents_count,
                 user_facts_count,
                 user_rules_count,
@@ -944,6 +861,30 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
             })
         })
     }
+}
+
+async fn read_tasks_slice_counts(app: &AppState) -> (u32, u32) {
+    let plugin_slices = app.plugins().state_registry().collect_state_slices().await;
+    let tasks_slice = plugin_slices.get("tasks");
+    let tasks_count = tasks_slice
+        .and_then(|slice| slice.get("tasks"))
+        .and_then(Value::as_array)
+        .map_or(0, |rows| saturating_u32(rows.len()));
+    let goals_count = tasks_slice
+        .and_then(|slice| {
+            slice
+                .get("goals")
+                .and_then(Value::as_array)
+                .map(|rows| saturating_u32(rows.len()))
+                .or_else(|| {
+                    slice
+                        .pointer("/summary/goalsCount")
+                        .and_then(Value::as_u64)
+                        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
+                })
+        })
+        .unwrap_or(0);
+    (tasks_count, goals_count)
 }
 
 async fn read_ai_readiness(app: &AppState) -> Result<AiReadiness, PluginError> {

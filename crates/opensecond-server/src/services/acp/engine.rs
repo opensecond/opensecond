@@ -416,4 +416,12 @@ impl Assistant for EngineSwitch {
             runner_turns.use_room_context(context);
         }
     }
+
+    fn use_activity(&self, activity: crate::services::activity::ActivityLog) {
+        self.cli.use_activity(activity);
+    }
+
+    fn background_tasks(&self) -> Vec<opensecond_api::background::BackgroundTask> {
+        self.cli.background_tasks()
+    }
 }

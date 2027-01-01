@@ -8,30 +8,17 @@ use jiff::Timestamp;
 use opensecond_api as api;
 use opensecond_api::chat::ChatFile;
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{
-    DbError, MessageBlockStore, MessageStore, MessageTraceStore, RoomStore, SettingStore,
-    ThreadStore, UsageStore,
-};
+use opensecond_db::{DbError, RoomStore, ThreadStore, UsageStore};
 use serde_json::{Map, Value};
-use tokio_util::sync::CancellationToken;
 
 use super::parse::is_lower_hex;
 use crate::services::activity::ActivityLog;
-use crate::services::live::LiveHub;
-use crate::services::private::PrivatePaths;
 use crate::services::runner_api::{RunnerApi, RunnerError};
-use crate::services::tasks::TaskService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::{TransferError, TransferService};
 
 /// The runner a request names when it names none.
 pub const DEFAULT_RUNNER: &str = "runner";
-
-/// How many times a followed session's end is tried to be told before it is logged as lost.
-pub(super) const TELL_TRIES: u32 = 3;
-
-/// How long a followed session's end waits before it is tried to be told again.
-pub(super) const TELL_AGAIN: Duration = Duration::from_secs(1);
 
 /// How many sessions the list has at most.
 pub const LIST_LENGTH: usize = 50;
@@ -221,8 +208,8 @@ pub struct RunnerParts {
     pub transfer: TransferService,
     /// What time it is.
     pub clock: Arc<dyn Clock>,
-    /// The tasks the sessions work on: their links and runs.
-    pub tasks: TaskService,
+    /// Whether direct runner sessions open a Core bounded thread and issue a scoped `/mcp/runner` lease.
+    pub task_plans: bool,
 }
 
 /// What the server last saw of a runner's engines (`GET /accounts`).
@@ -242,24 +229,9 @@ pub struct RunnerEngines {
     pub advert: Vec<api::providers::EngineInfo>,
 }
 
-/// Late-bound dependencies for mirroring runner session turns and traces into linked task
-/// thread rooms.
+/// Late-bound dependencies for resolving linked task thread rooms and scopes for runner sessions.
 #[derive(Clone, Debug)]
 pub(crate) struct RunnerThreads {
-    pub(crate) db: opensecond_db::Database,
     pub(crate) rooms: RoomStore,
-    pub(crate) messages: MessageStore,
-    pub(crate) blocks: MessageBlockStore,
-    pub(crate) traces: MessageTraceStore,
-    pub(crate) settings: SettingStore,
-    pub(crate) live: LiveHub,
-    pub(crate) private: PrivatePaths,
     pub(crate) scopes: opensecond_db::ScopeStore,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct LiveRelay {
-    pub(super) runner_turn: String,
-    pub(super) live_turn: u64,
-    pub(super) cancel: CancellationToken,
 }

@@ -31,9 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jiff::Timestamp;
 use opensecond_core::tree::{Budget, CardEntry, ContextInput};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{
-    DbError, PrefixLedgerRow, PrefixLedgerStore, RoomStore, TaskStore, prefix_sha256,
-};
+use opensecond_db::{DbError, PrefixLedgerRow, PrefixLedgerStore, RoomStore, prefix_sha256};
 use serde::{Deserialize, Serialize};
 
 /// The static prefix's epoch: bumped when a security or correctness change to the static text
@@ -644,7 +642,6 @@ impl Ledger {
 #[derive(Clone)]
 pub struct SessionEnvelope {
     rooms: RoomStore,
-    tasks: Option<TaskStore>,
     rules: Option<crate::services::learning::LearningService>,
     profile: Option<crate::services::profile::ProfileService>,
     nodes: Option<crate::services::nodes::NodeService>,
@@ -674,21 +671,12 @@ impl SessionEnvelope {
     ) -> Self {
         Self {
             rooms,
-            tasks: None,
             rules,
             profile,
             nodes,
             ledger,
             clock,
         }
-    }
-
-    /// Attaches [`TaskStore`] so open task threads are filtered to active work statuses without a
-    /// Core→Plugin SQL JOIN.
-    #[must_use]
-    pub fn with_tasks(mut self, tasks: TaskStore) -> Self {
-        self.tasks = Some(tasks);
-        self
     }
 
     /// The state a session of the default agent in `room` is shown now; with `handover`, its
@@ -745,10 +733,11 @@ impl SessionEnvelope {
             .collect();
         channels.insert(room.get(), name.clone());
         let open_threads = self.rooms.open_thread_rooms().await?;
-        let active_thread_ids = match &self.tasks {
-            Some(tasks) => tasks.filter_active_thread_ids(&open_threads).await?,
-            None => open_threads.into_iter().map(|(id, _)| id).collect(),
-        };
+        let active_thread_ids: Vec<RoomId> = open_threads
+            .into_iter()
+            .take(MAX_ACTIVE_THREADS)
+            .map(|(id, _)| id)
+            .collect();
         let room_names: HashMap<i64, &str> = rooms
             .iter()
             .map(|known| (known.id.get(), known.name.as_str()))
@@ -1609,7 +1598,6 @@ mod tests {
         );
         let profile = crate::services::profile::build_profile_service(
             facts,
-            db.projects(),
             Arc::clone(&clock),
             jiff::tz::TimeZone::UTC,
         );
@@ -1668,72 +1656,52 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn snapshot_includes_only_active_task_threads_and_caps_count() {
-        use opensecond_core::task::{Status, TaskChange, Who};
-        use opensecond_db::{Database, DatabaseUrl, NewTask};
+    async fn snapshot_includes_only_active_bounded_threads_and_caps_count() {
+        use opensecond_core::agents::AgentId;
+        use opensecond_core::task::ThreadAssignee;
+        use opensecond_db::{Database, DatabaseUrl, NewBoundedThread};
 
         let dir = tempfile::tempdir().unwrap();
         let url = DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
         let db = Database::connect(&url).await.unwrap();
         let base_ms = 1_770_000_000_000_i64;
         let clock: Arc<dyn Clock> = Arc::new(opensecond_core::ManualClock::new(at(base_ms)));
-        let tasks = db.tasks();
-        let make_task = |title: String, status: Status, ts_ms: i64| {
-            let tasks = tasks.clone();
+        let rooms = db.rooms();
+        let make_thread = |title: String, archived: bool, ts_ms: i64| {
+            let rooms = rooms.clone();
             async move {
                 let ts = at(ts_ms);
-                let (task, room) = tasks
-                    .create_with_thread(
-                        NewTask {
-                            title,
-                            room: Some(RoomId::MAIN),
-                            ..NewTask::default()
+                let room = rooms
+                    .create_bounded_thread(
+                        NewBoundedThread {
+                            parent: RoomId::MAIN,
+                            anchor: None,
+                            name: title,
+                            assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                            root_thread_id: None,
                         },
-                        Who::Person,
                         ts,
                     )
                     .await
                     .unwrap();
-                if status != Status::Todo {
-                    tasks
-                        .update(
-                            task.id,
-                            TaskChange {
-                                status: Some(status),
-                                action: (status == Status::Waiting)
-                                    .then(|| Some("Review update".to_owned())),
-                                ..TaskChange::default()
-                            },
-                            Who::Person,
-                            None,
-                            ts,
-                        )
-                        .await
-                        .unwrap();
+                if archived {
+                    rooms.set_archived(room.id, Some(ts)).await.unwrap();
                 }
-                room.unwrap().id.get()
+                room.id.get()
             }
         };
 
         let mut inactive_rooms = Vec::new();
-        for (idx, status) in [Status::Done, Status::Canceled, Status::Todo]
-            .into_iter()
-            .enumerate()
-        {
-            let ts = base_ms + i64::try_from(idx).unwrap() * 10;
-            inactive_rooms.push(make_task(format!("Inactive {status:?}"), status, ts).await);
+        for idx in 0..3 {
+            let ts = base_ms + i64::from(idx) * 10;
+            inactive_rooms.push(make_thread(format!("Archived {idx}"), true, ts).await);
         }
 
         let total_active = MAX_ACTIVE_THREADS + 5;
         let mut active_rooms = Vec::with_capacity(total_active);
         for idx in 0..total_active {
-            let status = if idx % 2 == 0 {
-                Status::Working
-            } else {
-                Status::Waiting
-            };
             let ts = base_ms + 1_000 + i64::try_from(idx).unwrap() * 10;
-            active_rooms.push(make_task(format!("Active {idx}"), status, ts).await);
+            active_rooms.push(make_thread(format!("Active {idx}"), false, ts).await);
         }
 
         let envelope = SessionEnvelope::new(
@@ -1746,8 +1714,7 @@ mod tests {
             )),
             Ledger::default(),
             clock,
-        )
-        .with_tasks(db.tasks());
+        );
         let snap = envelope.snapshot(RoomId::MAIN, false).await.unwrap();
         assert_eq!(snap.threads.len(), MAX_ACTIVE_THREADS);
         for inactive in inactive_rooms {

@@ -1,6 +1,6 @@
-//! `taskStop`: the person stops a task's worker (`{ taskStop: <task id> }`), from the task's
-//! page: its session stops, its run closes, and a task still marked working goes back to the
-//! assistant's to do.
+//! Legacy `taskStart` / `taskStop` settings actions.
+//!
+//! Core owns no task workers; worker orchestration lives in the `tasks` microkernel plugin.
 
 use opensecond_core::task::TaskId;
 use serde_json::Value;
@@ -22,8 +22,7 @@ fn task_id(body: &Body, key: &str) -> Option<TaskId> {
         .map(TaskId::new)
 }
 
-/// `{ taskStart: <id> }`: starts the task's worker now. A value that is not a number asks for
-/// nothing.
+/// `{ taskStart: <id> }`: starts a task's worker (refused in Core; managed by the tasks plugin).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TaskStart;
 
@@ -36,20 +35,21 @@ impl Action for TaskStart {
         true
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some(id) = task_id(body, "taskStart") else {
-            return Ok(());
+    fn apply(
+        &self,
+        _ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> {
+        let Some(_id) = task_id(body, "taskStart") else {
+            return std::future::ready(Ok(()));
         };
-        match ctx.app.tasks().start_worker(id).await {
-            Ok(()) => Ok(()),
-            Err(crate::services::tasks::TaskError::Refused(why)) => Err(ActionError::Refused(why)),
-            Err(other) => Err(ActionError::failed(other)),
-        }
+        std::future::ready(Err(ActionError::Refused(
+            "task workers are managed by the tasks plugin".to_owned(),
+        )))
     }
 }
 
-/// `{ taskStop: <id> }`: the task's worker stops. A value that is not a number asks for
-/// nothing.
+/// `{ taskStop: <id> }`: stops a task's worker (refused in Core; managed by the tasks plugin).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TaskStop;
 
@@ -58,14 +58,16 @@ impl Action for TaskStop {
         "taskStop"
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some(id) = task_id(body, "taskStop") else {
-            return Ok(());
+    fn apply(
+        &self,
+        _ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> {
+        let Some(_id) = task_id(body, "taskStop") else {
+            return std::future::ready(Ok(()));
         };
-        match ctx.app.tasks().stop_worker(id).await {
-            Ok(()) => Ok(()),
-            Err(crate::services::tasks::TaskError::Refused(why)) => Err(ActionError::Refused(why)),
-            Err(other) => Err(ActionError::failed(other)),
-        }
+        std::future::ready(Err(ActionError::Refused(
+            "task workers are managed by the tasks plugin".to_owned(),
+        )))
     }
 }

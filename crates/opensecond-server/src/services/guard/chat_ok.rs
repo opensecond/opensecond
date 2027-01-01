@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use opensecond_core::RoomId;
 use opensecond_core::guard::chat_ok::{self as rules, ChatLine, ChatOkMsg};
 use opensecond_core::message::Author;
-use opensecond_core::task::{Status, TaskChange, TaskId, Who};
+use opensecond_core::task::TaskId;
 use opensecond_db::{DbError, SettingKey};
 
 use super::Guard;
@@ -113,31 +113,17 @@ impl Guard {
         rules::ok_line(ok, &self.hhmm(ok.at), &name)
     }
 
-    /// The card `question` still open on the task is answered by an OK given another way: it
-    /// leaves the owner's Needs you, as their tap would.
+    /// The card `question` still open on the task is answered by an OK given another way: no-op
+    /// in Core (task card state is owned by the tasks plugin).
     ///
     /// # Errors
     ///
     /// [`super::GuardError`].
-    pub async fn close_card(&self, task: TaskId, question: &str) -> Result<(), super::GuardError> {
-        let Some(t) = self.task(task).await? else {
-            return Ok(());
-        };
-        let open = t.status == Status::Waiting
-            && t.decision
-                .as_deref()
-                .and_then(|d| serde_json::from_str::<opensecond_api::tasks::Decision>(d).ok())
-                .is_some_and(|d| d.question == question);
-        if open {
-            let change = TaskChange {
-                action: Some(None),
-                ..TaskChange::default()
-            };
-            self.inner
-                .tasks
-                .update(task, change, Who::Assistant, None)
-                .await?;
-        }
-        Ok(())
+    pub fn close_card(
+        &self,
+        _task: TaskId,
+        _question: &str,
+    ) -> impl Future<Output = Result<(), super::GuardError>> {
+        std::future::ready(Ok(()))
     }
 }

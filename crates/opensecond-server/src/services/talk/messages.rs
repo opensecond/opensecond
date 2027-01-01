@@ -16,7 +16,6 @@ use super::{Ended, Outgoing, OwnRouting, Pushing, Start, TalkService, TurnQueueK
 
 struct ReplyArtifacts<'a> {
     text: &'a str,
-    proposed: &'a [crate::services::proposals::ProposalDraft],
     replies: &'a [SuggestedReply],
     blocks: &'a [MessageBlock],
 }
@@ -128,20 +127,11 @@ impl TalkService {
         let refs = crate::services::refs::refs_of(artifacts.text);
         let trace = sink.take_trace();
         let tool_count = count_trace_tools(trace.as_ref());
-        let ((), _, (), (), trace_summary) = tokio::try_join!(
+        let ((), (), (), trace_summary) = tokio::try_join!(
             async {
                 crate::services::refs::keep(&self.inner.refs, answer_id, artifacts.text)
                     .await
                     .map_err(TalkError::from)
-            },
-            async {
-                crate::services::proposals::keep(
-                    &self.inner.proposals,
-                    answer_id,
-                    artifacts.proposed,
-                )
-                .await
-                .map_err(TalkError::from)
             },
             async {
                 crate::services::suggested_replies::keep(
@@ -196,7 +186,6 @@ impl TalkService {
     ) -> Result<(MessageId, u32), TalkError> {
         let Outgoing {
             sent,
-            proposed,
             replies,
             blocks,
         } = outgoing;
@@ -264,7 +253,6 @@ impl TalkService {
             answer.id,
             ReplyArtifacts {
                 text: &text,
-                proposed: &proposed,
                 replies: &replies,
                 blocks: &blocks,
             },
@@ -282,7 +270,6 @@ impl TalkService {
             replies,
             blocks,
             attributions,
-            !proposed.is_empty(),
         )
         .await;
         if let Some(turn_id) = turn_id {
@@ -400,7 +387,6 @@ impl TalkService {
 
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "builds a wire ChatMessage for live push with its committed attachments, quotes, refs, decorators, and trace"
     )]
     pub(super) async fn push_chat_message(
@@ -457,15 +443,8 @@ impl TalkService {
         {
             tracing::warn!(%error, "a message's blocks could not be read");
         }
-        if let Some(decorators) = self.inner.decorators.get()
-            && decorators.has_message_decorators()
-        {
+        if let Some(decorators) = self.inner.decorators.get() {
             decorators.decorate_messages(&mut lines).await;
-        } else if message.author == Author::Assistant
-            && let Err(error) =
-                crate::services::proposals::fill(&self.inner.proposals, &mut lines).await
-        {
-            tracing::warn!(%error, "an answer's proposals could not be read");
         }
         if let Some(mut chat_msg) = lines.pop() {
             chat_msg.refs = refs;
@@ -529,7 +508,6 @@ impl TalkService {
         suggested_replies: Vec<SuggestedReply>,
         blocks: Vec<MessageBlock>,
         recalled_from: Vec<opensecond_api::chat::MemoryAttribution>,
-        has_proposals: bool,
     ) {
         let mut files_map: BTreeMap<MessageId, Vec<StoredFile>> = BTreeMap::new();
         if !files.is_empty() {
@@ -544,11 +522,8 @@ impl TalkService {
             &BTreeSet::new(),
             self.inner.clock.now(),
         );
-        if has_proposals
-            && let Err(error) =
-                crate::services::proposals::fill(&self.inner.proposals, &mut lines).await
-        {
-            tracing::warn!(%error, "an answer's proposals could not be read");
+        if let Some(decorators) = self.inner.decorators.get() {
+            decorators.decorate_messages(&mut lines).await;
         }
         if let Some(mut chat_msg) = lines.pop() {
             chat_msg.refs = refs;
@@ -583,56 +558,6 @@ impl TalkService {
                 message.author_is_guest,
             );
         }
-    }
-
-    /// Appends a user chat message directly to `room` without starting an assistant turn.
-    ///
-    /// # Errors
-    ///
-    /// [`TalkError::Database`].
-    pub(crate) async fn emit_assistant_message_with_blocks(
-        &self,
-        room: RoomId,
-        author_agent_id: &opensecond_core::agents::AgentId,
-        text: String,
-        blocks: Vec<MessageBlock>,
-    ) -> Result<Message, TalkError> {
-        let now = self.inner.clock.now();
-        let stored = self
-            .inner
-            .messages
-            .append_attributed(
-                NewMessage {
-                    room,
-                    author: Author::Assistant,
-                    text,
-                    reply_to: None,
-                },
-                Some(author_agent_id),
-                0,
-                None,
-                now,
-            )
-            .await?;
-        if let Err(error) =
-            crate::services::message_blocks::keep(&self.inner.blocks, stored.id, &blocks, now).await
-        {
-            tracing::warn!(%error, id = %stored.id, "issue message blocks could not be stored");
-        }
-        self.push_committed_reply_message(
-            room,
-            None,
-            &stored,
-            &[],
-            Vec::new(),
-            None,
-            Vec::new(),
-            blocks,
-            Vec::new(),
-            false,
-        )
-        .await;
-        Ok(stored)
     }
 
     /// Appends a user chat message directly to `room` without starting an assistant turn.
@@ -717,11 +642,6 @@ impl TalkService {
             return agent;
         }
         if let Ok(Some(assignee)) = self.inner.rooms.assignee_of_room(room).await
-            && let Some(agent) = assignee.agent_id()
-        {
-            return agent.clone();
-        }
-        if let Ok(Some(assignee)) = self.inner.tasks.assignee_of_room(room).await
             && let Some(agent) = assignee.agent_id()
         {
             return agent.clone();

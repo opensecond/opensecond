@@ -8,7 +8,6 @@
 
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::RoomId;
-use opensecond_core::task::Owner;
 use opensecond_db::Database;
 use serde_json::{Value, json};
 
@@ -221,17 +220,21 @@ async fn a_meeting_about_an_hour_away_gets_one_prep_task() {
     assert_eq!(prep.tick().await.unwrap(), 0, "once per meeting");
 
     let db = Database::connect(&app.url).await.unwrap();
-    let open = db.tasks().open().await.unwrap();
-    assert_eq!(open.len(), 1);
-    let task = &open[0];
+    let threads = db.rooms().threads().await.unwrap();
+    assert_eq!(threads.len(), 1);
+    let thread = &threads[0];
     assert!(
-        task.title.starts_with("Prep: Review with Ann at "),
+        thread.name.starts_with("Prep: Review with Ann at "),
         "{}",
-        task.title
+        thread.name
     );
-    assert_eq!(task.owner, Owner::Assistant);
-    assert_eq!(task.priority, 1);
-    let brief = task.body.as_deref().unwrap_or_default();
+    let msgs = db
+        .messages()
+        .latest_page(thread.id, 10)
+        .await
+        .unwrap()
+        .messages;
+    let brief = msgs.first().map_or_default(|m| m.text.as_str());
     assert!(brief.contains(", Room 2, with 3 people."), "{brief}");
 
     // Lunch's turn comes two hours later; off, it gets none.

@@ -432,13 +432,8 @@ impl ClaudeAssistant {
                 envelope::agent_key("agent", &[&setup.fingerprint]),
             );
         }
-        let plans = if self.config.task_plans {
-            format!(" {}", crate::services::tasks::ASSISTANT_RULE)
-        } else {
-            String::new()
-        };
         let named = name.map_or_else(String::new, crate::services::ember_name::told);
-        let mut prompt = format!("{RULES}{plans}{named}");
+        let mut prompt = format!("{RULES}{named}");
         if let Some(more) = &self.config.prompt {
             prompt.push_str("\n\n");
             prompt.push_str(more);
@@ -446,7 +441,6 @@ impl ClaudeAssistant {
         let key = envelope::agent_key(
             "ember",
             &[
-                if self.config.task_plans { "plans" } else { "" },
                 name.unwrap_or_default(),
                 self.config.prompt.as_deref().unwrap_or_default(),
             ],

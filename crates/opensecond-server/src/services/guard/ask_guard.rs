@@ -135,21 +135,6 @@ impl Guard {
                     said: m.text.clone(),
                 });
             }
-            for h in self.inner.tasks.history_of(t.id).await? {
-                if h.who != Who::Person || h.at > now {
-                    continue;
-                }
-                let when = self.hhmm(h.at);
-                lines.push(Line {
-                    tag: format!("t{}@{when}", t.id.get()),
-                    text: format!(
-                        "The owner on {} ({when}): {}",
-                        t.key(),
-                        h.text.chars().take(1500).collect::<String>()
-                    ),
-                    said: h.text,
-                });
-            }
         }
         if let Some(task) = task {
             if let Some(grant) = self.job_grant(task).await? {
@@ -376,18 +361,6 @@ impl Guard {
         if let Some(why) = a.not_covered.as_deref().filter(|w| !w.is_empty()) {
             self.record("task_ask", Some(task), room, &text, None, Some(why))
                 .await?;
-            self.inner
-                .tasks
-                .note(
-                    task,
-                    by,
-                    &format!(
-                        "Asked though the ask guard sent it back: {}",
-                        why.chars().take(200).collect::<String>()
-                    ),
-                    false,
-                )
-                .await?;
             return Ok(None);
         }
         let ask = Ask {
@@ -408,15 +381,6 @@ impl Guard {
             };
             self.record("task_ask", Some(task), room, &text, Some(&verdict), None)
                 .await?;
-            self.inner
-                .tasks
-                .note(
-                    task,
-                    Who::Assistant,
-                    &format!("Ask held by the ask guard: its merge is already OK'd by {named}. Sent back: do it"),
-                    false,
-                )
-                .await?;
             return Ok(Some(format!(
                 "Not asked: covered, do it. Its push, merge and deploy are OK'd by {named}. Don't ask the owner; run it now."
             )));
@@ -427,25 +391,7 @@ impl Guard {
         let Some(verdict) = verdict.filter(|v| v.covered) else {
             return Ok(None);
         };
-        let asked: String = a
-            .action
-            .as_deref()
-            .unwrap_or(&a.question)
-            .chars()
-            .take(160)
-            .collect();
-        self.inner
-            .tasks
-            .note(
-                task,
-                Who::Assistant,
-                &format!(
-                    "Ask held by the ask guard: the owner's words cover it, {}. Sent back: do it. It asked: {asked}",
-                    rules::covered_line(&verdict)
-                ),
-                false,
-            )
-            .await?;
+        let _ = by;
         Ok(Some(rules::sent_back(&verdict)))
     }
 

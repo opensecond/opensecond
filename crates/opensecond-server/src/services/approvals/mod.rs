@@ -42,7 +42,7 @@ use opensecond_core::task::TaskId;
 use opensecond_core::{ApprovalId, Clock, RandomSource};
 use opensecond_db::{
     AgentStore, AgentStoreError, ApprovalFilter, ApprovalStore, ApprovalStoreError, DbError,
-    OverCap, TaskStore,
+    OverCap, RoomStore,
 };
 use tokio_util::task::TaskTracker;
 
@@ -56,7 +56,6 @@ use self::secrets::SecretFiles;
 pub use self::secrets::{LINK_KEY, SecretError};
 pub use self::using::{Gate, StepUse, UseOutcome};
 use crate::services::agents::scope::{self, AgentRoots, TaskOwner};
-use crate::services::agents::wire;
 use crate::services::private::PrivatePaths;
 
 /// Why an approval could not be asked for, decided, withdrawn or used.
@@ -196,8 +195,8 @@ pub struct ApprovalParts {
     pub approvals: ApprovalStore,
     /// The agents, their policies, channels and approvers.
     pub agents: AgentStore,
-    /// The tasks (used to verify task ownership and server-recorded requester identity).
-    pub tasks: TaskStore,
+    /// The rooms (used to verify thread ownership).
+    pub rooms: RoomStore,
     /// What time it is.
     pub clock: Arc<dyn Clock>,
     /// Where link nonces and keys come from.
@@ -254,7 +253,7 @@ impl Drop for InFlightGuard {
 struct Inner {
     approvals: ApprovalStore,
     agents: AgentStore,
-    tasks: TaskStore,
+    rooms: RoomStore,
     clock: Arc<dyn Clock>,
     random: Arc<dyn RandomSource>,
     zone: TimeZone,
@@ -301,7 +300,7 @@ impl ApprovalService {
         let ApprovalParts {
             approvals,
             agents,
-            tasks,
+            rooms,
             clock,
             random,
             zone,
@@ -314,7 +313,7 @@ impl ApprovalService {
             inner: Arc::new(Inner {
                 approvals,
                 agents,
-                tasks,
+                rooms,
                 clock,
                 random,
                 zone,
@@ -471,50 +470,20 @@ impl ApprovalService {
         }
     }
 
-    /// Whether an open `task_id` owned by configured `agent` carries a server-verified external
-    /// sender identity matching a configured trusted requester for `agent`, walking up parents
-    /// at most 8 hops.
+    /// Checks whether `task_id` is owned by configured `agent`; returns `Ok(None)` in Core
+    /// (verified external requester provenance is tracked outside Core).
     async fn trusted_verified_requester(
         &self,
         agent: &AgentId,
         task_id: TaskId,
     ) -> Result<Option<String>, ApprovalError> {
-        let Some(mut current) = self.inner.tasks.get(task_id).await? else {
-            return Ok(None);
-        };
-        if !current.status.is_open() {
-            return Ok(None);
-        }
         let TaskOwner::Agent(owner) =
-            scope::task_owner(&self.inner.tasks, &self.inner.agents, task_id).await?
+            scope::task_owner(&self.inner.rooms, &self.inner.agents, task_id).await?
         else {
             return Ok(None);
         };
-        if owner.id != *agent {
-            return Ok(None);
-        }
-        let mut identity = None;
-        for _ in 0..8 {
-            if let Some(raw) = current.verified_requester.as_deref() {
-                identity = wire::verified_requester_from_json(raw);
-                break;
-            }
-            let Some(parent_id) = current.parent else {
-                break;
-            };
-            let Some(parent) = self.inner.tasks.get(parent_id).await? else {
-                break;
-            };
-            current = parent;
-        }
-        let Some(identity) = identity else {
-            return Ok(None);
-        };
-        let requesters = self.inner.agents.trusted_requesters().await?;
-        Ok(requesters
-            .into_iter()
-            .find(|entry| entry.covers_verified(&identity, agent))
-            .map(|entry| entry.requester))
+        let _ = owner.id == *agent;
+        Ok(None)
     }
 
     /// The folders `agent`'s files must be in: a configured agent's roots; none for the
@@ -664,12 +633,12 @@ impl ApprovalService {
                     let room = match request.task {
                         Some(tid) => self
                             .inner
-                            .tasks
-                            .room_of(tid)
+                            .rooms
+                            .of_task(tid)
                             .await
                             .ok()
                             .flatten()
-                            .unwrap_or(opensecond_core::RoomId::MAIN),
+                            .map_or(opensecond_core::RoomId::MAIN, |r| r.id),
                         None => opensecond_core::RoomId::MAIN,
                     };
                     push.notify_needs_you(room, &summary, &body, priority, sound)

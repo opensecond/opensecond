@@ -23,9 +23,7 @@ use crate::services::guard::desk::GuardHeard;
 use crate::services::health::LoopMonitor;
 use crate::services::jobs::JobService;
 use crate::services::machines::MachineService;
-use crate::services::messaging::hooks::{ServerTasks, WhatsAppAnswers};
 use crate::services::pools::{LivePools, PoolParts, PoolService};
-use crate::services::report::ReportLog;
 use crate::services::runner_dispatch::RunnerTaskDispatcher;
 use crate::services::runner_links::RunnerLinks;
 use crate::services::runner_pairing::RunnerPairingService;
@@ -33,9 +31,7 @@ use crate::services::runners::RunnerService;
 use crate::services::setup::{SetupParts, SetupService};
 use crate::services::state::{Sections, StateService};
 use crate::services::switches::SwitchService;
-use crate::services::task_threads::{TaskThreadParts, TaskThreadService};
 use crate::services::transfer::TransferService;
-use crate::services::workers_view::WorkerSessions;
 use opensecond_plugin_hands::mac::MacService;
 
 pub(super) struct WiredRunners {
@@ -52,9 +48,6 @@ pub(super) struct WiredRunners {
     pub(super) runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
     pub(super) agent_turns: crate::services::agent_turns::AgentTurns,
     pub(super) runner_dispatch: RunnerTaskDispatcher,
-    pub(super) task_threads: TaskThreadService,
-    pub(super) proposals: crate::services::proposals::ProposalService,
-    pub(super) worker_sessions: Arc<dyn WorkerSessions>,
     pub(super) cloud_vm: crate::services::cloud_vm::CloudVmService,
     pub(super) live_screen: crate::services::live_screen::LiveScreenService,
 }
@@ -88,7 +81,6 @@ pub(super) struct AssembleInputs {
     pub(super) runners: WiredRunners,
     pub(super) state_backups: StateAndBackups,
     pub(super) msg_compute: MessagingAndCompute,
-    pub(super) report_log: ReportLog,
     pub(super) deps: Dependencies,
 }
 
@@ -171,11 +163,11 @@ fn wire_targets_and_talk(
         agent_turns.use_perceive(feed);
     }
     tm.talk.use_agent_turns(agent_turns.clone());
+    tm.rooms.use_hooks(f.plugins.hooks().clone());
     tm.rooms.use_agent_turns(agent_turns.clone());
     tm.rooms.use_targets(room_targets.clone());
     tm.wake.use_targets(room_targets.clone());
     tm.wake.use_hooks(f.plugins.hooks().clone());
-    f.delegation.use_tasks(f.core.tasks.clone());
     f.delegation.use_wake(tm.wake.clone());
     f.core
         .guard
@@ -187,11 +179,6 @@ fn wire_targets_and_talk(
         f.core.guard.clone(),
         Arc::clone(&deps.messaging.oks),
     ));
-    f.core
-        .tasks
-        .hand_answers_to(Arc::new(crate::services::guard::send_tap::GuardAnswers(
-            f.core.guard.clone(),
-        )));
     TargetAndTalkWire {
         room_targets,
         runner_turns,
@@ -216,10 +203,9 @@ pub(super) fn build_runners_and_wires(
         home: deps.home.clone(),
         private: f.core.private.clone(),
         runners: Arc::clone(&deps.runners),
-        assistant_tasks: &deps.assistant_tasks,
-        tasks: &f.core.tasks,
         advertised: std::mem::take(&mut deps.runner_routes),
         own: f.core.runner_own.clone(),
+        task_plans: deps.task_plans,
     });
     let wired = wire_targets_and_talk(db, f, ui, tm, &area, deps);
     let clock = &deps.clock;
@@ -230,43 +216,16 @@ pub(super) fn build_runners_and_wires(
         Arc::clone(clock),
         deps.max_working,
     );
-    runner_dispatch.use_tasks(f.core.tasks.clone());
     runner_dispatch.use_live(f.live.clone());
-    f.core.late_dispatch.set(runner_dispatch.clone());
     area.runner_service
         .use_execution_tokens(f.core.execution_tokens.clone());
     area.runner_service
         .use_mcp_base_url(f.core.runner_own.clone());
     area.runner_service
         .use_threads(crate::services::runners::RunnerThreads {
-            db: db.clone(),
             rooms: db.rooms(),
-            messages: db.messages(),
-            blocks: db.message_blocks(),
-            traces: db.message_traces(),
-            settings: db.settings(),
-            live: f.live.clone(),
-            private: f.core.private.clone(),
             scopes: db.scopes(),
         });
-    let task_threads = TaskThreadService::new(TaskThreadParts {
-        db: db.clone(),
-        clock: Arc::clone(clock),
-        tasks: f.core.tasks.clone(),
-        runners: area.runner_service.clone(),
-        ember_models: ui.ember_models.clone(),
-        room_targets: wired.room_targets.clone(),
-        live: f.live.clone(),
-        family: db.family(),
-    });
-    f.history.use_task_threads(task_threads.clone());
-    let proposals =
-        crate::services::proposals::ProposalService::new(db.message_proposals(), db.messages());
-    let worker_sessions: Arc<dyn WorkerSessions> = if deps.worker_sessions.is_noop() {
-        Arc::new(runner_dispatch.clone())
-    } else {
-        Arc::clone(&deps.worker_sessions)
-    };
     let cloud_vm =
         crate::services::cloud_vm::build_cloud_vm_service(db.settings(), Arc::clone(clock));
     f.core
@@ -293,9 +252,6 @@ pub(super) fn build_runners_and_wires(
         runner_turns: wired.runner_turns,
         agent_turns: wired.agent_turns,
         runner_dispatch,
-        task_threads,
-        proposals,
-        worker_sessions,
         cloud_vm,
         live_screen,
     }
@@ -328,15 +284,12 @@ fn build_state_service(
             room_context: ui.room_context.clone(),
             builds: ui.builds.clone(),
             threads: ui.threads.clone(),
-            tasks: f.core.tasks.clone(),
-            plan: f.core.plan.clone(),
             wake: tm.wake.clone(),
             log: db.log(),
             awareness: AwarenessService::new(ui.threads.clone()),
             messages: db.messages(),
             refs: db.message_refs(),
             traces: db.message_traces(),
-            proposals: db.message_proposals(),
             suggested_replies: db.suggested_replies(),
             blocks: db.message_blocks(),
             context: tm.context.clone(),
@@ -349,7 +302,6 @@ fn build_state_service(
             agents: f.agents.clone(),
             scopes: crate::services::scopes::ScopeService::new(db, Arc::clone(clock)),
             approvals: f.approvals.clone(),
-            task_threads: wr.task_threads.clone(),
             nodes: ui.node_service.clone(),
             talk: tm.talk.clone(),
             cloud_vm: wr.cloud_vm.clone(),
@@ -368,8 +320,6 @@ fn build_state_service(
         &f.approvals,
         &ui.room_notifications,
         &ui.room_context,
-        &f.core.tasks,
-        &f.core.plan,
         &f.plugins,
         &ui.threads,
         &wr.runner_service,
@@ -474,13 +424,7 @@ fn build_connections_and_messaging(
             push: ui.push.clone(),
             secrets_dir: f.core.secrets_dir_for_messaging.clone(),
             public_url: f.core.public_url_for_messaging.clone(),
-            tasks: Arc::new(ServerTasks::new(
-                f.core.tasks.clone(),
-                db.rooms(),
-                db.events(),
-                ui.push.clone(),
-                Arc::clone(clock),
-            )),
+            tasks: Arc::new(crate::services::messaging::hooks::NoTasks),
             facts: Some(tm.facts.clone()),
             mail_auth: Arc::new(crate::services::connections::KernelConnectionsMailAuth(
                 connections.clone(),
@@ -493,9 +437,6 @@ fn build_connections_and_messaging(
     messaging.use_ledger(Arc::new(
         crate::services::connections::KernelConnectionsSendLedger(connections.clone()),
     ));
-    f.core
-        .tasks
-        .hand_answers_to(Arc::new(WhatsAppAnswers(messaging.whatsapp().clone())));
     ConnectionsAndMessaging {
         connections,
         connections_host,
@@ -668,27 +609,8 @@ pub(super) fn assemble_inner(
     tm.rooms.use_sync(sync.clone());
     f.agents.use_sync(sync.clone());
     f.approvals.use_sync(sync.clone());
-    inputs.runners.task_threads.use_sync(sync.clone());
     inputs.runners.runner_service.use_sync(sync.clone());
     inputs.runners.runner_dispatch.use_sync(sync.clone());
-    tm.talk
-        .use_issues(crate::services::issues::IssuesService::new(
-            crate::services::issues::IssuesParts {
-                tasks_store: db.tasks(),
-                tasks: f.core.tasks.clone(),
-                task_threads: inputs.runners.task_threads.clone(),
-                rooms_store: db.rooms(),
-                rooms: tm.rooms.clone(),
-                scopes: db.scopes(),
-                agents: db.agents(),
-                messages: db.messages(),
-                blocks: db.message_blocks(),
-                room_notifications: db.room_notifications(),
-                talk: tm.talk.clone(),
-                versioner: sb.state.versioner().clone(),
-                clock: Arc::clone(&deps.clock),
-            },
-        ));
     let waitlist =
         crate::services::waitlist::WaitlistService::new(db.settings(), Arc::clone(&deps.clock));
     let runtime_extensions = if let Some(dir) = deps.runtime_extensions_dir {
@@ -700,15 +622,13 @@ pub(super) fn assemble_inner(
     } else {
         crate::plugins::RuntimeExtensionLoader::default_from_env()
     };
-    let (room_targets, task_threads, proposals, agent_turns, execution, runners) =
-        inputs.runners.into_kernels(
-            f.core.execution_tokens,
-            f.core.execution_gate,
-            f.budget_ledger,
-            f.core.builtin_ai.clone(),
-            deps.assistant_tasks,
-            deps.runner_mcp,
-        );
+    let (room_targets, agent_turns, execution, runners) = inputs.runners.into_kernels(
+        f.core.execution_tokens,
+        f.core.execution_gate,
+        f.budget_ledger,
+        f.core.builtin_ai.clone(),
+        deps.runner_mcp,
+    );
     Arc::new(Inner {
         core: KernelCore {
             clock: Arc::clone(&deps.clock),
@@ -727,7 +647,6 @@ pub(super) fn assemble_inner(
             auth: f.core.auth,
             pairing: f.core.pairing,
             auth_mode,
-            report_log: inputs.report_log,
             secret_links: ui.secret_links,
             machine: deps.machine,
             pairing_routes: deps.pairing_routes,
@@ -757,14 +676,9 @@ pub(super) fn assemble_inner(
             sync,
         },
         threads: ThreadWorkKernel {
-            tasks: f.core.tasks,
-            work_items: db.work_items(),
             release_builds: db.release_builds(),
-            task_threads,
-            proposals,
             nodes: ui.node_service,
             threads: ui.threads,
-            plan: f.core.plan,
             scheduled: tm.scheduled,
             delegation: f.delegation,
             wake: tm.wake,
@@ -803,12 +717,9 @@ impl WiredRunners {
         execution_gate: crate::services::execution_gate::ExecutionGateService,
         budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
         builtin_ai: crate::services::builtin_ai::BuiltinAi,
-        assistant_tasks: Arc<dyn crate::services::workers_view::AssistantTasks>,
         runner_mcp: Option<std::path::PathBuf>,
     ) -> (
         crate::services::room_target::RoomTargetService,
-        TaskThreadService,
-        crate::services::proposals::ProposalService,
         crate::services::agent_turns::AgentTurns,
         ExecutionKernel,
         RunnerKernel,
@@ -822,8 +733,6 @@ impl WiredRunners {
             execution_gate,
             budget_ledger,
             runner_dispatch: self.runner_dispatch,
-            worker_sessions: self.worker_sessions,
-            assistant_tasks,
             runner_turns: self.runner_turns,
         };
         let runners = RunnerKernel {
@@ -839,13 +748,6 @@ impl WiredRunners {
             switches: self.switches,
             environments: self.environments,
         };
-        (
-            self.room_targets,
-            self.task_threads,
-            self.proposals,
-            self.agent_turns,
-            execution,
-            runners,
-        )
+        (self.room_targets, self.agent_turns, execution, runners)
     }
 }

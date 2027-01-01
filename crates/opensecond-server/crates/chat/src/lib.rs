@@ -6,7 +6,7 @@
 //! - [`agent_scope`]: task ownership resolution and agent filesystem root containment;
 //! - [`agent_wire`]: conversions between `opensecond_api::agents` and core agent/approval types;
 //! - [`chat`]: room message and pinned-message projections for chat history and live state;
-//! - [`message_blocks`]: structured message block persistence and decision-card hydration;
+//! - [`message_blocks`]: structured message block persistence and hydration;
 //! - [`nodes`]: node cards, sideways links, permissioned reads, context assembly, and roll-ups;
 //! - [`refs`]: answer link chips extraction, storage, and hydration;
 //! - [`room_context`]: per-room context window usage tracking and live SSE events;

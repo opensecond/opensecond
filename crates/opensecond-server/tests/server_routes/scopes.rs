@@ -13,14 +13,13 @@ use std::time::Duration;
 use opensecond_api::paths;
 use opensecond_api::scopes::{ExternalConnection, ScopeView};
 use opensecond_api::state::State;
-use opensecond_api::task_message::{MessageTo, TaskMessageReply};
 use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind};
 use opensecond_core::execution::ExecutionLaneKey;
 use opensecond_core::message::{Author, HistoryQuery, Message};
 use opensecond_core::session::Session;
-use opensecond_core::task::Who;
+use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{RoomId, SpaceId};
-use opensecond_db::{Database, NewSpace, NewTask};
+use opensecond_db::{Database, NewBoundedThread, NewSpace};
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
@@ -213,21 +212,24 @@ pub(crate) async fn channels_rosters_stars_and_external_connections() {
         assert_eq!(app.call(call.token(&session)).await.status, 404);
     }
 
-    // A guest in a Task's Scope, never in a Channel.
+    // A guest in a bounded Thread's Scope, never in a Channel.
     let db = Database::connect(&app.url).await.unwrap();
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Ship the deck".to_owned(),
-                ..NewTask::default()
+    let task_room = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::MAIN,
+                anchor: None,
+                name: "Ship the deck".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             app.clock_now(),
         )
         .await
-        .unwrap();
-    let task_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id.get();
+        .unwrap()
+        .id
+        .get();
     let guest: ExternalConnection = app
         .call(
             Call::post(&format!("/api/rooms/{task_room}/external"))
@@ -283,139 +285,6 @@ pub(crate) async fn channels_rosters_stars_and_external_connections() {
         app.call(Call::delete(&revoke).token(&session)).await.status,
         404
     );
-}
-
-#[tokio::test]
-async fn every_task_has_a_scope_and_chats_in_it_like_a_channel() {
-    let app = TestApp::new().await;
-    let session = app.sign_in().await;
-    let db = Database::connect(&app.url).await.unwrap();
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Plan the offsite".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Person,
-            app.clock_now(),
-        )
-        .await
-        .unwrap();
-    let page = app
-        .call(
-            Call::get(&paths::task(opensecond_api::ids::TaskId::new(
-                task.id.get(),
-            )))
-            .token(&session),
-        )
-        .await
-        .json();
-    let scope = RoomId::new(
-        page["threadRoom"]
-            .as_i64()
-            .expect("threadRoom is never null"),
-    );
-
-    // The person's reply on the task's page goes into its Scope, and the Scope's own turn
-    // answers it there.
-    app.assistant.answers(&[], Some("Booked the venue."));
-    let reply: TaskMessageReply = app
-        .call(
-            Call::post(&paths::task_message(opensecond_api::ids::TaskId::new(
-                task.id.get(),
-            )))
-            .token(&session)
-            .json(&json!({ "text": "Find a venue" })),
-        )
-        .await
-        .read_as();
-    assert_eq!(reply.to, MessageTo::Assistant);
-    let said = until(&app, scope, |m| {
-        m.iter().any(|m| m.author == Author::Assistant)
-    })
-    .await;
-    assert_eq!(said[0].text, "Find a venue");
-    assert_eq!(said[0].author, Author::User);
-    assert_eq!(said.last().unwrap().text, "Booked the venue.");
-    let turn = app.assistant.turns().into_iter().last().unwrap();
-    assert_eq!(turn.room, scope);
-    assert_eq!(
-        turn.lane,
-        ExecutionLaneKey::ThreadWork {
-            thread_id: scope,
-            agent_id: AgentId::MAIN,
-        },
-        "the Task's own lane"
-    );
-
-    // The chat in the Task's Scope is the same pipeline: `POST /api/talk` in the room.
-    app.assistant.answers(&[], Some("And the catering."));
-    assert_eq!(
-        app.call(
-            Call::post(paths::TALK)
-                .token(&session)
-                .json(&json!({ "room": scope.get(), "text": "Anything else?" }))
-        )
-        .await
-        .status,
-        200
-    );
-    until(&app, scope, |m| {
-        m.iter().any(|m| m.text == "And the catering.")
-    })
-    .await;
-    let history = db.tasks().history(task.id).await.unwrap();
-    assert!(history.iter().any(|line| line.text == "Anything else?"));
-
-    // Phase 4: every task is 1:1 keyed on its thread room (`ON DELETE CASCADE`), so its page
-    // exposes `threadRoom` immediately and deleting the room cascades the task.
-    let legacy = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Old one".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Person,
-            app.clock_now(),
-        )
-        .await
-        .unwrap();
-    let old_scope = db.rooms().of_task(legacy.id).await.unwrap().unwrap();
-    let page = app
-        .call(
-            Call::get(&paths::task(opensecond_api::ids::TaskId::new(
-                legacy.id.get(),
-            )))
-            .token(&session),
-        )
-        .await
-        .json();
-    assert_eq!(
-        page["threadRoom"].as_i64(),
-        Some(old_scope.id.get()),
-        "backed 1:1 by its thread room: {page}"
-    );
-    let conn = sea_orm::Database::connect(app.url.as_str()).await.unwrap();
-    sea_orm::ConnectionTrait::execute_unprepared(
-        &conn,
-        &format!("DELETE FROM rooms WHERE id = {}", old_scope.id.get()),
-    )
-    .await
-    .unwrap();
-    conn.close().await.unwrap();
-    assert!(db.rooms().of_task(legacy.id).await.unwrap().is_none());
-    let deleted = app
-        .call(
-            Call::get(&paths::task(opensecond_api::ids::TaskId::new(
-                legacy.id.get(),
-            )))
-            .token(&session),
-        )
-        .await;
-    assert_eq!(deleted.status, 404);
-    app.settle().await;
 }
 
 #[tokio::test]
@@ -970,21 +839,21 @@ pub(crate) async fn space_scoped_roster_and_thread_guest_isolation() {
         Some(opensecond_api::agents::AgentPrincipalKind::ExternalPrincipal)
     );
 
-    // Task Thread accepts PUT /api/rooms/{id}/roster mixing member + thread_guest, but rejects per_agent on guests.
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Engineering Joint Review".to_owned(),
-                room: Some(RoomId::new(eng_ch.room.get())),
-                ..NewTask::default()
+    // Bounded Thread accepts PUT /api/rooms/{id}/roster mixing member + thread_guest, but rejects per_agent on guests.
+    let task_room = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::new(eng_ch.room.get()),
+                anchor: None,
+                name: "Engineering Joint Review".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             now,
         )
         .await
         .unwrap();
-    let task_room = db.rooms().of_task(task.id).await.unwrap().unwrap();
     let task_roster_url = paths::room_roster(opensecond_api::ids::RoomId::new(task_room.id.get()));
     assert_eq!(
         app.call(Call::put(&task_roster_url).token(&session).json(&json!({
@@ -1219,20 +1088,20 @@ pub(crate) async fn delete_channel_enforces_guards_stops_turns_and_cascades() {
     .await;
     app.settle().await;
 
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Kept task".to_owned(),
-                room: Some(room_id),
-                ..NewTask::default()
+    let thread = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: room_id,
+                anchor: None,
+                name: "Kept task".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             now,
         )
         .await
         .unwrap();
-    let thread = db.rooms().of_task(task.id).await.unwrap().unwrap();
 
     // Deleting a bounded task thread directly is refused (400).
     let thread_refused = app
@@ -1284,8 +1153,7 @@ pub(crate) async fn delete_channel_enforces_guards_stops_turns_and_cascades() {
     assert!(!snapshot.metas.contains_key(&room_id));
     assert!(!snapshot.stored.contains_key(&room_id));
 
-    // Bounded child thread and its thread_work cascade with the deleted channel.
-    assert!(db.tasks().get(task.id).await.unwrap().is_none());
+    // Bounded child thread cascades with the deleted channel.
     assert!(db.rooms().get(thread.id).await.unwrap().is_none());
 
     // Archived channel can also be permanently deleted.
@@ -1798,21 +1666,21 @@ pub(crate) async fn patch_room_updates_channel_enforces_guards_space_isolation_a
             .expect("broadcast open"),
     );
 
-    // Create a bounded task thread and a non-task bounded thread under the channel.
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Track migration".to_owned(),
-                room: Some(room_id),
-                ..NewTask::default()
+    // Create two bounded threads under the channel.
+    let task_thread = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: room_id,
+                anchor: None,
+                name: "Track migration".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             now,
         )
         .await
         .unwrap();
-    let task_thread = db.rooms().of_task(task.id).await.unwrap().unwrap();
     let plain_thread = db
         .scopes()
         .create_thread(room_id, "Side thread", now)
@@ -2025,63 +1893,6 @@ pub(crate) async fn patch_room_updates_channel_enforces_guards_space_isolation_a
             .get(),
         shared_space.id
     );
-
-    // Optional legacy project link & clear (plus verifying POST /api/settings projectSet still works).
-    let project_id = db
-        .projects()
-        .set(
-            None,
-            opensecond_core::task::board::ProjectChange {
-                name: Some("LegacyProj".to_owned()),
-                ..opensecond_core::task::board::ProjectChange::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
-    let linked: RoomUpdateResponse = app
-        .call(
-            Call::patch(&room_url)
-                .token(&session)
-                .json(&json!({ "projectId": project_id.get() })),
-        )
-        .await
-        .read_as();
-    assert_eq!(
-        linked.project_id.map(opensecond_api::ids::ProjectId::get),
-        Some(project_id.get())
-    );
-    assert_eq!(linked.project_name.as_deref(), Some("LegacyProj"));
-    drop(
-        tokio::time::timeout(Duration::from_secs(2), rx.recv())
-            .await
-            .expect("project linked event")
-            .expect("broadcast open"),
-    );
-
-    let unlinked: RoomUpdateResponse = app
-        .call(
-            Call::patch(&room_url)
-                .token(&session)
-                .json(&json!({ "projectId": null })),
-        )
-        .await
-        .read_as();
-    assert!(unlinked.project_id.is_none());
-    assert!(unlinked.project_name.is_none());
-    drop(
-        tokio::time::timeout(Duration::from_secs(2), rx.recv())
-            .await
-            .expect("project unlinked event")
-            .expect("broadcast open"),
-    );
-
-    let settings_res = app
-        .call(Call::post(paths::SETTINGS).token(&session).json(&json!({
-            "projectSet": { "id": project_id.get(), "status": "paused" }
-        })))
-        .await;
-    assert_eq!(settings_res.status, 200, "{}", settings_res.text);
 
     // Archive and restore via PATCH /api/rooms/{id} emit SSE and reflect in /api/state.
     let archived: RoomUpdateResponse = app
