@@ -31,10 +31,10 @@ opensecond/
 │   ├── mobile/           React Native app, iOS and Android
 │   └── web/              web app, TypeScript and React
 ├── crates/
-│   ├── opensecond-server/      the server microkernel shell: routes, MCP tools, plugin wiring, OpenAPI
-│   │   └── crates/             6 strict-DAG internal server crates (foundation, security, infra, chat, tasks, agents)
-│   ├── opensecond-core/        domain logic, no I/O
-│   ├── opensecond-db/          SeaORM entities and migrations (zero Core->Plugin SQL FKs or JOINs)
+│   ├── opensecond-server/      the Thread-first server microkernel shell: routes, MCP tools, plugin wiring, OpenAPI
+│   │   └── crates/             5 strict-DAG internal server crates (foundation, security, infra, chat, agents)
+│   ├── opensecond-core/        domain logic, no I/O (Spaces, Rooms/Bounded Threads, Messages, Agents, Auth/Approvals)
+│   ├── opensecond-db/          SeaORM entities and migrations (zero Core->Plugin SQL FKs/JOINs; zero task/work-item tables)
 │   ├── opensecond-api/         request and response types, the OpenAPI schemas
 │   ├── opensecond-client/      blocking Rust HTTP client for the CLI and tests
 │   ├── opensecond-cli/         the `opensecond` command line, on opensecond-client

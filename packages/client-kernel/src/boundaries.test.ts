@@ -1484,4 +1484,74 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
 
     expect(violations).toEqual([]);
   });
+
+  it("keeps apps/desktop Core empty of extracted tasks/issues/projects/goals/needs/working/workStrip/weekly directories and chat task files (Empty Core Phase 5)", () => {
+    const desktopSrc = path.join(REPO_ROOT, "apps", "desktop", "src");
+    const forbiddenDirs = [
+      "features/tasks",
+      "features/issues",
+      "features/projects",
+      "features/goals",
+      "features/needsYou",
+      "features/working",
+      "features/workStrip",
+      "features/weekly",
+    ] as const;
+    const forbiddenFiles = [
+      "features/chat/ThreadUpdateRow.tsx",
+      "features/chat/threadUpdates.ts",
+      "features/chat/threadUpdateDetect.ts",
+      "features/chat/BranchTaskDialog.tsx",
+      "features/chat/ProposalCards.tsx",
+      "features/chat/LivePlanDock.tsx",
+    ] as const;
+    const violations: string[] = [];
+
+    for (const relDir of forbiddenDirs) {
+      if (existsSync(path.join(desktopSrc, relDir))) {
+        violations.push(`apps/desktop/src/${relDir} must not exist (owned by @opensecond/ext-tasks/desktop)`);
+      }
+    }
+    for (const relFile of forbiddenFiles) {
+      if (existsSync(path.join(desktopSrc, relFile))) {
+        violations.push(`apps/desktop/src/${relFile} must not exist (owned by @opensecond/ext-tasks/desktop)`);
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("keeps apps/mobile Core empty of extracted tasks/issues/needsYou/liveWork directories, chat task files, and task API endpoints (Empty Core Phase 6)", () => {
+    const mobileSrc = path.join(REPO_ROOT, "apps", "mobile", "src");
+    const forbiddenDirs = ["features/tasks", "features/issues", "features/needsYou", "features/liveWork", "plugins/needs-you"] as const;
+    const forbiddenFiles = [
+      "features/chat/ThreadUpdateRow.tsx",
+      "features/chat/threadUpdates.ts",
+      "features/chat/IssueBlocks.tsx",
+      "features/chat/issuesChannel.ts",
+      "features/chat/TrackIssueSheet.tsx",
+      "features/chat/ProposalCards.tsx",
+      "features/chat/LivePlanDock.tsx",
+      "features/chat/BranchSheet.tsx",
+      "features/chat/IssueQuickChips.tsx",
+      "features/chat/proposals.ts",
+      "api/endpoints/tasks.ts",
+      "api/endpoints/taskViews.ts",
+      "api/endpoints/issues.ts",
+    ] as const;
+    const violations: string[] = [];
+
+    for (const relDir of forbiddenDirs) {
+      if (existsSync(path.join(mobileSrc, relDir))) {
+        violations.push(`apps/mobile/src/${relDir} must not exist (owned by @opensecond/ext-tasks/mobile)`);
+      }
+    }
+    for (const relFile of forbiddenFiles) {
+      if (existsSync(path.join(mobileSrc, relFile))) {
+        violations.push(`apps/mobile/src/${relFile} must not exist (owned by @opensecond/ext-tasks/mobile)`);
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
 });

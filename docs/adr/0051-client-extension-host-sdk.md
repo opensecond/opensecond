@@ -310,16 +310,24 @@ at `0` in-tree folders:
    `[patch."https://github.com/opensecond/opensecond"]` pointing `opensecond-api`,
    `opensecond-core`, and `opensecond-plugin-sdk` back to local `crates/*`, allow-listed in
    `deny.toml`, and mechanically verified in
-   `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs` (including the locked 6-crate
-   internal server DAG `crates/opensecond-server/crates/{foundation,security,infra,chat,tasks,agents}`
-   and zero Core→Plugin SQL FKs/JOINs) plus the CI Deletion Test
-   (`crates/opensecond-server/tests/plugin_deletion.rs`).
+   `crates/opensecond-plugin-sdk/tests/workspace_boundaries.rs` (including the locked 5-crate
+   internal server DAG `crates/opensecond-server/crates/{foundation,security,infra,chat,agents}`,
+   `core_is_empty_of_tasks_domain_artifacts`, and zero Core→Plugin SQL FKs/JOINs) plus the CI
+   Deletion Test (`crates/opensecond-server/tests/plugin_deletion.rs`).
 6. **[Completed — Drop-in runtime loader & loopback MCP wiring]** Server-side
    `RuntimeExtensionLoader` (`~/.opensecond/extensions/`,
    `/api/plugins/runtime{,/reload,/{id}/view}`) validates manifests, Tier-1 `view.json` documents,
    and loopback-only MCP URLs (`validate_loopback_base_url`), with Desktop and Mobile auto-syncing
    discovered `serverManaged: false` extensions into fault-isolated `<DeclarativeExtensionView>`
    slots.
+7. **[Completed — Empty Core Tasks/Issues/WorkItems/Projects/Goals Extraction]** Generic
+   `ClientKernel` sockets (`roomViewOverrides`, `avatarDecorators`, `messageDecorators`, and
+   `resolveRouteByAlias`) allow `@opensecond/ext-tasks/{desktop,mobile}` to own all Tasks, Issues,
+   Work Items, Projects, Goals, Areas, Plans, Proposals, Needs You, Working, Work Strip, and
+   Weekly Review UI outside Core (`apps/desktop` Entry JS shrunk from ~726.6 KiB raw / ~218.2 KiB
+   gzip to ~461.1 KiB raw / ~135.8 KiB gzip via the lazy `ext-tasks-desktop` chunk; `apps/mobile`
+   removes all legacy domain screens/chat files while preserving deep links via `ExtensionRoute`),
+   permanently enforced by `packages/client-kernel/src/boundaries.test.ts`.
 
 ## Consequences
 
