@@ -448,16 +448,17 @@ once all of the following hold:
   (`@opensecond/client-api/wire`) while preserving acyclic Layer 2 (`client-live` and
   `client-sync` both import and re-export from `@opensecond/client-api` without importing each
   other).
-- Shared REST endpoint facades under `@opensecond/client-api/endpoints*` (all 22 subpaths:
+- Shared REST endpoint facades under `@opensecond/client-api/endpoints*` (all 21 pure Core subpaths:
   `./endpoints`, `agents`, `approvals`, `auth`, `chat`, `connections`, `devices`, `files`,
-  `issues`, `notes`, `ops`, `plugins`, `providers` — including agent-provider endpoints —
-  `roomNotifications`, `scopes`, `sessions`, `settings`, `spaces`, `state`, `tasks`, `threads`,
-  `workspace`) alongside `workItems` deduplicate wire paths and request shapes across Mobile and
-  Desktop behind narrow `Pick<OpenSecondHttp, ...>` ports. Pure Layer 2
-  `@opensecond/client-sync/{deltaCoordinator,draftsStore}` and shared headless view-models
-  (`@opensecond/content-core/{mentions,composer}` and
-  `@opensecond/client-sync/{needsViewModel,threadViewModel}`) keep sync recovery, draft state,
-  interaction, and status logic pure across platforms, while Desktop's lazy-chunked
+  `notes`, `ops`, `plugins`, `providers` — including agent-provider endpoints —
+  `roomNotifications`, `scheduled`, `scopes`, `sessions`, `settings`, `spaces`, `state`, `threads`,
+  `workspace`) deduplicate wire paths and request shapes across Mobile and Desktop behind narrow
+  `Pick<OpenSecondHttp, ...>` ports, while Tasks/Issues/WorkItems/Projects/Goals/Proposals HTTP
+  clients and view-models live strictly outside Core in `@opensecond/ext-tasks/{api,work-items,needs,mirror}`.
+  Pure Layer 2 `@opensecond/client-sync/{deltaCoordinator,draftsStore,threadViewModel}` and shared
+  headless view-models (`@opensecond/content-core/{mentions,composer}`) keep sync recovery, draft
+  state, interaction, and status logic pure across platforms over strictly the 11 Core mirror
+  tables (`MIRROR_SCHEMA_VERSION = 3`, zero `work_item_*` tables), while Desktop's lazy-chunked
   `mirror-sync-lazy` (including `deltaSyncLazy.ts` with `250 ms` reorder grace, coalesced
   `/api/sync?since=`, `404`/`405` fallback, and `60 s` safety poll), `desktop-kernel-lazy`,
   `home-live-lazy` (with `PUT /api/live/focus` and `startRoomStream` fallback), `media-cache.cjs`,
