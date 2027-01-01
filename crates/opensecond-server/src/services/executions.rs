@@ -166,7 +166,10 @@ fn bounded_task_input<'a>(
         })
         .and_then(instant);
     let system_start_failure = issue.status == api::tasks::TaskStatus::Waiting
-        && crate::services::tasks::working::is_system_start_failure_issue(issue);
+        && opensecond_core::needs_you::is_system_start_failure_ask(
+            issue.action.as_deref(),
+            issue.decision.as_ref().and_then(|d| d.context.as_deref()),
+        );
     TaskProjectionInput {
         task_id: task_from_api(issue.id),
         parent_task_id: issue.parent.map(task_from_api),
@@ -310,6 +313,7 @@ fn is_issue_active_runner(issue: &Issue) -> bool {
 }
 
 /// Computes the canonical [`LiveWorkProjection`] for an [`Issue`] against `tree` at `now`.
+#[cfg(test)]
 pub(crate) fn project_issue(
     tree: &SupervisionTree,
     issue: &Issue,
@@ -345,7 +349,10 @@ pub(crate) fn project_issue(
         })
         .and_then(instant);
     let system_start_failure = issue.status == api::tasks::TaskStatus::Waiting
-        && crate::services::tasks::working::is_system_start_failure_issue(issue);
+        && opensecond_core::needs_you::is_system_start_failure_ask(
+            issue.action.as_deref(),
+            issue.decision.as_ref().and_then(|d| d.context.as_deref()),
+        );
     let input = TaskProjectionInput {
         task_id: task_from_api(issue.id),
         parent_task_id: issue.parent.map(task_from_api),
@@ -407,6 +414,7 @@ pub(crate) fn project_issue(
 }
 
 /// Applies canonical supervision fields onto `issue.live` when `issue.live` is present.
+#[cfg(test)]
 pub(crate) fn apply_issue_projection(
     tree: &SupervisionTree,
     name_to_id: &BTreeMap<String, String>,
@@ -434,6 +442,7 @@ pub(crate) fn apply_issue_projection(
 
 /// Copies canonical projection fields onto an [`api::task_thread::AnchorThread`] from its
 /// [`Issue`], or computes them directly from the anchor's own summary fields.
+#[cfg(test)]
 pub(crate) fn apply_anchor_projection(
     tree: &SupervisionTree,
     name_to_id: &BTreeMap<String, String>,

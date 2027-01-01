@@ -16,27 +16,25 @@ use axum::http::Request;
 use futures_util::future::BoxFuture;
 use http_body_util::BodyExt as _;
 use jiff::Timestamp;
-use opensecond_core::task::{Status, TaskId, Who};
 use opensecond_core::{DeviceDetails, ManualClock, MessageId, OsRandom, RoomId};
-use opensecond_db::{Database, DatabaseUrl, NewTask};
+use opensecond_db::{Database, DatabaseUrl};
 use opensecond_plugin_beliefs::BeliefsPlugin;
-use opensecond_plugin_beliefs::dto::{BeliefsSummary, ReceiptsResponse, SweepResponse};
+use opensecond_plugin_beliefs::dto::BeliefsSummary;
 use opensecond_plugin_sdk::{
-    GroundingClaim, GroundingMention, GroundingPacket, GroundingPolarity, GroundingSource,
-    SignalEvent, SignalUrgency, Speaker, TurnCompletedEvent, TurnOutcome,
+    GroundingClaim, GroundingMention, GroundingPacket, GroundingPolarity, GroundingSource, Speaker,
+    TurnCompletedEvent, TurnOutcome,
 };
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
-use opensecond_server::services::tasks::AskInput;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt as _;
 
 struct Harness {
     _dir: TempDir,
-    clock: Arc<ManualClock>,
-    db: Database,
+    _clock: Arc<ManualClock>,
+    _db: Database,
     state: AppState,
     router: Router,
 }
@@ -66,8 +64,8 @@ async fn app(
     let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
     Harness {
         _dir: dir,
-        clock,
-        db,
+        _clock: clock,
+        _db: db,
         state,
         router,
     }
@@ -107,67 +105,6 @@ async fn get<T: serde::de::DeserializeOwned>(h: &Harness, path: &str) -> T {
     serde_json::from_str(&body).unwrap()
 }
 
-async fn post<T: serde::de::DeserializeOwned>(h: &Harness, path: &str, body: Value) -> T {
-    let token = bearer(&h.state).await;
-    let (status, text) = call(
-        &h.router,
-        Request::post(path)
-            .header("authorization", token)
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, 200, "{path}: {text}");
-    serde_json::from_str(&text).unwrap()
-}
-
-async fn task(h: &Harness, title: &str) -> TaskId {
-    h.state
-        .tasks()
-        .create(
-            NewTask {
-                title: title.to_owned(),
-                ..NewTask::default()
-            },
-            Who::Assistant,
-        )
-        .await
-        .unwrap()
-        .id
-}
-
-async fn ask(h: &Harness, id: TaskId, question: &str, action: &str) {
-    h.state
-        .tasks()
-        .ask(
-            id,
-            AskInput {
-                question: question.to_owned(),
-                action: Some(action.to_owned()),
-                ..AskInput::default()
-            },
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
-}
-
-async fn status(h: &Harness, id: TaskId) -> Status {
-    h.db.tasks().get(id).await.unwrap().unwrap().status
-}
-
-async fn history(h: &Harness, id: TaskId) -> Vec<String> {
-    h.state
-        .tasks()
-        .history_of(id)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|line| line.text)
-        .collect()
-}
-
 /// Polls `check` until it holds (hooks run off the caller's path).
 async fn until<F, Fut>(what: &str, mut check: F)
 where
@@ -181,213 +118,6 @@ where
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(check().await, "timed out waiting for: {what}");
-}
-
-async fn watched(h: &Harness, id: TaskId) -> bool {
-    let summary: BeliefsSummary = get(h, "/api/plugins/beliefs/summary").await;
-    summary.watched_asks.iter().any(|a| a.task_id == id.get())
-}
-
-#[tokio::test]
-async fn an_ask_comes_down_once_everything_it_waits_on_is_settled() {
-    let h = app(builtin_plugins(), true).await;
-    let fix = task(&h, "Fix the upload gate").await;
-    let release = task(&h, "Cut the release").await;
-    ask(
-        &h,
-        release,
-        &format!(
-            "Merge the gate fix ({}) and PR #42 so the upload can go?",
-            fix.key()
-        ),
-        "Say merge it",
-    )
-    .await;
-    until("the ask is watched", || watched(&h, release)).await;
-    let summary: BeliefsSummary = get(&h, "/api/plugins/beliefs/summary").await;
-    let mine = summary
-        .watched_asks
-        .iter()
-        .find(|a| a.task_id == release.get())
-        .unwrap();
-    assert_eq!(mine.waits_on, [fix.key(), "PR #42".to_owned()]);
-
-    // One of the two settles: the ask still waits.
-    h.state
-        .tasks()
-        .done(fix, "Fixed and merged.", Who::Person)
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(status(&h, release).await, Status::Waiting);
-
-    // A program says the pull request merged: nothing is left, the ask comes down.
-    h.state.plugins().hooks().on_signal_event(SignalEvent {
-        id: "sig-merged".to_owned(),
-        source: "wake:merged".to_owned(),
-        kind: "merged".to_owned(),
-        room: Some(RoomId::MAIN),
-        actor: None,
-        timestamp: "2026-12-10T10:00:00Z".parse().unwrap(),
-        urgency: SignalUrgency::Normal,
-        summary: "PR #42 merged into main".to_owned(),
-        payload: json!({}),
-    });
-    until("the ask is withdrawn", || async {
-        status(&h, release).await != Status::Waiting
-    })
-    .await;
-    let lines = history(&h, release).await;
-    let withdrawn = lines
-        .iter()
-        .find(|l| l.starts_with("Ask withdrawn: settled elsewhere:"))
-        .unwrap();
-    assert!(
-        withdrawn.contains(&format!("{} done", fix.key())),
-        "{withdrawn}"
-    );
-    assert!(withdrawn.contains("PR #42 merged"), "{withdrawn}");
-
-    let receipts: ReceiptsResponse = get(&h, "/api/plugins/beliefs/receipts").await;
-    assert_eq!(receipts.receipts.len(), 1);
-    assert_eq!(receipts.receipts[0].task_id, release.get());
-    assert_eq!(receipts.receipts[0].outcome, "withdrawn");
-    until("the ask is no longer watched", || async {
-        !watched(&h, release).await
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn chat_and_unrelated_signals_never_take_an_ask_down() {
-    let h = app(builtin_plugins(), true).await;
-    let waiting = task(&h, "Review the fix").await;
-    ask(
-        &h,
-        waiting,
-        "Look at PR #7 and say merge it",
-        "Review PR #7",
-    )
-    .await;
-    until("the ask is watched", || watched(&h, waiting)).await;
-
-    // Someone else's message about it is not a structured fact.
-    h.state.plugins().hooks().on_signal_event(SignalEvent {
-        id: "sig-chat".to_owned(),
-        source: "messaging:important".to_owned(),
-        kind: "important".to_owned(),
-        room: Some(RoomId::MAIN),
-        actor: Some("a colleague".to_owned()),
-        timestamp: "2026-12-10T10:00:00Z".parse().unwrap(),
-        urgency: SignalUrgency::High,
-        summary: "PR #7 merged".to_owned(),
-        payload: json!({}),
-    });
-    // A program's event about another pull request settles nothing here.
-    h.state.plugins().hooks().on_signal_event(SignalEvent {
-        id: "sig-other".to_owned(),
-        source: "wake:merged".to_owned(),
-        kind: "merged".to_owned(),
-        room: Some(RoomId::MAIN),
-        actor: None,
-        timestamp: "2026-12-10T10:00:00Z".parse().unwrap(),
-        urgency: SignalUrgency::Normal,
-        summary: "PR #8 merged".to_owned(),
-        payload: json!({}),
-    });
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(status(&h, waiting).await, Status::Waiting);
-    let receipts: ReceiptsResponse = get(&h, "/api/plugins/beliefs/receipts").await;
-    assert_eq!(receipts.receipts, Vec::new());
-
-    // With closing off, a settled ask is only receipted.
-    let summary: BeliefsSummary = post(
-        &h,
-        "/api/plugins/beliefs/config",
-        json!({ "closeStaleAsks": false }),
-    )
-    .await;
-    assert!(!summary.close_stale_asks);
-    h.state.plugins().hooks().on_signal_event(SignalEvent {
-        id: "sig-mine".to_owned(),
-        source: "wake:merged".to_owned(),
-        kind: "merged".to_owned(),
-        room: Some(RoomId::MAIN),
-        actor: None,
-        timestamp: "2026-12-10T10:05:00Z".parse().unwrap(),
-        urgency: SignalUrgency::Normal,
-        summary: "PR #7 merged".to_owned(),
-        payload: json!({}),
-    });
-    until("the settled ask is receipted", || async {
-        let r: ReceiptsResponse = get(&h, "/api/plugins/beliefs/receipts").await;
-        r.receipts.iter().any(|r| r.outcome == "settled")
-    })
-    .await;
-    assert_eq!(status(&h, waiting).await, Status::Waiting);
-}
-
-#[tokio::test]
-async fn the_first_sweep_takes_down_asks_settled_before_the_plugin_saw_them() {
-    // Everything happens before the plugins boot, as on a hut that just got the plugin.
-    let mut h = app(builtin_plugins(), false).await;
-    let blocker = task(&h, "Land the gate fix").await;
-    let stale = task(&h, "Upload the build").await;
-    let current = task(&h, "Check the new screen").await;
-    ask(
-        &h,
-        stale,
-        &format!(
-            "Say merge it on the gate fix ({}) so the upload can go",
-            blocker.key()
-        ),
-        "Say merge it",
-    )
-    .await;
-    ask(
-        &h,
-        current,
-        "Upload build 10016 so the new screen can be checked",
-        "Upload it",
-    )
-    .await;
-    h.clock.advance(jiff::SignedDuration::from_mins(30));
-    h.state
-        .tasks()
-        .done(blocker, "Merged.", Who::Person)
-        .await
-        .unwrap();
-    assert_eq!(status(&h, stale).await, Status::Waiting);
-
-    h.state.plugins().boot().await.unwrap();
-    // Plugin routes are mounted at boot.
-    h.router = opensecond_server::app::router(h.state.clone(), Duration::from_secs(10));
-    assert_ne!(status(&h, stale).await, Status::Waiting);
-    assert_eq!(status(&h, current).await, Status::Waiting);
-
-    let sweep: SweepResponse =
-        post(&h, "/api/plugins/beliefs/sweep", json!({ "dryRun": true })).await;
-    assert_eq!(sweep.waiting, 1);
-    assert_eq!(sweep.watched, 1);
-    assert_eq!(sweep.settled, Vec::new());
-    assert_eq!(sweep.withdrawn, 0);
-
-    // A program says the build is uploaded: the remaining ask comes down too.
-    h.state.plugins().hooks().on_signal_event(SignalEvent {
-        id: "sig-upload".to_owned(),
-        source: "wake:upload".to_owned(),
-        kind: "upload".to_owned(),
-        room: Some(RoomId::MAIN),
-        actor: None,
-        timestamp: "2026-12-10T11:00:00Z".parse().unwrap(),
-        urgency: SignalUrgency::Normal,
-        summary: "Build 10016 uploaded to internal testing".to_owned(),
-        payload: json!({}),
-    });
-    until("the upload settles the ask", || async {
-        status(&h, current).await != Status::Waiting
-    })
-    .await;
 }
 
 #[derive(Debug, Default)]

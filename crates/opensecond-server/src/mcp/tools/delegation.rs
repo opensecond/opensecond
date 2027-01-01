@@ -117,7 +117,7 @@ impl Tool for ThreadDelegate {
             });
         }
         let parent_room = match a.parent.as_ref() {
-            Some(arg) => resolve_thread(ctx, Some(arg), false).await?.0,
+            Some(arg) => resolve_thread(ctx, Some(arg), false).await?,
             None => match ctx.thread {
                 Some(tid) => tid,
                 None => ctx.room,

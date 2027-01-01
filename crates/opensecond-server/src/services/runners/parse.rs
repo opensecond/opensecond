@@ -2,17 +2,14 @@
 
 use jiff::Timestamp;
 use opensecond_api as api;
-use opensecond_api::wire::session_meta;
 use opensecond_core::RoomId;
 use opensecond_core::account::AccountUse;
 use opensecond_core::runner::clip;
-use opensecond_core::task::TaskId;
 use opensecond_core::thread::CodingThread;
 use serde_json::{Map, Value};
 
-use super::types::{DirectSession, RunnerEngines, SessionError};
+use super::types::{DirectSession, RunnerEngines};
 use crate::services::runner_api::by;
-use crate::services::tasks::TaskError;
 
 /// A transcript step as one plain line (`None` for one that says nothing).
 pub(super) fn step_line(step: &Value) -> Option<String> {
@@ -188,23 +185,6 @@ pub(crate) fn text(value: &Value, key: &str) -> Option<String> {
     }
 }
 
-/// The task a session's meta names (`meta.task`).
-pub(super) fn task_in(session: &Value) -> Option<TaskId> {
-    let named = session.pointer(&format!("/meta/{}", session_meta::TASK))?;
-    let number = match named {
-        Value::Number(n) => n.as_i64(),
-        Value::String(text) => {
-            let text = text.trim();
-            text.strip_prefix(opensecond_core::task::wire::KEY_PREFIX)
-                .unwrap_or(text)
-                .parse()
-                .ok()
-        }
-        _ => None,
-    }?;
-    (number > 0).then(|| TaskId::new(number))
-}
-
 /// Whether a JSON value is truthy, as JavaScript reads it.
 pub(crate) fn truthy(value: Option<&Value>) -> bool {
     match value {
@@ -247,14 +227,6 @@ pub(super) fn direct_body(ask: &DirectSession) -> Map<String, Value> {
 #[must_use]
 pub fn is_acp_model(model: &str, acp_models: &[String]) -> bool {
     crate::services::providers::runs_on_acp(model, acp_models)
-}
-
-/// A task call's failure as a session operation's.
-pub(super) fn task_error(error: TaskError) -> SessionError {
-    match error {
-        TaskError::Db(error) => SessionError::Database(error),
-        other @ TaskError::Refused(_) => SessionError::Refused(other.to_string()),
-    }
 }
 
 /// An answer as an object (anything else is `{}`).

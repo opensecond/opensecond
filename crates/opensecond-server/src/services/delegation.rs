@@ -137,7 +137,6 @@ pub struct DelegationService {
     events: KernelEventPublisher,
     clock: Arc<dyn Clock>,
     random: Arc<dyn RandomSource>,
-    tasks: std::sync::OnceLock<crate::services::tasks::TaskService>,
     wake: std::sync::OnceLock<crate::services::wake::WakeService>,
 }
 
@@ -169,15 +168,8 @@ impl DelegationService {
             events,
             clock,
             random,
-            tasks: std::sync::OnceLock::new(),
             wake: std::sync::OnceLock::new(),
         }
-    }
-
-    /// Binds [`TaskService`](crate::services::tasks::TaskService) after construction so delegated
-    /// children running in a claimed slot kick off cleanly.
-    pub fn use_tasks(&self, tasks: crate::services::tasks::TaskService) {
-        drop(self.tasks.set(tasks));
     }
 
     /// Binds [`WakeService`](crate::services::wake::WakeService) after construction so delegated
@@ -186,15 +178,7 @@ impl DelegationService {
         drop(self.wake.set(wake));
     }
 
-    async fn wake_claimed_child(&self, thread_id: RoomId, task_id: Option<i64>) {
-        if let Some(tid) = task_id.filter(|&id| id > 0)
-            && let Some(tasks) = self.tasks.get()
-        {
-            let _ = tasks
-                .workers()
-                .kickoff(opensecond_core::task::TaskId::new(tid))
-                .await;
-        }
+    async fn wake_claimed_child(&self, thread_id: RoomId, _task_id: Option<i64>) {
         if let Some(wake) = self.wake.get()
             && let Err(err) = wake.nudge(thread_id).await
         {

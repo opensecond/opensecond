@@ -28,9 +28,6 @@ pub struct KeptDevices {
 /// at `into`, with the id of the machine key `from` was served with, in one transaction, and
 /// checks the counts.
 ///
-/// Which browser a task works in (`chrome_tasks`) is not copied: the import makes the tasks
-/// again, and a task id of the old database may name another task in the new one.
-///
 /// Both must be OpenSecond's and up to date; `into` must have no device and no browser profile yet.
 /// The server of `from` must be stopped: a session it renewed after the copy would be one `into`
 /// does not have.

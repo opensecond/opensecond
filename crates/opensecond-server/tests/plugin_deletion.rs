@@ -74,7 +74,6 @@ async fn request_json(router: &Router, req: Request<Body>) -> (StatusCode, Strin
 )]
 async fn exercise_core_and_verify_tasks_absent(state: &AppState, router: &Router, bearer: &str) {
     assert!(!state.plugins().has_plugin(TASKS_PLUGIN_ID));
-    assert!(state.tasks_plugin().is_none());
 
     // Core health check.
     let (status, _) =
@@ -202,15 +201,15 @@ async fn exercise_core_and_verify_tasks_absent(state: &AppState, router: &Router
         stored_room.task.is_none(),
         "POST /api/threads must create a Room with rooms.task IS NULL"
     );
-    assert!(
+    assert_eq!(
         state
-            .tasks()
+            .rooms()
             .store()
             .fence_token_of(RoomId::new(thread_id))
             .await
-            .unwrap()
-            .is_none(),
-        "POST /api/threads must create zero thread_work rows"
+            .unwrap(),
+        Some(1),
+        "POST /api/threads must initialize Core room_threads fence_token = 1"
     );
 
     // Send a message inside the pure Core bounded thread.
@@ -289,6 +288,33 @@ async fn exercise_core_and_verify_tasks_absent(state: &AppState, router: &Router
         "POST /api/threads/{{id}}/move-device failed ({status}): {body}"
     );
 
+    // Hatch a bot in Core with zero plugins loaded.
+    let (status, body) = request_json(
+        router,
+        Request::post("/api/agents/hatch")
+            .header("authorization", bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "prompt": "A focused bot that watches server logs",
+                    "roomId": RoomId::MAIN.get()
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "POST /api/agents/hatch failed ({status}): {body}"
+    );
+    let hatched: Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        hatched["dmRoomId"].as_i64().is_some(),
+        "expected dmRoomId: {body}"
+    );
+
     // Verify GET /api/sync succeeds cleanly with pure Core bounded threads.
     let (status, body) = request_json(
         router,
@@ -349,6 +375,153 @@ async fn tasks_plugin_deletion_leaves_core_healthy() {
 async fn zero_plugins_leaves_core_healthy() {
     let (_dir, state, router, bearer) = boot_with_plugins(Vec::new()).await;
     exercise_core_and_verify_tasks_absent(&state, &router, &bearer).await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end tasks plugin vertical smoke and legacy migration test"
+)]
+async fn tasks_plugin_enabled_serves_full_vertical_routes_and_migrates_legacy_rows() {
+    let (_dir, state, router, bearer) = boot_with_plugins(builtin_plugins()).await;
+    assert!(state.plugins().has_plugin(TASKS_PLUGIN_ID));
+
+    // 1. Plugin summary endpoint is served.
+    let (status, body) = request_json(
+        &router,
+        Request::get("/api/plugins/tasks/summary")
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "GET /api/plugins/tasks/summary: {body}"
+    );
+
+    // 2. POST/GET /api/tasks works via opensecond-plugin-tasks.
+    let (status, body) = request_json(
+        &router,
+        Request::post("/api/tasks")
+            .header("authorization", &bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "title": "Plugin vertical task", "body": "Verify full plugin route" })
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "POST /api/tasks: {body}");
+
+    let (status, body) = request_json(
+        &router,
+        Request::get("/api/tasks")
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "GET /api/tasks: {body}");
+    assert!(
+        body.contains("Plugin vertical task"),
+        "expected created task in GET /api/tasks: {body}"
+    );
+
+    // 3. Issues board, Goals compass, and Task views routes are all served.
+    let (status, body) = request_json(
+        &router,
+        Request::get("/api/issues/board")
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "GET /api/issues/board: {body}");
+
+    let (status, body) = request_json(
+        &router,
+        Request::get("/api/goals/compass")
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "GET /api/goals/compass: {body}");
+
+    let (status, body) = request_json(
+        &router,
+        Request::post("/api/task-views")
+            .header("authorization", &bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "name": "My Focus View", "filter": {} }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "POST /api/task-views: {body}");
+
+    let (status, body) = request_json(
+        &router,
+        Request::get("/api/task-views")
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "GET /api/task-views: {body}");
+    assert!(
+        body.contains("My Focus View"),
+        "expected saved view in GET /api/task-views: {body}"
+    );
+
+    // 4. GET /api/state populates pluginState["tasks"].
+    let (status, body) = request_json(
+        &router,
+        Request::get("/api/state")
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "GET /api/state: {body}");
+    let state_json: Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        state_json["pluginState"]["tasks"].is_object(),
+        "expected pluginState[\"tasks\"] to be populated: {body}"
+    );
+
+    // 5. Core POST /api/threads still creates a pure Core bounded thread (rooms.task IS NULL)
+    //    cleanly alongside the tasks plugin.
+    let (status, body) = request_json(
+        &router,
+        Request::post("/api/threads")
+            .header("authorization", &bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "title": "Coexisting Core Thread", "channelId": RoomId::MAIN.get() })
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "POST /api/threads: {body}");
+    let created: Value = serde_json::from_str(&body).unwrap();
+    let thread_id = created["id"].as_i64().expect("created thread id");
+    let stored_room = state
+        .rooms()
+        .store()
+        .get(RoomId::new(thread_id))
+        .await
+        .unwrap()
+        .expect("bounded thread room");
+    assert!(
+        stored_room.task.is_none(),
+        "Core POST /api/threads keeps rooms.task IS NULL even when tasks plugin is enabled"
+    );
 }
 
 #[derive(Debug)]

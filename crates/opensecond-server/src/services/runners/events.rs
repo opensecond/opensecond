@@ -8,17 +8,15 @@ use opensecond_core::failover::FailoverEvent;
 use opensecond_core::providers::DriverKind;
 use opensecond_core::providers::continuation::ContinuationOutcome;
 use opensecond_core::runner::{LAST_LENGTH, QUESTION_LENGTH, asked, clip, status_line};
-use opensecond_core::task::session as task_session;
-use opensecond_core::task::{Owner, TaskId};
+use opensecond_core::task::TaskId;
 use opensecond_core::thread::{CodingThread, ThreadStatus};
 use opensecond_db::DbError;
 use serde_json::Value;
 
 use super::RunnerService;
-use super::parse::{name_in, task_in, text, truthy};
-use super::types::{SessionError, SessionId, TELL_AGAIN, TELL_TRIES};
+use super::parse::{name_in, text, truthy};
+use super::types::{SessionError, SessionId};
 use crate::services::runner_api::by;
-use crate::services::tasks::{SessionTask, TaskError};
 use crate::services::threads::FollowedEnd;
 
 struct EventMeta<'a> {
@@ -27,10 +25,7 @@ struct EventMeta<'a> {
     title: &'a str,
     kind: &'a str,
     at: Timestamp,
-    first_seen: bool,
-    session: &'a Value,
     event: &'a Value,
-    turn: Option<&'a Value>,
 }
 
 fn apply_event_to_thread(
@@ -155,14 +150,11 @@ impl RunnerService {
             title: &title,
             kind: &kind,
             at,
-            first_seen: was.is_none(),
-            session,
             event,
-            turn,
         };
         let working_on = self.sync_event_task_and_room(&meta, &thread).await;
         if let Some(end) = end {
-            self.tell_end(&end, &working_on).await;
+            Self::tell_end(&end, &working_on);
         }
         if kind == "turn_started"
             && turn.and_then(|turn| text(turn, "by")).as_deref() == Some(by::ASSISTANT)
@@ -178,128 +170,17 @@ impl RunnerService {
         meta: &EventMeta<'_>,
         thread: &CodingThread,
     ) -> Vec<TaskId> {
-        let mut working_on = Vec::new();
-        if self.parts.tasks.keeps_plans() {
-            match self
-                .session_work(
-                    meta.machine,
-                    meta.id,
-                    meta.session,
-                    thread,
-                    meta.first_seen,
-                    meta.kind,
-                    meta.turn,
-                )
-                .await
-            {
-                Ok(tasks) => {
-                    if let Some(&task) = tasks.first() {
-                        self.keep_turn(
-                            meta.machine,
-                            meta.id,
-                            thread,
-                            task,
-                            meta.first_seen,
-                            meta.kind,
-                            meta.turn,
-                        )
-                        .await;
-                        if meta.kind == "activity" && thread.doing.is_some() {
-                            self.parts.tasks.emit_task_live_snapshot(task).await;
-                        }
-                        self.mirror_session_turn(
-                            meta.machine,
-                            meta.id,
-                            thread,
-                            task,
-                            meta.kind,
-                            meta.event,
-                            meta.turn,
-                            meta.at,
-                        )
-                        .await;
-                    }
-                    working_on = tasks;
-                }
-                Err(error) => tracing::warn!(
-                    machine = %meta.machine,
-                    session = %meta.id,
-                    %error,
-                    "a runner session's task could not be found or made"
-                ),
-            }
-        } else if let Ok(linked) = self.parts.tasks.session_tasks(meta.id).await
-            && let Some(&task) = linked.first()
-        {
-            self.keep_turn(
-                meta.machine,
-                meta.id,
-                thread,
-                task,
-                false,
-                meta.kind,
-                meta.turn,
-            )
-            .await;
-            if meta.kind == "activity" && thread.doing.is_some() {
-                self.parts.tasks.emit_task_live_snapshot(task).await;
-            }
-            if self.threads.get().is_some() {
-                self.mirror_session_turn(
-                    meta.machine,
-                    meta.id,
-                    thread,
-                    task,
-                    meta.kind,
-                    meta.event,
-                    meta.turn,
-                    meta.at,
-                )
-                .await;
-            }
-            working_on = linked;
-        }
-        self.ensure_event_thread_room(meta, thread, &working_on)
-            .await;
-        working_on
+        self.ensure_event_thread_room(meta, thread, &[]).await;
+        Vec::new()
     }
 
     async fn ensure_event_thread_room(
         &self,
         meta: &EventMeta<'_>,
         thread: &CodingThread,
-        working_on: &[TaskId],
+        _working_on: &[TaskId],
     ) {
-        if let Some(&task) = working_on.first() {
-            match self.parts.tasks.ensure_thread_room(task).await {
-                Ok(Some(room)) => {
-                    if let Err(error) = self
-                        .parts
-                        .threads
-                        .set_thread_room(meta.machine, meta.id, room.id)
-                        .await
-                    {
-                        tracing::warn!(
-                            machine = %meta.machine,
-                            session = %meta.id,
-                            task = task.get(),
-                            %error,
-                            "could not link runner session to task thread room"
-                        );
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        machine = %meta.machine,
-                        session = %meta.id,
-                        task = task.get(),
-                        %error,
-                        "could not ensure task thread room for runner session"
-                    );
-                }
-            }
-        } else if matches!(
+        if matches!(
             self.parts
                 .threads
                 .thread_room_of(meta.id, Some(meta.machine))
@@ -352,105 +233,6 @@ impl RunnerService {
             _ => {}
         }
         Ok(())
-    }
-
-    /// The tasks the session `id` on `machine` works for, as this event finds it (on a server
-    /// that keeps plans).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "what one event says of its session"
-    )]
-    async fn session_work(
-        &self,
-        machine: &str,
-        id: &str,
-        session: &Value,
-        thread: &CodingThread,
-        first_seen: bool,
-        kind: &str,
-        turn: Option<&Value>,
-    ) -> Result<Vec<TaskId>, TaskError> {
-        let tasks = &self.parts.tasks;
-        let mut linked = tasks.session_tasks(id).await?;
-        let named = task_in(session);
-        if !linked.is_empty() {
-            if let Some(at) = named.and_then(|named| linked.iter().position(|task| *task == named))
-            {
-                linked[..=at].rotate_right(1);
-            }
-            return Ok(linked);
-        }
-        if let Some(task) = named {
-            return Ok(vec![task]);
-        }
-        let parent = session
-            .pointer(&format!("/meta/{}", session_meta::PARENT))
-            .and_then(Value::as_str)
-            .filter(|parent| !parent.is_empty() && *parent != id);
-        let messaged = thread.direct && matches!(kind, "turn_queued" | "turn_started");
-        if parent.is_none() && !messaged {
-            return Ok(Vec::new());
-        }
-        let created = text(session, "created").and_then(|at| at.parse::<Timestamp>().ok());
-        if !tasks.is_new_session(created, first_seen).await? {
-            return Ok(Vec::new());
-        }
-        let place = self.place(machine);
-        let title = messaged.then(|| {
-            let prompt = turn
-                .and_then(|turn| text(turn, "prompt"))
-                .map(|prompt| asked(&prompt))
-                .or_else(|| thread.ask.clone())
-                .unwrap_or_default();
-            task_session::title_from(&prompt)
-                .or_else(|| task_session::title_from(&thread.title))
-                .unwrap_or_else(|| task_session::session_title("", &place))
-        });
-        let this = self.clone();
-        let (machine, id, parent) = (machine.to_owned(), id.to_owned(), parent.map(str::to_owned));
-        tokio::spawn(async move {
-            this.link_or_make(&machine, &id, parent.as_deref(), title, &place)
-                .await
-        })
-        .await
-        .unwrap_or_else(|error| Err(TaskError::refused(error.to_string())))
-    }
-
-    async fn link_or_make(
-        &self,
-        machine: &str,
-        id: &str,
-        parent: Option<&str>,
-        title: Option<String>,
-        place: &str,
-    ) -> Result<Vec<TaskId>, TaskError> {
-        let _one = self.tasking.lock().await;
-        let tasks = &self.parts.tasks;
-        let linked = tasks.session_tasks(id).await?;
-        if !linked.is_empty() {
-            return Ok(linked);
-        }
-        if let Some(parent) = parent {
-            let theirs = tasks.session_tasks(parent).await?;
-            let linked = tasks.link_session(&theirs, id, machine).await?;
-            if !linked.is_empty() {
-                return Ok(linked);
-            }
-        }
-        let Some(title) = title else {
-            return Ok(Vec::new());
-        };
-        let made = tasks
-            .make_session_task(SessionTask {
-                title,
-                owner: Owner::Person,
-                why: task_session::opened_from(place),
-                session: Some(id.to_owned()),
-            })
-            .await?;
-        tasks.link_session(&[made.id], id, machine).await?;
-        tracing::info!(task = %made.key(), %machine, session = %id, "a task was made for a session");
-        Ok(vec![made.id])
     }
 
     /// Records a runner's structured `"account"` failover event into `PoolService`.
@@ -610,45 +392,14 @@ impl RunnerService {
         )
     }
 
-    async fn tell_end(&self, end: &FollowedEnd, tasks: &[TaskId]) {
-        let mut tries = 1;
-        loop {
-            match self.parts.tasks.tell_session_end(end, tasks).await {
-                Ok(told) => {
-                    tracing::info!(
-                        machine = %end.thread.machine,
-                        thread = %end.thread.id,
-                        status = %end.thread.status,
-                        why = %end.followed.why,
-                        told,
-                        tries,
-                        "a followed session came to an end"
-                    );
-                    return;
-                }
-                Err(error) if tries < TELL_TRIES => {
-                    tracing::warn!(
-                        machine = %end.thread.machine,
-                        thread = %end.thread.id,
-                        %error,
-                        tries,
-                        "a followed session's end could not be told yet"
-                    );
-                    tries += 1;
-                    tokio::time::sleep(TELL_AGAIN).await;
-                }
-                Err(error) => {
-                    tracing::error!(
-                        machine = %end.thread.machine,
-                        thread = %end.thread.id,
-                        %error,
-                        tries,
-                        "a followed session's end could not be told"
-                    );
-                    return;
-                }
-            }
-        }
+    fn tell_end(end: &FollowedEnd, _tasks: &[TaskId]) {
+        tracing::info!(
+            machine = %end.thread.machine,
+            thread = %end.thread.id,
+            status = %end.thread.status,
+            why = %end.followed.why,
+            "a followed session came to an end"
+        );
     }
 
     pub(super) async fn note(&self, text: String) {

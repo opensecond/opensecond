@@ -2,6 +2,7 @@
 //! into their own binary (`end_to_end`) so `tests/services` avoids linking the full client HTTP,
 //! TLS, and relay stack under the macOS linker's `__eh_frame` limit.
 
+mod client_e2e;
 #[expect(
     dead_code,
     reason = "shared harness across server, services, and end_to_end test binaries"
@@ -50,11 +51,3 @@ mod fake_personal;
 )]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, and end_to_end test binaries"
-)]
-#[path = "../server/fake_workers.rs"]
-mod fake_workers;
-
-mod client_e2e;

@@ -12,7 +12,7 @@
 
 mod events;
 mod leases;
-mod mirror;
+pub(crate) mod mirror;
 mod parse;
 mod queries;
 mod relay;
@@ -21,13 +21,11 @@ mod sessions;
 mod tests;
 mod types;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use opensecond_core::RoomId;
 use opensecond_core::account::AccountUse;
 use opensecond_core::task::TaskId;
-use opensecond_core::thread::ThreadStatus;
 use opensecond_db::DbError;
 use subtle::ConstantTimeEq as _;
 
@@ -41,9 +39,7 @@ pub use types::{
     WorkSession,
 };
 
-use crate::services::live_steps::RecordedTrace;
 use crate::services::runner_api::RunnerApi;
-use types::LiveRelay;
 
 /// The runners' sessions, as the server sees and drives them.
 #[derive(Clone, Debug)]
@@ -51,10 +47,6 @@ pub struct RunnerService {
     pub(super) parts: RunnerParts,
     pub(super) looks: Arc<Mutex<BTreeMap<String, RunnerLook>>>,
     pub(super) engines: Arc<Mutex<BTreeMap<String, RunnerEngines>>>,
-    /// Held while a session with no task is linked to its parent's or gets one made for it,
-    /// and while a session moves to another task: two events of one session taken at once (a
-    /// runner sending again what the server was still taking) make one task, not two.
-    pub(super) tasking: Arc<tokio::sync::Mutex<()>>,
     /// The tasks a session is being started for now (`thread_start` under way): its link
     /// lands only once the runner has opened it, and no worker takes the task meanwhile.
     pub(super) starting: Arc<Mutex<BTreeSet<i64>>>,
@@ -66,11 +58,6 @@ pub struct RunnerService {
         Arc<OnceLock<crate::mcp::execution_tokens::ExecutionTokenRegistry>>,
     pub(super) mcp_base_url: Arc<OnceLock<String>>,
     pub(super) versioner: Arc<OnceLock<crate::services::state_version::StateVersioner>>,
-    pub(super) mirrored_turns: Arc<Mutex<HashSet<(RoomId, String)>>>,
-    pub(super) mirrored_prompts: Arc<Mutex<HashSet<(RoomId, String)>>>,
-    pub(super) mirrored_questions: Arc<Mutex<HashSet<(RoomId, String)>>>,
-    live_relays: Arc<Mutex<HashMap<(RoomId, String), LiveRelay>>>,
-    pub(super) relay_traces: Arc<Mutex<HashMap<(RoomId, String), RecordedTrace>>>,
 }
 
 /// A session being started for a task ([`RunnerService::starting_for`]); dropped, the task is
@@ -98,7 +85,6 @@ impl RunnerService {
             parts,
             looks: Arc::default(),
             engines: Arc::default(),
-            tasking: Arc::default(),
             starting: Arc::default(),
             threads: Arc::default(),
             sync: Arc::default(),
@@ -107,11 +93,6 @@ impl RunnerService {
             execution_tokens: Arc::default(),
             mcp_base_url: Arc::default(),
             versioner: Arc::default(),
-            mirrored_turns: Arc::default(),
-            mirrored_prompts: Arc::default(),
-            mirrored_questions: Arc::default(),
-            live_relays: Arc::default(),
-            relay_traces: Arc::default(),
         }
     }
 
@@ -180,38 +161,17 @@ impl RunnerService {
             .contains(&task.get())
     }
 
-    /// Whether a session works for `task`, so no worker should take it: one is being started
-    /// for it, or one linked to it hasn't failed or been stopped (a linked session the server
-    /// no longer sees counts as working).
+    /// Whether a session is currently starting for `task`.
     ///
     /// # Errors
     ///
     /// [`DbError`].
-    pub async fn works_on(&self, task: TaskId) -> Result<bool, DbError> {
-        if self
+    pub fn works_on(&self, task: TaskId) -> impl Future<Output = Result<bool, DbError>> {
+        std::future::ready(Ok(self
             .starting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(&task.get())
-        {
-            return Ok(true);
-        }
-        let linked = self.parts.tasks.linked_sessions(task).await?;
-        if linked.is_empty() {
-            return Ok(false);
-        }
-        let threads = self.runner_threads().await?;
-        Ok(linked.iter().any(|id| {
-            threads
-                .iter()
-                .find(|thread| thread.id == *id)
-                .is_none_or(|thread| {
-                    !matches!(
-                        thread.status,
-                        ThreadStatus::Failed | ThreadStatus::Interrupted
-                    )
-                })
-        }))
+            .contains(&task.get())))
     }
 
     /// The runners.

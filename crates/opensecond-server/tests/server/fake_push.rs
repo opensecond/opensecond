@@ -67,6 +67,10 @@ impl FakePush {
     }
 
     /// The live activity pushes it was asked to send since the last call, in order.
+    #[expect(
+        dead_code,
+        reason = "available for live activity push delivery assertions"
+    )]
     pub(crate) fn take_live(&self) -> Vec<(ApnsDevice, LiveActivityPush)> {
         std::mem::take(&mut *self.live.lock().unwrap())
     }

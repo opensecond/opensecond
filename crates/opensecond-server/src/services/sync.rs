@@ -2589,12 +2589,19 @@ impl SyncService {
         {
             tracing::warn!(%error, "sync suggested_replies enrichment failed");
         }
-        if let Err(error) =
-            crate::services::proposals::fill(&self.db.message_proposals(), &mut lines).await
-        {
-            tracing::warn!(%error, "sync message_proposals enrichment failed");
+        if let Some(app) = self.app() {
+            app.plugins()
+                .state_registry()
+                .decorate_messages(&mut lines)
+                .await;
         }
         if lines.iter().any(|l| l.mine) {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct QueuedEntry {
+                #[serde(alias = "message_id")]
+                message_id: i64,
+            }
             let room_ids: BTreeSet<i64> = messages.iter().map(|m| m.room.get()).collect();
             let mut queued_ids = BTreeSet::new();
             if let Ok(rows) = self.db.settings().list_prefix("threadQueued:").await {
@@ -2603,9 +2610,7 @@ impl SyncService {
                         .strip_prefix("threadQueued:")
                         .and_then(|s| s.parse::<i64>().ok())
                         .is_some_and(|rid| room_ids.contains(&rid))
-                        && let Ok(entries) = serde_json::from_str::<
-                            Vec<crate::services::task_threads::QueuedThreadTurn>,
-                        >(&raw_json)
+                        && let Ok(entries) = serde_json::from_str::<Vec<QueuedEntry>>(&raw_json)
                     {
                         queued_ids.extend(entries.into_iter().map(|e| e.message_id));
                     }
@@ -2876,17 +2881,13 @@ fn space_to_view(space: &Space) -> SpaceView {
 async fn fill_live_room_metadata(
     app: &AppState,
     rooms: &mut [RoomRow],
-    projects_of: &BTreeMap<i64, opensecond_api::ids::ProjectId>,
+    _projects_of: &BTreeMap<i64, opensecond_api::ids::ProjectId>,
     threads: &[ThreadSummary],
     default_provider_driver: Option<&str>,
     now: Timestamp,
 ) {
     if rooms.is_empty() {
         return;
-    }
-    if let Ok(plan) = app.tasks().plan_state_for(true).await {
-        let today = now.to_zoned_datetime(app.tasks().zone().clone()).date();
-        crate::services::room_asks::fill(rooms, projects_of, &plan.projects, &plan.issues, today);
     }
     let room_overrides: BTreeMap<RoomId, opensecond_core::compute::RoomComputeOverride> =
         if let [single] = rooms {

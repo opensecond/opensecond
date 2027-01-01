@@ -26,8 +26,6 @@ mod accounts;
 mod agents;
 mod approvals;
 mod archive_imports;
-mod areas;
-mod artifacts;
 mod backup;
 mod budget_ledger;
 mod builds;
@@ -48,18 +46,15 @@ mod events;
 mod external_plugins;
 mod family;
 mod files;
-mod goal_links;
 mod health_data;
 #[cfg(feature = "legacy-import")]
 pub mod import;
 mod inbound;
 mod lab;
-mod links;
 mod live_activities;
 mod log_lines;
 mod machines;
 mod message_blocks;
-mod message_proposals;
 mod message_refs;
 mod message_suggested_replies;
 mod message_traces;
@@ -74,7 +69,6 @@ pub mod plugin_sockets;
 mod plugins;
 mod pools;
 mod prefix_ledger;
-mod projects;
 mod pulls;
 mod push;
 mod queued_messages;
@@ -94,16 +88,12 @@ mod settings;
 mod snapshot;
 mod spaces;
 mod sync_changes;
-mod task_views;
-mod tasks;
 mod threads;
 mod time;
 mod token_leases;
 mod turn_usage;
 mod url;
 mod vectors;
-mod work_items;
-mod workers;
 
 pub use accounts::UsageStore;
 pub use agents::{AgentStore, AgentStoreError, AgentThread, ThreadPlace};
@@ -114,8 +104,6 @@ pub use approvals::{
 pub use archive_imports::{
     ArchiveImportsError, ArchiveImportsOptions, ArchiveImportsSummary, archive_imports,
 };
-pub use areas::{AreaChange, AreaStore, AreaStoreError};
-pub use artifacts::{ArtifactStore, AttachedBatch, NewArtifact, StoredArtifact, X_REPLY, is_media};
 pub use backup::{BackupStore, verify_sqlite_integrity};
 pub use budget_ledger::{
     BudgetLedgerError, BudgetLedgerStore, ReleasedBudgetReservation, ReservationKind,
@@ -153,24 +141,22 @@ pub use external_plugins::{
 };
 pub use family::{FamilyStore, HOME_ROOM};
 pub use files::FileStore;
-pub use goal_links::GoalLinkStore;
 pub use health_data::HealthStore;
 pub use inbound::{
     ConnectorRequest, ConnectorRequestStore, InboundClient, InboundClientStore,
     NewConnectorRequest, NewInboundClient, REQUEST_STATUSES,
 };
 pub use lab::{LabLabel, LabStore, MAX_LAB_LABELS, WakeCounts};
-pub use links::{Link, LinkStore};
 pub use live_activities::{LiveActivityDevice, LiveActivityStore};
 pub use log_lines::LogStore;
 pub use machines::{MachineStore, StoredSample};
 pub use message_blocks::{MessageBlockStore, NewMessageBlock, StoredMessageBlock};
-pub use message_proposals::{MessageProposalStore, StoredProposal};
 pub use message_refs::MessageRefStore;
 pub use message_suggested_replies::SuggestedReplyStore;
 pub use message_traces::{MessageTraceStore, StoredTrace};
 pub use messages::{AroundPage, MessageStore, TurnMark};
 pub use messaging::{MailStore, SlackStore, VoiceNoteStore, WhatsAppStore};
+pub use migration::legacy_tasks_bridge::LegacyTasksMigrationReport;
 pub use notes::{NoteStore, OwnerNote};
 pub use paired_runners::{PairedRunner, PairedRunnerStore, RunnerPairing, RunnerRedemption};
 pub use pairing::{PairingStore, Redemption};
@@ -184,7 +170,6 @@ pub use plugins::{
 };
 pub use pools::{FailoverEventStore, FailoverQuery, PoolStore, StoredPool};
 pub use prefix_ledger::{PrefixLedgerRow, PrefixLedgerStore, prefix_sha256};
-pub use projects::{ProjectStore, ProjectStoreError};
 pub use pulls::{PullStore, RemoteFile};
 pub use push::PushStore;
 pub use queued_messages::{HeldMessage, QueuedMessageStore};
@@ -217,11 +202,6 @@ pub use spaces::{NewSpace, SpaceChange, SpaceRemoval, SpaceStore};
 pub use sync_changes::{
     NewSyncChange, PruneOutcome, StoredSyncChange, SyncChangeStore, SyncMetadata,
 };
-pub use task_views::{StoredView, TaskViewStore, ViewChange};
-pub use tasks::{
-    AskHydrationRow, HistoryLine, LineKind, NewTask, NewTaskThread, StoredPlan, TaskLine,
-    TaskStore, TaskStoreError, TrackedSessionCreated, TrackedSessionTask,
-};
 pub use threads::{Recorded, ThreadStore};
 pub use token_leases::{
     DEFAULT_PRUNE_BATCH_SIZE, ExecutionTokenLeaseStore, LEASE_RETENTION_MS, TokenLeaseRecord,
@@ -232,16 +212,6 @@ pub use vectors::{
     VECS_FILE, VecDatabase, VecMigrationReport, migrate_legacy_vecs, vecs_path_for,
     verify_and_clear_legacy_vecs,
 };
-pub use work_items::{
-    ActivePrBinding, AddRelationInput, LinkPrBindingInput, LinkPrBindingOutcome, NewWorkCheck,
-    NewWorkEvent, OwnerAcceptInput, OwnerAcceptOutcome, RecordEvidenceInput, RecordEvidenceOutcome,
-    ResolveDoneInput, ResolveDoneOutcome, RevertBeforeShipInput, RevertBeforeShipOutcome,
-    StoredWorkAssignment, StoredWorkCheck, StoredWorkEvent, StoredWorkEvidence, StoredWorkItem,
-    StoredWorkRelation, TransitionStageInput, TransitionStageOutcome, UpdateWorkCheck,
-    UpsertAssignmentInput, WorkItemBoardData, WorkItemBoardQuery, WorkItemChildSnapshot,
-    WorkItemDetailRecord, WorkItemSnapshot, WorkItemStore, WorkItemStoreError,
-};
-pub use workers::{Agent, AgentSeen, StreamPlace, WorkerStore, WorkingUnit};
 
 /// Connections in the writer pool. SQLite runs one writer at a time; reads use the dedicated
 /// read-only pool (`read_conn`) so burst reads do not queue behind writers.
@@ -659,12 +629,6 @@ impl Database {
         SecretLinkStore::new(self.conn.clone())
     }
 
-    /// The store of task views.
-    #[must_use]
-    pub fn task_views(&self) -> TaskViewStore {
-        TaskViewStore::new(self.conn.clone())
-    }
-
     /// The reader of the app state's snapshots.
     #[must_use]
     pub fn snapshots(&self) -> SnapshotStore {
@@ -702,46 +666,10 @@ impl Database {
         BackupStore::new(self.conn.clone(), self.path.clone())
     }
 
-    /// The store of tasks and their history.
-    #[must_use]
-    pub fn tasks(&self) -> TaskStore {
-        TaskStore::new(self.conn.clone(), self.read_conn.clone())
-    }
-
-    /// The store of projects.
-    #[must_use]
-    pub fn projects(&self) -> ProjectStore {
-        ProjectStore::new(self.conn.clone())
-    }
-
-    /// The store of projects' areas.
-    #[must_use]
-    pub fn areas(&self) -> AreaStore {
-        AreaStore::new(self.conn.clone())
-    }
-
-    /// The store of what tasks produced.
-    #[must_use]
-    pub fn artifacts(&self) -> ArtifactStore {
-        ArtifactStore::new(self.conn.clone())
-    }
-
-    /// The store of the work linked to tasks.
-    #[must_use]
-    pub fn links(&self) -> LinkStore {
-        LinkStore::new(self.conn.clone())
-    }
-
-    /// The store of every turn of work on a task.
+    /// The store of every turn of work on a thread.
     #[must_use]
     pub fn runs(&self) -> RunStore {
         RunStore::new(self.conn.clone())
-    }
-
-    /// The tasks the assistant proposed with its answers.
-    #[must_use]
-    pub fn message_proposals(&self) -> MessageProposalStore {
-        MessageProposalStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// Structured interactive blocks attached to chat messages.
@@ -778,12 +706,6 @@ impl Database {
     #[must_use]
     pub fn spaces(&self) -> SpaceStore {
         SpaceStore::new(self.conn.clone(), self.read_conn.clone())
-    }
-
-    /// Goal links (`goal_links`): the Spaces, Channels and task subtrees serving each goal.
-    #[must_use]
-    pub fn goal_links(&self) -> GoalLinkStore {
-        GoalLinkStore::new(self.conn.clone())
     }
 
     /// Persisted compute policies, Space compute configurations/grants, Agent Brains, and target
@@ -858,13 +780,6 @@ impl Database {
         RoomLinkStore::new(self.conn.clone())
     }
 
-    /// Canonical work-item lifecycle store (`work_item_*` tables and `thread_work` lifecycle
-    /// columns).
-    #[must_use]
-    pub fn work_items(&self) -> WorkItemStore {
-        WorkItemStore::new(self.conn.clone(), self.read_conn.clone())
-    }
-
     /// Per-room notification preferences (`room_notification_prefs`).
     #[must_use]
     pub fn room_notifications(&self) -> RoomNotificationStore {
@@ -895,7 +810,7 @@ impl Database {
         ConversationStore::new(self.conn.clone())
     }
 
-    /// The owner's paired Chrome profiles and the tasks' browsers.
+    /// The owner's paired Chrome profiles.
     #[must_use]
     pub fn chrome(&self) -> ChromeStore {
         ChromeStore::new(self.conn.clone())
@@ -1003,12 +918,6 @@ impl Database {
         WhatsAppStore::new(self.conn.clone())
     }
 
-    /// The workers' and ultra runs' sub-agents, streams and runs.
-    #[must_use]
-    pub fn workers(&self) -> WorkerStore {
-        WorkerStore::new(self.conn.clone())
-    }
-
     /// The store of agents, their lists, approvers, policies, trusted requesters and threads.
     #[must_use]
     pub fn agents(&self) -> AgentStore {
@@ -1034,6 +943,19 @@ impl Database {
     /// [`PluginStoreError::InvalidPluginId`] when `plugin_id` violates `[a-z0-9][a-z0-9_-]*`.
     pub fn plugin_store(&self, plugin_id: &str) -> Result<PluginStore, PluginStoreError> {
         PluginStore::new(self.conn.clone(), plugin_id)
+    }
+
+    /// Copies any legacy Core task/work-item/project/area/plan/view/proposal/worker rows into
+    /// `plugin_tasks_*` once in an atomic transaction when `opensecond-plugin-tasks` tables are
+    /// present. No-op on 0-plugin boots or once `plugin:tasks:legacy_migrated` is recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn migrate_legacy_tasks_to_plugin_tables(
+        &self,
+    ) -> Result<LegacyTasksMigrationReport, DbError> {
+        migration::legacy_tasks_bridge::migrate_legacy_tasks_to_plugin_tables(&self.conn).await
     }
 
     /// Generic plugin-owned FTS5 document store (`search_docs` / `search_docs_fts`).

@@ -15,9 +15,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use opensecond_core::RoomId;
 use opensecond_core::agents::{Agent, AgentId};
-use opensecond_core::task::TaskId;
-use opensecond_db::{AgentStore, DbError, RoomStore, TaskStore};
+use opensecond_core::task::{TaskId, ThreadAssignee};
+use opensecond_db::{AgentStore, DbError, RoomStore};
 
 /// The folder of agents' own folders, in the data folder.
 const AGENTS_FOLDER: &str = "agents";
@@ -39,32 +40,55 @@ pub enum TaskOwner {
     Orphaned,
 }
 
-/// Resolves whose `task` is directly from `thread_work.assignee_agent_id` (no room lookup, no
-/// 8-hop requester walk). Fails closed to [`TaskOwner::Orphaned`] for
+/// Resolves whose bounded thread `room` is directly from `room_threads.assignee_agent_id`.
+/// Fails closed to [`TaskOwner::Orphaned`] for
+/// [`opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID`] or missing specialist records.
+///
+/// # Errors
+///
+/// The database's.
+pub async fn room_owner(
+    rooms: &RoomStore,
+    agents: &AgentStore,
+    room: RoomId,
+) -> Result<TaskOwner, DbError> {
+    match rooms.assignee_of_room(room).await? {
+        Some(ThreadAssignee::Human) => Ok(TaskOwner::Owner),
+        None => {
+            if let Some(room_row) = rooms.get(room).await?
+                && let Some(parent_id) = room_row.parent
+                && let Some(agent) = agents.by_dm_room(parent_id).await?
+                && !agent.id.is_main()
+            {
+                return Ok(TaskOwner::Agent(Box::new(agent)));
+            }
+            Ok(TaskOwner::Owner)
+        }
+        Some(ThreadAssignee::Agent(id)) if id.is_main() => Ok(TaskOwner::Owner),
+        Some(ThreadAssignee::Agent(id)) if id.is_legacy_orphaned() => Ok(TaskOwner::Orphaned),
+        Some(ThreadAssignee::Agent(id)) => match agents.get(&id).await? {
+            Some(agent) => Ok(TaskOwner::Agent(Box::new(agent))),
+            None => Ok(TaskOwner::Orphaned),
+        },
+    }
+}
+
+/// Resolves whose `task` is via its backing bounded thread room in `room_threads`.
+/// Fails closed to [`TaskOwner::Orphaned`] for
 /// [`opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID`] or missing specialist records.
 ///
 /// # Errors
 ///
 /// The database's.
 pub async fn task_owner(
-    tasks: &TaskStore,
+    rooms: &RoomStore,
     agents: &AgentStore,
     task: TaskId,
 ) -> Result<TaskOwner, DbError> {
-    match tasks.assignee_of_task(task).await? {
-        Some((_, opensecond_core::task::ThreadAssignee::Human)) | None => Ok(TaskOwner::Owner),
-        Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) if id.is_main() => {
-            Ok(TaskOwner::Owner)
-        }
-        Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) if id.is_legacy_orphaned() => {
-            Ok(TaskOwner::Orphaned)
-        }
-        Some((_, opensecond_core::task::ThreadAssignee::Agent(id))) => match agents.get(&id).await?
-        {
-            Some(agent) => Ok(TaskOwner::Agent(Box::new(agent))),
-            None => Ok(TaskOwner::Orphaned),
-        },
-    }
+    let Some(room) = rooms.of_task(task).await? else {
+        return Ok(TaskOwner::Owner);
+    };
+    room_owner(rooms, agents, room.id).await
 }
 
 /// The agent `id`'s own folder in `data_dir`.
@@ -91,29 +115,19 @@ pub async fn make_private_folder(folder: &Path) -> io::Result<()> {
 pub struct AgentRoots {
     data_dir: PathBuf,
     work_dir: PathBuf,
-    rooms: Option<RoomStore>,
-    tasks: TaskStore,
+    rooms: RoomStore,
 }
 
 impl AgentRoots {
-    /// Roots under `data_dir` (agents' own folders) and `work_dir` (thread/task work folders), the
-    /// tasks read from `tasks`.
+    /// Roots under `data_dir` (agents' own folders) and `work_dir` (bounded thread work folders),
+    /// with bounded thread rooms read from `rooms`.
     #[must_use]
-    pub fn new(data_dir: PathBuf, work_dir: PathBuf, tasks: TaskStore) -> Self {
+    pub fn new(data_dir: PathBuf, work_dir: PathBuf, rooms: RoomStore) -> Self {
         Self {
             data_dir,
             work_dir,
-            rooms: None,
-            tasks,
+            rooms,
         }
-    }
-
-    /// Attaches Core [`RoomStore`] so bounded thread work folders are discovered directly from
-    /// `room_threads` even without `thread_work`.
-    #[must_use]
-    pub fn with_rooms(mut self, rooms: RoomStore) -> Self {
-        self.rooms = Some(rooms);
-        self
     }
 
     /// The agent `id`'s own folder.
@@ -128,8 +142,14 @@ impl AgentRoots {
         self.work_dir.join(task.key())
     }
 
-    /// `agent`'s roots: its own folder (made now when it isn't there) and its tasks' work
-    /// folders.
+    /// The work folder of bounded thread `room`, one of its agent's roots.
+    #[must_use]
+    pub fn room_work_folder(&self, room: RoomId) -> PathBuf {
+        self.work_dir.join(format!("thread-{}", room.get()))
+    }
+
+    /// `agent`'s roots: its own folder (made now when it isn't there) and its bounded threads'
+    /// work folders.
     ///
     /// # Errors
     ///
@@ -140,26 +160,12 @@ impl AgentRoots {
             tracing::warn!(agent = %agent.id, %error, "an agent's folder couldn't be made");
         }
         let mut roots = vec![folder];
-        if let Some(rooms) = &self.rooms {
-            for room_id in rooms
-                .bounded_rooms_for_assignee(&agent.id, ROOT_TASKS)
-                .await?
-            {
-                roots.push(self.work_dir.join(format!("thread-{}", room_id.get())));
-            }
-        }
-        let mut seen_tasks = std::collections::BTreeSet::new();
-        for task in self.tasks.of_assignee(&agent.id, ROOT_TASKS).await? {
-            if seen_tasks.insert(task.id) {
-                roots.push(self.work_dir.join(task.key()));
-            }
-        }
-        if let Some(dm_room) = agent.dm_room_id {
-            for task in self.tasks.in_room(dm_room, ROOT_TASKS).await? {
-                if seen_tasks.insert(task.id) {
-                    roots.push(self.work_dir.join(task.key()));
-                }
-            }
+        for room_id in self
+            .rooms
+            .bounded_rooms_for_assignee(&agent.id, ROOT_TASKS)
+            .await?
+        {
+            roots.push(self.room_work_folder(room_id));
         }
         Ok(roots)
     }

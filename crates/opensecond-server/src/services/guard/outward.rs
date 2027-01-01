@@ -24,7 +24,7 @@ use std::time::Duration;
 use opensecond_core::MessageId;
 use opensecond_core::guard::outward::{self as rules, Remotes};
 use opensecond_core::message::Author;
-use opensecond_core::task::{Status, TaskId, Who};
+use opensecond_core::task::{Status, TaskId};
 use opensecond_db::{DbError, SettingKey};
 
 use super::{Guard, GuardError};
@@ -234,24 +234,13 @@ impl Guard {
     ///
     /// [`GuardError`].
     pub async fn outward_ended(&self, task: TaskId) -> Result<(), GuardError> {
-        let removed = self
+        let _removed = self
             .inner
             .settings
             .update(&OKS, BTreeMap::new(), |all| {
                 all.remove(&task.get().to_string()).is_some()
             })
             .await?;
-        if removed {
-            self.inner
-                .tasks
-                .note(
-                    task,
-                    Who::Assistant,
-                    "The owner's OK for its push, merge and deploy steps ended with the task; reopened, it asks again",
-                    false,
-                )
-                .await?;
-        }
         Ok(())
     }
 

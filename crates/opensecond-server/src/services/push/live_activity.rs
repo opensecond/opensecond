@@ -21,7 +21,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 use opensecond_api::live_activity::LiveActivityRegistration;
+#[cfg(test)]
 use opensecond_api::task_live::LiveState;
+#[cfg(test)]
 use opensecond_api::tasks::{Issue, TaskStatus};
 use opensecond_core::live_activity::{
     ActivityKey, DONE_STAYS, FORGET_AFTER, LiveActivityAttributes, LiveActivityError,
@@ -46,7 +48,6 @@ use tokio_util::sync::CancellationToken;
 use super::{ApnsSender, Delivery, PushReport};
 use crate::plugins::{KernelEvent, KernelEventBus};
 use crate::services::live::LiveHub;
-use crate::services::tasks::{TaskError, TaskService};
 
 /// Why a phone's live activity token was not taken.
 #[derive(Debug, thiserror::Error)]
@@ -65,8 +66,6 @@ pub enum LiveActivityPushError {
 enum SyncError {
     #[error("database error")]
     Database(#[from] DbError),
-    #[error("could not read the task")]
-    Task(#[from] TaskError),
 }
 
 /// What an activity should show.
@@ -82,7 +81,6 @@ struct View {
 
 struct Inner {
     store: LiveActivityStore,
-    tasks: TaskService,
     rooms: RoomStore,
     family: FamilyStore,
     settings: SettingStore,
@@ -118,12 +116,11 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl LiveActivityService {
-    /// A service over `db`'s phones and rooms that shows what `tasks` and the rooms' turns (from
-    /// `live` and `events`) are doing, sending through `apns` (none: nothing is sent).
+    /// A service over `db`'s phones and rooms that shows what the rooms' turns (from `live` and
+    /// `events`) are doing, sending through `apns` (none: nothing is sent).
     #[must_use]
     pub fn new(
         db: &Database,
-        tasks: TaskService,
         live: LiveHub,
         events: KernelEventBus,
         apns: Option<Arc<dyn ApnsSender>>,
@@ -132,7 +129,6 @@ impl LiveActivityService {
         Self {
             inner: Arc::new(Inner {
                 store: db.live_activities(),
-                tasks,
                 rooms: db.rooms(),
                 family: db.family(),
                 settings: db.settings(),
@@ -260,10 +256,9 @@ impl LiveActivityService {
         report
     }
 
-    /// Follows the tasks and the turns until `stop`, having first brought every activity left
-    /// from before the server started in line.
+    /// Follows the turns until `stop`, having first brought every activity left from before the
+    /// server started in line.
     pub async fn keep_sending(self, stop: CancellationToken) {
-        let mut tasks = self.inner.tasks.live_events().subscribe();
         let mut events = self.inner.events.subscribe();
         self.follow_all().await;
         loop {
@@ -277,13 +272,6 @@ impl LiveActivityService {
                 () = stop.cancelled() => return,
                 () = self.inner.wake.notified() => {}
                 () = tokio::time::sleep(wait) => {}
-                event = tasks.recv() => match event {
-                    Ok(event) => {
-                        self.task_changed(TaskId::new(event.task_id.get())).await;
-                    }
-                    Err(RecvError::Lagged(_)) => self.follow_all().await,
-                    Err(RecvError::Closed) => return,
-                },
                 event = events.recv() => match event {
                     Ok(KernelEvent::TurnCompleted(turn)) => {
                         self.turn_completed(&turn).await;
@@ -515,89 +503,9 @@ impl LiveActivityService {
     /// What `key` should show now; none when it is not for these phones.
     async fn view(&self, key: ActivityKey) -> Result<Option<View>, SyncError> {
         match key {
-            ActivityKey::Task(task) => self.task_view(task).await,
+            ActivityKey::Task(task) => Ok(Some(View::gone(ActivityKey::Task(task)))),
             ActivityKey::Room(room) => self.room_view(room, None).await,
         }
-    }
-
-    async fn task_view(&self, task: TaskId) -> Result<Option<View>, SyncError> {
-        let Some(issue) = self.inner.tasks.issue(task).await? else {
-            return Ok(Some(View::gone(ActivityKey::Task(task))));
-        };
-        let thread = issue.thread_room.map(|room| RoomId::new(room.get()));
-        let room = issue
-            .channel_id
-            .map_or(RoomId::MAIN, |room| RoomId::new(room.get()));
-        for room in [Some(room), thread].into_iter().flatten() {
-            if self.inner.family.person_of(room).await?.is_some() {
-                return Ok(None);
-            }
-        }
-        let status = status_of(&issue);
-        let importance = match status {
-            Some(LiveActivityStatus::Waiting | LiveActivityStatus::Blocked) => {
-                NotificationImportance::Important
-            }
-            _ => NotificationImportance::Normal,
-        };
-        let (allowed, preview) = self.allowed(&[Some(room), thread], importance).await?;
-        let channel_title = self.room_name(room).await?;
-        let agent_name = match &issue.agent {
-            Some(name) => name.clone(),
-            None => self.assistant_name().await?,
-        };
-        let steps = issue
-            .plan
-            .as_ref()
-            .filter(|plan| plan.total > 0)
-            .map(|plan| (plan.done, plan.total));
-        let urgency =
-            effective_ask_urgency(&issue, self.inner.clock.now(), self.inner.tasks.zone());
-        let step = status.and_then(|status| {
-            step_of(&issue, status).or_else(|| {
-                (status == LiveActivityStatus::Waiting).then(|| {
-                    opensecond_core::needs_you::format_lock_screen_summary(
-                        &agent_name,
-                        issue
-                            .decision
-                            .as_ref()
-                            .and_then(|d| d.kind.as_ref())
-                            .map(opensecond_api::tasks::AskKind::as_str),
-                    )
-                })
-            })
-        });
-        let state = LiveActivityState {
-            title: short(&issue.title),
-            step,
-            status: status.unwrap_or(LiveActivityStatus::Done),
-            steps,
-        };
-        let running = issue
-            .live
-            .as_ref()
-            .is_some_and(|live| live.state == LiveState::Running);
-        let quiet_waiting = status == Some(LiveActivityStatus::Waiting)
-            && urgency == opensecond_core::needs_you::UrgencyTier::Quiet;
-        Ok(Some(View {
-            may_start: allowed
-                && !quiet_waiting
-                && (steps.is_some() || running || status != Some(LiveActivityStatus::Working)),
-            over: match status {
-                Some(LiveActivityStatus::Done) => Some(DONE_STAYS),
-                Some(_) => None,
-                None => Some(SignedDuration::ZERO),
-            },
-            state: state.shown(preview, &channel_title),
-            attributes: LiveActivityAttributes {
-                room,
-                thread,
-                task: Some(task),
-                channel_title,
-                agent_name: short(&agent_name),
-            }
-            .shown(preview),
-        }))
     }
 
     /// A room's turn: over once nothing runs there, with what `turn` came to when it is known.
@@ -717,6 +625,7 @@ impl View {
 ///
 /// A configured agent's task never waits on the person ([`Issue::agent`]): what it asks is
 /// for that agent, so it goes on working.
+#[cfg(test)]
 fn status_of(issue: &Issue) -> Option<LiveActivityStatus> {
     if issue.kind.is_some() {
         return None;
@@ -752,6 +661,7 @@ fn status_of(issue: &Issue) -> Option<LiveActivityStatus> {
 
 /// The line under the title: what the person is asked, what blocks the work, or the step it is
 /// on (what its worker is doing, before it has a plan).
+#[cfg(test)]
 fn step_of(issue: &Issue, status: LiveActivityStatus) -> Option<String> {
     let plan = issue.plan.as_ref();
     let live = issue.live.as_ref();
@@ -784,57 +694,6 @@ fn log(key: ActivityKey, done: Result<(), SyncError>) {
     if let Err(error) = done {
         tracing::error!(activity = %key, %error, "a live activity could not be updated");
     }
-}
-
-fn effective_ask_urgency(
-    issue: &Issue,
-    now: Timestamp,
-    zone: &jiff::tz::TimeZone,
-) -> opensecond_core::needs_you::UrgencyTier {
-    let today = now.to_zoned_datetime(zone.clone()).date();
-    let waiting_since = issue
-        .decision
-        .as_ref()
-        .and_then(|d| d.asked.as_ref())
-        .or(Some(&issue.updated))
-        .and_then(|t| t.as_str().parse::<Timestamp>().ok());
-    let waiting_age = waiting_since.map(|at| now.duration_since(at));
-    let decide_by_days = issue
-        .decide_by
-        .as_ref()
-        .or(issue.deadline.as_ref())
-        .and_then(|d| d.as_str().get(..10)?.parse::<jiff::civil::Date>().ok())
-        .map(|d| i64::from((d - today).get_days()));
-    let hard_deadline = issue.hard_deadline || issue.hard;
-    let base_urgency = issue
-        .decision
-        .as_ref()
-        .and_then(|d| d.urgency.as_ref())
-        .and_then(|u| opensecond_core::needs_you::UrgencyTier::parse(u.as_str()))
-        .unwrap_or_else(|| {
-            opensecond_core::needs_you::classify_ask_urgency(
-                opensecond_core::needs_you::AskUrgencyInput {
-                    kind: issue
-                        .decision
-                        .as_ref()
-                        .and_then(|d| d.kind.as_ref())
-                        .map(opensecond_api::tasks::AskKind::as_str),
-                    priority: issue.priority,
-                    hard_deadline,
-                    decide_by_days,
-                    blocks_active_work: issue.owner
-                        == opensecond_core::task::Owner::Assistant.as_str(),
-                    paused: false,
-                    waiting_age,
-                },
-            )
-        });
-    opensecond_core::needs_you::apply_stale_age_downgrade(
-        base_urgency,
-        waiting_age,
-        hard_deadline,
-        decide_by_days,
-    )
 }
 
 #[cfg(test)]

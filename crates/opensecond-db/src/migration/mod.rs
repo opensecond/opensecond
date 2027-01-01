@@ -8,6 +8,8 @@
 use sea_orm_migration::async_trait::async_trait;
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 
+pub(crate) mod legacy_tasks_bridge;
+
 mod m20261125_000001_create_tables;
 mod m20261126_000001_rooms_seen_through;
 mod m20261126_000002_settings;
@@ -542,17 +544,22 @@ mod tests {
         conn: &sea_orm::DatabaseConnection,
         issue_id: i64,
     ) -> Vec<(i32, String, Option<i64>)> {
-        use sea_orm::{ColumnTrait as _, EntityTrait as _, QueryFilter as _, QueryOrder as _};
-
-        crate::entity::plan_step::Entity::find()
-            .filter(crate::entity::plan_step::Column::Issue.eq(issue_id))
-            .order_by_asc(crate::entity::plan_step::Column::Position)
-            .all(conn)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| (row.step, row.state, row.finished))
-            .collect()
+        conn.query_all_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT step, state, finished FROM plan_steps WHERE issue = ? ORDER BY position ASC",
+            vec![issue_id.into()],
+        ))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            (
+                row.try_get_by_index::<i32>(0).unwrap(),
+                row.try_get_by_index::<String>(1).unwrap(),
+                row.try_get_by_index::<Option<i64>>(2).unwrap(),
+            )
+        })
+        .collect()
     }
 
     async fn seed_hygiene_fixtures(conn: &sea_orm::DatabaseConnection) {
@@ -882,14 +889,21 @@ mod tests {
         }
 
         Migrator::up(&conn, None).await.unwrap();
-        let artifact = crate::entity::artifact::Entity::find_by_id(1_i64)
-            .one(&conn)
+        let artifact = conn
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT round, round_label, position FROM artifacts WHERE id = ?",
+                vec![1_i64.into()],
+            ))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(artifact.round, None);
-        assert_eq!(artifact.round_label, None);
-        assert_eq!(artifact.position, 0);
+        assert_eq!(artifact.try_get_by_index::<Option<i32>>(0).unwrap(), None);
+        assert_eq!(
+            artifact.try_get_by_index::<Option<String>>(1).unwrap(),
+            None
+        );
+        assert_eq!(artifact.try_get_by_index::<i32>(2).unwrap(), 0);
         let line = crate::entity::message::Entity::find()
             .filter(crate::entity::message::Column::LegacyEventId.eq(1_i64))
             .one(&conn)

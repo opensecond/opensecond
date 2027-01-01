@@ -1,6 +1,5 @@
 //! Kernel adapter bridging `opensecond-plugin-memory`'s [`RecallService`] to `opensecond-db`
-//! stores (`RecallStore`, `ConversationStore`, `NoteStore`, `TaskStore`, `VoiceNoteStore`,
-//! `ScopeStore`).
+//! stores (`RecallStore`, `ConversationStore`, `NoteStore`, `VoiceNoteStore`, `ScopeStore`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -15,7 +14,7 @@ use opensecond_core::messaging::voice::VoiceNote;
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
 use opensecond_db::{
-    ConversationStore, IndexBatch, NoteStore, RecallStore, ScopeStore, TaskStore, TranscriptOffset,
+    ConversationStore, IndexBatch, NoteStore, RecallStore, ScopeStore, TranscriptOffset,
     VoiceNoteStore,
 };
 use opensecond_plugin_memory::MemoryPlugin;
@@ -39,8 +38,6 @@ pub struct KernelRecallParts {
     pub notes: NoteStore,
     /// Facts service.
     pub facts: FactService,
-    /// Tasks store.
-    pub tasks: TaskStore,
     /// Voice-notes store.
     pub voice: VoiceNoteStore,
     /// Optional ADR 0045 scopes store.
@@ -64,7 +61,6 @@ pub fn build_recall_service(
         store: parts.store,
         conversation: parts.conversation,
         notes: parts.notes,
-        tasks: parts.tasks,
         voice: parts.voice,
         scopes: parts.scopes,
     });
@@ -90,7 +86,6 @@ struct KernelRecallStorage {
     store: RecallStore,
     conversation: ConversationStore,
     notes: NoteStore,
-    tasks: TaskStore,
     voice: VoiceNoteStore,
     scopes: Option<ScopeStore>,
 }
@@ -416,63 +411,25 @@ impl RecallStorage for KernelRecallStorage {
 
     fn tasks_changed_after(
         &self,
-        after: Option<Timestamp>,
-        limit: u64,
+        _after: Option<Timestamp>,
+        _limit: u64,
     ) -> BoxFuture<'_, Result<Vec<RecallTaskRecord>, MemoryStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .tasks
-                .changed_after(after, limit)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))?
-                .into_iter()
-                .map(|task| RecallTaskRecord {
-                    key: task.key(),
-                    title: task.title,
-                    status: task.status.as_str().to_owned(),
-                    body: task.body,
-                    updated: task.updated,
-                })
-                .collect())
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn task_lines_after(
         &self,
-        after: i64,
-        limit: u64,
+        _after: i64,
+        _limit: u64,
     ) -> BoxFuture<'_, Result<Vec<RecallTaskLineRecord>, MemoryStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .tasks
-                .lines_after(after, limit)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))?
-                .into_iter()
-                .map(|line| RecallTaskLineRecord {
-                    id: line.id,
-                    task_key: line.task.key(),
-                    title: line.title,
-                    who: line.line.who.as_str().to_owned(),
-                    at: line.line.at,
-                    text: line.line.text,
-                })
-                .collect())
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn task_space(
         &self,
-        task: TaskId,
+        _task: TaskId,
     ) -> BoxFuture<'_, Result<Option<SpaceId>, MemoryStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .tasks
-                .get(task)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))?
-                .and_then(|t| t.space))
-        })
+        Box::pin(async { Ok(None) })
     }
 
     fn voice_done_after(

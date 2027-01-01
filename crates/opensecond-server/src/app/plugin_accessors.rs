@@ -150,14 +150,6 @@ impl AppState {
         self.inner.plugins.service::<FamilyService>()
     }
 
-    /// The Tasks plugin service facade, when the Tasks plugin is registered.
-    #[must_use]
-    pub fn tasks_plugin(&self) -> Option<&crate::services::tasks_plugin::TasksPluginService> {
-        self.inner
-            .plugins
-            .service::<crate::services::tasks_plugin::TasksPluginService>()
-    }
-
     /// Cancelled when the server starts shutting down, so long-lived responses (live streams)
     /// can end instead of holding the shutdown up.
     #[must_use]

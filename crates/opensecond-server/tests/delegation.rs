@@ -36,9 +36,9 @@ use opensecond_core::execution::{
 use opensecond_core::supervise::{
     AgentBudgetInput, build_supervision_tree, compute_budget_summaries,
 };
-use opensecond_core::task::{ThreadAssignee, Who};
+use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{Clock as _, DeviceDetails, ManualClock, OsRandom, RoomId, SpaceId};
-use opensecond_db::{Database, DatabaseUrl, NewTask};
+use opensecond_db::{Database, DatabaseUrl, NewBoundedThread};
 use opensecond_plugin_sdk::{
     TOPIC_BUDGET_BRAKE, TOPIC_DELEGATION_ROLLED_UP, TOPIC_THREAD_ASSIGNED, TOPIC_THREAD_DELEGATED,
 };
@@ -191,34 +191,32 @@ impl Harness {
         title: &str,
         assignee: &str,
         budget_allocated_cents: Option<u64>,
-    ) -> (RoomId, opensecond_core::task::TaskId) {
+    ) -> (RoomId, Option<opensecond_core::task::TaskId>) {
         let db = self.db().await;
         let now = self.clock.now();
-        let task = db
-            .tasks()
-            .create(
-                NewTask {
-                    title: title.to_owned(),
-                    ..NewTask::default()
+        let agent_id = AgentId::parse(assignee).unwrap();
+        let room_id = db
+            .rooms()
+            .create_bounded_thread(
+                NewBoundedThread {
+                    parent: RoomId::MAIN,
+                    anchor: None,
+                    name: title.to_owned(),
+                    assignee: ThreadAssignee::Agent(agent_id),
+                    root_thread_id: None,
                 },
-                Who::Person,
                 now,
             )
             .await
-            .unwrap();
-        let room_id = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
-        let agent_id = AgentId::parse(assignee).unwrap();
-        db.tasks()
-            .assign_thread(room_id, &ThreadAssignee::Agent(agent_id), now)
-            .await
-            .unwrap();
+            .unwrap()
+            .id;
         if let Some(alloc) = budget_allocated_cents {
             db.delegation()
                 .configure_thread_delegation(room_id, Some(alloc), None, now)
                 .await
                 .unwrap();
         }
-        (room_id, task.id)
+        (room_id, None)
     }
 
     async fn json_req(
@@ -789,11 +787,12 @@ async fn crash_recovery_sweep_heals_unclaimed_and_unacked_groups() {
         ))
         .await
         .unwrap();
+        let ts = h.clock.now().as_millisecond();
         sql_conn
             .execute_raw(Statement::from_sql_and_values(
                 sea_orm::DatabaseBackend::Sqlite,
-                "UPDATE thread_work SET delegation_state = 'completed', status = 'done' WHERE room_id = ?",
-                [orphan_child.get().into()],
+                "UPDATE room_threads SET delegation_state = 'completed', settled_at = ?, updated_at = ? WHERE room_id = ?",
+                [ts.into(), ts.into(), orphan_child.get().into()],
             ))
             .await
             .unwrap();
@@ -936,7 +935,7 @@ async fn mcp_allow_reentry_forbidden_external_denied_and_deterministic_worktree(
     let parent_fence = h
         .db()
         .await
-        .tasks()
+        .rooms()
         .fence_token_of(parent)
         .await
         .unwrap()
@@ -963,7 +962,7 @@ async fn mcp_allow_reentry_forbidden_external_denied_and_deterministic_worktree(
                 is_guest: false,
             },
             EndpointKind::Room,
-            Some(task_id),
+            task_id,
             None,
         )
         .unwrap();
@@ -1404,7 +1403,7 @@ async fn cascade_cancel_revokes_tokens_approvals_holds_and_notifies_revoker() {
         .await
         .unwrap();
     let leaf = RoomId::new(r2.children[0].thread_id.get());
-    let leaf_task_id = opensecond_core::task::TaskId::new(r2.children[0].task_id.get());
+    let leaf_task_id = opensecond_core::task::TaskId::new(leaf.get());
 
     // Attach open approval and bearer token on leaf's fence 1.
     let db = h.db().await;

@@ -34,35 +34,6 @@ impl TalkService {
         mode: BusySendMode,
         mark_seen: bool,
     ) -> Result<Said, TalkError> {
-        if let Some(issues) = self.inner.issues.get() {
-            match issues.is_issues_room(room).await {
-                Ok(true) => {
-                    drop(slot);
-                    self.mark(&[said.id], None).await;
-                    self.push_chat_message(
-                        room,
-                        None,
-                        &said,
-                        resolved_quotes,
-                        stored_files,
-                        Vec::new(),
-                        None,
-                    )
-                    .await;
-                    if mark_seen {
-                        self.mark_seen_and_publish_room(room).await;
-                    }
-                    if let Err(error) = Box::pin(issues.handle_channel_message(room, &said)).await {
-                        tracing::warn!(%room, message = %said.id, %error, "# issues reply failed");
-                    }
-                    return Ok(Said::Posted(said));
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(%room, %error, "could not check # issues room");
-                }
-            }
-        }
         let mut routed = self.route(room, &said).await;
         if !routed.own_answers {
             drop(slot);
@@ -533,7 +504,6 @@ impl TalkService {
             Vec::new(),
             Vec::new(),
             attributions.to_vec(),
-            false,
         )
         .await;
         let mut routed = self.route(room, &reply).await;

@@ -700,11 +700,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * A file a task produced, by its artifact's id (never by its path), in byte ranges when asked
-         *     (videos stream and seek). A link, or a file that is gone, private or of a kind the app
-         *     doesn't open, is 404.
-         */
+        /** Serves an artifact produced by a task by its artifact id, with optional byte-range support. */
         get: operations["artifact"];
         put?: never;
         post?: never;
@@ -721,7 +717,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A small JPEG of a picture or a video a task produced, made once. */
+        /** Serves a JPEG thumbnail for an image or video artifact when available. */
         get: operations["thumb"];
         put?: never;
         post?: never;
@@ -1978,10 +1974,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Changes a goal: its title, why, rank, label, deadline, or when its drift nudges come back
-         *     (`null` clears an optional one).
-         */
+        /** Changes a goal: its title, why, rank, label, deadline, or when its drift nudges come back. */
         patch: operations["patch__patch_api_goals_id"];
         trace?: never;
     };
@@ -1994,21 +1987,11 @@ export interface paths {
         };
         /** A goal's links, with what each points at by name. */
         get: operations["links__get_api_goals_id_links"];
-        /**
-         * Replaces a goal's links with the list given (empty: none). Nothing changes when one of
-         *     them isn't there.
-         */
+        /** Replaces a goal's links with the list given (empty: none). */
         put: operations["set_links"];
-        /**
-         * Links a goal to a Space, a Channel or a task (with every task under it): their finished
-         *     work counts toward it from now on. Linking twice is one link.
-         */
+        /** Links a goal to a Space, a Channel or a task (with every task under it). */
         post: operations["link"];
-        /**
-         * Unlinks a goal from a Space, a Channel or a task, named by the query (`targetKind`,
-         *     `targetId`) or the body (`{ targetKind, targetId }`). Unlinking what wasn't linked changes
-         *     nothing.
-         */
+        /** Unlinks a goal from a Space, a Channel or a task, named by query or body. */
         delete: operations["unlink"];
         options?: never;
         head?: never;
@@ -2040,11 +2023,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The owner's goals, ranked, each with its links (Spaces, Channels, task subtrees), its
-         *     momentum over the last 8 weeks (every task done that serves it: tagged with it, or in a
-         *     linked Space, Channel or subtree), its open tasks and nearest deadline, and the drift
-         *     nudges in front of the owner now (a top goal, or one due soon, with no step this week while
-         *     work went elsewhere; a snoozed goal raises none until its snooze passes).
+         * The owner's goals, ranked, each with its links, weekly momentum, open tasks, nearest
+         *     deadline, and active drift nudges.
          */
         get: operations["compass"];
         put?: never;
@@ -2179,7 +2159,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Tracks a message or text report as an issue (or merges it into an existing open issue). */
-        post: operations["track"];
+        post: operations["track__post_api_issues_track"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2474,7 +2454,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Branches a room message into a new task and its anchored task thread in one atomic transaction. */
+        /** Branches a room message into a new bounded thread anchored to that message. */
         post: operations["branch"];
         delete?: never;
         options?: never;
@@ -3925,7 +3905,7 @@ export interface paths {
             cookie?: never;
         };
         /** Returns aggregate workspace counts for tasks, goals, issues, and open proposals. */
-        get: operations["get_summary__get_api_plugins_tasks_summary"];
+        get: operations["get_summary_absolute"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4777,10 +4757,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sends a steering message from a task thread's composer straight to its worker or linked
-         *     runner session.
-         */
+        /** Sends a steering message from a task thread's composer straight to its worker or session. */
         post: operations["steer"];
         delete?: never;
         options?: never;
@@ -5106,7 +5083,7 @@ export interface paths {
          * Promotes an untracked direct runner session into a tracked task and anchored thread room
          *     without restarting the underlying session.
          */
-        post: operations["track__post_api_runner_sessions_r_id_track"];
+        post: operations["track"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5765,7 +5742,7 @@ export interface paths {
         put?: never;
         post?: never;
         /** Drops a saved view. */
-        delete: operations["drop"];
+        delete: operations["drop_view"];
         options?: never;
         head?: never;
         /** Changes a saved view: its name, filter, order, pin or place. */
@@ -5780,18 +5757,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Any task, done and canceled ones too: by key (`q=` a key or its number) or words of its
-         *     title and description, then the newest; filtered by Space (`spaceId`), Channel
-         *     (`channelId`), statuses and owner, and by the legacy project (`none`: no project) and area;
-         *     `closed=1` only done and canceled ones, `archived=1` only canceled ones.
+         * Lists tasks by key or search words, filtered by Space, Channel, statuses, owner, project,
+         *     area, or closed/archived flags, newest first.
          */
         get: operations["list__get_api_tasks"];
         put?: never;
-        /**
-         * A program on this machine hands the assistant a job the person asked it for: a task of the
-         *     assistant's with its brief, the person's request. Only with the server's program key as the
-         *     bearer, never a device's session.
-         */
+        /** Creates a new task handed in by a program or caller. */
         post: operations["create__post_api_tasks"];
         delete?: never;
         options?: never;
@@ -5806,17 +5777,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One task with everything its page shows: its history, subtasks, findings, links and runs. */
+        /** One task with everything its page shows: its history, subtasks, findings, links, and runs. */
         get: operations["detail__get_api_tasks_id"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * The person renames a task (its history says `Renamed: <old> → <new>`), or moves it and
-         *     every task under it to another Space or Channel.
-         */
+        /** Renames a task or moves it and every task under it to another Space or Channel. */
         patch: operations["rename"];
         trace?: never;
     };
@@ -5829,10 +5797,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * The person's reply on a task's page: it goes to the task (its worker, or the assistant told
-         *     to answer on the task), not the chat, and clears the ask.
-         */
+        /** Sends a reply on a task's page to the task's worker, session, or assistant and clears any ask. */
         post: operations["message"];
         delete?: never;
         options?: never;
@@ -5850,7 +5815,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Typed words read as a filter to offer, never applied on their own. */
-        post: operations["parse"];
+        post: operations["parse_query"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6180,7 +6145,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Removes a Definition-of-Done check row (required checks require the human owner). */
+        /** Removes a Definition-of-Done check row. */
         delete: operations["delete_check"];
         options?: never;
         head?: never;
@@ -33608,7 +33573,7 @@ export interface operations {
                     "application/json": components["schemas"]["IssuesBoardResponse"];
                 };
             };
-            /** @description Invalid query parameter or scope header */
+            /** @description Invalid query parameter */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -33626,7 +33591,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Cross-Space access denied or execution token refused */
+            /** @description Cross-Space access denied */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33772,7 +33737,7 @@ export interface operations {
             };
         };
     };
-    track: {
+    track__post_api_issues_track: {
         parameters: {
             query?: never;
             header?: never;
@@ -34432,7 +34397,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Branched task and anchored thread */
+            /** @description Branched bounded thread */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -38171,7 +38136,7 @@ export interface operations {
             };
         };
     };
-    get_summary__get_api_plugins_tasks_summary: {
+    get_summary_absolute: {
         parameters: {
             query?: never;
             header?: never;
@@ -42003,15 +41968,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Moved */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MovedSession"];
-                };
-            };
             /** @description No task in the body, or the task is done or archived */
             400: {
                 headers: {
@@ -42041,7 +41997,7 @@ export interface operations {
             };
         };
     };
-    track__post_api_runner_sessions_r_id_track: {
+    track: {
         parameters: {
             query?: never;
             header?: never;
@@ -42057,15 +42013,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Session promoted into a task thread */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TrackSessionReply"];
-                };
-            };
             /** @description Already tracked in a task thread, invalid room, or malformed body */
             400: {
                 headers: {
@@ -42162,15 +42109,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Stopped */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OkReply"];
-                };
-            };
             /** @description No signed-in device (in either auth mode) */
             401: {
                 headers: {
@@ -42210,15 +42148,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A text/event-stream of `{ type: step, step }` and `{ type: head, session }` */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": string;
-                };
-            };
             /** @description Sign-in is enforced and there is no session */
             401: {
                 headers: {
@@ -42255,24 +42184,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Sent: the worker's answer */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunnerReply"];
-                };
-            };
-            /** @description Nothing to send */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
             /** @description No signed-in device (in either auth mode) */
             401: {
                 headers: {
@@ -42284,15 +42195,6 @@ export interface operations {
             };
             /** @description No such task (`ok: false`; no body for an id that isn't a number) */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The worker didn't take it (`ok: false`) */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -42314,15 +42216,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Stopped */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OkReply"];
-                };
-            };
             /** @description No signed-in device (in either auth mode) */
             401: {
                 headers: {
@@ -42362,15 +42255,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The worker's head and steps */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Transcript"];
-                };
-            };
             /** @description Sign-in is enforced and there is no session */
             401: {
                 headers: {
@@ -44052,7 +43936,7 @@ export interface operations {
             };
         };
     };
-    drop: {
+    drop_view: {
         parameters: {
             query?: never;
             header?: never;
@@ -44150,25 +44034,25 @@ export interface operations {
     list__get_api_tasks: {
         parameters: {
             query?: {
-                /** @description `1`: only canceled ones (the Archived list). */
+                /** @description When `"1"` or `"true"`, returns only canceled tasks. */
                 archived?: string;
-                /** @description An area's id. */
-                area?: string;
-                /** @description A Channel's (room's) id: only the tasks made in or moved to it. */
-                channelId?: string;
-                /** @description `1`: only done and canceled ones. */
+                /** @description Area id filter. */
+                area?: number;
+                /** @description Channel room id filter. */
+                channelId?: number;
+                /** @description When `"1"` or `"true"`, returns only done and canceled tasks. */
                 closed?: string;
-                /** @description At most this many (the default 50, at most 200). */
-                limit?: string;
-                /** @description Whose: the person's or the assistant's id. */
+                /** @description Maximum rows returned (default 50, max 200). */
+                limit?: number;
+                /** @description Owner filter. */
                 owner?: string;
-                /** @description A project's id, or `none` for tasks with no project. */
+                /** @description Project id or `"none"`. */
                 project?: string;
-                /** @description A task's key, its bare number, or words of its title and description. */
+                /** @description Key, task number, or title/body search words. */
                 q?: string;
-                /** @description A Space's id: only its tasks. */
-                spaceId?: string;
-                /** @description Statuses, comma separated. */
+                /** @description Space id filter. */
+                spaceId?: number;
+                /** @description Comma-separated status list. */
                 status?: string;
             };
             header?: never;
@@ -44228,7 +44112,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Not the program key */
+            /** @description Not authorized */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -44305,7 +44189,7 @@ export interface operations {
                     "application/json": components["schemas"]["Issue"];
                 };
             };
-            /** @description Nothing to change, a blank title or one over 200 characters, or a Space or Channel that isn't there */
+            /** @description Nothing to change, a blank title or one over 200 characters, or an invalid Space/Channel */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -44314,7 +44198,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description No signed-in device: a rename acts on the task, so it needs one in either mode */
+            /** @description No signed-in device */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -44368,8 +44252,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description No signed-in device: a reply acts on the task, so it needs one in either mode */
+            /** @description No signed-in device */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such task */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44379,7 +44272,7 @@ export interface operations {
             };
         };
     };
-    parse: {
+    parse_query: {
         parameters: {
             query?: never;
             header?: never;
@@ -44792,15 +44685,6 @@ export interface operations {
             };
             /** @description Thread not found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Unmet required checks or shipped item cannot revert */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -45324,7 +45208,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical thread id, handle, or legacy task/session ref */
+                /** @description Canonical thread id, handle, or legacy task ref */
                 id: string;
             };
             cookie?: never;

@@ -25,8 +25,8 @@ use opensecond_core::task::ProjectId;
 use opensecond_core::tree::validate_card;
 use opensecond_core::{Clock, RoomId, SpaceId};
 use opensecond_db::{
-    AgentStore, DbError, DeletedRoom, EventStore, FamilyStore, MessageStore, ProjectStore,
-    RoomCardStore, RoomOwnerUpdate, RoomStore, RoomStoreError, ScopeStore, SpaceStore, TaskStore,
+    AgentStore, DbError, DeletedRoom, EventStore, FamilyStore, MessageStore, RoomCardStore,
+    RoomOwnerUpdate, RoomStore, RoomStoreError, ScopeStore, SpaceStore,
 };
 use tokio::sync::broadcast;
 
@@ -437,13 +437,12 @@ pub struct RoomsService {
     messages: MessageStore,
     events: EventStore,
     clock: Arc<dyn Clock>,
-    projects: Option<ProjectStore>,
     spaces: Option<SpaceStore>,
     scopes: Option<ScopeStore>,
     cards: Option<RoomCardStore>,
     agents: Option<AgentStore>,
     family: Option<FamilyStore>,
-    tasks: Option<TaskStore>,
+    hooks: Arc<OnceLock<crate::plugins::HookBus>>,
     targets: Arc<OnceLock<RoomTargetService>>,
     agent_turns: Arc<OnceLock<crate::services::agent_turns::AgentTurns>>,
     sync: Arc<OnceLock<crate::services::sync::SyncService>>,
@@ -465,26 +464,18 @@ impl RoomsService {
             messages,
             events,
             clock,
-            projects: None,
             spaces: None,
             scopes: None,
             cards: None,
             agents: None,
             family: None,
-            tasks: None,
+            hooks: Arc::new(OnceLock::new()),
             targets: Arc::new(OnceLock::new()),
             agent_turns: Arc::new(OnceLock::new()),
             sync: Arc::new(OnceLock::new()),
             post_rate: Arc::default(),
             live_events: RoomsEvents::default(),
         }
-    }
-
-    /// Attaches the [`ProjectStore`] so rooms can be validated against and linked to projects.
-    #[must_use]
-    pub fn with_projects(mut self, projects: ProjectStore) -> Self {
-        self.projects = Some(projects);
-        self
     }
 
     /// Attaches the [`SpaceStore`] so rooms can be validated and moved across Spaces.
@@ -523,11 +514,10 @@ impl RoomsService {
         self
     }
 
-    /// Attaches the [`TaskStore`] so deleted rooms clear originating thread pointers.
-    #[must_use]
-    pub fn with_tasks(mut self, tasks: TaskStore) -> Self {
-        self.tasks = Some(tasks);
-        self
+    /// Binds [`crate::plugins::HookBus`] so deleted rooms notify subscribed plugins via
+    /// `on_room_deleted`.
+    pub fn use_hooks(&self, hooks: crate::plugins::HookBus) {
+        drop(self.hooks.set(hooks));
     }
 
     /// Binds [`RoomTargetService`] after construction so room create/update can configure hut
@@ -707,9 +697,7 @@ impl RoomsService {
     /// does not exist, or storage fails.
     pub async fn create(&self, input: NewRoom) -> Result<ManagedRoom, RoomManageError> {
         let name = validate_room_name(&input.name)?;
-        let project = self
-            .resolve_project_ref(input.project_id, input.project_name.as_deref())
-            .await?;
+        let project = Self::resolve_project_ref(input.project_id, input.project_name.as_deref())?;
         let inferred_space = if input.space_id.is_none()
             && let Some((project_id, _)) = &project
         {
@@ -914,7 +902,7 @@ impl RoomsService {
             ProjectUpdate::Keep => (None, None),
             ProjectUpdate::Clear => (Some(None), None),
             ProjectUpdate::Set { id, name } => {
-                let found = self.resolve_project_ref(*id, name.as_deref()).await?;
+                let found = Self::resolve_project_ref(*id, name.as_deref())?;
                 (Some(found.as_ref().map(|(pid, _)| *pid)), found)
             }
         };
@@ -986,7 +974,7 @@ impl RoomsService {
 
         let project_name = match resolved_project {
             Some((_, pname)) => Some(pname),
-            None => self.project_name_of(updated.project).await?,
+            None => Self::project_name_of(updated.project),
         };
         let saved_target = self.saved_target(updated.id).await?;
         self.build_managed(updated, project_name, saved_target, false)
@@ -1147,7 +1135,7 @@ impl RoomsService {
         }
         self.guard_non_owner_room(&room).await?;
         if room.is_archived() {
-            let project_name = self.project_name_of(room.project).await?;
+            let project_name = Self::project_name_of(room.project);
             let target = self.saved_target(room.id).await?;
             return self.build_managed(room, project_name, target, true).await;
         }
@@ -1155,7 +1143,7 @@ impl RoomsService {
         let archived = self.rooms.set_archived(room.id, Some(now)).await?;
         self.emit_event(&archived, RoomsChangeKind::Archived, now)
             .await;
-        let project_name = self.project_name_of(archived.project).await?;
+        let project_name = Self::project_name_of(archived.project);
         let target = self.saved_target(archived.id).await?;
         self.build_managed(archived, project_name, target, false)
             .await
@@ -1183,14 +1171,16 @@ impl RoomsService {
             None => None,
         };
         let deleted = self.rooms.delete_channel(id).await?;
-        if let Some(tasks) = &self.tasks {
+        let now = self.clock.now();
+        if let Some(hooks) = self.hooks.get() {
             for rid in &deleted.removed_room_ids {
-                if let Err(error) = tasks.clear_origin_room(*rid).await {
-                    tracing::warn!(%error, room = %rid, "failed to clear origin_room after channel delete");
-                }
+                hooks.on_room_deleted(opensecond_plugin_sdk::RoomDeletedEvent {
+                    room_id: *rid,
+                    space_id,
+                    occurred_at: now,
+                });
             }
         }
-        let now = self.clock.now();
         self.emit_event_with_space(&deleted.room, RoomsChangeKind::Deleted, space_id, now);
         Ok(deleted)
     }
@@ -1612,75 +1602,20 @@ impl RoomsService {
             .flatten())
     }
 
-    async fn resolve_project_ref(
-        &self,
+    fn resolve_project_ref(
         id: Option<ProjectId>,
         name: Option<&str>,
     ) -> Result<Option<(ProjectId, String)>, RoomManageError> {
         if id.is_none() && name.is_none() {
             return Ok(None);
         }
-        let Some(store) = &self.projects else {
-            return Err(RoomManageError::Refused(
-                "Project lookup is unavailable.".to_owned(),
-            ));
-        };
-        if let Some(pid) = id {
-            if pid.get() <= 0 {
-                return Err(RoomManageError::NoProject(pid.get().to_string()));
-            }
-            let found = store
-                .get(pid)
-                .await?
-                .ok_or_else(|| RoomManageError::NoProject(format!("#{pid}")))?;
-            if let Some(raw_name) = name {
-                let trimmed = raw_name.trim();
-                if trimmed.is_empty() {
-                    return Err(RoomManageError::NoProject(String::new()));
-                }
-                let matches_id = trimmed.parse::<i64>().is_ok_and(|n| n == pid.get());
-                let matches_name = found.name.trim().to_lowercase() == trimmed.to_lowercase();
-                if !matches_id && !matches_name {
-                    return Err(RoomManageError::Refused(format!(
-                        "project_id ({pid}) and project ({trimmed:?}) refer to different projects."
-                    )));
-                }
-            }
-            return Ok(Some((found.id, found.name)));
-        }
-        let raw_name = name.unwrap_or_default();
-        let trimmed = raw_name.trim();
-        if trimmed.is_empty() {
-            return Err(RoomManageError::NoProject(String::new()));
-        }
-        if trimmed.chars().all(|c| c.is_ascii_digit())
-            && let Ok(num) = trimmed.parse::<i64>()
-            && num > 0
-            && let Some(found) = store.get(ProjectId::new(num)).await?
-        {
-            return Ok(Some((found.id, found.name)));
-        }
-        let key = trimmed.to_lowercase();
-        let found = store
-            .list()
-            .await?
-            .into_iter()
-            .find(|project| project.name.trim().to_lowercase() == key)
-            .ok_or_else(|| RoomManageError::NoProject(trimmed.to_owned()))?;
-        Ok(Some((found.id, found.name)))
+        Err(RoomManageError::Refused(
+            "Project lookup is unavailable in Core.".to_owned(),
+        ))
     }
 
-    async fn project_name_of(
-        &self,
-        project: Option<ProjectId>,
-    ) -> Result<Option<String>, RoomManageError> {
-        let Some(pid) = project else {
-            return Ok(None);
-        };
-        let Some(store) = &self.projects else {
-            return Ok(None);
-        };
-        Ok(store.get(pid).await?.map(|p| p.name))
+    fn project_name_of(_project: Option<ProjectId>) -> Option<String> {
+        None
     }
 
     async fn saved_target(&self, room: RoomId) -> Result<Option<RoomTarget>, RoomManageError> {

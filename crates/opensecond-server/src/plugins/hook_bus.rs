@@ -1049,12 +1049,6 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
     }
 }
 
-impl opensecond_server_tasks::tasks::TaskHooksPort for HookBus {
-    fn on_task_event(&self, event: TaskLifecycleEvent) {
-        Self::on_task_event(self, event);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

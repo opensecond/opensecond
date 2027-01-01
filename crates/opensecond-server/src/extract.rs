@@ -179,7 +179,11 @@ impl FromRequestParts<AppState> for Viewer {
                     .extensions
                     .get::<ConnectInfo<SocketAddr>>()
                     .map(|ConnectInfo(address)| address.ip());
-                state.report_log().note(peer, parts.uri.path());
+                tracing::debug!(
+                    ?peer,
+                    path = parts.uri.path(),
+                    "unauthenticated read in report auth mode"
+                );
                 Ok(Self(None))
             }
         }
@@ -259,7 +263,7 @@ pub(crate) fn reject_execution_token(
 /// Paired device session extractor that fails closed against MCP execution tokens (`403`) and
 /// requires a real signed-in device session (`401`) in BOTH `Enforce` and `Report` auth modes.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DeviceSessionOnly(pub(crate) DeviceId);
+pub(crate) struct DeviceSessionOnly;
 
 impl FromRequestParts<AppState> for DeviceSessionOnly {
     type Rejection = Response;
@@ -269,7 +273,7 @@ impl FromRequestParts<AppState> for DeviceSessionOnly {
         session(parts, state)
             .await
             .map_err(IntoResponse::into_response)?
-            .map(Self)
+            .map(|_| Self)
             .ok_or_else(|| ApiError::SignInRequired.into_response())
     }
 }

@@ -60,7 +60,7 @@ pub(crate) struct Model {
     /// structured thread history lines; `None` for regular chat messages.
     pub(crate) event_kind: Option<String>,
     /// Optional work-event author role (`person`, `assistant`, `worker`); non-null marks lines
-    /// surfaced by `TaskStore::history`.
+    /// surfaced by bounded thread history.
     pub(crate) event_who: Option<String>,
     /// For an answer to an ask, the `messages.id` of the ask it answered.
     pub(crate) event_answers: Option<i64>,

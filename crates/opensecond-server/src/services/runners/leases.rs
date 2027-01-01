@@ -12,6 +12,7 @@ impl RunnerService {
         &self,
         machine: &str,
         task_id: Option<TaskId>,
+        explicit_thread: Option<RoomId>,
         meta: &mut Map<String, Value>,
     ) -> Option<(
         opensecond_core::Token,
@@ -19,45 +20,9 @@ impl RunnerService {
         u64,
     )> {
         let tokens = self.execution_tokens.get()?;
-        let (actor_agent_id, space_id, scope_id, thread_id, fence_token) =
-            if let Some(tid) = task_id {
-                let agent = match self.parts.tasks.store().assignee_of_task(tid).await {
-                    Ok(Some((_, opensecond_core::task::ThreadAssignee::Agent(id)))) => id,
-                    _ => opensecond_core::agents::AgentId::MAIN,
-                };
-                let room_row = match self.threads.get().map(|t| t.rooms.clone()) {
-                    Some(rs) => rs.of_task(tid).await.ok().flatten(),
-                    None => None,
-                };
-                let scope = room_row.as_ref().map_or(RoomId::MAIN, |r| r.id);
-                let space = self
-                    .parts
-                    .tasks
-                    .store()
-                    .space_of_room(scope)
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or(opensecond_core::SpaceId::PERSONAL);
-                let fence = self
-                    .parts
-                    .tasks
-                    .store()
-                    .fence_token_of_task(tid)
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or(1);
-                (agent, space, scope, room_row.map(|r| r.id), fence)
-            } else {
-                (
-                    opensecond_core::agents::AgentId::MAIN,
-                    opensecond_core::SpaceId::PERSONAL,
-                    RoomId::MAIN,
-                    None,
-                    1,
-                )
-            };
+        let (actor_agent_id, space_id, scope_id, thread_id, fence_token) = self
+            .resolve_runner_lease_scope(task_id, explicit_thread)
+            .await;
         let lane = match thread_id {
             Some(tid) => opensecond_core::execution::ExecutionLaneKey::ThreadWork {
                 thread_id: tid,
@@ -116,16 +81,57 @@ impl RunnerService {
         }
     }
 
-    /// Resolves the thread or task handle appended to a direct session's opening prompt.
-    pub(super) async fn direct_thread_handle(&self, task: Option<TaskId>) -> Option<String> {
-        let task = task?;
-        match self.threads.get() {
-            Some(rt) => match rt.rooms.of_task(task).await {
-                Ok(Some(room)) => Some(format!("thread-{}", room.id.get())),
-                _ => Some(task.key()),
+    async fn resolve_runner_lease_scope(
+        &self,
+        task_id: Option<TaskId>,
+        explicit_thread: Option<RoomId>,
+    ) -> (
+        opensecond_core::agents::AgentId,
+        opensecond_core::SpaceId,
+        RoomId,
+        Option<RoomId>,
+        u64,
+    ) {
+        let rooms = self.threads.get().map(|t| t.rooms.clone());
+        let resolved_room = if let Some(tid) = task_id {
+            match &rooms {
+                Some(rs) => rs.of_task(tid).await.ok().flatten().map(|r| r.id),
+                None => None,
+            }
+            .or(explicit_thread)
+        } else {
+            explicit_thread
+        };
+        let Some(scope) = resolved_room else {
+            return (
+                opensecond_core::agents::AgentId::MAIN,
+                opensecond_core::SpaceId::PERSONAL,
+                RoomId::MAIN,
+                None,
+                1,
+            );
+        };
+        let agent = match &rooms {
+            Some(rs) => match rs.assignee_of_room(scope).await {
+                Ok(Some(opensecond_core::task::ThreadAssignee::Agent(id))) => id,
+                _ => opensecond_core::agents::AgentId::MAIN,
             },
-            None => Some(task.key()),
-        }
+            None => opensecond_core::agents::AgentId::MAIN,
+        };
+        let space = match &rooms {
+            Some(rs) => rs
+                .space_of(scope)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(opensecond_core::SpaceId::PERSONAL),
+            None => opensecond_core::SpaceId::PERSONAL,
+        };
+        let fence = match &rooms {
+            Some(rs) => rs.fence_token_of(scope).await.ok().flatten().unwrap_or(1),
+            None => 1,
+        };
+        (agent, space, scope, Some(scope), fence)
     }
 
     /// Inserts the scoped `/mcp/runner` entry into `meta.mcp`.

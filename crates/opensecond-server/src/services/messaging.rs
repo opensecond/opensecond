@@ -1,5 +1,5 @@
 //! Kernel adapter bridging `opensecond-plugin-messaging` to `opensecond-db`, `PushService`,
-//! `FactService`, `TaskService`, `BrowserService`, `ConnectionService`, and `HookBus`.
+//! `FactService`, `BrowserService`, `ConnectionService`, and `HookBus`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -848,7 +848,7 @@ impl IntakeRoutingStorage for KernelIntakeRoutingStorage {
             let rooms = self.0.rooms().owners().await.map_err(err_map)?;
             let scopes = self.0.scopes().all_meta().await.map_err(err_map)?;
             let spaces = self.0.spaces().list().await.map_err(err_map)?;
-            let projects = self.0.projects().list().await.map_err(err_map)?;
+            let projects = Vec::new();
             let space_bindings = self.0.connections().bindings().await.map_err(err_map)?;
             let connector_routing = self
                 .0
@@ -1119,14 +1119,9 @@ pub mod hooks {
     use opensecond_core::RoomId;
     pub use opensecond_plugin_messaging::hooks::*;
 
-    /// The server's tasks, as messaging uses them: a project's room is the room named after it
-    /// (made, with its standing instructions as its first event, when messaging needs it), an
-    /// owner's answer is a `Chose: <answer>` line of the owner's in the task's history that names
-    /// the ask it answered (the task's latest ask when it was given), and an ask is also pushed to
-    /// the phones.
+    /// Core bounded rooms and event notifications backing messaging hooks.
     #[derive(Clone, Debug)]
     pub struct ServerTasks {
-        tasks: crate::services::tasks::TaskService,
         rooms: opensecond_db::RoomStore,
         events: opensecond_db::EventStore,
         push: crate::services::push::PushService,
@@ -1134,18 +1129,15 @@ pub mod hooks {
     }
 
     impl ServerTasks {
-        /// The tasks of `tasks`, the rooms of `rooms` (a project's room's instructions go to
-        /// `events`), asks pushed through `push`.
+        /// Builds the Core messaging hooks adapter over `rooms`, `events`, `push`, and `clock`.
         #[must_use]
         pub fn new(
-            tasks: crate::services::tasks::TaskService,
             rooms: opensecond_db::RoomStore,
             events: opensecond_db::EventStore,
             push: crate::services::push::PushService,
             clock: std::sync::Arc<dyn opensecond_core::Clock>,
         ) -> Self {
             Self {
-                tasks,
                 rooms,
                 events,
                 push,
@@ -1172,16 +1164,6 @@ pub mod hooks {
         HookError::Failed(error.to_string())
     }
 
-    /// The id of task `task`.
-    fn task_id(task: TaskId) -> opensecond_core::task::TaskId {
-        opensecond_core::task::TaskId::new(task)
-    }
-
-    /// The answer in a history line of the owner's, `Chose: <answer>`.
-    fn chose(text: &str) -> Option<&str> {
-        text.strip_prefix("Chose: ").map(str::trim)
-    }
-
     impl Tasks for ServerTasks {
         fn create<'a>(
             &'a self,
@@ -1189,59 +1171,50 @@ pub mod hooks {
             room: RoomId,
         ) -> BoxFuture<'a, Result<TaskId, HookError>> {
             Box::pin(async move {
-                let project = if room == RoomId::MAIN {
-                    None
-                } else {
-                    self.rooms
-                        .get(room)
-                        .await
-                        .map_err(failed)?
-                        .map(|room| room.name)
-                };
-                let new = opensecond_db::NewTask {
-                    title: title.to_owned(),
-                    project,
-                    ..opensecond_db::NewTask::default()
-                };
-                let made = self
-                    .tasks
-                    .create(new, opensecond_core::task::Who::Assistant)
+                let created = self
+                    .rooms
+                    .create_bounded_thread(
+                        opensecond_db::NewBoundedThread {
+                            parent: room,
+                            anchor: None,
+                            name: title.to_owned(),
+                            assignee: opensecond_core::task::ThreadAssignee::Agent(
+                                opensecond_core::agents::AgentId::MAIN,
+                            ),
+                            root_thread_id: None,
+                        },
+                        self.clock.now(),
+                    )
                     .await
                     .map_err(failed)?;
-                Ok(made.id.get())
+                Ok(created.id.get())
             })
         }
 
         fn is_open(&self, task: TaskId) -> BoxFuture<'_, Result<Option<bool>, HookError>> {
             Box::pin(async move {
-                let status = self.tasks.status_of(task_id(task)).await.map_err(failed)?;
-                Ok(status.map(opensecond_core::task::Status::is_open))
+                let room = self.rooms.get(RoomId::new(task)).await.map_err(failed)?;
+                Ok(room.map(|r| !r.is_archived()))
             })
         }
 
         fn ask(&self, task: TaskId, ask: Ask) -> BoxFuture<'_, Result<AskId, HookError>> {
             Box::pin(async move {
                 let Ask {
-                    question,
-                    options,
-                    title,
-                    brief,
-                    approve,
+                    question, title, ..
                 } = ask;
-                let input = crate::services::tasks::AskInput {
-                    question: question.clone(),
-                    options: options
-                        .into_iter()
-                        .map(opensecond_core::task::ask::OptionIn::Plain)
-                        .collect(),
-                    action: Some(title.clone()).filter(|t| !t.trim().is_empty()),
-                    kind: approve.then(|| "approve".to_owned()),
-                    brief: Some(brief).filter(|b| !b.is_empty()),
-                    ..crate::services::tasks::AskInput::default()
-                };
-                let (_, id) = self
-                    .tasks
-                    .ask_with_id(task_id(task), input, opensecond_core::task::Who::Assistant)
+                let room_id = RoomId::new(task);
+                let now = self.clock.now();
+                let _ = self
+                    .events
+                    .add(
+                        opensecond_core::event::NewEvent::new(
+                            room_id,
+                            "messaging_ask",
+                            question.clone(),
+                        ),
+                        now,
+                    )
                     .await
                     .map_err(failed)?;
                 let head = if title.trim().is_empty() {
@@ -1251,111 +1224,46 @@ pub mod hooks {
                 };
                 let alert = opensecond_core::push::Alert::new(head, &question, None);
                 self.push.push(&alert).await;
-                Ok(id)
+                Ok(AskId::new(now.as_millisecond().max(1)))
             })
         }
 
         fn note(&self, task: TaskId, text: String) -> BoxFuture<'_, Result<(), HookError>> {
             Box::pin(async move {
-                self.tasks
-                    .note(
-                        task_id(task),
-                        opensecond_core::task::Who::Assistant,
-                        &text,
-                        false,
+                let _ = self
+                    .events
+                    .add(
+                        opensecond_core::event::NewEvent::new(
+                            RoomId::new(task),
+                            "messaging_note",
+                            text,
+                        ),
+                        self.clock.now(),
                     )
                     .await
-                    .map_err(failed)
+                    .map_err(failed)?;
+                Ok(())
             })
         }
 
-        fn answers(&self, task: TaskId, ask: AskId) -> BoxFuture<'_, Result<Answers, HookError>> {
-            Box::pin(async move {
-                let id = task_id(task);
-                let chosen = self
-                    .tasks
-                    .answers_to(id, ask)
-                    .await
-                    .map_err(failed)?
-                    .into_iter()
-                    .filter(|line| line.who == opensecond_core::task::Who::Person)
-                    .filter_map(|line| {
-                        chose(&line.text).map(|choice| Chosen {
-                            at: line.at,
-                            choice: choice.to_owned(),
-                        })
-                    })
-                    .collect();
-                let latest = self.tasks.last_ask(id).await.map_err(failed)?;
-                Ok(Answers { chosen, latest })
+        fn answers(&self, _task: TaskId, _ask: AskId) -> BoxFuture<'_, Result<Answers, HookError>> {
+            Box::pin(async {
+                Ok(Answers {
+                    chosen: Vec::new(),
+                    latest: None,
+                })
             })
         }
 
         fn done(&self, task: TaskId) -> BoxFuture<'_, Result<(), HookError>> {
             Box::pin(async move {
-                let tid = task_id(task);
-                let room_id = self.tasks.scope_of(tid).await.map_err(failed)?;
-                let wi = self.tasks.work_items();
-                let item = wi.get(room_id).await.map_err(failed)?;
-                if !matches!(
-                    item.as_ref().map(|i| i.work_kind),
-                    Some(
-                        opensecond_core::work_item::WorkKind::PersonalTodo
-                            | opensecond_core::work_item::WorkKind::SessionTask
-                    )
-                ) {
-                    return Err(failed(
-                        "messaging hook may only auto-close personal_todo or session_task work items",
-                    ));
-                }
                 let now = self.clock.now();
-                let _ = wi
-                    .record_evidence(
-                        opensecond_db::RecordEvidenceInput {
-                            thread_id: room_id,
-                            kind: opensecond_core::work_item::EvidenceKind::Artifact,
-                            external_uri: format!("opensecond://messaging/hook/{}", tid.get()),
-                            external_id: Some(format!("messaging_hook:{}", tid.get())),
-                            commit_sha: None,
-                            state: opensecond_core::work_item::EvidenceState::Passed,
-                            trust_level:
-                                opensecond_core::work_item::EvidenceTrustLevel::KernelObserved,
-                            source_plugin: "messaging".to_owned(),
-                            payload_json: serde_json::json!({ "resolved": true }),
-                            observed_at: now,
-                            idempotency_key: Some(format!("messaging_hook:done:{}", tid.get())),
-                            auto_advance: true,
-                        },
-                        now,
-                    )
+                let _ = self
+                    .rooms
+                    .set_settled_at(RoomId::new(task), Some(now), now)
                     .await
                     .map_err(failed)?;
-                let _ = wi
-                    .transition_stage(
-                        opensecond_db::TransitionStageInput {
-                            thread_id: room_id,
-                            to: opensecond_core::work_item::WorkStatus::Done,
-                            actor: opensecond_core::work_item::WorkActor::human_owner("kernel"),
-                            reason: Some("Completed by messaging hook".to_owned()),
-                            manual_close: true,
-                            idempotency_key: None,
-                        },
-                        now,
-                    )
-                    .await
-                    .map_err(failed)?;
-                self.tasks
-                    .update(
-                        tid,
-                        opensecond_core::task::TaskChange::status(
-                            opensecond_core::task::Status::Done,
-                        ),
-                        opensecond_core::task::Who::Person,
-                        None,
-                    )
-                    .await
-                    .map(|_| ())
-                    .map_err(failed)
+                Ok(())
             })
         }
 
@@ -1384,37 +1292,6 @@ pub mod hooks {
                 }
                 Ok(Some(room.id))
             })
-        }
-    }
-
-    /// The assistant's own WhatsApp number takes the person's answers on its linking task first
-    /// (`Link`, `New code`, `Linked it`, a phone number written on the task).
-    #[derive(Clone, Debug)]
-    pub struct WhatsAppAnswers(pub super::whatsapp::WhatsAppService);
-
-    impl crate::services::tasks::AnswerTaker for WhatsAppAnswers {
-        fn decide<'a>(
-            &'a self,
-            task: opensecond_core::task::TaskId,
-            choice: &'a str,
-        ) -> BoxFuture<'a, bool> {
-            Box::pin(async move {
-                match self.0.decide(task.get(), choice).await {
-                    Ok(taken) => taken,
-                    Err(error) => {
-                        tracing::warn!(%error, %task, "the WhatsApp number couldn't read its task");
-                        false
-                    }
-                }
-            })
-        }
-
-        fn message<'a>(
-            &'a self,
-            task: opensecond_core::task::TaskId,
-            text: &'a str,
-        ) -> BoxFuture<'a, bool> {
-            Box::pin(async move { self.0.task_message(task.get(), text).await })
         }
     }
 }

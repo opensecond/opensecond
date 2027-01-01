@@ -14,7 +14,7 @@ use opensecond_api::ids::{RoomId, TaskId};
 use opensecond_api::scheduled::{ScheduledItem, ScheduledTask};
 use opensecond_core::schedule::repeat;
 use opensecond_core::task::wire::KEY_PREFIX;
-use opensecond_db::{DbError, TaskStore};
+use opensecond_db::DbError;
 use regex::Regex;
 use serde_json::Value;
 
@@ -30,19 +30,16 @@ pub trait ScheduleSource: fmt::Debug + Send + Sync {
 #[derive(Clone, Debug)]
 pub struct ScheduledService {
     sources: Vec<Arc<dyn ScheduleSource>>,
-    tasks: TaskStore,
 }
 
 impl ScheduledService {
-    /// A page made of `sources`' items, their tasks looked up in `tasks`.
+    /// A page made of `sources`' items.
     #[must_use]
-    pub fn new(sources: Vec<Arc<dyn ScheduleSource>>, tasks: TaskStore) -> Self {
-        Self { sources, tasks }
+    pub fn new(sources: Vec<Arc<dyn ScheduleSource>>) -> Self {
+        Self { sources }
     }
 
-    /// Every item, soonest first (those with no next run last), each naming the open tasks it
-    /// keeps an eye on. An item's room is its source's (Main for this machine's timers): the
-    /// room of the first task's project waits for rooms that carry projects (ADR 0015).
+    /// Every item, soonest first (those with no next run last).
     ///
     /// # Errors
     ///
@@ -51,22 +48,6 @@ impl ScheduledService {
         let mut items = Vec::new();
         for source in &self.sources {
             items.extend(source.items().await);
-        }
-        let open = self.tasks.open().await?;
-        for item in &mut items {
-            item.tasks = item
-                .tasks
-                .iter()
-                .filter_map(|wanted| {
-                    open.iter()
-                        .find(|t| t.id.get() == wanted.id.get())
-                        .map(|t| ScheduledTask {
-                            id: TaskId::new(t.id.get()),
-                            title: t.title.clone(),
-                            status: t.status.as_str().into(),
-                        })
-                })
-                .collect();
         }
         items.sort_by(|a, b| {
             let at = |i: &ScheduledItem| {

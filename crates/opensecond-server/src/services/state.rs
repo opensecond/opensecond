@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use opensecond_api as api;
-use opensecond_api::ids::ProjectId;
 use opensecond_api::rooms::RoomRow;
 use opensecond_api::state::State;
 use opensecond_api::tasks::ProjectStatus;
@@ -15,8 +14,8 @@ use opensecond_core::task::Owner;
 use opensecond_core::upload::StoredFile;
 use opensecond_core::{Clock, MessageId, RoomId};
 use opensecond_db::{
-    DbError, LogStore, MessageBlockStore, MessageProposalStore, MessageRefStore, MessageStore,
-    MessageTraceStore, RoomLine, RoomStore, SnapshotStore, SuggestedReplyStore,
+    DbError, LogStore, MessageBlockStore, MessageRefStore, MessageStore, MessageTraceStore,
+    RoomLine, RoomStore, SnapshotStore, SuggestedReplyStore,
 };
 
 use crate::config::AuthMode;
@@ -32,12 +31,10 @@ use crate::services::display::DisplayService;
 use crate::services::ember_name::EmberNameService;
 use crate::services::health_data::HealthDataService;
 use crate::services::live::LiveHub;
-use crate::services::plan::PlanService;
 use crate::services::push::PushService;
 use crate::services::room_notifications::prefs_to_api;
 use crate::services::runners::RunnerService;
 use crate::services::settings_build::BuildService;
-use crate::services::tasks::TaskService;
 use crate::services::theme::ThemeService;
 use crate::services::threads::{ThreadError, ThreadService};
 use crate::services::voice::VoiceService;
@@ -52,6 +49,7 @@ const DID_LINES: u64 = 40;
 
 /// Threads in the state's `taskThreads` besides those of its tasks and the unread ones: the
 /// newest. A server keeps a thread per task it ever had, and the state goes out on every change.
+#[cfg(test)]
 const THREADS_KEPT: usize = 200;
 
 /// Minutes a device's "last seen" is given in: one in use is seen again every minute.
@@ -106,10 +104,6 @@ pub struct Sections {
     pub builds: BuildService,
     /// `threads`, `followed` and `t3Running`: the coding-thread app's threads.
     pub threads: ThreadService,
-    /// `issues`, `today`, `projects`, `goals`, `todos`, `weekStart`, `areas` and `report`.
-    pub tasks: TaskService,
-    /// `loops`, `focus` and `tasks` (the assistant's background jobs).
-    pub plan: PlanService,
     /// `on`, `pending`, `checkins` and `watches`: the wake rule.
     pub wake: WakeService,
     /// `did`: the activity log.
@@ -122,8 +116,6 @@ pub struct Sections {
     pub refs: MessageRefStore,
     /// The trace summaries on `chat`'s answers.
     pub traces: MessageTraceStore,
-    /// The tasks proposed with `chat`'s answers.
-    pub proposals: MessageProposalStore,
     /// The one-tap answers offered with `chat`'s answers.
     pub suggested_replies: SuggestedReplyStore,
     /// Structured interactive `MessageBlock` cards on `chat`'s answers.
@@ -150,9 +142,7 @@ pub struct Sections {
     pub scopes: crate::services::scopes::ScopeService,
     /// `approvals`: the requests waiting on an answer.
     pub approvals: crate::services::approvals::ApprovalService,
-    /// `thread`, `taskThreads`, anchor thread summaries, and unread roll-ups.
-    pub task_threads: crate::services::task_threads::TaskThreadService,
-    /// `nodeCard` and `nodeLinks` for the requested room or task thread.
+    /// `nodeCard` and `nodeLinks` for the requested room or bounded thread.
     pub nodes: crate::services::nodes::NodeService,
     /// `queued` and `busySendMode`: the open room's queued messages and busy send setting.
     pub talk: crate::services::talk::TalkService,
@@ -207,6 +197,7 @@ pub struct StateService {
     auth: AuthService,
     auth_mode: AuthMode,
     clock: Arc<dyn Clock>,
+    zone: jiff::tz::TimeZone,
     sections: Sections,
     push: Option<PushService>,
     room_badges: Option<opensecond_db::RoomBadgeStore>,
@@ -236,6 +227,7 @@ impl StateService {
             auth,
             auth_mode,
             clock,
+            zone: jiff::tz::TimeZone::system(),
             sections,
             push: None,
             room_badges: None,
@@ -263,6 +255,13 @@ impl StateService {
     /// reflects per-room compute overrides with a single batched lookup.
     pub fn use_compute(&self, compute: crate::services::compute::ComputeService) {
         drop(self.compute.set(compute));
+    }
+
+    /// Configures the server time zone used when stamping `GET /api/state` snapshots.
+    #[must_use]
+    pub fn with_zone(mut self, zone: jiff::tz::TimeZone) -> Self {
+        self.zone = zone;
+        self
     }
 
     /// The same service, saying in the state's `push` whether `push` can push.
@@ -361,7 +360,7 @@ impl StateService {
         let now = self.clock.now();
         let runtime = self.runtime_fingerprint(now).await;
         self.versioner
-            .stamp(shape, db_version, now, self.sections.tasks.zone(), runtime)
+            .stamp(shape, db_version, now, &self.zone, runtime)
     }
 
     /// Reads SQLite `PRAGMA data_version` and computes the current
@@ -402,6 +401,16 @@ impl StateService {
                 .runtime_fingerprint(now)
                 .hash(&mut hasher);
         }
+        let bg_tasks = self.sections.talk.assistant().background_tasks();
+        bg_tasks.len().hash(&mut hasher);
+        for bg in &bg_tasks {
+            bg.id.hash(&mut hasher);
+            bg.status.as_str().hash(&mut hasher);
+            bg.ended_at
+                .as_ref()
+                .map(api::time::Timestamp::as_str)
+                .hash(&mut hasher);
+        }
         hasher.finish()
     }
 
@@ -440,18 +449,13 @@ impl StateService {
         Ok(state)
     }
 
-    /// The approvals waiting, the one needs-you count over them and the work rows, and the
-    /// Tasks list's views with their counts.
-    async fn needs_and_views(
+    /// The approvals waiting and the Core needs-you count over owner-facing pending approvals.
+    async fn needs_and_approvals(
         &self,
-        now: jiff::Timestamp,
-        working: &[opensecond_api::work::WorkRow],
-        issues: &[opensecond_api::tasks::Issue],
     ) -> Result<
         (
             Vec<opensecond_api::approvals::Approval>,
             opensecond_api::task_filter::NeedsCount,
-            Vec<opensecond_api::task_filter::TaskView>,
         ),
         StateError,
     > {
@@ -461,28 +465,17 @@ impl StateService {
             .pending()
             .await
             .map_err(StateError::section)?;
-        let today = now
-            .to_zoned_datetime(self.sections.tasks.zone().clone())
-            .date();
-        let needs = crate::services::tasks::needs_count(working, issues, &approvals, today);
-        let views = self
-            .sections
-            .tasks
-            .state_views()
-            .await
-            .map_err(StateError::section)?;
-        Ok((approvals, needs, views))
-    }
-
-    async fn plan_state(
-        &self,
-        slim: bool,
-    ) -> Result<crate::services::tasks::PlanState, StateError> {
-        self.sections
-            .tasks
-            .plan_state_for(slim)
-            .await
-            .map_err(StateError::section)
+        let pending_owner = u32::try_from(approvals.iter().filter(|a| a.waits_on_owner).count())
+            .unwrap_or(u32::MAX);
+        let needs = opensecond_api::task_filter::NeedsCount {
+            total: pending_owner,
+            tasks: 0,
+            subtasks: 0,
+            sessions: 0,
+            approvals: pending_owner,
+            later: 0,
+        };
+        Ok((approvals, needs))
     }
 
     async fn health_now(&self) -> Result<api::health_today::HealthToday, StateError> {
@@ -546,23 +539,18 @@ impl StateService {
         let mut live = self.live.now(room);
         if let Some(active) = live.as_mut()
             && active.thinking_steps.is_empty()
+            && !active.plan.is_empty()
         {
-            if active.plan.is_empty() {
-                active.thinking_steps = self.sections.tasks.thinking_steps_for_room(room).await;
-            } else {
-                active.thinking_steps =
-                    crate::services::live::live_plan_to_thinking_steps(&active.plan);
-            }
+            active.thinking_steps =
+                crate::services::live::live_plan_to_thinking_steps(&active.plan);
         }
         let (
             chat_res,
             threads_res,
             followed_res,
             running_res,
-            plan_res,
             agents_res,
             all_rooms_res,
-            thread_stats_res,
             extras_res,
             room_context_res,
             show_context_res,
@@ -573,10 +561,8 @@ impl StateService {
             self.sections.threads.recent(),
             self.sections.threads.followed(),
             self.sections.threads.running(room),
-            self.plan_state(slim),
             self.sections.agents.state_rows(),
             self.rooms.list(),
-            self.rooms.all_task_thread_stats(),
             self.load_room_extras(room),
             self.sections.room_context.get(room),
             self.sections.room_context.show_indicator(),
@@ -599,9 +585,6 @@ impl StateService {
                     self.auth_info(),
                     self.push_ready(),
                     self.sections.builds.latest(),
-                    self.sections.plan.loops(),
-                    self.sections.plan.focus(),
-                    self.sections.plan.jobs(),
                     self.sections.wake.checkins(),
                     self.sections.wake.watches(),
                     self.did(labelled_at),
@@ -629,15 +612,13 @@ impl StateService {
                 )
             },
         );
-        let (snapshot, mut chat) = chat_res?;
+        let (snapshot, chat) = chat_res?;
         let unread = snapshot.current_unread > 0;
         let threads = threads_res?;
         let followed = followed_res?;
         let running = running_res?;
-        let mut plan = plan_res?;
         let mut agents = agents_res?;
         let all_rooms = all_rooms_res?;
-        let thread_stats = thread_stats_res?;
         let (node_card, node_links, queued, busy_send_mode) = extras_res?;
         let room_context = room_context_res?;
         let show_context_indicator = show_context_res?;
@@ -648,77 +629,68 @@ impl StateService {
             .filter(|agent| !agent.id.is_main())
             .map(|agent| (agent.name.clone(), agent.id.as_str().to_owned()))
             .collect();
-        for issue in &mut plan.issues {
-            if let Some(thread_room) = issue.thread_room {
-                let rid = crate::convert::room_from_api(thread_room);
-                let live_now = self.live.now(rid).filter(|l| l.agent_id.is_some());
-                if live_now.is_some() || !self.live.lanes(rid).is_empty() {
-                    crate::services::tasks::promote_live_room_turn(
-                        issue,
-                        live_now.and_then(|l| l.doing),
-                    );
-                }
-            }
-            crate::services::executions::apply_issue_projection(
-                &supervision_tree,
-                &name_to_id,
-                issue,
-                now,
-            );
-        }
-        let (thread, mut task_threads, rollups) = self
-            .load_thread_rows(room, &all_rooms, &thread_stats, &plan, &mut chat)
-            .await?;
-        let mut rows = self.room_rows(&snapshot, &plan, now);
-        for row in &mut rows {
-            if let Some(&extra) = rollups.get(&crate::convert::room_from_api(row.id)) {
-                row.unread = row.unread.saturating_add(extra);
-            }
-        }
-        let issue_by_id: BTreeMap<i64, &api::tasks::Issue> =
-            plan.issues.iter().map(|i| (i.id.get(), i)).collect();
-        for anchor in &mut task_threads {
-            crate::services::executions::apply_anchor_projection(
-                &supervision_tree,
-                &name_to_id,
-                anchor,
-                issue_by_id.get(&anchor.task.get()).copied(),
-                now,
-            );
-        }
-        let today = now
-            .to_zoned_datetime(self.sections.tasks.zone().clone())
-            .date();
-        let working =
-            crate::services::tasks::working::working_at(&plan.issues, &threads, now, today);
-        let (needs_res, scopes_res) = tokio::join!(
-            self.needs_and_views(now, &working, &plan.issues),
-            self.with_scopes(rows),
-        );
-        let (approvals, needs, task_views) = needs_res?;
+        let rows = self.room_rows(&snapshot);
+        let (needs_res, scopes_res) =
+            tokio::join!(self.needs_and_approvals(), self.with_scopes(rows),);
+        let (approvals, needs) = needs_res?;
         let (mut rows, starred, external_connections) = scopes_res?;
         self.enrich_rooms(&mut rows, now).await;
         let mut executions = crate::services::executions::executions_with_tree(
-            &plan.issues,
+            &[],
             sessions.iter().chain(&my_sessions),
             &all_rooms,
             &supervision_tree,
             &name_to_id,
             now,
         );
+        let mut task_threads: Vec<api::task_thread::AnchorThread> = Vec::new();
         if let Ok(thread_metas) = self.rooms.all_thread_metas().await {
             let existing_threads: BTreeSet<i64> = executions
                 .iter()
                 .filter_map(|e| e.thread_id.map(api::ids::RoomId::get))
                 .collect();
             for room_row in &all_rooms {
-                if room_row.task.is_some()
-                    || room_row.is_archived()
-                    || existing_threads.contains(&room_row.id.get())
-                {
+                if room_row.is_archived() {
                     continue;
                 }
-                let Some(meta) = thread_metas.get(&room_row.id) else {
+                let meta = thread_metas.get(&room_row.id);
+                if room_row.parent.is_some() {
+                    let task_num = room_row
+                        .task
+                        .map_or(room_row.id.get(), opensecond_core::task::TaskId::get);
+                    let settled = meta.is_some_and(|m| m.settled_at.is_some());
+                    task_threads.push(api::task_thread::AnchorThread {
+                        room: room_to_api(room_row.id),
+                        task: api::ids::TaskId::new(task_num),
+                        key: format!("T-{task_num}"),
+                        title: room_row.name.clone(),
+                        status: if settled {
+                            api::tasks::TaskStatus::Done
+                        } else {
+                            api::tasks::TaskStatus::Todo
+                        },
+                        live: None,
+                        plan_done: None,
+                        plan_total: None,
+                        replies: 0,
+                        unread: 0,
+                        last_at: meta.map(|m| timestamp_to_api(m.updated_at)),
+                        thread_group: None,
+                        surface: None,
+                        status_summary: None,
+                        thread_status: Some(if settled {
+                            api::execution::ThreadStatus::Done
+                        } else {
+                            api::execution::ThreadStatus::Active
+                        }),
+                        execution_activity: None,
+                        phase: None,
+                    });
+                }
+                if room_row.task.is_some() || existing_threads.contains(&room_row.id.get()) {
+                    continue;
+                }
+                let Some(meta) = meta else {
                     continue;
                 };
                 if meta.delegation_state
@@ -794,22 +766,10 @@ impl StateService {
             bool,
             bool,
         )> = Vec::new();
-        let mut seen_tasks: BTreeSet<i64> = BTreeSet::new();
         for exec in &executions {
-            if let Some(tid) = exec.task {
-                seen_tasks.insert(tid.get());
-            }
-            let owner = exec
-                .task
-                .and_then(|tid| issue_by_id.get(&tid.get()))
-                .and_then(|issue| {
-                    crate::services::executions::resolve_agent_id(
-                        issue.agent.as_deref(),
-                        &name_to_id,
-                    )
-                    .map(str::to_owned)
-                })
-                .or_else(|| room_to_agent.get(&exec.room.get()).cloned())
+            let owner = room_to_agent
+                .get(&exec.room.get())
+                .cloned()
                 .unwrap_or_else(|| opensecond_core::supervise::DEFAULT_AGENT_ID.to_owned());
             let surface = match exec
                 .surface
@@ -825,42 +785,6 @@ impl StateService {
                 api::execution::ExecutionState::Running | api::execution::ExecutionState::Queued
             );
             let is_escalated = exec
-                .work_state
-                .as_ref()
-                .map(api::execution::SuperviseWorkState::as_str)
-                == Some("escalated")
-                || surface == opensecond_core::supervise::AttentionSurface::NeedsYou;
-            work_facts.push((owner, surface, is_active, is_escalated));
-        }
-        for issue in &plan.issues {
-            if seen_tasks.contains(&issue.id.get()) {
-                continue;
-            }
-            let Some(live) = issue.live.as_ref() else {
-                continue;
-            };
-            let owner =
-                crate::services::executions::resolve_agent_id(issue.agent.as_deref(), &name_to_id)
-                    .map_or_else(
-                        || opensecond_core::supervise::DEFAULT_AGENT_ID.to_owned(),
-                        str::to_owned,
-                    );
-            let surface = match live
-                .surface
-                .as_ref()
-                .map(api::execution::AttentionSurface::as_str)
-            {
-                Some("needs_you") => opensecond_core::supervise::AttentionSurface::NeedsYou,
-                Some("team_drawer") => opensecond_core::supervise::AttentionSurface::TeamDrawer,
-                _ => opensecond_core::supervise::AttentionSurface::HomeDirect,
-            };
-            let is_active = matches!(
-                live.thread_group
-                    .as_ref()
-                    .map(api::execution::ThreadGroup::as_str),
-                Some("working")
-            );
-            let is_escalated = live
                 .work_state
                 .as_ref()
                 .map(api::execution::SuperviseWorkState::as_str)
@@ -892,14 +816,6 @@ impl StateService {
                 || row.escalation_note.is_some()
                 || budget.is_some_and(|b| {
                     b.brake == opensecond_core::supervise::BudgetStatus::HardBrake
-                })
-                || plan.issues.iter().any(|issue| {
-                    issue.live.as_ref().and_then(|l| l.surface.as_ref())
-                        == Some(&api::execution::AttentionSurface::NeedsYou)
-                        && issue
-                            .agent
-                            .as_deref()
-                            .is_some_and(|a| a == row.id.as_str() || a == row.name)
                 });
             if let Ok(proj) = opensecond_core::supervise::project_agent(
                 &supervision_tree,
@@ -925,15 +841,8 @@ impl StateService {
                 .copied()
                 .map(crate::services::agents::wire::work_summary_to_api);
         }
-        populate_agent_last_active_at_state(
-            &mut agents,
-            &rows,
-            &plan.issues,
-            &task_threads,
-            &name_to_id,
-        );
-        let live_busy =
-            live.is_some() || !queued.is_empty() || thread.as_ref().is_some_and(|t| t.running);
+        populate_agent_last_active_at_state(&mut agents, &rows);
+        let live_busy = live.is_some() || !queued.is_empty();
         let (
             wake_on_res,
             pending_res,
@@ -946,9 +855,6 @@ impl StateService {
             auth_res,
             push_ready,
             builds_res,
-            loops_res,
-            focus_res,
-            jobs_res,
             checkins_res,
             watches_res,
             did_res,
@@ -1008,15 +914,15 @@ impl StateService {
             pending: u32::try_from(pending_res?).unwrap_or(u32::MAX),
             chat,
             earlier: snapshot.earlier,
-            issues: plan.issues,
-            working,
+            issues: Vec::new(),
+            working: Vec::new(),
             agents_now: agents_now_res,
             executions,
             sessions,
-            today: plan.today,
-            today_spaces: plan.today_spaces,
-            projects: plan.projects,
-            goals: plan.goals,
+            today: Vec::new(),
+            today_spaces: Vec::new(),
+            projects: Vec::new(),
+            goals: Vec::new(),
             theme: Some(theme_res.map_err(StateError::section)?),
             ember_name: Some(ember_name_res?),
             room_target: Some(room_target_res?),
@@ -1033,13 +939,13 @@ impl StateService {
             threads,
             followed,
             t3_running: running,
-            loops: loops_res?,
-            todos: plan.todos,
-            week_start: plan.week_start,
-            focus: focus_res?,
-            areas: plan.areas,
-            report: plan.report,
-            tasks: jobs_res?,
+            loops: Vec::new(),
+            todos: Vec::new(),
+            week_start: None,
+            focus: Vec::new(),
+            areas: Vec::new(),
+            report: None,
+            tasks: self.sections.talk.assistant().background_tasks(),
             checkins: checkins_res?,
             watches: watches_res?,
             did: did_res?,
@@ -1063,8 +969,8 @@ impl StateService {
             agents,
             approvals,
             needs: Some(needs),
-            task_views,
-            thread,
+            task_views: Vec::new(),
+            thread: None,
             task_threads,
             node_card,
             node_links,
@@ -1107,20 +1013,14 @@ impl StateService {
             .iter()
             .map(|line| crate::convert::message_from_api(line.id))
             .collect();
-        let non_mine_ids: Vec<MessageId> = chat
-            .iter()
-            .filter(|line| !line.mine)
-            .map(|line| crate::convert::message_from_api(line.id))
-            .collect();
         let assistant_ids: Vec<MessageId> = chat
             .iter()
             .filter(|line| !line.mine && !line.event)
             .map(|line| crate::convert::message_from_api(line.id))
             .collect();
-        let (refs_map, traces_map, proposals_map, replies_map, blocks_map) = tokio::try_join!(
+        let (refs_map, traces_map, replies_map, blocks_map) = tokio::try_join!(
             self.sections.refs.of_messages(&all_ids),
             self.sections.traces.summaries_of(&assistant_ids),
-            self.sections.proposals.of_messages(&non_mine_ids),
             self.sections.suggested_replies.of_messages(&assistant_ids),
             self.sections.blocks.of_messages(&all_ids),
         )?;
@@ -1128,25 +1028,7 @@ impl StateService {
         crate::services::traces::apply(&traces_map, &mut chat);
         crate::services::suggested_replies::apply(replies_map, &mut chat);
         crate::services::message_blocks::apply(blocks_map, &mut chat);
-        if self.plugin_states.has_message_decorators() {
-            self.plugin_states.decorate_messages(&mut chat).await;
-        } else {
-            crate::services::message_blocks::apply_proposals(proposals_map, &mut chat);
-            crate::services::message_blocks::hydrate_decisions(
-                self.sections.tasks.store(),
-                &mut chat,
-            )
-            .await?;
-            crate::services::message_blocks::hydrate_issue_blocks(
-                self.sections.tasks.store(),
-                &self.rooms,
-                self.sections.agents.store(),
-                Some(&self.sections.tasks),
-                Some(&self.live),
-                &mut chat,
-            )
-            .await?;
-        }
+        self.plugin_states.decorate_messages(&mut chat).await;
         Ok((snapshot, chat))
     }
 
@@ -1165,42 +1047,6 @@ impl StateService {
             Err(_) => Vec::new(),
         };
         Ok((card, links))
-    }
-
-    async fn load_thread_rows(
-        &self,
-        room: RoomId,
-        all_rooms: &[opensecond_core::room::Room],
-        thread_stats: &BTreeMap<RoomId, opensecond_db::ThreadStats>,
-        plan: &crate::services::tasks::PlanState,
-        chat: &mut [api::chat::ChatMessage],
-    ) -> Result<
-        (
-            Option<api::task_thread::ThreadMeta>,
-            Vec<api::task_thread::AnchorThread>,
-            BTreeMap<RoomId, u32>,
-        ),
-        DbError,
-    > {
-        let (_, thread_res, threads_rollups_res) = tokio::join!(
-            self.sections.task_threads.fill_anchors(chat, &plan.issues),
-            self.sections.task_threads.thread_meta(room),
-            self.sections
-                .task_threads
-                .state_threads_and_rollups_with_stats(
-                    all_rooms,
-                    thread_stats,
-                    &plan.issues,
-                    THREADS_KEPT,
-                ),
-        );
-        self.sections
-            .task_threads
-            .apply_queued_flags(room, chat)
-            .await?;
-        let thread = thread_res?;
-        let (task_threads, rollups) = threads_rollups_res?;
-        Ok((thread, task_threads, rollups))
     }
 
     /// The activity log's newest [`DID_LINES`] lines, newest first.
@@ -1227,34 +1073,13 @@ impl StateService {
         errors
     }
 
-    /// Every room's line for the switcher, in its order, with its project, asks, and unified
-    /// live/device/provider metadata.
-    fn room_rows(
-        &self,
-        snapshot: &opensecond_db::Snapshot,
-        plan: &crate::services::tasks::PlanState,
-        now: jiff::Timestamp,
-    ) -> Vec<RoomRow> {
+    /// Every room's line for the switcher, in its order.
+    fn room_rows(&self, snapshot: &opensecond_db::Snapshot) -> Vec<RoomRow> {
         let mut rows: Vec<RoomRow> = snapshot
             .rooms
             .iter()
             .map(|line| self.room_row(line, &snapshot.files, &snapshot.notifications))
             .collect();
-        let projects_of: BTreeMap<i64, ProjectId> = snapshot
-            .rooms
-            .iter()
-            .filter_map(|line| Some((line.room.id.get(), ProjectId::new(line.room.project?.get()))))
-            .collect();
-        let today = now
-            .to_zoned_datetime(self.sections.tasks.zone().clone())
-            .date();
-        crate::services::room_asks::fill(
-            &mut rows,
-            &projects_of,
-            &plan.projects,
-            &plan.issues,
-            today,
-        );
         sort_rooms(&mut rows);
         rows
     }
@@ -1596,60 +1421,16 @@ fn snapshot_pins(snapshot: &opensecond_db::Snapshot) -> Vec<api::chat::PinnedMes
         .collect()
 }
 
-/// Updates `AgentRow::last_active_at` to the latest of each agent's DM room `last_at` and the
-/// latest `updated` / thread `last_at` of issues assigned to that agent.
-fn populate_agent_last_active_at_state(
-    agents: &mut [api::agents::AgentRow],
-    rows: &[RoomRow],
-    issues: &[api::tasks::Issue],
-    task_threads: &[api::task_thread::AnchorThread],
-    name_to_id: &BTreeMap<String, String>,
-) {
+/// Updates `AgentRow::last_active_at` to each agent's DM room `last_at`.
+fn populate_agent_last_active_at_state(agents: &mut [api::agents::AgentRow], rows: &[RoomRow]) {
     let room_last_at: BTreeMap<i64, api::time::Timestamp> = rows
         .iter()
         .filter_map(|r| r.last_at.as_ref().map(|ts| (r.id.get(), ts.clone())))
         .collect();
-    let thread_last_by_task: BTreeMap<i64, api::time::Timestamp> = task_threads
-        .iter()
-        .filter_map(|t| t.last_at.as_ref().map(|ts| (t.task.get(), ts.clone())))
-        .collect();
-    let mut latest_by_agent: BTreeMap<String, api::time::Timestamp> = BTreeMap::new();
-    let bump = |map: &mut BTreeMap<String, api::time::Timestamp>,
-                agent_id: &str,
-                ts: &api::time::Timestamp| {
-        if let Some(existing) = map.get_mut(agent_id) {
-            if ts > existing {
-                existing.clone_from(ts);
-            }
-        } else {
-            map.insert(agent_id.to_owned(), ts.clone());
-        }
-    };
-    for issue in issues {
-        let Some(agent_id) =
-            crate::services::executions::resolve_agent_id(issue.agent.as_deref(), name_to_id)
-        else {
-            continue;
-        };
-        bump(&mut latest_by_agent, agent_id, &issue.updated);
-        if let Some(thread_room) = issue.thread_room
-            && let Some(ts) = room_last_at.get(&thread_room.get())
-        {
-            bump(&mut latest_by_agent, agent_id, ts);
-        }
-        if let Some(ts) = thread_last_by_task.get(&issue.id.get()) {
-            bump(&mut latest_by_agent, agent_id, ts);
-        }
-    }
     for agent in agents {
         let mut best = agent.last_active_at.clone();
         if let Some(dm_id) = agent.dm_room_id.or(agent.room)
             && let Some(ts) = room_last_at.get(&dm_id.get())
-            && best.as_ref().is_none_or(|cur| ts > cur)
-        {
-            best = Some(ts.clone());
-        }
-        if let Some(ts) = latest_by_agent.get(agent.id.as_str())
             && best.as_ref().is_none_or(|cur| ts > cur)
         {
             best = Some(ts.clone());

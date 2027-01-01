@@ -390,25 +390,12 @@ async fn two_routines(
 #[tokio::test]
 async fn the_scheduled_page_lists_the_watches_check_ins_and_routines() {
     use opensecond_api::scheduled::ScheduledPage;
-    use opensecond_core::task::Who;
     use opensecond_server::services::wake::NewWatch;
 
     use crate::common::Call;
 
     let app = TestApp::new().await;
     two_routines(&app).await.unwrap();
-    let task = app
-        .state
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "Ship the build".to_owned(),
-                ..opensecond_db::NewTask::default()
-            },
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
     let wake = app.state.wake();
     let watch = wake
         .add_watch(
@@ -425,11 +412,7 @@ async fn the_scheduled_page_lists_the_watches_check_ins_and_routines() {
         .await
         .unwrap();
     let checkin = wake
-        .wake_me_at(
-            90,
-            &format!("look at {} again", task.id.key()),
-            RoomId::MAIN,
-        )
+        .wake_me_at(90, "look at the build again", RoomId::MAIN)
         .await
         .unwrap();
 
@@ -456,8 +439,6 @@ async fn the_scheduled_page_lists_the_watches_check_ins_and_routines() {
         .unwrap();
     assert_eq!(checked.checkin.as_ref(), Some(&checkin));
     assert_eq!(checked.next_at.as_ref(), Some(&checkin));
-    assert_eq!(checked.tasks.len(), 1, "the task it names");
-    assert_eq!(checked.tasks[0].title, "Ship the build");
     let brief = page
         .items
         .iter()

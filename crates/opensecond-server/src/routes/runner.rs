@@ -3,13 +3,7 @@
 //! /api/runner/connect`, for a runner the server can't call), the Machines view (`GET /api/machines`), the sessions
 //! list and the person's own new sessions (`/api/runner/sessions`), the folder and branch
 //! pickers, and one session's transcript, live stream, reply, stop, interrupt, settings and
-//! task (`/api/runner/sessions/r-{id}/...`), and one of the assistant's workers watched the same way
-//! (`/api/runner/sessions/w-{id}/...`).
-//!
-//! The worker routes read the assistant's workers through
-//! [`crate::services::workers_view::WorkerSessions`]. Without a worker runtime (no agent CLI is
-//! configured) the server runs with [`crate::services::workers_view::NoWorkers`]: no task has a
-//! worker, so every `w-{id}` answers 404 `no such task`.
+//! task (`/api/runner/sessions/r-{id}/...`), and legacy worker routes (`/api/runner/sessions/w-{id}/...`).
 
 use axum::Json;
 use axum::body::Body;
@@ -30,7 +24,6 @@ use opensecond_api::runners::{
 };
 use opensecond_api::task_thread::{TrackSessionReply, TrackSessionRequest};
 use opensecond_core::RoomId;
-use opensecond_core::task::Who;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -41,8 +34,6 @@ use crate::services::machines::MachineError;
 use crate::services::runner_api::RunnerError;
 use crate::services::runner_links::MESSAGE_MAX;
 use crate::services::runners::{DEFAULT_RUNNER, DirectSession, Filter, SessionError, SessionId};
-use crate::services::task_threads::TaskThreadError;
-use crate::services::tasks::SessionMoveError;
 
 /// Asks proxies (nginx) not to buffer a stream.
 const NO_BUFFERING: (HeaderName, HeaderValue) = (
@@ -837,23 +828,22 @@ pub(super) async fn settings(
     params(("id" = String, Path, description = "The session's id after `r-`")),
     request_body = MoveSession,
     responses(
-        (status = 200, description = "Moved", body = MovedSession),
         (status = 400, description = "No task in the body, or the task is done or archived", body = ErrorBody),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
         (status = 404, description = "No such session (or not a session's id) or task, or a server that keeps no plans (`ok: false`)", body = ErrorBody),
     )
 )]
 pub(super) async fn move_to_task(
-    State(app): State<AppState>,
+    State(_app): State<AppState>,
     device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
     body: Result<JsonBody, crate::extract::Invalid>,
 ) -> Result<Json<MovedSession>, Refusal> {
     SignedIn::acting(device)?;
     // Every 404 here has a body: a session id that isn't one is no session too.
-    let id = session_id(path)
+    let _id = session_id(path)
         .map_err(|_| Refusal::not_ok(StatusCode::NOT_FOUND, "not a runner session's id"))?;
-    let Some(MoveSession { task }) = body
+    let Some(MoveSession { task: _ }) = body
         .ok()
         .and_then(|JsonBody(body)| serde_json::from_value(body).ok())
         .filter(|ask: &MoveSession| ask.task.get() > 0)
@@ -863,32 +853,10 @@ pub(super) async fn move_to_task(
             "say which task: { task: <its id> }",
         ));
     };
-    match app
-        .runners()
-        .move_session(
-            &id,
-            opensecond_core::task::TaskId::new(task.get()),
-            Who::Person,
-        )
-        .await
-    {
-        Ok(_) => Ok(Json(MovedSession { ok: true, task })),
-        Err(
-            error @ (SessionMoveError::NotKept
-            | SessionMoveError::NoSession(_)
-            | SessionMoveError::NoTask(_)),
-        ) => Err(Refusal::not_ok(StatusCode::NOT_FOUND, error.to_string())),
-        Err(error @ SessionMoveError::Closed(..)) => {
-            Err(Refusal::not_ok(StatusCode::BAD_REQUEST, error.to_string()))
-        }
-        Err(error) => {
-            tracing::error!(%error, "a session could not be moved to another task");
-            Err(Refusal::not_ok(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Something went wrong on the server.",
-            ))
-        }
-    }
+    Err(Refusal::not_ok(
+        StatusCode::NOT_FOUND,
+        "task session moves are managed by the tasks plugin",
+    ))
 }
 
 /// Promotes an untracked direct runner session into a tracked task and anchored thread room
@@ -901,38 +869,26 @@ pub(super) async fn move_to_task(
     params(("id" = String, Path, description = "The session's id after `r-`")),
     request_body = TrackSessionRequest,
     responses(
-        (status = 200, description = "Session promoted into a task thread", body = TrackSessionReply),
         (status = 400, description = "Already tracked in a task thread, invalid room, or malformed body", body = ErrorBody),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
         (status = 404, description = "No such session or target room", body = ErrorBody),
     )
 )]
 pub(super) async fn track(
-    State(app): State<AppState>,
+    State(_app): State<AppState>,
     device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
     body: Result<JsonBody, crate::extract::Invalid>,
 ) -> Result<Json<TrackSessionReply>, Refusal> {
     SignedIn::acting(device)?;
-    let id = session_id(path)
+    let _id = session_id(path)
         .map_err(|_| Refusal::not_ok(StatusCode::NOT_FOUND, "not a runner session's id"))?;
     let JsonBody(value) = body.map_err(ApiError::from)?;
-    let Valid(req) = Valid::<TrackSessionRequest>::check(value).map_err(ApiError::from)?;
-    match app.task_threads().track_session(&id, req).await {
-        Ok(reply) => Ok(Json(reply)),
-        Err(TaskThreadError::NotFound) => Err(Refusal::not_ok(
-            StatusCode::NOT_FOUND,
-            "no such runner session or target room",
-        )),
-        Err(TaskThreadError::Refused(why)) => Err(Refusal::plain(StatusCode::BAD_REQUEST, why)),
-        Err(TaskThreadError::Database(error)) => {
-            tracing::error!(%error, "a runner session could not be tracked as a task");
-            Err(Refusal::not_ok(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Something went wrong on the server.",
-            ))
-        }
-    }
+    let Valid(_req) = Valid::<TrackSessionRequest>::check(value).map_err(ApiError::from)?;
+    Err(Refusal::not_ok(
+        StatusCode::NOT_FOUND,
+        "session tracking into task threads is managed by the tasks plugin",
+    ))
 }
 
 #[cfg(test)]
@@ -949,8 +905,8 @@ mod tests {
     }
 }
 
-// The assistant's workers as the sessions `w-<task>`: these routes wait on the worker runtime
-// (see the module's doc); with `NoWorkers` every one is 404 `no such task`.
+// Legacy worker routes (`w-<task>`): Core no longer owns task workers, so every valid id answers
+// 404 `no such task`.
 
 /// The worker `w-<task>` a path names: its task's id.
 fn worker_id(path: Result<Path<String>, PathRejection>) -> Result<i64, Refusal> {
@@ -960,32 +916,6 @@ fn worker_id(path: Result<Path<String>, PathRejection>) -> Result<i64, Refusal> 
         }
         _ => Err(Refusal::not_found()),
     }
-}
-
-/// The worker's head, or 404 `{ ok: false, error: "no such task" }`.
-async fn worker_head(app: &AppState, task: i64) -> Result<Map<String, Value>, Refusal> {
-    app.worker_sessions()
-        .head(task)
-        .await
-        .ok_or_else(|| Refusal::not_ok(StatusCode::NOT_FOUND, "no such task"))
-}
-
-/// `?after=` as a step number (0 when it isn't one).
-fn after_of(query: &StepsQuery) -> u64 {
-    query
-        .after
-        .as_deref()
-        .and_then(|after| after.trim().parse::<f64>().ok())
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .map_or(0, |n| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a positive step number"
-            )]
-            let n = n.trunc() as u64;
-            n
-        })
 }
 
 /// A worker's steps, as a session's transcript: after `?after=`, the first `?limit=` (400 by
@@ -1000,40 +930,18 @@ fn after_of(query: &StepsQuery) -> u64 {
     security(("bearer" = [])),
     params(("id" = String, Path, description = "The worker's task id"), StepsQuery),
     responses(
-        (status = 200, description = "The worker's head and steps", body = Transcript),
         (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
         (status = 404, description = "No such task (`ok: false`; no body for an id that isn't a number)", body = ErrorBody),
     )
 )]
 pub(super) async fn worker_transcript(
-    State(app): State<AppState>,
+    State(_app): State<AppState>,
     _viewer: Viewer,
     path: Result<Path<String>, PathRejection>,
-    query: Result<Query<StepsQuery>, QueryRejection>,
+    _query: Result<Query<StepsQuery>, QueryRejection>,
 ) -> Result<Json<Value>, Refusal> {
-    let task = worker_id(path)?;
-    let query = query.map_or_else(|_| StepsQuery::default(), |Query(query)| query);
-    let head = worker_head(&app, task).await?;
-    let after = after_of(&query);
-    let limit = query
-        .limit
-        .as_deref()
-        .and_then(|limit| limit.trim().parse::<usize>().ok())
-        .filter(|limit| *limit != 0)
-        .unwrap_or(400)
-        .min(1000);
-    let all = app
-        .worker_sessions()
-        .steps(
-            task,
-            after,
-            query.agent.as_deref().filter(|agent| !agent.is_empty()),
-        )
-        .await;
-    let (events, earlier) = crate::services::workers_view::page(all, after, limit);
-    Ok(Json(
-        serde_json::json!({ "session": head, "events": events, "earlier": earlier }),
-    ))
+    let _task = worker_id(path)?;
+    Err(Refusal::not_ok(StatusCode::NOT_FOUND, "no such task"))
 }
 
 /// A worker's steps as they come: each new step, and its head whenever it changes, looked at
@@ -1047,65 +955,18 @@ pub(super) async fn worker_transcript(
     security(("bearer" = [])),
     params(("id" = String, Path, description = "The worker's task id"), StepsQuery),
     responses(
-        (status = 200, description = "A text/event-stream of `{ type: step, step }` and `{ type: head, session }`", content_type = "text/event-stream", body = String),
         (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
         (status = 404, description = "No such task (`ok: false`; no body for an id that isn't a number)", body = ErrorBody),
     )
 )]
 pub(super) async fn worker_live(
-    State(app): State<AppState>,
+    State(_app): State<AppState>,
     _viewer: Viewer,
     path: Result<Path<String>, PathRejection>,
-    query: Result<Query<StepsQuery>, QueryRejection>,
+    _query: Result<Query<StepsQuery>, QueryRejection>,
 ) -> Result<Response, Refusal> {
-    use axum::response::sse::{Event, KeepAlive, Sse};
-
-    let task = worker_id(path)?;
-    worker_head(&app, task).await?;
-    let query = query.map_or_else(|_| StepsQuery::default(), |Query(query)| query);
-    let agent = query.agent.clone().filter(|agent| !agent.is_empty());
-    let after = after_of(&query);
-    let stopping = app.stopping().clone();
-    let looks = futures_util::stream::unfold(
-        (app, after, String::new(), true),
-        move |(app, mut after, mut was, first)| {
-            let agent = agent.clone();
-            async move {
-                if !first {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                }
-                let mut events = Vec::new();
-                for step in app
-                    .worker_sessions()
-                    .steps(task, after, agent.as_deref())
-                    .await
-                {
-                    if let Some(seq) = step.get("seq").and_then(Value::as_u64) {
-                        after = after.max(seq);
-                    }
-                    events.push(serde_json::json!({ "type": "step", "step": step }));
-                }
-                if let Some(head) = app.worker_sessions().head(task).await {
-                    let key = Value::Object(head.clone()).to_string();
-                    if key != was {
-                        was = key;
-                        events.push(serde_json::json!({ "type": "head", "session": head }));
-                    }
-                }
-                Some((events, (app, after, was, false)))
-            }
-        },
-    )
-    .flat_map(|events| {
-        futures_util::stream::iter(events.into_iter().map(|event| {
-            Ok::<_, std::convert::Infallible>(Event::default().data(event.to_string()))
-        }))
-    })
-    .take_until(async move { stopping.cancelled().await });
-    let keep_alive = KeepAlive::new()
-        .interval(std::time::Duration::from_secs(15))
-        .text("ping");
-    Ok(([NO_BUFFERING], Sse::new(looks).keep_alive(keep_alive)).into_response())
+    let _task = worker_id(path)?;
+    Err(Refusal::not_ok(StatusCode::NOT_FOUND, "no such task"))
 }
 
 /// The person's reply to a worker: it carries on with it.
@@ -1119,40 +980,19 @@ pub(super) async fn worker_live(
     params(("id" = String, Path, description = "The worker's task id")),
     request_body = SendToSession,
     responses(
-        (status = 200, description = "Sent: the worker's answer", body = RunnerReply),
-        (status = 400, description = "Nothing to send", body = ErrorBody),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
         (status = 404, description = "No such task (`ok: false`; no body for an id that isn't a number)", body = ErrorBody),
-        (status = 409, description = "The worker didn't take it (`ok: false`)", body = ErrorBody),
     )
 )]
 pub(super) async fn worker_send(
-    State(app): State<AppState>,
+    State(_app): State<AppState>,
     device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
-    body: Result<JsonBody, crate::extract::Invalid>,
+    _body: Result<JsonBody, crate::extract::Invalid>,
 ) -> Result<Json<RunnerReply>, Refusal> {
     SignedIn::acting(device)?;
-    let task = worker_id(path)?;
-    worker_head(&app, task).await?;
-    let ask: SendToSession = body
-        .ok()
-        .and_then(|JsonBody(body)| serde_json::from_value(body).ok())
-        .unwrap_or_default();
-    let text = ask.text.as_deref().unwrap_or_default().trim().to_owned();
-    if text.is_empty() {
-        return Err(Refusal::plain(StatusCode::BAD_REQUEST, "nothing to send"));
-    }
-    app.worker_sessions()
-        .message(task, text)
-        .await
-        .map(|rest| {
-            Json(RunnerReply {
-                ok: true,
-                rest: without_ok(rest),
-            })
-        })
-        .map_err(|why| Refusal::not_ok(StatusCode::CONFLICT, why))
+    let _task = worker_id(path)?;
+    Err(Refusal::not_ok(StatusCode::NOT_FOUND, "no such task"))
 }
 
 /// Stops a worker.
@@ -1165,18 +1005,18 @@ pub(super) async fn worker_send(
     security(("bearer" = [])),
     params(("id" = String, Path, description = "The worker's task id")),
     responses(
-        (status = 200, description = "Stopped", body = OkReply),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
         (status = 404, description = "No such task (`ok: false`; no body for an id that isn't a number)", body = ErrorBody),
     )
 )]
 pub(super) async fn worker_stop(
-    State(app): State<AppState>,
+    State(_app): State<AppState>,
     device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<OkReply>, Refusal> {
     SignedIn::acting(device)?;
-    stop_worker(&app, path).await
+    let _task = worker_id(path)?;
+    Err(Refusal::not_ok(StatusCode::NOT_FOUND, "no such task"))
 }
 
 /// Stops a worker (a worker has no turn of its own to interrupt: the same as stop).
@@ -1189,37 +1029,16 @@ pub(super) async fn worker_stop(
     security(("bearer" = [])),
     params(("id" = String, Path, description = "The worker's task id")),
     responses(
-        (status = 200, description = "Stopped", body = OkReply),
         (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
         (status = 404, description = "No such task (`ok: false`; no body for an id that isn't a number)", body = ErrorBody),
     )
 )]
 pub(super) async fn worker_interrupt(
-    State(app): State<AppState>,
+    State(_app): State<AppState>,
     device: Result<SignedIn, ApiError>,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<OkReply>, Refusal> {
     SignedIn::acting(device)?;
-    stop_worker(&app, path).await
-}
-
-async fn stop_worker(
-    app: &AppState,
-    path: Result<Path<String>, PathRejection>,
-) -> Result<Json<OkReply>, Refusal> {
-    let task = worker_id(path)?;
-    let head = worker_head(app, task).await?;
-    app.worker_sessions().stop(task).await;
-    let title = head
-        .get("title")
-        .and_then(Value::as_str)
-        .map_or_else(|| format!("task {task}"), str::to_owned);
-    if let Err(error) = app
-        .activity()
-        .note(format!("Stopped the worker of {title}"))
-        .await
-    {
-        tracing::warn!(%error, "an activity line could not be written");
-    }
-    Ok(Json(OkReply::OK))
+    let _task = worker_id(path)?;
+    Err(Refusal::not_ok(StatusCode::NOT_FOUND, "no such task"))
 }

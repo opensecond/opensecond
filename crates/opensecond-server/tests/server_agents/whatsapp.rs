@@ -623,60 +623,6 @@ async fn a_press_of_send_that_fails_is_never_a_send() {
 }
 
 #[tokio::test]
-async fn the_owner_s_allow_on_the_server_s_own_task_card_lets_the_group_in() {
-    use opensecond_api::paths;
-    use opensecond_core::task::{Status, TaskId};
-
-    let kit = Kit::with(|deps| deps.tasks = None).await;
-    kit.secret("whatsapp-token", "daemon-token");
-    let added = tell(
-        &kit,
-        &json!({ "kind": "group", "chat": GROUP, "name": "Book Club", "by": "15550100777@s.whatsapp.net" }),
-    )
-    .await;
-    assert_eq!(added.json(), json!({ "ok": true }));
-    let tasks = kit.app.state.tasks();
-    let board = tasks.plan_state().await.unwrap().issues;
-    let card = board
-        .iter()
-        .find(|issue| issue.title == "The assistant's WhatsApp: the group \"Book Club\"")
-        .expect("the ask is a task of the server's");
-    let task = TaskId::new(card.id.get());
-    assert_eq!(
-        card.decision.as_ref().unwrap().question,
-        "The assistant was added to \"Book Club\" by +15550100777: allow?"
-    );
-    let room = kit
-        .app
-        .state
-        .rooms()
-        .find(opensecond_server::services::messaging::whatsapp::ROOM)
-        .await
-        .unwrap();
-    assert!(room.is_some(), "its project's room was made");
-    let before = tell(&kit, &message("g0", "Nova, when do we meet?", false)).await;
-    assert!(before.json()["dropped"].is_string(), "not allowed yet");
-
-    let session = kit.app.sign_in().await;
-    let tapped = kit
-        .app
-        .call(
-            Call::post(paths::SETTINGS)
-                .token(&session)
-                .json(&json!({ "taskDecide": task.get(), "choice": "Allow" })),
-        )
-        .await;
-    assert_eq!(tapped.status, 200);
-    assert_eq!(
-        tasks.status_of(task).await.unwrap(),
-        Some(Status::Done),
-        "the WhatsApp number took the answer and closed its task"
-    );
-    let asked = tell(&kit, &message("g2", "Nova, when do we meet?", false)).await;
-    assert_eq!(asked.json(), json!({ "kept": true, "asked": true }));
-}
-
-#[tokio::test]
 async fn wa_switch_only_switches_replies_off() {
     let kit = allowed_group().await;
     kit.daemon.answers("/stop", Ok(json!({ "dropped": 0 })));

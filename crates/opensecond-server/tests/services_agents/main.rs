@@ -8,18 +8,24 @@
 )]
 #[path = "../server/agent_desk.rs"]
 mod agent_desk;
+mod agent_guard;
+mod agent_session;
+mod agent_tools;
 #[expect(
     dead_code,
     reason = "shared harness across server and services test binaries"
 )]
 #[path = "../server/approvals_common.rs"]
 mod approvals_common;
+mod chat_ok;
+mod coding_app;
 #[expect(
     dead_code,
     reason = "shared harness across server and services test binaries"
 )]
 #[path = "../server/common.rs"]
 mod common;
+mod compute_cutover;
 #[expect(
     dead_code,
     reason = "shared harness across server and services test binaries"
@@ -68,26 +74,6 @@ mod fake_personal;
 )]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
-#[expect(
-    dead_code,
-    reason = "shared harness across server and services test binaries"
-)]
-#[path = "../server/fake_workers.rs"]
-mod fake_workers;
-
-mod agent_guard;
-mod agent_session;
-mod agent_tools;
-mod ask_guard;
-mod chat_ok;
-mod coding_app;
-mod compute_cutover;
-mod gate_card;
-mod go_ahead;
-mod grants;
 mod guard_common;
-mod key_mask;
-mod outward;
 mod runner_tools;
-mod send_tap;
 mod unified_dispatch_and_posting;

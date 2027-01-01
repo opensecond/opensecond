@@ -41,11 +41,10 @@ pub use check::{ArchiveCheck, ForeignKeyProblem, Scrub};
 pub use devices::{KeptDevices, keep_devices};
 pub use manifest::{FileRecord, MappingRecord, RunRecord, SchemaEntry, TableRecord};
 pub use rows::{
-    ImportedArea, ImportedArtifact, ImportedCall, ImportedCallHint, ImportedCallLine,
-    ImportedCorrection, ImportedDoc, ImportedFile, ImportedHealthDay, ImportedLink,
-    ImportedMessage, ImportedMessageFile, ImportedMessageRefs, ImportedNote, ImportedProject,
-    ImportedRoom, ImportedRun, ImportedScreenTime, ImportedSetting, ImportedTask,
-    ImportedTaskEvent, ImportedVector, ImportedVoiceNote,
+    ImportedCall, ImportedCallHint, ImportedCallLine, ImportedCorrection, ImportedDoc,
+    ImportedFile, ImportedHealthDay, ImportedMessage, ImportedMessageFile, ImportedMessageRefs,
+    ImportedNote, ImportedRoom, ImportedRun, ImportedScreenTime, ImportedSetting, ImportedVector,
+    ImportedVoiceNote,
 };
 pub use value::{Row, RowFormatError, SqlValue};
 
@@ -281,8 +280,6 @@ impl ImportStore {
     ///
     /// [`DbError::Query`].
     pub async fn commit(self) -> Result<(), DbError> {
-        // An archive's tasks have no Space: they take their Channel's, else the Personal Space.
-        crate::tasks::fill_task_spaces(&self.txn).await?;
         self.txn.commit().await?;
         if !self.existing {
             self.conn

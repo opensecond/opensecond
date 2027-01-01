@@ -20,7 +20,11 @@ use super::stream::{self, Said};
 use super::types::{IDLE, RoomChoice, Rooms, Session};
 use crate::convert::timestamp_to_api;
 use crate::services::agent_provider::ProviderEnv;
-use opensecond_api as api;
+
+/// Maximum in-memory background jobs kept, newest last.
+const JOBS_KEPT: usize = 20;
+/// Maximum finished background jobs shown in state snapshots.
+const JOBS_SHOWN: usize = 8;
 
 /// Effective compute settings resolved for one Claude CLI turn.
 #[derive(Clone, Debug, Default)]
@@ -317,51 +321,79 @@ impl ClaudeAssistant {
                 let now = self.clock.now();
                 self.state().started.insert(id, now);
             }
-            Said::BackgroundTasks { tasks } => self.jobs_running(room, tasks).await,
+            Said::BackgroundTasks { tasks } => {
+                let now = self.clock.now();
+                let api_room = opensecond_api::ids::RoomId::new(room.get());
+                let mut state = self.state();
+                state
+                    .background_tasks
+                    .retain(|job| !job.is_running() || job.room != Some(api_room));
+                for (id, description, kind) in tasks {
+                    let started_at = state.started.get(&id).copied().unwrap_or(now);
+                    state
+                        .background_tasks
+                        .push(opensecond_api::background::BackgroundTask {
+                            id,
+                            description,
+                            kind,
+                            status: opensecond_api::background::WorkStatus::Running,
+                            started_at: Some(timestamp_to_api(started_at)),
+                            ended_at: None,
+                            summary: None,
+                            room: Some(api_room),
+                        });
+                }
+                let excess = state.background_tasks.len().saturating_sub(JOBS_KEPT);
+                state.background_tasks.drain(..excess);
+            }
             Said::TaskEnded {
                 id,
                 status,
                 summary,
-            } => self.job_ended(&id, &status, &summary).await,
+            } => {
+                let line = {
+                    let mut state = self.state();
+                    state.started.remove(&id);
+                    let Some(index) = state.background_tasks.iter().position(|job| job.id == id)
+                    else {
+                        return;
+                    };
+                    let mut job = state.background_tasks.remove(index);
+                    job.status = opensecond_api::background::WorkStatus::from(status.as_str());
+                    job.ended_at = Some(timestamp_to_api(self.clock.now()));
+                    job.summary = Some(summary.chars().take(500).collect());
+                    let said = match status.as_str() {
+                        "completed" => "Finished",
+                        "failed" => "Failed",
+                        _ => "Stopped",
+                    };
+                    let line = format!("{said}: {}", job.description);
+                    state.background_tasks.push(job);
+                    let excess = state.background_tasks.len().saturating_sub(JOBS_KEPT);
+                    state.background_tasks.drain(..excess);
+                    line
+                };
+                if let Some(activity) = self.activity.get()
+                    && let Err(error) = activity.note(line).await
+                {
+                    tracing::warn!(%error, "a background task's end wasn't logged");
+                }
+            }
             _ => {}
         }
     }
 
-    /// `room`'s session has these background tasks running now.
-    async fn jobs_running(&self, room: RoomId, tasks: Vec<(String, String, String)>) {
-        let Some(plan) = &self.jobs else { return };
-        let now = self.clock.now();
-        let live = {
-            let state = self.state();
-            tasks
-                .into_iter()
-                .map(|(id, description, kind)| api::background::BackgroundTask {
-                    started_at: Some(timestamp_to_api(
-                        state.started.get(&id).copied().unwrap_or(now),
-                    )),
-                    id,
-                    description,
-                    kind,
-                    status: api::background::WorkStatus::Running,
-                    ended_at: None,
-                    summary: None,
-                    room: None,
-                })
-                .collect()
-        };
-        let api_room = api::ids::RoomId::new(room.get());
-        if let Err(error) = plan.jobs_running(api_room, live).await {
-            tracing::warn!(%room, %error, "the session's background tasks weren't kept");
-        }
-    }
-
-    /// A background task ended.
-    async fn job_ended(&self, id: &str, status: &str, summary: &str) {
-        self.state().started.remove(id);
-        let Some(plan) = &self.jobs else { return };
-        if let Err(error) = plan.job_ended(id, status, summary).await {
-            tracing::warn!(%error, "a background task's end wasn't kept");
-        }
+    /// Running and recently finished background jobs reported by active CLI sessions.
+    #[must_use]
+    pub fn background_tasks(&self) -> Vec<opensecond_api::background::BackgroundTask> {
+        let jobs = self.state().background_tasks.clone();
+        let (running, ended): (Vec<_>, Vec<_>) = jobs
+            .into_iter()
+            .partition(opensecond_api::background::BackgroundTask::is_running);
+        running
+            .into_iter()
+            .chain(ended.into_iter().rev().take(JOBS_SHOWN))
+            .collect()
     }
 
     pub(super) fn state(&self) -> MutexGuard<'_, Rooms> {
@@ -635,16 +667,13 @@ impl ClaudeAssistant {
         }
     }
 
-    /// The room whose session runs background task `id`, as the jobs say.
-    pub(super) async fn room_of_task(&self, id: &str) -> Option<RoomId> {
-        let plan = self.jobs.as_ref()?;
-        let jobs = plan.jobs().await.ok()?;
-        let job = jobs
-            .into_iter()
-            .find(|job| job.id == id && job.is_running())?;
-        Some(
-            job.room
-                .map_or(RoomId::MAIN, |room| RoomId::new(room.get())),
-        )
+    /// Looks up the room owning a running CLI background job `id`.
+    pub(super) fn room_of_task(&self, id: &str) -> Option<RoomId> {
+        self.state()
+            .background_tasks
+            .iter()
+            .find(|job| job.id == id && job.is_running())
+            .and_then(|job| job.room)
+            .map(|room| RoomId::new(room.get()))
     }
 }

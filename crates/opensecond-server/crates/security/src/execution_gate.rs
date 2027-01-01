@@ -1,6 +1,6 @@
 //! Thin server adapter around zero-I/O [`opensecond_core::execution_gate::evaluate_execution_gate`].
 //!
-//! Fetches only the current agent enable flag, authoritative persisted `thread_work.fence_token`,
+//! Fetches only the current agent enable flag, authoritative persisted `room_threads.fence_token`,
 //! configured tool names, and USD budget snapshot from SQLite, then enforces the pure gate verdict.
 //! Also coordinates token revocation and [`LeaseRevoker`] hooks when an Agent is disabled or a
 //! Thread's fence token advances.
@@ -15,7 +15,7 @@ use opensecond_core::approvals::ActionKind;
 use opensecond_core::execution_gate::{
     BudgetSnapshot, GateInput, GateRefusal, GateVerdict, evaluate_execution_gate, policy_tools,
 };
-use opensecond_db::{AgentStore, BudgetLedgerStore, DbError, RoomStore, TaskStore};
+use opensecond_db::{AgentStore, BudgetLedgerStore, DbError, RoomStore};
 
 use crate::execution_tokens::{ExecutionTokenRegistry, RegisteredGrant};
 
@@ -47,7 +47,7 @@ pub enum ExecutionGateError {
     /// Agent has been disabled (HTTP 403 `agent_disabled`).
     #[error("{0}")]
     AgentDisabled(String),
-    /// Token fence does not match persisted `thread_work.fence_token` (HTTP 409 `stale_fence`).
+    /// Token fence does not match persisted `room_threads.fence_token` (HTTP 409 `stale_fence`).
     #[error("{0}")]
     StaleFence(String),
     /// Tool denied by monotonic policy narrowing (HTTP 403 `tool_denied`).
@@ -79,8 +79,7 @@ impl ExecutionGateError {
 #[derive(Clone, Debug)]
 pub struct ExecutionGateService {
     agents: AgentStore,
-    rooms: Option<RoomStore>,
-    tasks: TaskStore,
+    rooms: RoomStore,
     budget_ledger: Option<BudgetLedgerStore>,
     tokens: ExecutionTokenRegistry,
     revokers: Arc<Mutex<Vec<Arc<dyn LeaseRevoker>>>>,
@@ -90,24 +89,15 @@ pub struct ExecutionGateService {
 impl ExecutionGateService {
     /// Constructs a new execution gate adapter.
     #[must_use]
-    pub fn new(agents: AgentStore, tasks: TaskStore, tokens: ExecutionTokenRegistry) -> Self {
+    pub fn new(agents: AgentStore, rooms: RoomStore, tokens: ExecutionTokenRegistry) -> Self {
         Self {
             agents,
-            rooms: None,
-            tasks,
+            rooms,
             budget_ledger: None,
             tokens,
             revokers: Arc::default(),
             agent_base_tools: empty_agent_base_tools,
         }
-    }
-
-    /// Attaches the Core [`RoomStore`] so fence tokens are read and bumped directly on Core
-    /// `room_threads` without requiring `thread_work`.
-    #[must_use]
-    pub fn with_rooms(mut self, rooms: RoomStore) -> Self {
-        self.rooms = Some(rooms);
-        self
     }
 
     /// Attaches the USD [`BudgetLedgerStore`] so gate checks include Thread budget snapshots.
@@ -140,10 +130,6 @@ impl ExecutionGateService {
     /// # Errors
     ///
     /// [`ExecutionGateError`] when the call is refused or SQLite fails.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "evaluates agent status, persisted fence, budget, and tool narrowing in one pass"
-    )]
     pub async fn check_request(
         &self,
         registered: &RegisteredGrant,
@@ -158,21 +144,11 @@ impl ExecutionGateService {
         };
         let agent_enabled = agent.as_ref().is_some_and(|a| a.enabled);
 
-        let persisted_fence_token = if let Some(task_id) = registered.task_id {
-            self.tasks.fence_token_of_task(task_id).await?
-        } else if let Some(thread_room) = identity.thread_id {
-            let core_fence = match &self.rooms {
-                Some(rooms) => rooms.fence_token_of(thread_room).await?,
-                None => None,
-            };
-            if let Some(fence) = core_fence {
-                Some(fence)
-            } else {
-                match self.tasks.fence_token_of(thread_room).await? {
-                    Some(fence) => Some(fence),
-                    None => Some(identity.fence_token),
-                }
-            }
+        let persisted_fence_token = if let Some(thread_room) = identity.thread_id {
+            self.rooms
+                .fence_token_of(thread_room)
+                .await?
+                .or(Some(identity.fence_token))
         } else {
             Some(identity.fence_token)
         };
@@ -279,18 +255,7 @@ impl ExecutionGateService {
     /// fence token when persisted, and notifies all registered [`LeaseRevoker`]s.
     pub async fn on_member_removed(&self, room: RoomId, agent_id: &AgentId) {
         self.tokens.revoke_agent_in_scope(room, agent_id).await;
-        let bumped = if let Some(rooms) = &self.rooms {
-            match rooms.bump_fence_token(room).await {
-                Ok(Some(new_fence)) => {
-                    drop(self.tasks.mirror_fence_token(room, new_fence).await);
-                    Some(new_fence)
-                }
-                _ => self.tasks.bump_fence_token(room).await.ok().flatten(),
-            }
-        } else {
-            self.tasks.bump_fence_token(room).await.ok().flatten()
-        };
-        if let Some(new_fence) = bumped {
+        if let Ok(Some(new_fence)) = self.rooms.bump_fence_token(room).await {
             self.tokens
                 .revoke_thread_fence(room, new_fence.saturating_sub(1))
                 .await;

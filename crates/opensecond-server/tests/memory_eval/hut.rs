@@ -11,10 +11,10 @@ use jiff::Timestamp;
 use opensecond_core::memory::recall::{Filter, Found, base_reference};
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::messaging::voice::{SeenNote, VoiceSource};
-use opensecond_core::task::Who;
+use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{ManualClock, RoomId};
 use opensecond_db::messaging::Outcome;
-use opensecond_db::{Database, NewTask, OwnerNote};
+use opensecond_db::{Database, NewBoundedThread, OwnerNote};
 use opensecond_server::services::facts::{
     FactService, ProjectChange, SetFact, SetPerson, build_fact_service,
 };
@@ -83,7 +83,6 @@ impl Hut {
                 conversation: db.conversation(),
                 notes: db.notes(),
                 facts: facts.clone(),
-                tasks: db.tasks(),
                 voice: db.voice_notes(),
                 scopes: None,
                 embedder,
@@ -177,33 +176,58 @@ impl Hut {
             write_transcript(&path, &agent.lines, &mut refs);
         }
 
-        let tasks = db.tasks();
-        let mut line_keys: HashMap<(String, String), String> = HashMap::new();
         for task in &corpus.tasks {
-            let made = tasks
-                .create(
-                    NewTask {
-                        title: task.title.clone(),
-                        body: Some(task.body.clone()),
-                        ..NewTask::default()
+            let room = db
+                .rooms()
+                .create_bounded_thread(
+                    NewBoundedThread {
+                        parent: RoomId::MAIN,
+                        anchor: None,
+                        name: task.title.clone(),
+                        assignee: ThreadAssignee::Human,
+                        root_thread_id: None,
                     },
-                    Who::Person,
                     at(&task.created),
                 )
                 .await
                 .unwrap();
-            refs.insert(task.key.clone(), made.key());
+            let opening_text = if task.body.trim().is_empty() {
+                task.title.clone()
+            } else {
+                format!("{}\n{}", task.title, task.body)
+            };
+            let opening = db
+                .messages()
+                .append(
+                    NewMessage {
+                        room: room.id,
+                        author: Author::User,
+                        text: opening_text,
+                        reply_to: None,
+                    },
+                    at(&task.created),
+                )
+                .await
+                .unwrap();
+            refs.insert(task.key.clone(), format!("chat:{}", opening.id.get()));
             for line in &task.lines {
-                tasks
-                    .note(made.id, Who::Worker, &line.text, at(&line.at))
+                let msg = db
+                    .messages()
+                    .append_attributed(
+                        NewMessage {
+                            room: room.id,
+                            author: Author::Assistant,
+                            text: line.text.clone(),
+                            reply_to: None,
+                        },
+                        Some(&opensecond_core::agents::AgentId::MAIN),
+                        0,
+                        None,
+                        at(&line.at),
+                    )
                     .await
                     .unwrap();
-                line_keys.insert((made.key(), line.text.clone()), line.key.clone());
-            }
-        }
-        for line in tasks.lines_after(0, 100_000).await.unwrap() {
-            if let Some(key) = line_keys.get(&(line.task.key(), line.line.text.clone())) {
-                refs.insert(key.clone(), format!("{}@{}", line.task.key(), line.id));
+                refs.insert(line.key.clone(), format!("chat:{}", msg.id.get()));
             }
         }
 

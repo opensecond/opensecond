@@ -10,8 +10,10 @@
 //! listed (seen before), so it can be turned back on.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
 use opensecond_api as api;
 use opensecond_core::Clock;
 use opensecond_db::{DbError, SettingKey, SettingStore};
@@ -23,7 +25,40 @@ use crate::services::activity::ActivityLog;
 use crate::services::runner_api::Verb;
 use crate::services::runners::{RunnerService, text};
 use crate::services::threads::ThreadService;
-use crate::services::workers_view::AssistantTasks;
+
+/// The assistant's own session: its background tasks (its background agents and commands)
+/// and its MCP servers.
+pub trait AssistantTasks: fmt::Debug + Send + Sync {
+    /// Stops the background task `id`; `false` when none runs by that id.
+    fn stop<'a>(&'a self, id: &'a str) -> BoxFuture<'a, bool>;
+
+    /// The main room's MCP servers as its open session sees them now (`[{ name, status,
+    /// error, scope, config }]`); `None` when it isn't open.
+    fn mcp_status(&self) -> BoxFuture<'_, Option<Vec<Value>>> {
+        Box::pin(async { None })
+    }
+
+    /// Reconnects the MCP server `name` in the open session.
+    fn reconnect<'a>(&'a self, _name: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Err("the assistant's session isn't open right now".to_owned()) })
+    }
+
+    /// The servers or skills turned on or off: the rooms restart with the new settings once
+    /// their turn is over.
+    fn reload<'a>(&'a self, _why: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// No live assistant CLI session: background task stops return `false` and MCP status is `None`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoAssistantTasks;
+
+impl AssistantTasks for NoAssistantTasks {
+    fn stop<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+}
 
 /// `POST /api/switches`'s body, read leniently: a missing or unusable value is refused by
 /// [`SwitchService::act`], saying what.

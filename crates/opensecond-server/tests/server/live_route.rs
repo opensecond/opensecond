@@ -709,139 +709,6 @@ async fn buffered_v5_emits_sanitized_thinking_steps_and_scrubs_raw_tool_events()
     assert!(saw_idle);
 }
 
-async fn seed_thread_with_plan(app: &TestApp) -> (opensecond_core::task::TaskId, RoomId) {
-    use opensecond_core::task::Who;
-    use opensecond_core::task::plan::{NewStep, StepState};
-
-    let created = app
-        .state
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "Venue comparison".to_owned(),
-                thread: Some(opensecond_db::NewTaskThread {
-                    parent: RoomId::MAIN,
-                    anchor: None,
-                    name: None,
-                }),
-                ..opensecond_db::NewTask::default()
-            },
-            Who::Person,
-        )
-        .await
-        .unwrap();
-    let room = app
-        .state
-        .rooms()
-        .store()
-        .of_task(created.id)
-        .await
-        .unwrap()
-        .expect("task thread room")
-        .id;
-    let plan = vec![
-        NewStep {
-            title: "Reviewed launch brief".to_owned(),
-            state: Some(StepState::Done),
-            ..NewStep::default()
-        },
-        NewStep {
-            title: "Check venue budget".to_owned(),
-            state: Some(StepState::Doing),
-            ..NewStep::default()
-        },
-        NewStep {
-            title: "Reading fact_set.json".to_owned(),
-            state: Some(StepState::Todo),
-            ..NewStep::default()
-        },
-    ];
-    app.state
-        .tasks()
-        .set_plan(created.id, plan, None, Who::Assistant)
-        .await
-        .unwrap();
-    (created.id, room)
-}
-
-#[tokio::test]
-async fn task_plan_updates_sync_plain_thinking_steps_into_active_thread_stream() {
-    use opensecond_api::live::{LiveSnapshot, ThinkingStepState, TurnEndReason};
-    use opensecond_api::time::Timestamp;
-    use opensecond_core::task::Who;
-    use opensecond_core::task::plan::{Edit, StepRef, StepState};
-
-    let app = TestApp::with_dependencies(
-        opensecond_server::config::AuthMode::Enforce,
-        |dependencies, _| opensecond_server::app::Dependencies {
-            task_plans: true,
-            ..dependencies
-        },
-    )
-    .await;
-    let session = app.sign_in().await;
-    let (task_id, room) = seed_thread_with_plan(&app).await;
-    // Updating a plan must NOT flip an idle room into working.
-    assert!(app.state.live().now(room).is_none());
-
-    let turn = app.state.live().begin_turn(
-        room,
-        Timestamp::from("2026-12-24T12:10:00Z".to_owned()),
-        None,
-    );
-    let mut v5 = open(
-        &app,
-        Call::get(&format!("/api/live?room={}&v=5", room.get())).token(&session),
-    )
-    .await;
-    let (ev, json) = v5.next_named().await;
-    assert_eq!(ev.as_deref(), Some("snapshot"));
-    assert!(!json.contains("fact_set.json"), "{json}");
-    let snap: LiveSnapshot = serde_json::from_str(&json).unwrap();
-    let initial_steps = snap.live.expect("live turn").thinking_steps;
-    assert_eq!(initial_steps.len(), 2);
-    assert_eq!(
-        (initial_steps[0].label.as_str(), &initial_steps[0].state),
-        ("Reviewed launch brief", &ThinkingStepState::Done)
-    );
-    assert_eq!(
-        (initial_steps[1].label.as_str(), &initial_steps[1].state),
-        ("Check venue budget", &ThinkingStepState::Doing)
-    );
-
-    let edit = Edit {
-        step: Some(StepRef::Id(2)),
-        state: Some(StepState::Done),
-        ..Edit::default()
-    };
-    app.state
-        .tasks()
-        .edit_plan(task_id, edit, None, Who::Assistant)
-        .await
-        .unwrap();
-
-    let mut saw_done = false;
-    for _ in 0..8 {
-        let (name, data) = v5.next_named().await;
-        if name.as_deref() == Some("typing") {
-            let frame: opensecond_api::live::LiveTypingEvent = serde_json::from_str(&data).unwrap();
-            if frame
-                .thinking_steps
-                .iter()
-                .any(|s| s.label == "Check venue budget" && s.state == ThinkingStepState::Done)
-            {
-                saw_done = true;
-                break;
-            }
-        }
-    }
-    assert!(saw_done, "expected updated typing thinkingSteps");
-
-    app.state
-        .live()
-        .end_turn(room, Some(turn), TurnEndReason::Replied, None);
-}
-
 #[tokio::test]
 pub(crate) async fn multiplexed_home_sse_updates_focus_room_and_rejects_invalid_or_unknown_streams()
 {
@@ -1227,7 +1094,6 @@ async fn multiplexed_home_sse_respects_buffered_delivery_and_emits_typing_cadenc
 #[tokio::test]
 async fn multiplexed_home_sse_forwards_workspace_broadcasts() {
     use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalState, ApprovalsEvent};
-    use opensecond_api::goals::{GOALS_EVENT, GoalsEvent};
     use opensecond_api::ids::ApprovalId;
     use opensecond_api::onboarding::{
         ONBOARDING_CHANGED_EVENT, OnboardingChangedEvent, OnboardingStage,
@@ -1255,7 +1121,6 @@ async fn multiplexed_home_sse_forwards_workspace_broadcasts() {
         state: ApprovalState::Pending,
         pending: 2,
     });
-    app.state.plan().announce(Some(7), "set");
     app.state
         .live()
         .publish_onboarding_changed(OnboardingChangedEvent {
@@ -1284,10 +1149,9 @@ async fn multiplexed_home_sse_forwards_workspace_broadcasts() {
         });
 
     let mut saw_approvals = false;
-    let mut saw_goals = false;
     let mut saw_onboarding = false;
     let mut saw_provisioning = false;
-    while !(saw_approvals && saw_goals && saw_onboarding && saw_provisioning) {
+    while !(saw_approvals && saw_onboarding && saw_provisioning) {
         let (name, data) = stream.next_named().await;
         match name.as_deref() {
             Some(APPROVALS_EVENT) => {
@@ -1295,11 +1159,6 @@ async fn multiplexed_home_sse_forwards_workspace_broadcasts() {
                 assert_eq!(ev.id, ApprovalId::new(9));
                 assert_eq!(ev.pending, 2);
                 saw_approvals = true;
-            }
-            Some(GOALS_EVENT) => {
-                let ev: GoalsEvent = serde_json::from_str(&data).unwrap();
-                assert_eq!(ev.change, "set");
-                saw_goals = true;
             }
             Some(ONBOARDING_CHANGED_EVENT) => {
                 let ev: OnboardingChangedEvent = serde_json::from_str(&data).unwrap();

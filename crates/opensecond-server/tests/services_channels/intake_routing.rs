@@ -14,7 +14,6 @@ use opensecond_core::RoomId;
 use opensecond_core::messaging::mail::MailMessage;
 use opensecond_core::messaging::slack::SlackMessage;
 use opensecond_core::scope::Visibility;
-use opensecond_core::task::board::ProjectChange;
 use opensecond_db::{Database, NewChannel, NewSpace, StoredConnectorRouting};
 use opensecond_server::services::connections::catalog::Source;
 use opensecond_server::services::messaging::router::{INTAKE_PRIVACY, IntakePrivacyConfig};
@@ -158,25 +157,9 @@ async fn space_bound_slack_and_connector_routed_gmail_skip_main() {
 
     let eng_room = seed_acme_eng_channel(&db, now).await;
 
-    let project_id = db
-        .projects()
-        .set(
-            None,
-            ProjectChange {
-                name: Some("q1-ops".to_owned()),
-                ..ProjectChange::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
-    let q1_room = db
-        .rooms()
-        .create_owner("Q1 Ops", Some(project_id), now)
-        .await
-        .unwrap();
+    let q1_room = db.rooms().create_owner("Q1 Ops", None, now).await.unwrap();
     let mut project_defaults = BTreeMap::new();
-    project_defaults.insert("q1-ops".to_owned(), "gmail:work".to_owned());
+    project_defaults.insert("Q1 Ops".to_owned(), "gmail:work".to_owned());
     db.connections()
         .put_connector_routing(
             &StoredConnectorRouting {

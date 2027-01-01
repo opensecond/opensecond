@@ -6,10 +6,10 @@ use opensecond_core::agents::{Agent, AgentId, AgentPrincipalKind};
 use opensecond_core::scope::{
     AgentMode, LanePolicy, MemoryPartition, RosterEntry, ScopeRole, Visibility,
 };
-use opensecond_core::task::Who;
+use opensecond_core::task::ThreadAssignee;
 use opensecond_core::tree::Budget;
 use opensecond_core::{RoomId, SpaceId};
-use opensecond_db::{Database, NewChannel, NewExternal, NewSpace, NewTask};
+use opensecond_db::{Database, NewBoundedThread, NewChannel, NewExternal, NewSpace};
 
 use crate::common::TestApp;
 
@@ -106,21 +106,22 @@ async fn private_and_guest_scopes_never_leak_into_wider_audiences() {
             .is_err()
     );
 
-    // A Task under the public room reads its parent until a guest joins it.
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Fix the API".to_owned(),
-                room: Some(public.id),
-                ..NewTask::default()
+    // A bounded thread under the public room reads its parent until a guest joins it.
+    let scope = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: public.id,
+                anchor: None,
+                name: "Fix the API".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             now,
         )
         .await
-        .unwrap();
-    let scope = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+        .unwrap()
+        .id;
     let before = nodes
         .assemble_start_context(scope, Budget::default())
         .await

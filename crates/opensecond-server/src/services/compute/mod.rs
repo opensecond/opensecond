@@ -1793,8 +1793,8 @@ impl ComputeService {
         Ok(self
             .parts
             .db
-            .tasks()
-            .space_of_room(room_id)
+            .rooms()
+            .space_of(room_id)
             .await?
             .unwrap_or(SpaceId::PERSONAL))
     }
@@ -2525,13 +2525,11 @@ mod tests {
     use super::*;
     use crate::services::activity::ActivityLog;
     use crate::services::coding_app::NoCodingApp;
-    use crate::services::plan::PlanService;
     use crate::services::pools::{LivePools, PoolParts};
     use crate::services::private::PrivatePaths;
     use crate::services::providers::ProviderParts;
     use crate::services::runner_api::{ByteStream, RunnerApi, RunnerError, Verb};
     use crate::services::runners::RunnerParts;
-    use crate::services::tasks::{ArtifactFiles, NoWorkers, TaskParts, TaskService, Thumbnailer};
     use crate::services::threads::ThreadService;
     use crate::services::transfer::{Roots, TransferParts, TransferService};
 
@@ -2541,20 +2539,6 @@ mod tests {
     impl Clock for FixedClock {
         fn now(&self) -> Timestamp {
             self.0
-        }
-    }
-
-    #[derive(Debug)]
-    struct NoThumbs;
-
-    impl Thumbnailer for NoThumbs {
-        fn make<'a>(
-            &'a self,
-            _: &'a Path,
-            _: &'a Path,
-            _: bool,
-        ) -> BoxFuture<'a, Result<(), String>> {
-            Box::pin(async { Err("none".to_owned()) })
         }
     }
 
@@ -2622,23 +2606,6 @@ mod tests {
         let api: Arc<dyn RunnerApi> = Arc::new(EmptyRunner);
         let activity = ActivityLog::new(db.clone(), Arc::clone(&clock));
         let threads = ThreadService::new(db.threads(), Arc::clone(&clock), Arc::new(NoCodingApp));
-        let plan = PlanService::new(db.settings(), db.log(), Arc::clone(&clock));
-        let tasks = TaskService::new(TaskParts {
-            db: db.clone(),
-            clock: Arc::clone(&clock),
-            zone: jiff::tz::TimeZone::UTC,
-            plan,
-            activity: activity.clone(),
-            files: ArtifactFiles::new(
-                None,
-                Path::new("/tmp"),
-                PathBuf::from("/tmp/thumbs"),
-                Arc::new(NoThumbs),
-            ),
-            workers: Arc::new(NoWorkers),
-            task_plans: false,
-            stall_after: jiff::SignedDuration::from_hours(1),
-        });
         let transfer = TransferService::new(TransferParts {
             api: Arc::clone(&api),
             pulls: db.pulls(),
@@ -2659,7 +2626,7 @@ mod tests {
             activity,
             transfer,
             clock: Arc::clone(&clock),
-            tasks,
+            task_plans: false,
         });
         let make_providers = || {
             ProviderService::new(ProviderParts {

@@ -699,9 +699,9 @@ pub(super) async fn post_dm(
         let tid = crate::convert::room_from_api(detail.summary.id);
         if spin.assign_to_self {
             let assignee = opensecond_core::task::ThreadAssignee::Agent(agent_id.clone());
-            app.tasks()
+            app.rooms()
                 .store()
-                .assign_thread(tid, &assignee, app.clock().now())
+                .assign_bounded_thread(tid, &assignee, app.clock().now())
                 .await
                 .map_err(|e| Failure::Agents(AgentServiceError::Refused(e.to_string())))?;
         }

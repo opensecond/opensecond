@@ -141,13 +141,13 @@ impl AgentStore {
         use sea_orm::QuerySelect as _;
         use std::collections::BTreeSet;
 
-        use crate::entity::{room, thread_work};
+        use crate::entity::{room, room_thread};
 
         let mut seen = BTreeSet::new();
-        let assigned: Vec<i64> = thread_work::Entity::find()
-            .filter(thread_work::Column::AssigneeAgentId.eq(agent.as_str()))
+        let assigned: Vec<i64> = room_thread::Entity::find()
+            .filter(room_thread::Column::AssigneeAgentId.eq(agent.as_str()))
             .select_only()
-            .column(thread_work::Column::RoomId)
+            .column(room_thread::Column::RoomId)
             .into_tuple()
             .all(&self.conn)
             .await?;

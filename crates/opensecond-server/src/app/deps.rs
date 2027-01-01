@@ -24,8 +24,6 @@ use crate::services::recall::{Embedder, NoEmbedder, RecallReranker};
 use crate::services::runner_api::{NoRunners, RunnerApi};
 use crate::services::scheduled::ScheduleSource;
 use crate::services::talk::{Assistant, Silent};
-use crate::services::tasks::{Ffmpeg, TaskWorkers, Thumbnailer};
-use crate::services::workers_view::{AssistantTasks, NoWorkers as NoWorkerViews, WorkerSessions};
 use opensecond_plugin_hands::mac::{MacHelper, NoMacHelper};
 
 /// What the services are built from, besides the database: the dependencies a test swaps.
@@ -53,23 +51,15 @@ pub struct Dependencies {
     pub mac: Arc<dyn MacHelper>,
     /// The coding-thread app on the person's machines.
     pub coding_app: Arc<dyn CodingThreadApp>,
-    /// The workers' area: a worker started on a task, or stopped (`None` uses the unified
-    /// runner dispatcher).
-    pub workers: Option<Arc<dyn TaskWorkers>>,
     /// The server's time zone: days, the week, deadlines, routines and quiet hours are its.
     pub zone: jiff::tz::TimeZone,
     /// The server user's home: a task's files may come from under it, and files sent to a
     /// runner may be in it.
     pub home: Option<PathBuf>,
-    /// What makes the thumbnails of a task's pictures and videos.
-    pub thumbnailer: Arc<dyn Thumbnailer>,
     /// Tasks carry plans: shown in the state and on task pages, written with the plan tools,
     /// asked for in the agents' briefs (off by default).
     pub task_plans: bool,
-    /// With plans: how long a task sits between turns, nothing run, before it is stalled and
-    /// its assistant is woken for it.
-    pub stall_after: jiff::SignedDuration,
-    /// The key a program on this machine hands the assistant a job with (`POST /api/tasks`);
+    /// The key a program on this machine hands the assistant a job with;
     /// none: no program can.
     pub program_key: Option<String>,
     /// What the Scheduled page lists, besides what the server schedules itself.
@@ -89,13 +79,6 @@ pub struct Dependencies {
     /// for one listening on every address), without a final `/`: the base of the MCP URLs they
     /// are given, the runners' sessions' one too.
     pub local_url: String,
-    /// The assistant's workers, as the sessions `w-<task>` show them, when no worker runtime
-    /// runs (no agent CLI is configured): `NoWorkers` by default. With one, the workers are
-    /// shown by the workers service itself.
-    pub worker_sessions: Arc<dyn WorkerSessions>,
-    /// The assistant's own background tasks (`stopTask`): the agent runtime's, `NoWorkers`
-    /// (the default) for the silent assistant.
-    pub assistant_tasks: Arc<dyn AssistantTasks>,
     /// The files the server keeps keys and tokens in besides its secrets folder (the
     /// configured token and key files): never sent to a runner's machine. The database, its
     /// journals and the machine's key beside it are added to them.
@@ -225,12 +208,9 @@ impl Default for Dependencies {
             public_url: "http://127.0.0.1:18990".to_owned(),
             mac: Arc::new(NoMacHelper),
             coding_app: Arc::new(NoCodingApp),
-            workers: None,
             zone: jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC),
             home: std::env::var_os("HOME").map(PathBuf::from),
-            thumbnailer: Arc::new(Ffmpeg::new(PathBuf::from("ffmpeg"))),
             task_plans: false,
-            stall_after: opensecond_core::task::live::STALL_AFTER,
             program_key: None,
             schedule: Vec::new(),
             embedder: Arc::new(NoEmbedder),
@@ -239,8 +219,6 @@ impl Default for Dependencies {
             runners: Arc::new(NoRunners),
             runner_mcp: None,
             local_url: "http://127.0.0.1:18990".to_owned(),
-            worker_sessions: Arc::new(NoWorkerViews),
-            assistant_tasks: Arc::new(NoWorkerViews),
             private_files: Vec::new(),
             personal: PersonalDependencies::default(),
             messaging: MessagingDeps::default(),

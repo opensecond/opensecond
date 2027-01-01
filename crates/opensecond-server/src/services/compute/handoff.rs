@@ -281,27 +281,29 @@ impl super::ComputeService {
         worktree: Option<GitWorktreeSnapshot>,
         extra_secrets: &[String],
     ) -> Result<HandoffDirective, ComputeError> {
-        let plan_steps: Vec<PlanStepSnapshot> = match self.db().tasks().plan(task.id).await? {
-            Some(stored) => stored
-                .steps
-                .into_iter()
-                .map(|step| PlanStepSnapshot {
-                    step_id: i64::from(step.id),
-                    title: step.title,
-                    status: step.state.as_str().to_owned(),
-                })
-                .collect(),
-            None => Vec::new(),
-        };
-
-        let history = self.db().tasks().history(task.id).await?;
-        let mut recent_notes: Vec<String> = history
-            .into_iter()
-            .rev()
-            .take(12)
-            .map(|line| format!("{}: {}", line.who.as_str(), line.text))
-            .collect();
-        recent_notes.reverse();
+        let plan_steps: Vec<PlanStepSnapshot> = Vec::new();
+        let recent_notes: Vec<String> =
+            if let Some(room) = self.db().rooms().of_task(task.id).await? {
+                self.db()
+                    .messages()
+                    .page(room.id, opensecond_core::message::HistoryQuery::default())
+                    .await?
+                    .into_iter()
+                    .rev()
+                    .take(12)
+                    .rev()
+                    .map(|m| {
+                        let who = match m.author {
+                            opensecond_core::message::Author::User => "user",
+                            opensecond_core::message::Author::Assistant => "assistant",
+                            opensecond_core::message::Author::Event => "event",
+                        };
+                        format!("{who}: {}", m.text)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
         let ctx = HandoffContext {
             task_id: task.id.get(),

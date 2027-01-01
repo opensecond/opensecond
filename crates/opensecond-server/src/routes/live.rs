@@ -11,7 +11,6 @@ use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use opensecond_api::approvals::{APPROVALS_EVENT, ApprovalsEvent};
 use opensecond_api::error::ErrorBody;
-use opensecond_api::goals::GOALS_EVENT;
 use opensecond_api::live::{
     DELTA_EVENT, LIVE_STREAM_V3, LIVE_STREAM_V4, Live, LiveDelta, LiveEvent, LiveFocusReply,
     LiveFocusRequest, LivePlanStatus, LiveSnapshot, LiveStepEvent, LiveStepStatus,
@@ -25,7 +24,6 @@ use opensecond_api::provisioning::PROVISIONING_EVENT;
 use opensecond_api::room_context::{ROOM_CONTEXT_EVENT, RoomContextEvent};
 use opensecond_api::room_notifications::{ROOM_NOTIFICATIONS_EVENT, RoomNotificationsEvent};
 use opensecond_api::rooms::{ROOMS_EVENT, RoomsEvent};
-use opensecond_api::task_live::{TASK_LIVE_EVENT, TaskLiveEvent};
 use opensecond_core::live_delivery::{
     BufferedRelayTracker, DeliveryMode, SeedTurn, ThinkingStepFrame, ThinkingStepPhase,
     TypingFrame, TypingPlanProgress, resolve_live_stream,
@@ -279,16 +277,15 @@ pub(super) async fn live(
                 } else {
                     None
                 };
-                // Subscribe before returning HTTP 200 (and before awaiting DB task steps) so
-                // events published immediately after connecting are never dropped.
+                // Subscribe before returning HTTP 200 so events published immediately after
+                // connecting are never dropped.
                 let initial_room_sub = if let Some(room) = initial_focus {
                     let (snap, sub) = app.live().subscribe_v2(room);
-                    let task_steps = app.tasks().thinking_steps_for_room(room).await;
                     Some(InitialRoomSubscription {
                         room,
                         snapshot: snap,
                         receiver: sub,
-                        task_steps,
+                        task_steps: Vec::new(),
                     })
                 } else {
                     None
@@ -296,7 +293,6 @@ pub(super) async fn live(
                 let workspace_broadcasts = matches!(access_scope, SyncAccessScope::OwnerWorkspace)
                     .then(|| HomeWorkspaceBroadcasts {
                         approvals: app.approvals().events().subscribe(),
-                        goals: app.plan().events().subscribe(),
                         onboarding: app.live().subscribe_onboarding_changed(),
                         provisioning: app.live().subscribe_provisioning_progress(),
                         plugin_events: app.live().subscribe_plugin_events(),
@@ -306,7 +302,6 @@ pub(super) async fn live(
                     rx,
                     scope: access_scope,
                     hub: app.live().clone(),
-                    tasks: app.tasks().clone(),
                     focus_guard: guard,
                     focus_rx,
                     initial_focus,
@@ -336,7 +331,10 @@ pub(super) async fn live(
         Err(ApiError::DeviceRequired) => match app.auth_mode() {
             crate::config::AuthMode::Enforce => return ApiError::SignInRequired.into_response(),
             crate::config::AuthMode::Report => {
-                app.report_log().note(None, uri.path());
+                tracing::info!(
+                    path = %uri.path(),
+                    "report mode: a request had no session; enforcing would refuse it"
+                );
                 None
             }
         },
@@ -433,23 +431,8 @@ pub(super) async fn live(
         live_and_context,
         room_list_events(app.rooms().events().subscribe(), app.stopping().clone()),
     );
-    let live_rooms_and_tasks = futures_util::stream::select(
-        live_and_rooms,
-        task_live_events(
-            app.tasks().live_events().subscribe(),
-            app.stopping().clone(),
-        ),
-    );
-    let live_rooms_tasks_and_goals = futures_util::stream::select(
-        live_rooms_and_tasks,
-        broadcast_json_events(
-            app.plan().events().subscribe(),
-            GOALS_EVENT,
-            app.stopping().clone(),
-        ),
-    );
     let live_with_plugins = futures_util::stream::select(
-        live_rooms_tasks_and_goals,
+        live_and_rooms,
         broadcast_json_events(
             app.live().subscribe_plugin_events(),
             opensecond_api::plugins::PLUGIN_EVENT,
@@ -498,7 +481,7 @@ async fn build_live_stream(
     access_scope: &SyncAccessScope,
     sse_compress: Option<SseCompressMode>,
 ) -> std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> {
-    let initial_task_steps = app.tasks().thinking_steps_for_room(room).await;
+    let initial_task_steps = Vec::new();
     match resolved {
         Some(resolved) if resolved.buffered => {
             let default_agent_name = default_agent_name(app).await;
@@ -907,7 +890,6 @@ pub(super) async fn focus(
 
 struct HomeWorkspaceBroadcasts {
     approvals: watch::Receiver<Option<ApprovalsEvent>>,
-    goals: broadcast::Receiver<opensecond_api::goals::GoalsEvent>,
     onboarding: broadcast::Receiver<opensecond_api::onboarding::OnboardingChangedEvent>,
     provisioning: broadcast::Receiver<opensecond_api::provisioning::ProvisionProgressEvent>,
     plugin_events: broadcast::Receiver<opensecond_api::plugins::PluginLiveEvent>,
@@ -960,7 +942,6 @@ struct MultiplexedHomeConfig {
     rx: broadcast::Receiver<SyncLiveEvent>,
     scope: SyncAccessScope,
     hub: LiveHub,
-    tasks: crate::services::tasks::TaskService,
     focus_guard: crate::services::live::HomeFocusGuard,
     focus_rx: watch::Receiver<Option<RoomId>>,
     initial_focus: Option<RoomId>,
@@ -1298,7 +1279,6 @@ fn multiplexed_home_stream(
         mut rx,
         scope,
         hub,
-        tasks,
         focus_guard,
         mut focus_rx,
         initial_focus,
@@ -1410,9 +1390,7 @@ fn multiplexed_home_stream(
                         fallback_task_steps.clear();
                         room_rx = None;
                         if let Some(r) = current_focus.filter(|r| scope.allows_room(*r)) {
-                            // Subscribe BEFORE reading task thinking steps so no room event is lost.
                             let (initial_snap, sub) = hub.subscribe_v2(r);
-                            fallback_task_steps = tasks.thinking_steps_for_room(r).await;
                             room_rx = Some(sub);
                             if !emit_focused_snapshot(
                                 initial_snap,
@@ -1508,12 +1486,8 @@ fn multiplexed_home_stream(
     };
     let with_approvals =
         futures_util::stream::select(core, approval_events(Some(ws.approvals), stopping.clone()));
-    let with_goals = futures_util::stream::select(
-        with_approvals,
-        broadcast_json_events(ws.goals, GOALS_EVENT, stopping.clone()),
-    );
     let with_onboarding = futures_util::stream::select(
-        with_goals,
+        with_approvals,
         broadcast_json_events(ws.onboarding, ONBOARDING_CHANGED_EVENT, stopping.clone()),
     );
     let with_provisioning = futures_util::stream::select(
@@ -2237,15 +2211,6 @@ fn room_list_events(
     stopping: CancellationToken,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     broadcast_json_events(receiver, ROOMS_EVENT, stopping)
-}
-
-/// Each live task state update sent from now on, as a `task_live` SSE event, until the channel
-/// closes or `stopping` is cancelled.
-fn task_live_events(
-    receiver: broadcast::Receiver<TaskLiveEvent>,
-    stopping: CancellationToken,
-) -> impl Stream<Item = Result<Event, Infallible>> {
-    broadcast_json_events(receiver, TASK_LIVE_EVENT, stopping)
 }
 
 /// The `data:` line of `event`: its JSON on one line.

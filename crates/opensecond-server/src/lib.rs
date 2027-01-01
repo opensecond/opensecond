@@ -75,9 +75,6 @@ use services::runners::TICK_EVERY;
 use services::threads::POLL_EVERY;
 use services::voice::{self, OpenAiConfig, OpenAiVoice, VoiceConfig};
 
-/// How often the tasks' tick runs: paused projects come back, stale asks are checked again.
-const TASKS_TICK: Duration = Duration::from_mins(5);
-
 /// How often approvals that are due expire.
 const APPROVALS_TICK: Duration = Duration::from_mins(1);
 
@@ -233,11 +230,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     if let Err(err) = state.execution_tokens().hydrate_from_db().await {
         tracing::warn!(%err, "failed to hydrate execution token leases");
     }
-    if let Err(err) =
-        close_stale::reconcile_on_startup(&db, state.tasks().workers(), state.clock().now()).await
-    {
-        tracing::warn!(%err, "startup stale-run reconciliation failed");
-    }
     if let Err(err) = state.delegation().sweep_recovery().await {
         tracing::warn!(%err, "initial delegation recovery sweep failed");
     }
@@ -268,7 +260,7 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     state.runner_pairing().load().await?;
     tracing::info!(push = state.push().ready().await, "push services");
     // The coding-thread app's threads are polled by the wake rule, so a followed thread's end
-    // wakes Main (a runner session's end wakes its task's project room: TaskService).
+    // wakes Main.
     let collecting = state
         .messaging()
         .cloned()
@@ -288,12 +280,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     let prepping = state.meeting_prep().cloned().map(|mp| {
         tokio::spawn(mp.keep_ticking(services::meeting_prep::TICK, state.stopping().clone()))
     });
-    let ticking = tokio::spawn(
-        state
-            .tasks()
-            .clone()
-            .keep_ticking(TASKS_TICK, state.stopping().clone()),
-    );
     let indexing = state
         .recall()
         .cloned()
@@ -338,11 +324,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .clone()
             .keep_pruning(services::sync::SYNC_PRUNE_EVERY, state.stopping().clone()),
     );
-    let sweeping_start_deadlines =
-        tokio::spawn(state.tasks().clone().keep_sweeping_start_deadlines(
-            services::tasks::START_DEADLINE_SWEEP_EVERY,
-            state.stopping().clone(),
-        ));
     let live_ticks = state
         .live_calls()
         .cloned()
@@ -423,12 +404,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
              use it only behind a network that already limits who can connect"
         );
     }
-    // Every task owns a bounded Scope (ADR 0045): tasks made before that get theirs now.
-    match state.tasks().ensure_all_scopes().await {
-        Ok(0) => {}
-        Ok(made) => tracing::info!(made, "gave the tasks made before Scopes their own"),
-        Err(error) => tracing::error!(%error, "the older tasks' Scopes weren't made"),
-    }
     match state.talk().replay().await {
         Ok(0) => {}
         Ok(rooms) => tracing::info!(rooms, "answering again what the last stop cut off"),
@@ -454,7 +429,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     .await;
     served.map_err(RunError::Serve)?;
     polling.abort();
-    ticking.abort();
     waking.abort();
     if let Some(task) = prepping {
         task.abort();
@@ -484,7 +458,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     sweeping_delegations.abort();
     sweeping_leases.abort();
     pruning_sync.abort();
-    sweeping_start_deadlines.abort();
     if let Some(task) = collecting {
         task.abort();
     }
@@ -562,8 +535,7 @@ async fn dependencies(
         .filter(|key| !key.is_empty()),
         None => None,
     };
-    let (assistant, assistant_tasks, ember_models) =
-        assistant(config, db, &clock, bridge.as_ref())?;
+    let (assistant, ember_models) = assistant(config, db, &clock, bridge.as_ref())?;
     let zone = time_zone(config.time_zone.as_deref());
     let voice = Arc::new(openai_voice(config, http.clone()));
     let ember_lite =
@@ -580,9 +552,7 @@ async fn dependencies(
         clock,
         push,
         program_key,
-        thumbnailer: Arc::new(services::tasks::Ffmpeg::new(config.tasks.ffmpeg.clone())),
         task_plans: config.tasks.task_plans,
-        stall_after: config.tasks.stall_after(),
         schedule: vec![Arc::new(services::scheduled::SystemdTimers)],
         secrets_dir: config.secrets_dir.clone(),
         public_url: config.link_base(),
@@ -592,7 +562,6 @@ async fn dependencies(
             config.coding_app_tokens.clone(),
         )?),
         assistant,
-        assistant_tasks,
         zone: zone.clone(),
         embedder: match &config.recall.embed_url {
             Some(url) => Arc::new(HttpEmbedder::new(
@@ -884,10 +853,9 @@ fn guard_deps(
     }
 }
 
-/// The assistant, and its background tasks.
+/// The assistant and its configured model choices.
 type Runtime = (
     Arc<dyn services::talk::Assistant>,
-    Arc<dyn services::workers_view::AssistantTasks>,
     Option<services::ember_model::EmberModels>,
 );
 
@@ -896,8 +864,7 @@ fn permission_override(config: &ServeConfig) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The assistant `config` names, with its background tasks: the agent CLI's sessions, or the
-/// silent one (no tasks) without a command.
+/// The assistant `config` names: the agent CLI's sessions, or the silent one without a command.
 fn assistant(
     config: &ServeConfig,
     db: &Database,
@@ -907,11 +874,7 @@ fn assistant(
     let agent = &config.agent;
     let Some(command) = &agent.command else {
         tracing::info!("no agent command is configured: the assistant answers nothing");
-        return Ok((
-            Arc::new(services::talk::Silent),
-            Arc::new(services::workers_view::NoWorkers),
-            None,
-        ));
+        return Ok((Arc::new(services::talk::Silent), None));
     };
     let prompt = match &agent.prompt_file {
         Some(path) => {
@@ -953,11 +916,6 @@ fn assistant(
             db.rooms(),
             Arc::clone(clock),
         )
-        .with_jobs(services::plan::PlanService::new(
-            db.settings(),
-            db.log(),
-            Arc::clone(clock),
-        ))
         .with_rules(services::learning::build_learning_service(
             db.corrections(),
             db.settings(),
@@ -971,13 +929,11 @@ fn assistant(
                 db.events(),
                 None,
             ),
-            db.projects(),
             Arc::clone(clock),
             time_zone(config.time_zone.as_deref()),
         ))
         .with_usage(db.usage())
         .with_ledger(db.prefix_ledger())
-        .with_tasks(db.tasks())
         .with_provider(agent_provider(config, db, bridge))
         .with_agents(services::claude::AgentRooms::new(
             db.agents(),
@@ -989,7 +945,7 @@ fn assistant(
         )),
     );
     let (answers, models) = switch(config, db, clock, &runtime);
-    Ok((answers, runtime as _, Some(models)))
+    Ok((answers, Some(models)))
 }
 
 /// The assistant that answers each room on its model, over the agent CLI's `runtime` and the

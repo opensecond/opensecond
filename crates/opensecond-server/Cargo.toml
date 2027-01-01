@@ -26,7 +26,6 @@ opensecond-server-chat = { workspace = true }
 opensecond-server-foundation = { workspace = true }
 opensecond-server-infra = { workspace = true }
 opensecond-server-security = { workspace = true }
-opensecond-server-tasks = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 form_urlencoded = { workspace = true }
 flate2 = { workspace = true, features = ["rust_backend"] }

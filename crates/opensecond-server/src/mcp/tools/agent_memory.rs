@@ -1,9 +1,8 @@
 //! `facts`, `fact_set` and `fact_drop` for a configured agent: its own facts (category
-//! `agent-<id>`), which it keeps and forgets, and, read-only, the facts of the project it is
-//! scoped to. None of the owner's other facts.
+//! `agent-<id>`), which it keeps and forgets. None of the owner's other facts.
 
 use opensecond_core::agents::Agent;
-use opensecond_core::memory::facts::{CATEGORIES, Fact};
+use opensecond_core::memory::facts::Fact;
 use serde::{Deserialize, Serialize};
 
 use super::agent_set::calling_agent;
@@ -71,7 +70,7 @@ impl Tool for AgentFacts {
             .app
             .facts()
             .ok_or_else(|| ToolError::refused("Memory plugin is not available."))?;
-        let mut shown: Vec<AgentFact> = facts
+        let shown: Vec<AgentFact> = facts
             .facts(Some(&agent.id.facts_category()))
             .await
             .map_err(fact_error)?
@@ -87,31 +86,6 @@ impl Tool for AgentFacts {
             .unwrap_or(opensecond_core::memory::recall::ReadableScope::Denied);
         if scope.is_denied() {
             return Err(ToolError::refused("membership revoked for this room"));
-        }
-        let is_guest = scope.is_guest()
-            || ctx
-                .identity
-                .as_ref()
-                .is_some_and(opensecond_core::execution::ExecutionIdentity::is_guest);
-        if !is_guest {
-            let project = match agent.project {
-                Some(id) => ctx.app.tasks().project_name(id).await?,
-                None => None,
-            };
-            if let Some(project) = project {
-                shown.extend(
-                    facts
-                        .facts_in_space(None, Some(agent.home_space))
-                        .await
-                        .map_err(fact_error)?
-                        .into_iter()
-                        .filter(|fact| {
-                            CATEGORIES.contains(&fact.category.as_str())
-                                && fact.project.as_deref() == Some(project.as_str())
-                        })
-                        .map(|fact| AgentFact::of(fact, true)),
-                );
-            }
         }
         ToolOutput::json(&shown)
     }

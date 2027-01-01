@@ -1,6 +1,5 @@
 use opensecond_api::paths;
 use opensecond_core::RoomId;
-use opensecond_core::task::TaskId;
 use serde_json::{Value, json};
 
 use crate::common::{Call, TestApp, text};
@@ -175,9 +174,9 @@ async fn runner_mcp_exposes_node_tools_scoped_to_thread_room() {
     let work = create_room(&app, "Work").await;
     let _peer = create_room(&app, "Peer").await;
     let branched = branch_thread(&app, &session, work.id, "Run task", "Threaded task", false).await;
-    let threaded_task = TaskId::new(branched.task.get());
+    let threaded_room = RoomId::new(branched.room.get());
     let sid = "r-00de001122334455";
-    let runner_tok = app.issue_runner_token(threaded_task, sid, "box").await;
+    let runner_tok = app.issue_runner_token(threaded_room, sid, "box").await;
     let list_res = app
         .call(
             Call::post(paths::MCP_RUNNER)

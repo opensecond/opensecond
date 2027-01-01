@@ -5,7 +5,6 @@
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::agents::{AgentId, quote};
 use opensecond_core::message::{Author, preview};
-use opensecond_core::task::Status;
 use serde::{Deserialize, Serialize};
 
 use super::agent_set::calling_agent;
@@ -235,15 +234,7 @@ impl Tool for Agents {
                 continue;
             };
             let room = opensecond_core::RoomId::new(api_room.get());
-            let open_tasks = ctx
-                .app
-                .tasks()
-                .in_room(room)
-                .await?
-                .iter()
-                .filter(|task| !matches!(task.status, Status::Done | Status::Canceled))
-                .map(|task| format!("{} [{}] {}", task.key(), task.status.as_str(), task.title))
-                .collect();
+            let open_tasks = open_agent_threads(ctx, agent.id.as_str()).await?;
             states.push(AgentState {
                 id: agent.id.as_str().to_owned(),
                 name: agent.name.clone(),
@@ -300,6 +291,33 @@ impl Tool for Agents {
         };
         Ok(ToolOutput::text(format!("{state}\n\n{said}")))
     }
+}
+
+async fn open_agent_threads(ctx: &ToolContext, raw_id: &str) -> Result<Vec<String>, ToolError> {
+    let Ok(agent_id) = AgentId::parse(raw_id) else {
+        return Ok(Vec::new());
+    };
+    let store = ctx.app.rooms().store();
+    let thread_ids = store
+        .bounded_rooms_for_assignee(&agent_id, 50)
+        .await
+        .map_err(ToolError::failed)?;
+    if thread_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rooms = store
+        .get_many(&thread_ids)
+        .await
+        .map_err(ToolError::failed)?;
+    let metas = store
+        .thread_metas(&thread_ids)
+        .await
+        .map_err(ToolError::failed)?;
+    Ok(rooms
+        .into_iter()
+        .filter(|r| !r.is_archived() && metas.get(&r.id).is_none_or(|m| m.settled_at.is_none()))
+        .map(|r| format!("thread-{} {}", r.id.get(), r.name))
+        .collect())
 }
 
 /// Arguments for `agent_send`.

@@ -8,7 +8,7 @@ use opensecond_server::config::AuthMode;
 use opensecond_server::services::messaging::hooks::{Ask, Tasks};
 use serde_json::json;
 
-use crate::common::{Call, text};
+use crate::common::Call;
 use crate::messaging_fakes::Kit;
 use crate::slack::{connect, send_ann};
 
@@ -218,11 +218,8 @@ async fn the_same_text_to_the_same_chat_goes_once_whatever_ok_comes_later() {
 }
 
 #[tokio::test]
-async fn while_sign_in_is_only_reported_an_ok_takes_a_signed_in_device() {
-    use opensecond_api::paths;
-    use opensecond_core::task::{Status, Who};
-
-    let kit = &connect(Kit::with_auth(AuthMode::Report, |deps| deps.tasks = None).await).await;
+async fn while_sign_in_is_only_reported_whatsapp_requires_a_signed_in_device() {
+    let kit = &connect(Kit::with_auth(AuthMode::Report, |_| {}).await).await;
     assert_eq!(kit.app.call(Call::get("/api/whatsapp")).await.status, 401);
     let unsigned_switch = kit
         .app
@@ -235,58 +232,4 @@ async fn while_sign_in_is_only_reported_an_ok_takes_a_signed_in_device() {
         .call(Call::get("/api/whatsapp").token(&session))
         .await;
     assert_eq!(state.status, 200);
-
-    let task = kit
-        .app
-        .state
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "Write to Ann".to_owned(),
-                ..opensecond_db::NewTask::default()
-            },
-            Who::Person,
-        )
-        .await
-        .unwrap()
-        .id;
-    let send = |words: &'static str| async move {
-        let args = json!({ "chat": "slack:Acme:Ann", "text": words, "task_id": task.get() });
-        text(&kit.app.call_tool("slack_send", args).await).to_owned()
-    };
-    // A go in the chat could come from a request without a session: it doesn't count.
-    kit.oks.go_in_chat("See you at five", "ok1");
-    let first = send("See you at five").await;
-    assert!(first.starts_with(ASKED), "{first}");
-    assert_eq!(kit.oks.spent(), Vec::<String>::new());
-
-    kit.later(60);
-    let decide = json!({ "taskDecide": task.get(), "choice": "Send it" });
-    let unsigned = kit
-        .app
-        .call(Call::post(paths::SETTINGS).json(&decide))
-        .await;
-    assert_eq!(unsigned.status, 401, "{}", unsigned.text);
-    let tasks = kit.app.state.tasks();
-    assert_eq!(tasks.status_of(task).await.unwrap(), Some(Status::Waiting));
-    assert!(send("See you at five").await.starts_with("Still waiting"));
-    assert_eq!(kit.slack.calls("chat.postMessage").len(), 0);
-
-    let signed = kit
-        .app
-        .call(Call::post(paths::SETTINGS).token(&session).json(&decide))
-        .await;
-    assert_eq!(signed.status, 200);
-    let posted = send("See you at five").await;
-    assert!(
-        posted.starts_with("Sent to Ann") || posted.starts_with("Already sent to Ann"),
-        "{posted}"
-    );
-    for _ in 0..500 {
-        if !kit.slack.calls("chat.postMessage").is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert_eq!(kit.slack.calls("chat.postMessage").len(), 1);
 }

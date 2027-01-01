@@ -16,15 +16,36 @@ use jiff::Timestamp;
 use opensecond_core::RoomId;
 use opensecond_core::event::NewEvent;
 use opensecond_core::guard::send_tap as rules;
-use opensecond_core::task::{AskId, TaskChange, TaskId, Who};
+use opensecond_core::task::{AskId, TaskId};
+use opensecond_db::SettingKey;
+use serde::{Deserialize, Serialize};
 
 use opensecond_plugin_sdk::send_oks::{self, ChatOk, SendOks, TextOk};
 
 use super::{Guard, GuardError};
 use crate::services::messaging::guard::{Card, CardAnswer};
 
-pub(crate) use opensecond_server_tasks::tasks::send_result::RESULTS;
-pub use opensecond_server_tasks::tasks::send_result::SendResult;
+/// What the owner's tap came to, as the app shows it on the task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendResult {
+    /// `sending`, `sent`, `failed` or `canceled`.
+    pub state: String,
+    /// When.
+    pub at: String,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// `Slack` or `WhatsApp`.
+    #[serde(default)]
+    pub via: String,
+    /// Who it was for.
+    #[serde(default)]
+    pub to: String,
+}
+
+/// Setting key storing the most recent send-card tap outcome per task id.
+pub(crate) const RESULTS: SettingKey<BTreeMap<String, SendResult>> = SettingKey::new("sendTaps");
 
 impl Guard {
     /// What the owner's last tap on a task's send card came to.
@@ -100,18 +121,6 @@ impl Guard {
         let go = choice == "Send it" || rules::sends_it(choice);
         if !go && choice != "Cancel" {
             return Ok(false);
-        }
-        let change = TaskChange {
-            action: Some(None),
-            ..TaskChange::default()
-        };
-        if let Err(error) = self
-            .inner
-            .tasks
-            .update(task, change, Who::Person, None)
-            .await
-        {
-            tracing::debug!(%error, "the send card's task didn't change");
         }
         let now = self.now();
         self.set_result(
@@ -208,10 +217,6 @@ impl Guard {
             ),
             _ => {
                 let why = why.unwrap_or_default();
-                self.inner
-                    .tasks
-                    .note(task, Who::Assistant, &format!("Failed: {why}"), false)
-                    .await?;
                 format!(
                     "The owner tapped {choice} on {key}, but {what} didn't go out: {why} Tell them in one line; if they still want it, ask again."
                 )
@@ -338,53 +343,5 @@ impl SendOks for GuardOks {
             }
             self.also.close_card(task, question).await;
         })
-    }
-}
-
-/// The owner's answers on tasks, as the guard rails take them first: every tap is heard (their
-/// OK for the job, a text, a post, or their Stop), and a send card's Send it or Cancel is done
-/// there and then (the task's own handling stops there) when the ask answered is the one that
-/// shows the card.
-#[derive(Clone, Debug)]
-pub struct GuardAnswers(pub Guard);
-
-impl GuardAnswers {
-    /// The ask open on `task`, the one an answer now answers; none when none is.
-    async fn open_ask(&self, task: TaskId) -> Option<AskId> {
-        let open = matches!(self.0.task(task).await, Ok(Some(t)) if t.decision.is_some());
-        if !open {
-            return None;
-        }
-        self.0
-            .inner
-            .tasks
-            .last_ask(task)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "the task's open ask wasn't read");
-                None
-            })
-    }
-}
-
-impl crate::services::tasks::AnswerTaker for GuardAnswers {
-    fn decide<'a>(&'a self, task: TaskId, choice: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async move {
-            let ask = self.open_ask(task).await;
-            if let Err(error) = self.0.heard_tap(task, choice).await {
-                tracing::warn!(%error, "the owner's tap wasn't heard");
-            }
-            self.0
-                .tap_send(task, choice, ask)
-                .await
-                .unwrap_or_else(|error| {
-                    tracing::warn!(%error, "the owner's tap on a send card");
-                    false
-                })
-        })
-    }
-
-    fn message<'a>(&'a self, _task: TaskId, _text: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async { false })
     }
 }

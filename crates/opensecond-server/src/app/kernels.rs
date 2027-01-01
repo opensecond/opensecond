@@ -36,12 +36,10 @@ use crate::services::machines::MachineService;
 use crate::services::nodes::NodeService;
 use crate::services::notes::NoteService;
 use crate::services::pairing::PairingService;
-use crate::services::plan::PlanService;
 use crate::services::pools::PoolService;
 use crate::services::presence::Presence;
 use crate::services::push::PushService;
 use crate::services::push::live_activity::LiveActivityService;
-use crate::services::report::ReportLog;
 use crate::services::rooms::RoomsService;
 use crate::services::runner_dispatch::RunnerTaskDispatcher;
 use crate::services::runner_links::RunnerLinks;
@@ -54,13 +52,10 @@ use crate::services::setup::SetupService;
 use crate::services::state::StateService;
 use crate::services::switches::SwitchService;
 use crate::services::talk::TalkService;
-use crate::services::task_threads::TaskThreadService;
-use crate::services::tasks::TaskService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::TransferService;
 use crate::services::uploads::UploadService;
 use crate::services::wake::WakeService;
-use crate::services::workers_view::{AssistantTasks, WorkerSessions};
 
 #[derive(Debug)]
 pub(crate) struct KernelCore {
@@ -83,7 +78,6 @@ pub(crate) struct AuthKernel {
     pub(super) auth: AuthService,
     pub(super) pairing: PairingService,
     pub(super) auth_mode: AuthMode,
-    pub(super) report_log: ReportLog,
     pub(super) secret_links: SecretLinkService,
     pub(super) machine: Option<Arc<Machine>>,
     pub(super) pairing_routes: Vec<String>,
@@ -117,14 +111,9 @@ pub(crate) struct ChatKernel {
 
 #[derive(Debug)]
 pub(crate) struct ThreadWorkKernel {
-    pub(super) tasks: TaskService,
-    pub(super) work_items: opensecond_db::WorkItemStore,
     pub(super) release_builds: opensecond_db::ReleaseBuildStore,
-    pub(super) task_threads: TaskThreadService,
-    pub(super) proposals: crate::services::proposals::ProposalService,
     pub(super) nodes: NodeService,
     pub(super) threads: ThreadService,
-    pub(super) plan: PlanService,
     pub(super) scheduled: ScheduledService,
     pub(super) delegation: crate::services::delegation::DelegationService,
     pub(super) wake: WakeService,
@@ -160,8 +149,6 @@ pub(crate) struct ExecutionKernel {
     pub(super) execution_gate: ExecutionGateService,
     pub(super) budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
     pub(super) runner_dispatch: RunnerTaskDispatcher,
-    pub(super) worker_sessions: Arc<dyn WorkerSessions>,
-    pub(super) assistant_tasks: Arc<dyn AssistantTasks>,
     pub(super) runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
 }
 

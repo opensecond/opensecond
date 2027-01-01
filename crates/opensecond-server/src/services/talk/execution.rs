@@ -503,11 +503,7 @@ impl TalkService {
             .ok()
             .flatten()
             .unwrap_or(opensecond_core::SpaceId::PERSONAL);
-        let core_fence = self.inner.rooms.fence_token_of(room).await.ok().flatten();
-        let fence_opt = match core_fence {
-            Some(fence) => Some(fence),
-            None => self.inner.tasks.fence_token_of(room).await.ok().flatten(),
-        };
+        let fence_opt = self.inner.rooms.fence_token_of(room).await.ok().flatten();
         let thread_id = fence_opt.map(|_| room);
         let fence_token = fence_opt.unwrap_or(1);
         (space_id, thread_id, fence_token)
@@ -706,12 +702,11 @@ impl TalkService {
                 return Err(error);
             }
         };
-        let (sent, proposed, mut replies, blocks) = {
+        let (sent, mut replies, blocks) = {
             let mut turns = self.turns();
             let entry = turns.entry((room, kind)).or_default();
             (
                 std::mem::take(&mut entry.outbox),
-                std::mem::take(&mut entry.proposals),
                 std::mem::take(&mut entry.replies),
                 std::mem::take(&mut entry.blocks),
             )
@@ -734,7 +729,6 @@ impl TalkService {
             quiet,
             Outgoing {
                 sent,
-                proposed,
                 replies,
                 blocks,
             },

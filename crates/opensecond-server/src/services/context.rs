@@ -55,6 +55,12 @@ impl ContextService {
         Self { settings, clock }
     }
 
+    /// Underlying setting store for Core watch/loop/concern persistence.
+    #[must_use]
+    pub(crate) const fn settings(&self) -> &SettingStore {
+        &self.settings
+    }
+
     /// The awareness as stored (empty when none was ever kept).
     ///
     /// # Errors
