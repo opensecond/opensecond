@@ -23,11 +23,11 @@ use opensecond_db::{
     NewBoundedThread, RoomBadgeRow, RoomBadgeStore, SearchDocQuery, SearchDocRow, SearchDocStore,
 };
 use opensecond_plugin_sdk::{
-    CoreRunError, CoreRunHandle, CoreRunRequest, CoreRunService, CoreRunStatus,
+    AgentPolicyHook, CoreRunError, CoreRunHandle, CoreRunRequest, CoreRunService, CoreRunStatus,
     MessageBlockDecorator, NeedsYouContributor, NeedsYouItem, NewPluginBoundedRoom, PluginError,
     PluginStateChangedEvent, RoomBadge, RoomBadgePort, RoomWriter, RunLifecycleEvent,
     RunLifecycleKind, SearchDoc, SearchHit, SearchIndexPort, SearchQuery, StateContributor,
-    timestamp_to_api,
+    TurnSpeakerResolver, timestamp_to_api,
 };
 use serde_json::{Map, Value};
 
@@ -750,16 +750,21 @@ impl RoomWriter for KernelRoomWriter {
 
 type EnabledPluginPredicate = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 type NeedsYouContributorEntry = (Option<String>, Arc<dyn NeedsYouContributor>);
+type TurnSpeakerResolverEntry = (Option<String>, Arc<dyn TurnSpeakerResolver>);
+type AgentPolicyHookEntry = (Option<String>, Arc<dyn AgentPolicyHook>);
 
 /// Unified host registry collecting plugin [`StateContributor`] slices, [`NeedsYouContributor`]
-/// items, [`MessageBlockDecorator`] hooks, legacy [`PluginStateContributor`] adapters, and
-/// emitting generic `state_changed` live events.
+/// items, [`MessageBlockDecorator`] hooks, optional [`TurnSpeakerResolver`] and
+/// [`AgentPolicyHook`] sockets, legacy [`PluginStateContributor`] adapters, and emitting generic
+/// `state_changed` live events.
 #[derive(Clone, Default)]
 pub struct PluginStateRegistry {
     state_contributors: Arc<RwLock<Vec<Arc<dyn StateContributor>>>>,
     legacy_contributors: Arc<RwLock<Vec<Arc<dyn PluginStateContributor>>>>,
     needs_you_contributors: Arc<RwLock<Vec<NeedsYouContributorEntry>>>,
     message_decorators: Arc<RwLock<Vec<Arc<dyn MessageBlockDecorator>>>>,
+    turn_speaker_resolver: Arc<RwLock<Option<TurnSpeakerResolverEntry>>>,
+    agent_policy_hook: Arc<RwLock<Option<AgentPolicyHookEntry>>>,
     enabled_predicate: Arc<RwLock<Option<EnabledPluginPredicate>>>,
 }
 
@@ -787,11 +792,23 @@ impl std::fmt::Debug for PluginStateRegistry {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len();
+        let has_turn_speaker_resolver = self
+            .turn_speaker_resolver
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some();
+        let has_agent_policy_hook = self
+            .agent_policy_hook
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some();
         f.debug_struct("PluginStateRegistry")
             .field("state_contributors", &state_count)
             .field("legacy_contributors", &legacy_ids)
             .field("needs_you_contributors", &needs_you_count)
             .field("message_decorators", &decorator_count)
+            .field("has_turn_speaker_resolver", &has_turn_speaker_resolver)
+            .field("has_agent_policy_hook", &has_agent_policy_hook)
             .finish_non_exhaustive()
     }
 }
@@ -827,12 +844,95 @@ impl PluginStateRegistry {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(predicate);
     }
 
+    /// Returns whether `plugin_id` is currently enabled according to the host predicate.
+    /// Defaults to `true` when no host predicate has been attached or `plugin_id` is unknown.
+    #[must_use]
+    pub fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+        self.is_plugin_active(plugin_id)
+    }
+
     fn is_plugin_active(&self, plugin_id: &str) -> bool {
         let guard = self
             .enabled_predicate
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.as_ref().is_none_or(|pred| pred(plugin_id))
+    }
+
+    /// Registers a [`TurnSpeakerResolver`] socket for multi-speaker turn routing.
+    pub fn register_turn_speaker_resolver(&self, resolver: Arc<dyn TurnSpeakerResolver>) {
+        *self
+            .turn_speaker_resolver
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((None, resolver));
+    }
+
+    /// Registers a plugin-owned [`TurnSpeakerResolver`] gated on `plugin_id`'s live enabled state.
+    pub fn register_plugin_turn_speaker_resolver(
+        &self,
+        plugin_id: impl Into<String>,
+        resolver: Arc<dyn TurnSpeakerResolver>,
+    ) {
+        *self
+            .turn_speaker_resolver
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((Some(plugin_id.into()), resolver));
+    }
+
+    /// Returns the active [`TurnSpeakerResolver`], or `None` if unregistered or if its owning
+    /// plugin is currently disabled.
+    #[must_use]
+    pub fn turn_speaker_resolver(&self) -> Option<Arc<dyn TurnSpeakerResolver>> {
+        let guard = self
+            .turn_speaker_resolver
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (owner, resolver) = guard.as_ref()?;
+        if let Some(plugin_id) = owner.as_deref()
+            && !self.is_plugin_active(plugin_id)
+        {
+            return None;
+        }
+        Some(Arc::clone(resolver))
+    }
+
+    /// Registers an [`AgentPolicyHook`] socket for evaluating guarded agent actions.
+    pub fn register_agent_policy_hook(&self, hook: Arc<dyn AgentPolicyHook>) {
+        *self
+            .agent_policy_hook
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((None, hook));
+    }
+
+    /// Registers a plugin-owned [`AgentPolicyHook`] gated on `plugin_id`'s live enabled state.
+    pub fn register_plugin_agent_policy_hook(
+        &self,
+        plugin_id: impl Into<String>,
+        hook: Arc<dyn AgentPolicyHook>,
+    ) {
+        *self
+            .agent_policy_hook
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((Some(plugin_id.into()), hook));
+    }
+
+    /// Returns the active [`AgentPolicyHook`], or `None` if unregistered or if its owning plugin
+    /// is currently disabled.
+    #[must_use]
+    pub fn agent_policy_hook(&self) -> Option<Arc<dyn AgentPolicyHook>> {
+        let guard = self
+            .agent_policy_hook
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (owner, hook) = guard.as_ref()?;
+        if let Some(plugin_id) = owner.as_deref()
+            && !self.is_plugin_active(plugin_id)
+        {
+            return None;
+        }
+        Some(Arc::clone(hook))
     }
 
     /// Registers a [`NeedsYouContributor`] supplying actionable owner items.
@@ -1137,5 +1237,60 @@ mod tests {
             service.cancel_run("r1").await,
             Err(CoreRunError::Refused(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn state_registry_gates_turn_speaker_resolver_and_agent_policy_hook() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use opensecond_plugin_sdk::{
+            AgentPolicyCheckInput, AgentPolicyDecision, NoAgentPolicyHook, NoTurnSpeakerResolver,
+            SpeakerResolution, SpeakerRoutingInput,
+        };
+
+        let enabled = Arc::new(AtomicBool::new(true));
+        let registry = PluginStateRegistry::new();
+        let flag = Arc::clone(&enabled);
+        registry.set_enabled_predicate(Arc::new(move |plugin_id: &str| {
+            plugin_id != "agents" || flag.load(Ordering::Acquire)
+        }));
+
+        assert!(registry.turn_speaker_resolver().is_none());
+        assert!(registry.agent_policy_hook().is_none());
+
+        registry.register_plugin_turn_speaker_resolver("agents", Arc::new(NoTurnSpeakerResolver));
+        registry.register_plugin_agent_policy_hook("agents", Arc::new(NoAgentPolicyHook));
+
+        let resolver = registry.turn_speaker_resolver().unwrap();
+        let res = resolver
+            .resolve_turn(SpeakerRoutingInput {
+                room_id: RoomId::MAIN,
+                message_id: MessageId::new(1),
+                text: "hi".to_owned(),
+                author_is_user: true,
+                author_agent_id: None,
+                active_speaker_agent_id: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(res, SpeakerResolution::DefaultAssistant);
+
+        let policy = registry.agent_policy_hook().unwrap();
+        let decision = policy
+            .evaluate(AgentPolicyCheckInput {
+                agent_id: "main".to_owned(),
+                room_id: Some(RoomId::MAIN),
+                space_id: Some(SpaceId::PERSONAL),
+                action: "ping".to_owned(),
+                target: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(decision, AgentPolicyDecision::Allow);
+
+        enabled.store(false, Ordering::Release);
+        assert!(!registry.is_plugin_enabled("agents"));
+        assert!(registry.turn_speaker_resolver().is_none());
+        assert!(registry.agent_policy_hook().is_none());
     }
 }

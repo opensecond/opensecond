@@ -1,7 +1,9 @@
-//! Approval requests:
+//! Approval requests, external approvers, and trusted requesters:
 //!
 //! - the owner's, from a signed-in device (in either auth mode): `GET /api/approvals`,
-//!   `GET /api/approvals/{id}`, `POST /api/approvals/{id}/decision` and `/withdraw`;
+//!   `GET /api/approvals/{id}`, `POST /api/approvals/{id}/decision` and `/withdraw`,
+//!   `GET`/`POST /api/approvers`, `PATCH`/`DELETE /api/approvers/{id}`, and
+//!   `GET`/`PUT /api/trusted-requesters`;
 //! - an agent's MCP server's, with the agent's room token: `POST /api/approvals/{id}/use`;
 //! - an approver's, each proving itself: `POST /api/approvals/slack` (Slack's signature) and
 //!   `POST /api/approvals/{id}/webhook` (the approver's own HMAC). The signed link's page is
@@ -12,6 +14,8 @@ use axum::body::Bytes;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use opensecond_api::agents::{Approver, ApproverChange, ApproversPage, TrustedRequestersPage};
 use opensecond_api::approvals::{
     ApprovalReply, ApprovalsPage, ApprovalsQuery, Decision as ApiDecision, DecisionRequest,
     UseReply, UseRequest, WithdrawRequest,
@@ -22,11 +26,118 @@ use opensecond_core::approvals::Decision;
 use opensecond_core::approvals::{slack, webhook};
 use serde::Deserialize;
 
-use super::agents::Failure;
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{Invalid, SignedIn, Valid};
+use crate::services::agents::AgentServiceError;
 use crate::services::approvals::{ApprovalError, InboundCall, StepUse, UseOutcome};
+
+/// Why an agents' or approvals' request failed: its status and `{ error }`, or the API's own
+/// answer (no session, a body the route doesn't take). A server fault is logged and answered
+/// with a fixed sentence.
+#[derive(Debug)]
+pub(super) enum Failure {
+    /// The API's own refusal.
+    Api(ApiError),
+    /// The agents' service.
+    Agents(AgentServiceError),
+    /// The approvals' service.
+    Approvals(ApprovalError),
+}
+
+impl From<ApiError> for Failure {
+    fn from(error: ApiError) -> Self {
+        Self::Api(error)
+    }
+}
+
+impl From<Invalid> for Failure {
+    fn from(invalid: Invalid) -> Self {
+        Self::Api(ApiError::Invalid(invalid))
+    }
+}
+
+impl From<AgentServiceError> for Failure {
+    fn from(error: AgentServiceError) -> Self {
+        Self::Agents(error)
+    }
+}
+
+impl From<ApprovalError> for Failure {
+    fn from(error: ApprovalError) -> Self {
+        Self::Approvals(error)
+    }
+}
+
+impl From<opensecond_db::DbError> for Failure {
+    fn from(error: opensecond_db::DbError) -> Self {
+        Self::Agents(AgentServiceError::Db(error))
+    }
+}
+
+/// The status an approvals' error answers with.
+pub(super) fn approval_status(error: &ApprovalError) -> StatusCode {
+    match error {
+        ApprovalError::NoAgent(_) | ApprovalError::NotFound => StatusCode::NOT_FOUND,
+        ApprovalError::File(_)
+        | ApprovalError::Invalid(_)
+        | ApprovalError::OverCap(_)
+        | ApprovalError::Malformed(_) => StatusCode::BAD_REQUEST,
+        ApprovalError::Unproven(_) => StatusCode::UNAUTHORIZED,
+        ApprovalError::NotYours(_) | ApprovalError::Disabled(_) => StatusCode::FORBIDDEN,
+        ApprovalError::Mismatch | ApprovalError::Closed => StatusCode::CONFLICT,
+        ApprovalError::Gone => StatusCode::GONE,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        let (status, error, code): (StatusCode, String, Option<&'static str>) = match self {
+            Self::Api(error) => return error.into_response(),
+            Self::Agents(error) => match error {
+                AgentServiceError::Refused(msg) => (StatusCode::BAD_REQUEST, msg, None),
+                AgentServiceError::RefusedCode { message, code } => {
+                    (StatusCode::BAD_REQUEST, message, Some(code))
+                }
+                AgentServiceError::Forbidden { message, code } => {
+                    (StatusCode::FORBIDDEN, message, Some(code))
+                }
+                AgentServiceError::Unprocessable { message, code } => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, message, Some(code))
+                }
+                AgentServiceError::NotFound(msg) => (StatusCode::NOT_FOUND, msg, None),
+                AgentServiceError::Conflict(msg) => (StatusCode::CONFLICT, msg, None),
+                other => (StatusCode::INTERNAL_SERVER_ERROR, other.to_string(), None),
+            },
+            Self::Approvals(error) => (approval_status(&error), error.to_string(), None),
+        };
+        if status.is_server_error() {
+            tracing::error!(%error, "an agents or approvals request failed");
+            return (
+                status,
+                Json(ErrorBody::new("Something went wrong on the server.")),
+            )
+                .into_response();
+        }
+        let body = match code {
+            Some(code) => ErrorBody::with_code(error, code),
+            None => ErrorBody::new(error),
+        };
+        (status, Json(body)).into_response()
+    }
+}
+
+/// The signed-in device acting, then the body: a request without a session is refused before
+/// its body is read.
+pub(super) fn signed_in_with<T>(
+    device: Result<SignedIn, ApiError>,
+    body: Result<Valid<T>, Invalid>,
+) -> Result<T, Failure> {
+    SignedIn::acting(device)?;
+    let Valid(body) = body?;
+    Ok(body)
+}
 
 /// The request id a path names; one that can't be an id is no request.
 fn request_id(text: &str) -> Result<ApprovalId, Failure> {
@@ -330,4 +441,135 @@ pub(super) async fn webhook_answer(
     Ok(Json(ApprovalReply {
         approval: app.approvals().show(&request).await?,
     }))
+}
+
+/// Every external approver, with how each is reached.
+#[utoipa::path(
+    get,
+    path = "/api/approvers",
+    tag = "agents",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Every approver", body = ApproversPage),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn approvers(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+) -> Result<Json<ApproversPage>, Failure> {
+    SignedIn::acting(device)?;
+    Ok(Json(app.agents().approvers().await?))
+}
+
+/// Adds an external approver.
+#[utoipa::path(
+    post,
+    path = "/api/approvers",
+    tag = "agents",
+    security(("bearer" = [])),
+    request_body = Approver,
+    responses(
+        (status = 200, description = "The approver", body = Approver),
+        (status = 400, description = "Not an approver: no way to reach them, a bad Slack id or URL", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 409, description = "The id is taken", body = ErrorBody),
+    )
+)]
+pub(super) async fn create_approver(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    body: Result<Valid<Approver>, Invalid>,
+) -> Result<Json<Approver>, Failure> {
+    let body = signed_in_with(device, body)?;
+    Ok(Json(app.agents().create_approver(&body).await?))
+}
+
+/// Changes an external approver.
+#[utoipa::path(
+    patch,
+    path = "/api/approvers/{id}",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The approver's id")),
+    request_body = ApproverChange,
+    responses(
+        (status = 200, description = "The approver as it is now", body = Approver),
+        (status = 400, description = "A change that leaves no approver", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such approver", body = ErrorBody),
+    )
+)]
+pub(super) async fn change_approver(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+    body: Result<Valid<ApproverChange>, Invalid>,
+) -> Result<Json<Approver>, Failure> {
+    let body = signed_in_with(device, body)?;
+    Ok(Json(app.agents().change_approver(&id, &body).await?))
+}
+
+/// Deletes an external approver no policy names.
+#[utoipa::path(
+    delete,
+    path = "/api/approvers/{id}",
+    tag = "agents",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "The approver's id")),
+    responses(
+        (status = 200, description = "The approvers left", body = ApproversPage),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such approver", body = ErrorBody),
+        (status = 409, description = "A policy names the approver", body = ErrorBody),
+    )
+)]
+pub(super) async fn delete_approver(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    Path(id): Path<String>,
+) -> Result<Json<ApproversPage>, Failure> {
+    SignedIn::acting(device)?;
+    Ok(Json(app.agents().delete_approver(&id).await?))
+}
+
+/// The trusted requesters.
+#[utoipa::path(
+    get,
+    path = "/api/trusted-requesters",
+    tag = "agents",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "The trusted requesters", body = TrustedRequestersPage),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn trusted_requesters(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+) -> Result<Json<TrustedRequestersPage>, Failure> {
+    SignedIn::acting(device)?;
+    Ok(Json(app.agents().trusted_requesters().await?))
+}
+
+/// Replaces the trusted requesters, in one transaction.
+#[utoipa::path(
+    put,
+    path = "/api/trusted-requesters",
+    tag = "agents",
+    security(("bearer" = [])),
+    request_body = TrustedRequestersPage,
+    responses(
+        (status = 200, description = "The trusted requesters as they are now", body = TrustedRequestersPage),
+        (status = 400, description = "A list the rules refuse, or naming an agent that isn't there", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+    )
+)]
+pub(super) async fn replace_trusted_requesters(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    body: Result<Valid<TrustedRequestersPage>, Invalid>,
+) -> Result<Json<TrustedRequestersPage>, Failure> {
+    let body = signed_in_with(device, body)?;
+    Ok(Json(app.agents().replace_trusted_requesters(&body).await?))
 }
