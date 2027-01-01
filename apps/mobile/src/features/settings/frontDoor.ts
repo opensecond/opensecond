@@ -82,6 +82,15 @@ export function frontDoorSections(now: Now, { homeDeviceName, customRooms }: Fro
           to: { screen: "Agents" },
         },
         {
+          key: "extensions",
+          icon: "cube-outline",
+          title: groupName.extensions,
+          subtitle: groupStatus("extensions", now),
+          meta:
+            now.pluginsEnabled !== undefined && now.pluginsTotal !== undefined ? `${now.pluginsEnabled}/${now.pluginsTotal}` : undefined,
+          to: { group: "extensions" },
+        },
+        {
           key: "connections",
           icon: "git-network-outline",
           title: groupName.connections,

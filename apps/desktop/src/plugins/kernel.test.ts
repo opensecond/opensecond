@@ -598,6 +598,10 @@ describe("desktop client kernel lifecycle", () => {
       makeDesc("wake", true),
       makeDesc("jisr", true),
       makeDesc("tasks", true),
+      makeDesc("compact", true),
+      makeDesc("onboarding", true),
+      makeDesc("routines", true),
+      makeDesc("theme", true),
     ]);
     expect(kernel.isPluginEnabled("perceive")).toBe(false);
 

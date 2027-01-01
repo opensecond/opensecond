@@ -686,6 +686,7 @@ async fn dependencies(
             &builtin_ai,
             config.perceive.to_bootstrap(),
         ),
+        plugin_default_policy: plugins::PluginDefaultPolicy::MinimalFreshInstall,
         builtin_ai: Some(builtin_ai),
         ember_lite,
         machine_key_path: config.machine_key.file.clone(),

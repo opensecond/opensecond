@@ -748,6 +748,9 @@ impl RoomWriter for KernelRoomWriter {
     }
 }
 
+type EnabledPluginPredicate = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+type NeedsYouContributorEntry = (Option<String>, Arc<dyn NeedsYouContributor>);
+
 /// Unified host registry collecting plugin [`StateContributor`] slices, [`NeedsYouContributor`]
 /// items, [`MessageBlockDecorator`] hooks, legacy [`PluginStateContributor`] adapters, and
 /// emitting generic `state_changed` live events.
@@ -755,8 +758,9 @@ impl RoomWriter for KernelRoomWriter {
 pub struct PluginStateRegistry {
     state_contributors: Arc<RwLock<Vec<Arc<dyn StateContributor>>>>,
     legacy_contributors: Arc<RwLock<Vec<Arc<dyn PluginStateContributor>>>>,
-    needs_you_contributors: Arc<RwLock<Vec<Arc<dyn NeedsYouContributor>>>>,
+    needs_you_contributors: Arc<RwLock<Vec<NeedsYouContributorEntry>>>,
     message_decorators: Arc<RwLock<Vec<Arc<dyn MessageBlockDecorator>>>>,
+    enabled_predicate: Arc<RwLock<Option<EnabledPluginPredicate>>>,
 }
 
 impl std::fmt::Debug for PluginStateRegistry {
@@ -788,7 +792,7 @@ impl std::fmt::Debug for PluginStateRegistry {
             .field("legacy_contributors", &legacy_ids)
             .field("needs_you_contributors", &needs_you_count)
             .field("message_decorators", &decorator_count)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -815,12 +819,40 @@ impl PluginStateRegistry {
             .push(contributor);
     }
 
+    /// Configures an optional predicate deciding whether a plugin's contributors are currently active.
+    pub fn set_enabled_predicate(&self, predicate: EnabledPluginPredicate) {
+        *self
+            .enabled_predicate
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(predicate);
+    }
+
+    fn is_plugin_active(&self, plugin_id: &str) -> bool {
+        let guard = self
+            .enabled_predicate
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.as_ref().is_none_or(|pred| pred(plugin_id))
+    }
+
     /// Registers a [`NeedsYouContributor`] supplying actionable owner items.
     pub fn register_needs_you_contributor(&self, contributor: Arc<dyn NeedsYouContributor>) {
         self.needs_you_contributors
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(contributor);
+            .push((None, contributor));
+    }
+
+    /// Registers a plugin-owned [`NeedsYouContributor`] gated on `plugin_id`'s live enabled state.
+    pub fn register_plugin_needs_you_contributor(
+        &self,
+        plugin_id: impl Into<String>,
+        contributor: Arc<dyn NeedsYouContributor>,
+    ) {
+        self.needs_you_contributors
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((Some(plugin_id.into()), contributor));
     }
 
     /// Registers a [`MessageBlockDecorator`] hydrating message blocks & inline metadata.
@@ -908,6 +940,9 @@ impl PluginStateRegistry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         for contributor in &legacy {
+            if !self.is_plugin_active(contributor.id()) {
+                continue;
+            }
             contributor.apply(ctx, state).await?;
         }
         let slices = self.collect_state_slices().await;
@@ -930,6 +965,9 @@ impl PluginStateRegistry {
             .clone();
         for decorator in decorators {
             let plugin_id = decorator.plugin_id();
+            if !self.is_plugin_active(plugin_id) {
+                continue;
+            }
             if let Err(err) = decorator.decorate(lines).await {
                 tracing::warn!(plugin = %plugin_id, %err, "message block decorator failed");
             }
@@ -958,6 +996,9 @@ impl PluginStateRegistry {
         let mut out = Map::new();
         for contributor in contributors {
             let plugin_id = contributor.plugin_id();
+            if !self.is_plugin_active(plugin_id) {
+                continue;
+            }
             let task = tokio::spawn(async move { contributor.state_slice().await });
             match tokio::time::timeout(CONTRIBUTOR_TIMEOUT, task).await {
                 Ok(Ok(value)) => {
@@ -984,7 +1025,12 @@ impl PluginStateRegistry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let mut out = Vec::new();
-        for contributor in contributors {
+        for (owner_plugin_id, contributor) in contributors {
+            if let Some(plugin_id) = owner_plugin_id.as_deref()
+                && !self.is_plugin_active(plugin_id)
+            {
+                continue;
+            }
             let task = tokio::spawn(async move { contributor.items(space_id).await });
             match tokio::time::timeout(CONTRIBUTOR_TIMEOUT, task).await {
                 Ok(Ok(items)) => out.extend(items),

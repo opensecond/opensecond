@@ -64,6 +64,7 @@ describe("Settings frame (W6)", () => {
       "settings-nav-account",
       "settings-nav-chrome",
       "settings-nav-devices",
+      "settings-nav-extensions",
       "settings-nav-activity",
       "settings-nav-where",
       "settings-nav-aboutYou",

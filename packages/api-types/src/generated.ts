@@ -2825,6 +2825,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plugins/builtin/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Enables or disables a built-in official extension live without restarting the server. */
+        patch: operations["update_builtin"];
+        trace?: never;
+    };
     "/api/plugins/compact/config": {
         parameters: {
             query?: never;
@@ -25537,6 +25554,18 @@ export interface components {
             /** @description Why not, in one plain line (`Gemini isn't set up on Workstation yet`). */
             why: string;
         };
+        /** @description Request body of `PATCH /api/plugins/builtin/{id}`. */
+        UpdateBuiltinPluginRequest: {
+            /** @description Desired active state for the built-in official extension. */
+            enabled: boolean;
+        };
+        /** @description Response body of `PATCH /api/plugins/builtin/{id}`. */
+        UpdateBuiltinPluginResponse: {
+            /** @description Updated descriptor for the toggled plugin. */
+            plugin: components["schemas"]["PluginDescriptor"];
+            /** @description Full updated plugin registry snapshot, in registration order. */
+            plugins?: components["schemas"]["PluginDescriptor"][];
+        };
         /** @description Request body of `PATCH /api/plugins/external/{id}`. */
         UpdateExternalPluginRequest: {
             /** @description Replacement JSON object configuration for the plugin. */
@@ -35280,6 +35309,60 @@ export interface operations {
             };
             /** @description Sign-in is enforced and there is no session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_builtin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Built-in extension identifier */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBuiltinPluginRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated extension descriptor and refreshed full plugin list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateBuiltinPluginResponse"];
+                };
+            };
+            /** @description Malformed request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Sign-in is required to change extensions */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Built-in extension not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

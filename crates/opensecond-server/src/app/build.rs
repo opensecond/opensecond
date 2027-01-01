@@ -426,7 +426,8 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         live.clone(),
         Arc::clone(&clock),
         std::mem::take(&mut deps.plugins),
-    );
+    )
+    .with_default_policy(deps.plugin_default_policy);
     let history = HistoryService::new(db.snapshots(), Arc::clone(&clock))
         .with_refs(db.message_refs())
         .with_traces(db.message_traces())

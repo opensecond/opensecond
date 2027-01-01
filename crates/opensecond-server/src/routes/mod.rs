@@ -127,6 +127,8 @@ const BEARER: &str = "bearer";
         opensecond_api::execution::ThreadPhase,
         opensecond_api::onboarding::OnboardingChangedEvent,
         opensecond_api::plugins::PluginLiveEvent,
+        opensecond_api::plugins::UpdateBuiltinPluginRequest,
+        opensecond_api::plugins::UpdateBuiltinPluginResponse,
         opensecond_api::room_context::RoomContextEvent,
         opensecond_api::rooms::RoomsEvent,
         opensecond_api::rooms::RoomsChangeKind,
@@ -533,6 +535,7 @@ fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(approvals::webhook_answer))
         .routes(routes!(approve::page_of, approve::decide))
         .routes(routes!(plugins::list))
+        .routes(routes!(plugins::update_builtin))
         .routes(routes!(plugins_external::list))
         .routes(routes!(plugins_external::install))
         .routes(routes!(plugins_external::approve))
@@ -626,6 +629,9 @@ async fn plugin_route_auth(
     request: Request<Body>,
     next: Next,
 ) -> Response {
+    if !app.plugins().is_plugin_enabled(&plugin_id) {
+        return ApiError::NotFound.into_response();
+    }
     let method = request.method();
     let path = request.uri().path();
     if plugin_id == opensecond_plugin_ops::OPS_PLUGIN_ID {

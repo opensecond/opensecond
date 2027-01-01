@@ -24,6 +24,7 @@ import { Devices, PairAnother } from "./Devices";
 import { EmberHero } from "./EmberHero";
 import { calledIn, groupStatus, type GroupId, type Now, type SettingsFocus } from "./entries";
 import { Environments } from "./Environments";
+import { ExtensionsSection } from "./ExtensionsSection";
 import { FallbackServer } from "./FallbackServer";
 import { PushRow } from "./PushRow";
 import { Switches } from "./Switches";
@@ -119,6 +120,8 @@ function GroupRows({ group, now, focus }: { group: GroupId; now: Now; focus?: Se
       );
     case "devices":
       return <DevicesRows />;
+    case "extensions":
+      return <ExtensionsRows />;
     case "connections":
       return <ConnectionsRows />;
     case "sharing":
@@ -208,6 +211,25 @@ function useNavigate() {
   const navigation = useNavigation();
   return (screen: "Credentials" | "EmberModel" | "Providers" | "FailoverHistory" | "AboutYou" | "Agents" | "Machines" | "Notifications") =>
     navigation.navigate(screen);
+}
+
+function ExtensionsRows() {
+  const serverUrl = useSession((s) => s.serverUrl);
+  const navigation = useNavigation();
+  if (serverUrl === null) {
+    return (
+      <Section title="Extensions" footer="Official extensions live on your Home computer and turn on or off without restarting.">
+        <ListRow
+          key="link-home"
+          icon="qr-code-outline"
+          title="Link a Home computer"
+          subtitle="Pair your Mac, Windows, or Linux computer to manage Tasks, Calendar, Diary, and other extensions"
+          onPress={() => navigation.navigate("AddServer", { role: "server" })}
+        />
+      </Section>
+    );
+  }
+  return <ExtensionsSection />;
 }
 
 function ConnectionsRows() {

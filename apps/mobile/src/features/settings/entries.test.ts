@@ -32,6 +32,7 @@ describe("the settings' list", () => {
       "Assistant",
       "Appearance",
       "Devices",
+      "Extensions",
       "Connections",
       "Sharing",
       "Privacy",
