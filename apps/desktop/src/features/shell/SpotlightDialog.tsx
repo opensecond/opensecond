@@ -653,7 +653,9 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     }
   };
 
-  const filters = demo ? DEMO_FILTERS : LIVE_FILTERS;
+  const pluginsLoaded = useWorkspace((s) => s.pluginsLoaded);
+  const tasksEnabled = !pluginsLoaded || isTasksPluginEnabled();
+  const filters = demo ? DEMO_FILTERS : tasksEnabled ? LIVE_FILTERS : LIVE_FILTERS.filter((f) => f !== "tasks");
   const scope =
     demo && recallDemo
       ? recallDemo.scope
@@ -685,7 +687,9 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
               setQuery(e.target.value);
               setSelectedIdx(0);
             }}
-            placeholder="Search or ask: chats, notes, tasks, people, files"
+            placeholder={
+              tasksEnabled ? "Search or ask: chats, notes, tasks, people, files" : "Search or ask: chats, commands, pages, settings"
+            }
             aria-label="Search channels, commands, tasks, projects, and views"
             data-testid="spotlight-input"
           />

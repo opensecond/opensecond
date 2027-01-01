@@ -137,19 +137,23 @@ export function SettingsExtensionsPane() {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <Button variant="secondary" size="sm" onClick={() => store.getState().navigate({ kind: "settings", pane: "connections" })}>
-                <Icon name="plug" className="h-3.5 w-3.5" />
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<Icon name="plug" className="h-3.5 w-3.5" />}
+                onClick={() => store.getState().navigate({ kind: "settings", pane: "connections" })}
+              >
                 External & MCP
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
+                iconLeft={<Icon name="refresh" className="h-3.5 w-3.5" />}
                 onClick={() => {
                   refresh().catch(() => undefined);
                 }}
                 disabled={refreshing}
               >
-                <Icon name="refresh" className="h-3.5 w-3.5" />
                 {refreshing ? "Refreshing…" : "Refresh"}
               </Button>
             </div>
@@ -182,8 +186,8 @@ export function SettingsExtensionsPane() {
                     onClick={() => setFilter(tab.id)}
                     className={
                       active
-                        ? "rounded-full bg-[var(--eh-accent)] px-3 py-1 text-caption font-medium text-white transition-colors"
-                        : "rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-2)] px-3 py-1 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+                        ? "rounded-full border border-[var(--eh-border-heavy)] bg-[var(--eh-text)] px-3 py-1 text-caption font-semibold text-[var(--eh-card-bg)] transition-colors"
+                        : "rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-2)] px-3 py-1 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text)]"
                     }
                   >
                     {tab.label}
