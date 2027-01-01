@@ -541,7 +541,7 @@ export function GroupInfoScreen({ route, navigation }: RootScreenProps<"GroupInf
             onPress: () => navigation.navigate("RoomNotifications", { room, roomName: info.name }),
           },
           { label: info.starred ? "Unstar" : "Star", icon: info.starred ? "star" : "star-outline", onPress: toggleStar },
-          { label: "Run on device", icon: "laptop-outline", onPress: () => navigation.navigate("RunOnDevice") },
+          { label: "Devices", icon: "laptop-outline", onPress: () => navigation.navigate("Machines") },
           ...(deletable ? [{ label: "Delete channel", icon: "trash-outline" as const, destructive: true, onPress: handleDelete }] : []),
         ]}
       />

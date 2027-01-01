@@ -121,11 +121,11 @@ export function openRoomThread(
  */
 export interface RoomNavigator {
   navigate(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
-  navigate(screen: "Task", params: RootStackParamList["Task"]): void;
+  navigate(screen: "ExtensionRoute", params: RootStackParamList["ExtensionRoute"]): void;
   popTo?: PopsTo["popTo"];
   push?: (screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>) => void;
   replace?(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
-  replace?(screen: "Task", params: RootStackParamList["Task"]): void;
+  replace?(screen: "ExtensionRoute", params: RootStackParamList["ExtensionRoute"]): void;
 }
 
 /** Switches to `room` and opens its Chat screen, pushing when requested or popping pushed screens cleanly when `popTo` exists. */
@@ -161,18 +161,23 @@ export function openTask(
     openRoom(navigation, setRoom, threadRoom, options);
     return;
   }
+  const routeParams: RootStackParamList["ExtensionRoute"] = {
+    routeId: "tasks.detail",
+    title: "Task",
+    params: { id },
+  };
   if (options?.replace && typeof navigation.replace === "function") {
-    navigation.replace("Task", { id });
+    navigation.replace("ExtensionRoute", routeParams);
     return;
   }
-  navigation.navigate("Task", { id });
+  navigation.navigate("ExtensionRoute", routeParams);
 }
 
 export interface ThreadNavigator extends RoomNavigator {
   navigate(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
-  navigate(screen: "Task", params: RootStackParamList["Task"]): void;
+  navigate(screen: "ExtensionRoute", params: RootStackParamList["ExtensionRoute"]): void;
   navigate(screen: "Session", params: RootStackParamList["Session"]): void;
   replace?(screen: "Chat", params: NonNullable<RootStackParamList["Chat"]>): void;
-  replace?(screen: "Task", params: RootStackParamList["Task"]): void;
+  replace?(screen: "ExtensionRoute", params: RootStackParamList["ExtensionRoute"]): void;
   replace?(screen: "Session", params: RootStackParamList["Session"]): void;
 }

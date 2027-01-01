@@ -225,12 +225,14 @@ describe("chats bottom bar counts, disambiguation, and live search", () => {
       emberName: { name: "Juniper", custom: true },
     }) as unknown as OpenSecondState;
 
-  it("scopes each # issues row to its own Space even in All view", () => {
+  it("keeps each Space's channels scoped without hardcoded domain issue aggregation in Core", () => {
     const rows = homeRows(multiState(), new Set(), null);
     const s1Issues = rows.find((r) => r.room === 12)!;
     const s3Issues = rows.find((r) => r.room === 13)!;
-    expect(s1Issues.preview).toBe("1 needs you, 1 open");
-    expect(s3Issues.preview).toBe("1 open, nothing needs you");
+    expect(s1Issues.space).toBe(1);
+    expect(s3Issues.space).toBe(3);
+    expect(s1Issues.isIssues).toBe(false);
+    expect(s3Issues.isIssues).toBe(false);
   });
 
   it("counts Chats badge and Space chips consistently, excluding main and # issues aggregate waiting", () => {

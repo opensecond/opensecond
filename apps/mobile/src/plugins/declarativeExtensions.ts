@@ -21,7 +21,6 @@ import { MEMORY_PLUGIN_ID, createMemoryManifest } from "@opensecond/ext-memory/m
 import { ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "@opensecond/ext-onboarding/manifest";
 import { PERCEIVE_PLUGIN_ID, createPerceiveManifest } from "@opensecond/ext-perceive/manifest";
 import { ROUTINES_PLUGIN_ID, createRoutinesManifest } from "@opensecond/ext-routines/manifest";
-import { TASKS_PLUGIN_ID, createTasksManifest } from "@opensecond/ext-tasks/manifest";
 import { THEME_PLUGIN_ID, createThemeManifest } from "@opensecond/ext-theme/manifest";
 import { WAKE_PLUGIN_ID, createWakeManifest } from "@opensecond/ext-wake/manifest";
 import type { MobilePluginRouteComponent, MobilePluginSlotComponent } from "./tokens";
@@ -81,7 +80,6 @@ export const MOBILE_DECLARATIVE_EXTENSION_ROUTES = {
   onboarding: "OnboardingDetails",
   perceive: "PerceiveDetails",
   routines: "RoutinesDetails",
-  tasks: "TasksDetails",
   theme: "ThemeDetails",
   wake: "WakeDetails",
 } as const;
@@ -280,25 +278,6 @@ const DECLARATIVE_MOBILE_EXTENSIONS: readonly DeclarativeMobileExtensionEntry[] 
       return {
         default: createDeclarativeExtensionRoute("routines", createRoutinesStore, (store, getHttp) =>
           createRoutinesDeclarativeViewProvider({ store, getHttp }),
-        ),
-      };
-    },
-  },
-  {
-    pluginId: TASKS_PLUGIN_ID,
-    routeId: MOBILE_DECLARATIVE_EXTENSION_ROUTES.tasks,
-    title: "Tasks",
-    createManifest: createTasksManifest,
-    loadPlugin: async (manifest) => (await import("@opensecond/ext-tasks")).createTasksExtension({ manifest }),
-    loadRoute: async () => {
-      const [{ createDeclarativeExtensionRoute }, { createTasksSummaryStore }, { createTasksDeclarativeViewProvider }] = await Promise.all([
-        import("./DeclarativeExtensionRoute"),
-        import("@opensecond/ext-tasks/store"),
-        import("@opensecond/ext-tasks/view"),
-      ]);
-      return {
-        default: createDeclarativeExtensionRoute("tasks", createTasksSummaryStore, (store, getHttp) =>
-          createTasksDeclarativeViewProvider({ store, getHttp }),
         ),
       };
     },

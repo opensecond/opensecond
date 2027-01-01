@@ -5,11 +5,11 @@ import { accountConfig } from "@/config/account";
 import { handoffLine } from "@opensecond/ext-browser/model";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
 import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPage";
-import { todayLists } from "@/features/tasks/model";
 import type { RootScreenProps } from "@/navigation/types";
+import { PluginSlot } from "@/plugins";
 import { prefsStore } from "@/services";
 import { connectionDiagnosis } from "@/state/connection";
-import { useActions, useConnection, usePrefs } from "@/state/hooks";
+import { useConnection, usePrefs } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
 import { useSpaces } from "@/state/spaces";
 import { useTheme } from "@/theme";
@@ -32,15 +32,12 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   const accountAuth = useAccountAuth();
   const state = useOpenSecondState();
   const spaces = useSpaces();
-  const gone = useActions((s) => s.gone);
   const homeDeviceName = usePrefs((s) => s.homeDeviceName);
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
   const slowConnecting = diagnosis === "slow_connecting";
   const offline = diagnosis === "server_unreachable";
   const evening = scheme === "dark";
-  const lists = todayLists(state.data, gone);
-  const today = lists.decide.length + lists.ranked.length;
   const teammates = state.data?.agents?.length ?? 0;
   const device = useBrowserDevice();
   // Handed to you, the browser waits on you (the sun); otherwise it is open while Chrome is connected.
@@ -149,15 +146,7 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
       </SettingsCard>
 
       <SettingsCard testID="profile-day-tools" style={styles.group}>
-        <SettingsRow
-          key="today"
-          variant="plain"
-          icon="today-outline"
-          title="Today"
-          meta={today > 0 ? String(today) : undefined}
-          onPress={() => navigation.navigate("Today")}
-        />
-        <SettingsRow key="tasks" variant="plain" icon="checkbox-outline" title="Tasks" onPress={() => navigation.navigate("TaskList")} />
+        <PluginSlot slot="task_badge" context={{ navigation }} bare />
         <SettingsRow key="diary" variant="plain" icon="book-outline" title="Diary" onPress={() => navigation.navigate("Diary")} />
       </SettingsCard>
 

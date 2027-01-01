@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, View } from "react-native";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
+import { Icon } from "./Icon";
+import { Text } from "./Text";
 import { HOLD_CONFIRM_MS, holdRemainingLabel, isHoldComplete, shortHoldMessage } from "./holdConfirm";
 
 export interface HoldToConfirmButtonProps {

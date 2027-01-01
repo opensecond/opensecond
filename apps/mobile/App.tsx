@@ -11,7 +11,6 @@ import { useStore } from "zustand";
 import { AccountProvider } from "@/account/AccountProvider";
 import { LiteTokenSync } from "@/account/LiteTokenSync";
 import { AnswerPeekBanner } from "@/features/chat/AnswerPeekBanner";
-import { UndoToast } from "@/features/needsYou/UndoToast";
 import { groups, type GroupId } from "@/features/settings/entries";
 import { inBackground } from "@/log";
 import { RootStack, linking } from "@/navigation/RootStack";
@@ -44,7 +43,7 @@ import { queryClient } from "@/state/query";
 import { createAppResumeHandler } from "@/state/roomSync";
 import { ThemeProvider, useTheme } from "@/theme";
 import { currentTheme, shownTheme } from "@/state/theme";
-import { reduceTransparencyStore } from "@/ui";
+import { reduceTransparencyStore, UndoToast } from "@/ui";
 
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 const SETTINGS_GROUPS = new Set<string>(groups);

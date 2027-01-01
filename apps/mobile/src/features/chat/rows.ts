@@ -3,15 +3,12 @@ import { isLegacyRecheckMessage } from "./decisionCards";
 import { getGroupEventBlock } from "./groupEvents";
 import { hasIncidentReportBlock } from "./opsBlocks";
 import { normalizeQuoteExcerpt } from "./quoteSelection";
-import { isFoldableFinishedUpdate, isLatestAskInTimeline, latestAskIdByThread } from "./threadUpdates";
 
 // The chat as rows: each message on its own, group event pills standalone, every run of the server's event lines folded
-// into one, 3+ consecutive bare finished thread updates folded into one expandable row, a time over a row when 15
-// minutes passed since the one before (as Messages does).
+// into one, a time over a row when 15 minutes passed since the one before (as Messages does).
 
 export type Row =
   | { kind: "message"; key: string; msg: ChatMsg; stamp: Date | null; isLatestAskForThread?: boolean }
-  | { kind: "threadUpdateFold"; key: string; msgs: ChatMsg[]; ids: number[]; stamp: Date | null }
   | { kind: "groupEvent"; key: string; msg: ChatMsg; block: GroupEventBlock; stamp: Date | null }
   | { kind: "events"; key: string; text: string; ids: number[]; stamp: Date | null };
 
@@ -34,9 +31,8 @@ export function isIgnoredEventOnly(text: string): boolean {
   return hasStructuredEventLines(text) && eventLines(text).length === 0;
 }
 
-export function buildRows(chat: readonly ChatMsg[], issues?: readonly Issue[]): Row[] {
+export function buildRows(chat: readonly ChatMsg[], _issues?: readonly Issue[]): Row[] {
   const out: Row[] = [];
-  const latestAsk = latestAskIdByThread(chat);
   let last: number | null = null;
   for (const m of chat) {
     if (isLegacyRecheckMessage(m)) continue;
@@ -59,47 +55,12 @@ export function buildRows(chat: readonly ChatMsg[], issues?: readonly Issue[]): 
       out.push(
         eventRow
           ? { kind: "events", key: String(m.id), text: m.text, ids: [m.id], stamp }
-          : isLatestAskInTimeline(m, latestAsk)
-            ? { kind: "message", key: String(m.id), msg: m, stamp }
-            : { kind: "message", key: String(m.id), msg: m, stamp, isLatestAskForThread: false },
+          : { kind: "message", key: String(m.id), msg: m, stamp },
       );
     }
     if (!Number.isNaN(at)) last = at;
   }
-  return foldFinishedThreadUpdates(out, issues);
-}
-
-function foldFinishedThreadUpdates(rows: Row[], issues?: readonly Issue[]): Row[] {
-  const folded: Row[] = [];
-  let i = 0;
-  while (i < rows.length) {
-    const row = rows[i]!;
-    if (row.kind === "message" && isFoldableFinishedUpdate(row.msg, issues)) {
-      let end = i + 1;
-      while (end < rows.length) {
-        const next = rows[end]!;
-        if (next.kind === "message" && isFoldableFinishedUpdate(next.msg, issues)) end += 1;
-        else break;
-      }
-      if (end - i >= 3) {
-        const run = rows.slice(i, end) as Extract<Row, { kind: "message" }>[];
-        folded.push({
-          kind: "threadUpdateFold",
-          key: `fold-${run[0]!.msg.id}`,
-          msgs: run.map((r) => r.msg),
-          ids: run.map((r) => r.msg.id),
-          stamp: run[0]!.stamp,
-        });
-      } else {
-        for (let j = i; j < end; j += 1) folded.push(rows[j]!);
-      }
-      i = end;
-      continue;
-    }
-    folded.push(row);
-    i += 1;
-  }
-  return folded;
+  return out;
 }
 
 export interface EventLine {

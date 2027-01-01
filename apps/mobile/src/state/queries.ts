@@ -49,11 +49,7 @@ import {
   type RoomRow,
   type RoomTargetChange,
   type OpenSecondState,
-  type NewTaskView,
   type SettingsChange,
-  type TaskQueryRequest,
-  type TasksQuery,
-  type TaskViewPatch,
   type ThreadDetail,
   type ThreadListQuery,
   type TaskPage,
@@ -344,29 +340,10 @@ export function usePrioritizeVisibleRooms(roomIds: readonly number[], enabled = 
   }, [key, mirrorServerId]);
 }
 
-/** Fetches a task page via canonical `GET /api/threads/task:{id}`, falling back to `GET /api/tasks/{id}` on older servers. */
-export async function fetchTaskPage(
-  id: number,
-  signal?: AbortSignal,
-  client: Pick<typeof api, "threads" | "tasks"> = api,
-): Promise<TaskPage> {
-  try {
-    const detail = await client.threads.get(`task:${id}`, signal);
-    return threadDetailToTaskPage(detail);
-  } catch (err) {
-    if (!isUnsupportedThreadRoute(err)) throw err;
-    return client.tasks.get(id, signal);
-  }
-}
-
-/** One task's page; skipped while `id` is nullish, and a live one asks again every 4 s. */
-export function useTask(id: number | null | undefined, live = false) {
-  return useQuery({
-    queryKey: queryKeys.task(id ?? -1),
-    enabled: id != null,
-    queryFn: ({ signal }) => fetchTaskPage(id!, signal),
-    refetchInterval: live && id != null ? 4_000 : false,
-  });
+/** Fetches a task page via canonical `GET /api/threads/task:{id}`. */
+export async function fetchTaskPage(id: number, signal?: AbortSignal, client: Pick<typeof api, "threads"> = api): Promise<TaskPage> {
+  const detail = await client.threads.get(`task:${id}`, signal);
+  return threadDetailToTaskPage(detail);
 }
 
 export interface ThreadQueryResult {
@@ -393,12 +370,12 @@ export function useThreads(query: ThreadListQuery = {}, enabled = true) {
   });
 }
 
-/** Fetches a canonical unified Thread via `GET /api/threads/{roomId|task:<taskId>}`, falling back to `GET /api/tasks/{taskId}` on older servers. */
+/** Fetches a canonical unified Thread via `GET /api/threads/{roomId|task:<taskId>}`. */
 export async function fetchThreadDetail(
   roomId: number | null | undefined,
   taskId: number | null | undefined,
   signal?: AbortSignal,
-  client: Pick<typeof api, "threads" | "tasks"> = api,
+  client: Pick<typeof api, "threads"> = api,
 ): Promise<ThreadQueryResult> {
   const ref = roomId ?? (taskId != null ? `task:${taskId}` : null);
   if (ref != null) {
@@ -406,12 +383,9 @@ export async function fetchThreadDetail(
       const detail = await client.threads.get(ref, signal);
       return { detail, taskPage: threadDetailToTaskPage(detail) };
     } catch (err) {
-      if (!isUnsupportedThreadRoute(err) || taskId == null) throw err;
+      if (!isUnsupportedThreadRoute(err)) throw err;
+      return { detail: null, taskPage: undefined };
     }
-  }
-  if (taskId != null) {
-    const taskPage = await client.tasks.get(taskId, signal);
-    return { detail: null, taskPage };
   }
   return { detail: null, taskPage: undefined };
 }
@@ -504,54 +478,6 @@ export function useOpenAgentDm() {
       ]);
     },
   });
-}
-
-/** Tasks from the server's whole list; `enabled` false asks nothing yet (a search not typed, a fold not opened). */
-export function useTasks(query: TasksQuery, enabled = true) {
-  return useQuery({ queryKey: queryKeys.tasks(query), queryFn: () => api.tasks.list(query), enabled });
-}
-
-/**
- * The tasks a filter keeps, sorted, with each value's count (POST /api/tasks/query); asked again every 10 s while
- * `enabled`, the last answer kept on screen while a changed filter is asked. A 404 (an older server) isn't asked again.
- */
-export function useTaskQuery(request: TaskQueryRequest, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.taskQuery(request),
-    queryFn: ({ signal }) => api.taskViews.query(request, signal),
-    enabled,
-    placeholderData: keepPreviousData,
-    refetchInterval: (q) => (enabled && !notThere(q.state.error) ? 10_000 : false),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/**
- * Typed words read as a filter to offer (POST /api/tasks/parse): `quick` reads known words at once, the other asks the
- * assistant's model, which can take ten seconds. Nothing is asked for empty words; an answer is kept for the same words.
- */
-export function useTaskParse(text: string, quick: boolean) {
-  return useQuery({
-    queryKey: queryKeys.taskParse(text, quick),
-    queryFn: ({ signal }) => api.taskViews.parse(text, quick, signal),
-    enabled: text.trim() !== "",
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
-}
-
-/** Saves, changes or drops a saved view; then the states (which carry the views and their counts) are fetched again. */
-export function useTaskViewChange() {
-  const client = useQueryClient();
-  const settle = () => client.invalidateQueries({ queryKey: queryKeys.allStates });
-  return {
-    save: useMutation({ mutationFn: (view: NewTaskView) => api.taskViews.save(view), onSettled: settle }),
-    change: useMutation({
-      mutationFn: ({ id, patch }: { id: string; patch: TaskViewPatch }) => api.taskViews.change(id, patch),
-      onSettled: settle,
-    }),
-    drop: useMutation({ mutationFn: (id: string) => api.taskViews.drop(id), onSettled: settle }),
-  };
 }
 
 export const useHasServer = () => useSession((s) => s.status !== "starting" && s.serverUrl !== null);
@@ -1756,44 +1682,6 @@ export function useApplySettings() {
       }
     },
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.allStates }),
-  });
-}
-
-/**
- * Moves a session to another task (a server that keeps plans). Settled, the states and every task page are fetched
- * again: the session leaves the page it was on and joins the new one's.
- */
-export function useMoveSession() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ session, task }: { session: string; task: number }) => api.sessions.moveToTask(session, task),
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-        client.invalidateQueries({ queryKey: queryKeys.allTasks }),
-        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
-      ]);
-    },
-  });
-}
-
-/**
- * Renames a task from its page. Settled, the states, task pages, and canonical threads are fetched again, so the list
- * and the page say the new title.
- */
-export function useRenameTask() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ task, room, title }: { task: number; room?: number | null; title: string }) => api.tasks.rename(task, title, room),
-    onSettled: async (_data, _err, vars) => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-        client.invalidateQueries({ queryKey: queryKeys.allTasks }),
-        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
-        client.invalidateQueries({ queryKey: queryKeys.thread(`task:${vars.task}`) }),
-        ...(vars.room != null ? [client.invalidateQueries({ queryKey: queryKeys.thread(vars.room) })] : []),
-      ]);
-    },
   });
 }
 

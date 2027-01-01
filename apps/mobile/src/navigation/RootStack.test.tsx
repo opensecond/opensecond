@@ -105,7 +105,6 @@ vi.doMock("@/services", () => ({ forceRefreshRoom: vi.fn() }));
 vi.doMock("@/state/hooks", () => ({ useLite: () => true, useSession: () => undefined }));
 vi.doMock("@/theme", () => ({ useTheme: () => ({ colors: {} }) }));
 vi.doMock("./LegacyThreadRedirect", () => ({
-  TaskRedirectScreen: { screen: "TaskRedirectScreen" },
   SessionRedirectScreen: { screen: "SessionRedirectScreen" },
 }));
 vi.doMock("./Tabs", () => ({ Tabs: { screen: "Tabs" } }));
@@ -126,7 +125,6 @@ const {
   LIVE_SCREEN_OPTIONS,
   MORE_SCREEN_OPTIONS,
   THREADS_SCREEN_OPTIONS,
-  WAITING_SCREEN_OPTIONS,
   RootStack,
   chatScreenOptions,
   linking,
@@ -151,7 +149,7 @@ describe("the stack's modals", () => {
   });
 
   it("shows one bar on every modal: its own floating one, or else the stack's", () => {
-    expect(modals.length).toBeGreaterThanOrEqual(9);
+    expect(modals.length).toBeGreaterThanOrEqual(7);
     const bars = modals.map((s) => [s.name, floats(s) ? "floating" : "none", optionsOf(s).headerShown === false ? "none" : "stack"]);
     for (const [name, own, stack] of bars)
       expect([own, stack], name).toEqual(own === "floating" ? ["floating", "none"] : ["none", "stack"]);
@@ -214,7 +212,6 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     "Chat",
     "More",
     "Threads",
-    "Waiting",
     "Browser",
     "LiveScreen",
     "File",
@@ -235,7 +232,6 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
 
   it.each([
     ["Chat", CHAT_SCREEN_OPTIONS],
-    ["Waiting", WAITING_SCREEN_OPTIONS],
     ["Browser", BROWSER_SCREEN_OPTIONS],
     ["LiveScreen", LIVE_SCREEN_OPTIONS],
     ["File", FILE_SCREEN_OPTIONS],
@@ -246,22 +242,12 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     expect(opts.fullScreenGestureEnabled).toBe(false);
   });
 
-  it.each([
-    "Chat",
-    "More",
-    "Threads",
-    "Waiting",
-    "Browser",
-    "GroupInfo",
-    "AgentInfo",
-    "Apps",
-    "TeamDrawer",
-    "Settings",
-    "Agents",
-    "Notifications",
-  ])("hides the native stack header statically on floating-chrome screen %s", (name) => {
-    expect(optionsOf(screens.get(name)!).headerShown, name).toBe(false);
-  });
+  it.each(["Chat", "More", "Threads", "Browser", "GroupInfo", "AgentInfo", "Apps", "TeamDrawer", "Settings", "Agents", "Notifications"])(
+    "hides the native stack header statically on floating-chrome screen %s",
+    (name) => {
+      expect(optionsOf(screens.get(name)!).headerShown, name).toBe(false);
+    },
+  );
 
   it("exports pushed options for More and Threads", () => {
     expect(optionsOf(screens.get("More")!)).toEqual(MORE_SCREEN_OPTIONS);
@@ -278,7 +264,6 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
 
     for (const [path, routeName] of [
       ["chat", "Chat"],
-      ["waiting", "Waiting"],
       ["browser", "Browser"],
       ["apps", "Apps"],
       ["diary", "Diary"],
@@ -344,7 +329,21 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
   });
 
   it("removes all static imports of optional extension screens from RootStack.tsx", () => {
-    expect(source("./RootStack.tsx")).not.toMatch(/@\/features\/(?:focus|diary|cloudVm|browser)\b/);
+    expect(source("./RootStack.tsx")).not.toMatch(/@\/features\/(?:focus|diary|cloudVm|browser|tasks|issues|needsYou|liveWork)\b/);
+    for (const removed of [
+      "IssueDetail",
+      "OlderIssues",
+      "Waiting",
+      "TaskList",
+      "Task",
+      "Project",
+      "Area",
+      "Today",
+      "RunOnDevice",
+      "RenameTask",
+    ]) {
+      expect(screens.has(removed), removed).toBe(false);
+    }
   });
 
   it("routes Browser, LiveScreen, Diary, and QuickNote through PluginRouteScreen forwarding navigation, route, and params", () => {

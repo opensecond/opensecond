@@ -93,11 +93,29 @@ vi.mock("@/theme", () => ({
   }),
 }));
 
-vi.mock("@/ui", () => ({
+vi.mock("@/ui/AgentMentionChip", () => ({
   AgentMentionChip: ({ name, testID }: { name: string; testID?: string }) => <span data-testid={testID}>@{name}</span>,
+}));
+vi.mock("@/ui/Icon", () => ({
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
+}));
+vi.mock("@/ui/Text", () => ({
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
+vi.mock("@/ui", async () => {
+  const { HoldToConfirmButton } = await import("@/ui/HoldToConfirmButton");
+  const { MintUndoStrip, UNDO_WINDOW_MS } = await import("@/ui/MintUndoStrip");
+  const { NeedsYouHeader } = await import("@/ui/NeedsYouHeader");
+  return {
+    AgentMentionChip: ({ name, testID }: { name: string; testID?: string }) => <span data-testid={testID}>@{name}</span>,
+    HoldToConfirmButton,
+    Icon: ({ name }: { name: string }) => <i data-icon={name} />,
+    MintUndoStrip,
+    NeedsYouHeader,
+    Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+    UNDO_WINDOW_MS,
+  };
+});
 
 vi.mock("@/ui/cast", () => ({
   castRoleFor: () => "scout",

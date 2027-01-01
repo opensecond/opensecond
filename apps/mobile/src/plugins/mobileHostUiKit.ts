@@ -115,14 +115,9 @@ function loadUseSafeAreaInsets(): () => EdgeInsets {
 let cachedPillButton: BrowserMobileUiKit["PillButton"] | null = null;
 function loadPillButton(): BrowserMobileUiKit["PillButton"] {
   if (cachedPillButton !== null) return cachedPillButton;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy feature dep keeps unrelated plugin tests decoupled
-    const mod = require("@/features/needsYou/WaitingParts") as { PillButton: BrowserMobileUiKit["PillButton"] };
-    cachedPillButton = mod.PillButton;
-  } catch {
-    cachedPillButton = ({ label, onPress, disabled, accessibilityLabel }) =>
-      createElement(UI.Button, { label, onPress, disabled, accessibilityLabel });
-  }
+  cachedPillButton =
+    (UI.PillButton as unknown as BrowserMobileUiKit["PillButton"] | undefined) ??
+    (({ label, onPress, disabled, accessibilityLabel }) => createElement(UI.Button, { label, onPress, disabled, accessibilityLabel }));
   return cachedPillButton;
 }
 

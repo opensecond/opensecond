@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, View } from "react-native";
 import { useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
+import { Icon } from "./Icon";
+import { Text } from "./Text";
 
 export const UNDO_WINDOW_MS = 5_000;
 

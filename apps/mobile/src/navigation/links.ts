@@ -5,13 +5,13 @@ import { Linking } from "react-native";
 import type { OpenSecondState } from "@/api";
 import { prefsStore } from "@/services";
 import { queryClient, queryKeys } from "@/state/query";
-import { openRoom, openSessionThread, openTask, resolveSessionThread, resolveThreadRoom, type ThreadNavigator } from "./openTask";
+import { openRoom, openSessionThread, resolveSessionThread, type ThreadNavigator } from "./openTask";
 import { opensecondLink } from "./opensecondLink";
 
 type LinkNavigator = ThreadNavigator & {
-  navigate(screen: "Browser" | "Approvals" | "Diary" | "QuickNote" | "Waiting" | "Apps"): void;
+  navigate(screen: "Browser" | "Approvals" | "Diary" | "QuickNote" | "Apps"): void;
   navigate(screen: "ImportTeammate", params: { slug: string }): void;
-  navigate(screen: "Project" | "Approval" | "Task", params: { id: number }): void;
+  navigate(screen: "Approval", params: { id: number }): void;
   navigate(screen: "ExtensionRoute", params: { routeId: string; title?: string; params?: Record<string, unknown> }): void;
 };
 
@@ -35,11 +35,6 @@ export function openAppLink(url: string, navigation: LinkNavigator, deps: OpenLi
     openRoom(navigation, deps.setRoom, link.room, link.room !== deps.currentRoom ? { push: true } : undefined);
     return;
   }
-  if (link.screen === "Task") {
-    const threadRoom = resolveThreadRoom(deps.state, link.id);
-    openTask(navigation, deps.setRoom, link.id, threadRoom, threadRoom !== deps.currentRoom ? { push: true } : undefined);
-    return;
-  }
   if (link.screen === "Session") {
     const { threadRoom } = resolveSessionThread(deps.state, link.id);
     openSessionThread(navigation, deps.setRoom, { id: link.id }, deps.state, threadRoom !== deps.currentRoom ? { push: true } : undefined);
@@ -50,7 +45,6 @@ export function openAppLink(url: string, navigation: LinkNavigator, deps: OpenLi
     link.screen === "Approvals" ||
     link.screen === "Diary" ||
     link.screen === "QuickNote" ||
-    link.screen === "Waiting" ||
     link.screen === "Apps"
   ) {
     navigation.navigate(link.screen);

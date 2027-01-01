@@ -12,8 +12,6 @@ import type { TeammateRingSummary } from "./rings";
 import { agentsByRoom, visible } from "@/features/approvals/model";
 import { assistantName } from "@/features/chat/channels";
 import { isArchived, mainRoomOf, roomNeeds, roomNeedsTo, roomPreview } from "@/features/chat/rooms";
-import { ISSUES_CHANNEL_DEFAULT_ICON, isIssuesChannel, issuesChannelSummary } from "@/features/chat/issuesChannel";
-import { needsRows, needsSummary } from "@/features/needsYou/model";
 import type { CastRole } from "@/theme/warm";
 import { castRoleFor, type CastState } from "@/ui/cast";
 import { orderGroupMembers, selectGroupFaces, type GroupAvatarFace } from "@/ui/groupAvatarModel";
@@ -269,7 +267,7 @@ export function buildOrgTree(agents: readonly AgentRow[]): OrgTreeNode[] {
  */
 export function buildUnifiedHomePartition(
   state: OpenSecondState | undefined,
-  gone: ReadonlySet<number>,
+  _gone: ReadonlySet<number>,
   space: number | null = null,
   options?: { nowMs?: number; quietDays?: number; workingRoomIds?: ReadonlySet<number> },
 ): UnifiedHomePartition {
@@ -289,10 +287,12 @@ export function buildUnifiedHomePartition(
   }
   const all = syntheticAgentRooms.length > 0 ? [...rawRooms, ...syntheticAgentRooms] : rawRooms;
 
-  const needsList = roomNeeds(all, needsRows(state, gone), undefined, state.approvals ?? [], agents);
-  const total = state.needs ? needsSummary(state, gone).total : null;
+  const needsList = roomNeeds(all, [], undefined, state.approvals ?? [], agents);
+  for (const r of all) {
+    if (r.needs > 0) needsList.set(r.id, Math.max(needsList.get(r.id) ?? 0, r.needs));
+  }
   const mainId = mainRoomOf(all, agents);
-  const needs = roomNeedsTo(needsList, total, mainId);
+  const needs = roomNeedsTo(needsList, state.needs?.total ?? null, mainId);
   const leadName = assistantName(state);
 
   const partition = buildUnifiedList({
@@ -313,10 +313,7 @@ export function buildUnifiedHomePartition(
     const escalated = Boolean(agent?.escalationNote) || Boolean(brake);
     const isBotCircle = isMain || u.circleOwner === "bot";
     const isBotChat = isMain || u.kind === "bot_chat";
-    const isIssues = !isBotCircle && u.kind === "channel" && isIssuesChannel(room);
-    const issueSpace = room.space ?? space;
-    const issueSum = isIssues ? issuesChannelSummary(state.issues, gone, issueSpace) : null;
-    const waiting = isIssues ? issueSum!.needsCount : Math.max(needs.get(room.id) ?? 0, u.needs, escalated ? 1 : 0);
+    const waiting = Math.max(needs.get(room.id) ?? 0, u.needs, escalated ? 1 : 0);
     const kind: HomeRow["kind"] = isBotChat ? "teammate" : "channel";
     const role: CastRole | null = isMain
       ? "lead"
@@ -334,16 +331,13 @@ export function buildUnifiedHomePartition(
           })
         : null;
     const descendants = agent?.workSummary?.descendants ?? 0;
-    const basePreview = isIssues ? issueSum!.preview : (roomPreview(room) ?? u.subtitle);
+    const basePreview = roomPreview(room) ?? u.subtitle;
     const preview =
       waiting === 0 && descendants > 0 && !room.busy
         ? `${descendants} ${descendants === 1 ? "report" : "reports"}${basePreview ? ` · ${basePreview}` : ""}`
         : basePreview;
-    const waitingPreview = isIssues
-      ? waiting > 0
-        ? issueSum!.preview
-        : null
-      : waiting > 0
+    const waitingPreview =
+      waiting > 0
         ? shortWaiting(
             agent?.escalationNote ??
               (brake ? "Budget brake reached" : room.ask) ??
@@ -352,13 +346,7 @@ export function buildUnifiedHomePartition(
         : null;
     const derivedState = stateOf(room, waiting, dmAgent);
     const unifiedStatus: UnifiedRowStatus =
-      !isIssues && waiting > 0
-        ? "needs_you"
-        : derivedState === "working" || u.status === "working"
-          ? "working"
-          : u.settled
-            ? "done"
-            : "idle";
+      waiting > 0 ? "needs_you" : derivedState === "working" || u.status === "working" ? "working" : u.settled ? "done" : "idle";
 
     return {
       key: `${kind}:${room.id}`,
@@ -366,7 +354,7 @@ export function buildUnifiedHomePartition(
       name,
       kind,
       role,
-      icon: isBotChat ? null : (room.notifications?.icon ?? (isIssues ? ISSUES_CHANNEL_DEFAULT_ICON : null)),
+      icon: isBotChat ? null : (room.notifications?.icon ?? null),
       state: unifiedStatus === "working" && derivedState === "idle" ? "working" : derivedState,
       preview,
       waiting,
@@ -375,7 +363,7 @@ export function buildUnifiedHomePartition(
       lastAt: u.lastAt ?? null,
       space: room.space ?? null,
       agentId: isMain ? "main" : (u.circleAgentId ?? null),
-      isIssues,
+      isIssues: false,
       circleOwner: isMain ? "bot" : u.circleOwner,
       circleProvider: isMain ? null : u.circleProvider,
       unifiedKind: u.kind,
@@ -475,9 +463,13 @@ export function homeRows(state: OpenSecondState | undefined, gone: ReadonlySet<n
   return [...(partition.main ? [partition.main] : []), ...partition.active];
 }
 
-/** Everything waiting on you, as the old Needs you badge counted it (the server's one count when it sends one). */
-export function waitingCount(state: OpenSecondState | undefined, gone: ReadonlySet<number>): number {
-  return needsSummary(state, gone).total;
+/** Everything waiting on you from Core state (server count when present, else pending owner approvals + room needs). */
+export function waitingCount(state: OpenSecondState | undefined, _gone: ReadonlySet<number>): number {
+  if (!state) return 0;
+  if (typeof state.needs?.total === "number") return state.needs.total;
+  const approvalCount = (state.approvals ?? []).filter((a) => a.state === "pending" && a.waitsOnOwner).length;
+  const roomCount = (state.rooms ?? []).reduce((sum, r) => sum + (r.needs > 0 ? r.needs : 0), 0);
+  return Math.max(approvalCount, roomCount);
 }
 
 /** The Waiting pill shows only while something waits: at zero there is nothing at the top of the list at all. */

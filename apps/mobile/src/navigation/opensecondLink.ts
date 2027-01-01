@@ -10,18 +10,17 @@ import { teammateImportSlug } from "./teammateLink";
  */
 export type OpenSecondLink =
   | { screen: "Thread"; room: number }
-  | { screen: "Task" | "Project" | "Approval"; id: number }
+  | { screen: "Approval"; id: number }
   | { screen: "Session"; id: string }
   | { screen: "Browser" }
   | { screen: "Approvals" }
   | { screen: "Diary" }
   | { screen: "QuickNote" }
-  | { screen: "Waiting" }
   | { screen: "Apps" }
   | { screen: "ImportTeammate"; slug: string }
   | { screen: "ExtensionRoute"; routeId: string; title?: string; params?: Record<string, string> };
 
-const numbered = { task: "Task", project: "Project", approval: "Approval" } as const;
+const numbered = { approval: "Approval" } as const;
 
 /** Path under the app scheme used as Clerk's OAuth callback redirect (`opensecond://sso-callback`). */
 export const SSO_CALLBACK_PATH = "sso-callback";
@@ -64,10 +63,10 @@ export function opensecondLink(url: string, kernel: Pick<ClientKernel, "resolveR
   if (isSsoCallbackUrl(url) || /^pair(?=$|[/?#])/i.test(remainder)) return null;
   const teammate = teammateImportSlug(url);
   if (teammate !== null) return { screen: "ImportTeammate", slug: teammate };
-  const plain = /^(waiting|apps)\/?(?=$|[?#])/.exec(remainder);
-  if (plain) return { screen: plain[1] === "apps" ? "Apps" : "Waiting" };
+  const plain = /^(apps)\/?(?=$|[?#])/.exec(remainder);
+  if (plain) return { screen: "Apps" };
   // The kind ends at the path's end, a slash, a query or a fragment: `approvalsfoo` is no kind.
-  const match = /^(thread|task|project|session|browser|approvals|approval|diary|note)(?=$|[/?#])(?:\/([^?#]+))?/.exec(remainder);
+  const match = /^(thread|session|browser|approvals|approval|diary|note)(?=$|[/?#])(?:\/([^?#]+))?/.exec(remainder);
   if (match) {
     const [, kind, rest] = match;
     if (kind === "browser") return { screen: "Browser" };

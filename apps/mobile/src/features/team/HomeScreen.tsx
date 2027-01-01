@@ -93,7 +93,6 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const registerScrollTop = useContext(TabScrollTopContext);
   const listRef = useRef<FlashListRef<ChatListEntry>>(null);
   const searchInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
-  const ensuredSpacesRef = useRef<Set<string>>(new Set());
   const confirmTokenRef = useRef(0);
 
   const state = useOpenSecondState();
@@ -235,21 +234,6 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     registerScrollTop("Home", scrollToTop);
     return () => registerScrollTop("Home", null);
   }, [registerScrollTop, scrollToTop]);
-
-  useEffect(() => {
-    if (stage !== "ready" || !hasServer || offline || noInternet) return;
-    const ensure = api?.issues?.ensureChannel;
-    if (!ensure) return;
-    const targetSpace = space ?? spaceList[0]?.id ?? 1;
-    if (allRows.some((r) => r.isIssues && (r.space === targetSpace || r.space === null))) return;
-    const key = `${activeServerKey}:${targetSpace}`;
-    if (ensuredSpacesRef.current.has(key)) return;
-    ensuredSpacesRef.current.add(key);
-    inBackground(
-      ensure({ spaceId: targetSpace }).then((res) => (res.created ? refetchState() : undefined)),
-      "HomeScreen: ensure # issues",
-    );
-  }, [stage, hasServer, offline, noInternet, allRows, space, spaceList, activeServerKey, refetchState]);
 
   const openRoomChat = useCallback(
     (room: number, unread = 0, matchedMessageId: number | null = null) => {
