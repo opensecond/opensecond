@@ -701,7 +701,7 @@ async fn recall(dir: &Path, embedder: Arc<dyn Embedder>) -> (Database, RecallSer
         opensecond_server::services::recall::KernelRecallParts {
             store: db.recall(),
             conversation: db.conversation(),
-            notes: db.notes(),
+            notes: None,
             facts: facts.clone(),
             voice: db.voice_notes(),
             scopes: None,
@@ -1018,7 +1018,7 @@ async fn another_embedding_model_embeds_every_piece_again() {
         opensecond_server::services::recall::KernelRecallParts {
             store: db.recall(),
             conversation: db.conversation(),
-            notes: db.notes(),
+            notes: None,
             facts: opensecond_server::services::facts::build_fact_service(
                 dir.path().join("context"),
                 clock.clone(),
@@ -1096,7 +1096,7 @@ async fn sub_agents_transcripts_are_not_indexed() {
 #[tokio::test]
 async fn facts_are_written_whole_and_stamped_on_every_change() {
     let dir = tempfile::tempdir().unwrap();
-    let (db, _service, facts) = recall(dir.path(), Arc::new(NoEmbedder)).await;
+    let (_db, _service, facts) = recall(dir.path(), Arc::new(NoEmbedder)).await;
     let empty = facts.stamp().await.unwrap();
     let id = facts
         .set_fact(SetFact {
@@ -1135,16 +1135,20 @@ async fn facts_are_written_whole_and_stamped_on_every_change() {
     facts.drop_fact(&id).await.unwrap();
     assert_ne!(facts.stamp().await.unwrap(), edited);
 
-    let notes = db.notes().stamp().await.unwrap();
-    db.notes()
-        .write_assistants(
-            "2026-11-24",
-            "Quiet day",
-            "2026-11-24T20:00:00Z".parse().unwrap(),
-        )
+    let notes_storage = Arc::new(opensecond_plugin_notes::MemoryNoteStorage::new());
+    let notes_svc = opensecond_plugin_notes::NoteService::new(
+        notes_storage,
+        Arc::new(ManualClock::new(
+            jiff::Timestamp::from_second(1_795_500_000).unwrap(),
+        )),
+        jiff::tz::TimeZone::UTC,
+    );
+    let notes = notes_svc.stamp().await.unwrap();
+    notes_svc
+        .write("Quiet day", Some("2026-11-24"))
         .await
         .unwrap();
-    assert_ne!(db.notes().stamp().await.unwrap(), notes);
+    assert_ne!(notes_svc.stamp().await.unwrap(), notes);
 }
 
 /// [`FakeEmbedder`] that, once told, answers too late for a turn.

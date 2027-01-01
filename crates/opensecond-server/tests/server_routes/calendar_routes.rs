@@ -86,14 +86,19 @@ pub(crate) async fn the_calendar_shows_the_mac_s_events_by_day_and_keeps_them() 
     let saturday: CalendarView = view(&app, "from=2026-10-24&to=2026-10-24").await.read_as();
     assert_eq!(saturday.events[0].title, "Trip");
     let db = Database::connect(&app.url).await.unwrap();
-    assert_eq!(
-        db.calendar()
-            .between("2026-10-23", "2026-10-24")
-            .await
-            .unwrap()
-            .len(),
-        2
-    );
+    let cal_rows = db
+        .plugin_store(opensecond_plugin_calendar::CALENDAR_PLUGIN_ID)
+        .unwrap()
+        .query(
+            "SELECT event FROM plugin_calendar_days WHERE day >= ? AND day <= ?",
+            vec![
+                opensecond_db::SqlValue::Text("2026-10-23".to_owned()),
+                opensecond_db::SqlValue::Text("2026-10-24".to_owned()),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(cal_rows.len(), 2);
 
     // The Mac sleeps: what was last seen, with a note, once the minute's read is over.
     fakes.mac.events(None);

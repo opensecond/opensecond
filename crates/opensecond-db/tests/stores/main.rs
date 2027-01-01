@@ -10,7 +10,6 @@ mod calls;
 mod common;
 mod compute;
 mod connections;
-mod dark;
 mod files;
 #[cfg(feature = "legacy-import")]
 mod import;

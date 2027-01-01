@@ -34,6 +34,7 @@ use opensecond_core::{
 use opensecond_db::{Database, DatabaseUrl, NewChannel, NewSpace};
 use opensecond_plugin_beliefs::BeliefsPlugin;
 use opensecond_plugin_beliefs::dto::BeliefsSummary;
+use opensecond_plugin_calendar::{CalendarError, CalendarProvider};
 use opensecond_plugin_memory::dto::{
     MemoryConceptLinkView, MemoryConfigView, MemoryGraphResponse, MemoryGroundingResponse,
     MemoryObservationsResponse, MemoryProfileResponse, MemoryRecallSearchResponse,
@@ -49,7 +50,6 @@ use opensecond_plugin_sdk::{
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
-use opensecond_server::services::calendar::{CalendarError, CalendarProvider};
 use opensecond_server::services::facts::{ProjectChange, SetFact, SpaceChange};
 use opensecond_server::services::learning::LogCorrection;
 use opensecond_server::services::personal::PersonalDependencies;

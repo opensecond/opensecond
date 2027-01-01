@@ -29,7 +29,7 @@ import { accountConfig } from "@/config/account";
 import { resolveLiteUrl } from "@/config/lite";
 import { hasUnsent } from "@opensecond/ext-diary/model";
 import { createTasksMirrorStore } from "@opensecond/ext-tasks/mirror";
-import { createDiaryStore } from "@/features/diary/store";
+import { createDiaryStore, DIARY_OFFLINE_STORAGE_KEY } from "@opensecond/ext-diary/store";
 import { createExpoMediaFs } from "@/features/files/expoMediaFs";
 import { createMediaCache } from "@/features/files/mediaCache";
 import { resolveHomeDeviceName } from "@/features/machines/huts";
@@ -601,10 +601,11 @@ const localMutationPartition = () => mobileQueueServerId(activeServerId());
 const diaryOutboxPartitionByUid = new Map<string, string>();
 const diaryOutboxClientId = (uid: string) => `diary:${uid}`;
 
-// The diary and the quick note: kept on this phone with what the server hasn't taken yet (src/features/diary/store.ts).
+// The diary and the quick note: kept on this phone with what the server hasn't taken yet (@opensecond/ext-diary/store).
 export const diaryStore = createDiaryStore({
   notes: api.notes,
   storage: AsyncStorage,
+  storageKey: DIARY_OFFLINE_STORAGE_KEY,
   newId: Crypto.randomUUID,
   onOutboxUpsert: (note) => {
     try {

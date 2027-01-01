@@ -406,7 +406,7 @@ async fn setup_pinned_room(
         rooms: db.rooms(),
         messages: db.messages(),
         agents: db.agents(),
-        family: db.family(),
+        family: Arc::new(opensecond_server_foundation::family_lookup::NoFamilyMembership),
         spaces: db.spaces(),
         runners,
         links: RunnerLinks::new(),

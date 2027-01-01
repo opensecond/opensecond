@@ -361,8 +361,8 @@ async fn an_unanswered_message_is_sent_again_once_and_a_stopped_one_never() {
 /// A morning brief every day and a standing job on Saturdays.
 async fn two_routines(
     app: &TestApp,
-) -> Result<(), opensecond_server::services::routines::RoutineStorageError> {
-    use opensecond_server::services::routines::Routine;
+) -> Result<(), opensecond_plugin_routines::RoutineStorageError> {
+    use opensecond_plugin_routines::Routine;
 
     let routines = [
         Routine {

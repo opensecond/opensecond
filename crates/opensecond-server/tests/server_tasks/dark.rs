@@ -235,7 +235,7 @@ async fn the_room_is_kept_in_its_own_file_beside_the_database() {
     app.dark_local.replies(&[Ok("ok")]);
     say(&app, &session, "a private line").await;
     let folder = app.url.path().parent().unwrap();
-    assert!(folder.join(opensecond_db::DARK_FILE).is_file());
+    assert!(folder.join(opensecond_plugin_dark::DARK_FILE).is_file());
     // Nothing of it reached the server's own database.
     let words = b"a private line";
     for file in ["opensecond.db", "opensecond.db-wal"] {

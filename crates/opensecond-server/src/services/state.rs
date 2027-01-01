@@ -29,7 +29,6 @@ use crate::services::chat::{chat_lines, one_line};
 use crate::services::context::ContextService;
 use crate::services::display::DisplayService;
 use crate::services::ember_name::EmberNameService;
-use crate::services::health_data::HealthDataService;
 use crate::services::live::LiveHub;
 use crate::services::push::PushService;
 use crate::services::room_notifications::prefs_to_api;
@@ -131,7 +130,7 @@ pub struct Sections {
     /// `voice` and `lastCall`: whether dictation works, and the last voice call.
     pub voice: VoiceService,
     /// `healthAt`, `health` and `screentimeAt`: the phone's health and the Mac's screen time.
-    pub health_data: HealthDataService,
+    pub health_reader: Arc<dyn opensecond_plugin_sdk::HealthReader>,
     /// `browser`, `chrome`, `chromePairing` and `chromeLatest`: the assistant's browser and the
     /// owner's Chrome profiles.
     pub browser: BrowserService,
@@ -478,10 +477,10 @@ impl StateService {
         Ok((approvals, needs))
     }
 
-    async fn health_now(&self) -> Result<api::health_today::HealthToday, StateError> {
+    async fn health_now(&self) -> Result<Option<api::health_today::HealthToday>, StateError> {
         self.sections
-            .health_data
-            .now()
+            .health_reader
+            .today()
             .await
             .map_err(StateError::section)
     }
@@ -602,9 +601,8 @@ impl StateService {
                     self.sections.voice.ready(),
                     self.sections.voice.last_call(),
                     self.sections.calls.recording(),
-                    self.sections.health_data.health_at(),
+                    self.sections.health_reader.sync_snapshot(),
                     self.health_now(),
-                    self.sections.health_data.screentime_at(),
                     self.sections.browser.summary(),
                     self.sections.browser.chrome().summary(),
                     self.sections.cloud_vm.state_summary(),
@@ -866,9 +864,8 @@ impl StateService {
             voice_ready,
             last_call_res,
             recording_res,
-            health_at_res,
+            health_sync_res,
             health_res,
-            screentime_at_res,
             browser_summary,
             chrome_res,
             cloud_vms_res,
@@ -902,6 +899,7 @@ impl StateService {
             }
             None => BTreeMap::new(),
         };
+        let health_sync = health_sync_res.map_err(StateError::section)?;
         let mut state = State {
             room: room_to_api(room),
             rooms: rows,
@@ -959,9 +957,9 @@ impl StateService {
             voice: voice_ready,
             last_call: last_call_res.map_err(StateError::section)?,
             recording: recording_res.map_err(StateError::section)?,
-            health_at: health_at_res.map_err(StateError::section)?,
-            health: Some(health_res?),
-            screentime_at: screentime_at_res.map_err(StateError::section)?,
+            health_at: health_sync.health_at.map(api::time::Timestamp::new),
+            health: health_res?,
+            screentime_at: health_sync.screentime_at.map(api::time::Timestamp::new),
             browser: Some(browser_summary),
             chrome: chrome_res.map_err(StateError::section)?,
             chrome_pairing: self.sections.browser.chrome().pairings(),
@@ -1312,6 +1310,14 @@ impl StateService {
             at: Some(self.clock.now()),
         };
         let starred_set: BTreeSet<RoomId> = stars.iter().map(|(id, _)| *id).collect();
+        // Exclude family rooms (including migrated legacy family rooms) from the owner's list.
+        rows.retain(|row| {
+            let id = RoomId::new(row.id.get());
+            !family_rooms.contains(&id)
+                && !row
+                    .parent
+                    .is_some_and(|p| family_rooms.contains(&RoomId::new(p.get())))
+        });
         for row in &mut rows {
             let id = RoomId::new(row.id.get());
             let is_family = family_rooms.contains(&id)

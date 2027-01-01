@@ -15,9 +15,8 @@ use opensecond_plugin_briefings::BriefingsPlugin;
 pub use opensecond_plugin_briefings::{
     BriefingsHostError, MEETING_PREP_KEY, MeetingPrep, MeetingPrepHost, PrepError, TICK,
 };
+use opensecond_plugin_calendar::CalendarPlugin;
 use serde_json::{Map, Value};
-
-use crate::services::calendar::CalendarService;
 
 /// Whether meetings get a prep thread; on unless set to `false`.
 pub const MEETING_PREP: SettingKey<bool> = SettingKey::new(MEETING_PREP_KEY);
@@ -26,7 +25,7 @@ const PREPPED: SettingKey<Vec<String>> = SettingKey::new("prepped");
 /// Builds a [`MeetingPrep`] service backed by kernel stores and bound to `briefings` when present.
 #[must_use]
 pub fn build_meeting_prep(
-    calendar: CalendarService,
+    calendar: Option<CalendarPlugin>,
     rooms: RoomStore,
     messages: MessageStore,
     settings: SettingStore,
@@ -50,7 +49,7 @@ pub fn build_meeting_prep(
 
 #[derive(Clone, Debug)]
 struct KernelMeetingPrepHost {
-    calendar: CalendarService,
+    calendar: Option<CalendarPlugin>,
     rooms: RoomStore,
     messages: MessageStore,
     settings: SettingStore,
@@ -110,7 +109,10 @@ impl MeetingPrepHost for KernelMeetingPrepHost {
         to: Timestamp,
     ) -> BoxFuture<'_, Result<Vec<Map<String, Value>>, BriefingsHostError>> {
         Box::pin(async move {
-            self.calendar
+            let Some(service) = self.calendar.as_ref().and_then(CalendarPlugin::service) else {
+                return Ok(Vec::new());
+            };
+            service
                 .starting(from, to)
                 .await
                 .map_err(|err| BriefingsHostError(err.to_string()))

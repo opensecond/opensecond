@@ -24,7 +24,7 @@ const LazyDiaryScreen = lazy(async () => {
   ] = await Promise.all([
     import("@opensecond/ext-diary/mobile"),
     import("@/features/connection/ConnectionPill"),
-    import("@/features/diary/store"),
+    import("@opensecond/ext-diary/store"),
     import("@/features/ember/name"),
     import("@/features/ember/useEmberTint"),
     import("@/log"),

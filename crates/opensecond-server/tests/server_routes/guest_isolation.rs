@@ -655,7 +655,7 @@ pub(crate) async fn vector_search_and_episodes_prefilter_before_top_k() {
         KernelRecallParts {
             store: db.recall(),
             conversation: db.conversation(),
-            notes: db.notes(),
+            notes: None,
             facts,
             voice: db.voice_notes(),
             scopes: Some(db.scopes()),
@@ -843,7 +843,7 @@ pub(crate) async fn guest_provenance_sandbox_and_plugin_context_isolation() {
         KernelRecallParts {
             store: f.db.recall(),
             conversation: f.db.conversation(),
-            notes: f.db.notes(),
+            notes: None,
             facts,
             voice: f.db.voice_notes(),
             scopes: Some(f.db.scopes()),
@@ -1629,7 +1629,7 @@ pub(crate) async fn removed_guest_messages_preserve_guest_provenance_on_lazy_rec
         KernelRecallParts {
             store: f.db.recall(),
             conversation: f.db.conversation(),
-            notes: f.db.notes(),
+            notes: None,
             facts,
             voice: f.db.voice_notes(),
             scopes: Some(f.db.scopes()),

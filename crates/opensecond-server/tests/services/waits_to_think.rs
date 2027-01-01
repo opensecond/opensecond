@@ -16,11 +16,11 @@ use opensecond_api::paths;
 use opensecond_api::setup::{SetupItemId, SetupPage, SetupState};
 use opensecond_core::RoomId;
 use opensecond_core::session::Session;
+use opensecond_plugin_routines::Routine;
 use opensecond_plugin_sdk::secrets::Secrets;
 use opensecond_server::app::Dependencies;
 use opensecond_server::services::agent_provider::ProviderStore;
 use opensecond_server::services::claude::{CANT_THINK, ClaudeAssistant};
-use opensecond_server::services::routines::Routine;
 use opensecond_server::services::talk::Assistant;
 use serde_json::json;
 

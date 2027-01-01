@@ -515,4 +515,26 @@ describe("an open thread's conversation", () => {
     expect(plainPieces).toContain("MessageList");
     expect((topBar().right as unknown as { kind: string }).kind).toBe("threads");
   });
+
+  it("gates Composer onQuickNote on whether the diary plugin is enabled", () => {
+    const wasEnabled = mobileKernel.isPluginEnabled("diary");
+    try {
+      mobileKernel.enablePlugin("diary");
+      open({ threadValue: null, routeParams: { room: 40 } });
+      const enabledComposer = drawn<{ onQuickNote?: () => void }>("Composer");
+      expect(enabledComposer.onQuickNote).toBeTypeOf("function");
+      enabledComposer.onQuickNote!();
+      expect(navigate).toHaveBeenCalledWith("QuickNote");
+
+      navigate.mockClear();
+      mobileKernel.disablePlugin("diary");
+      open({ threadValue: null, routeParams: { room: 40 } });
+      const disabledComposer = drawn<{ onQuickNote?: () => void }>("Composer");
+      expect(disabledComposer.onQuickNote).toBeUndefined();
+      expect(navigate).not.toHaveBeenCalled();
+    } finally {
+      if (wasEnabled) mobileKernel.enablePlugin("diary");
+      else mobileKernel.disablePlugin("diary");
+    }
+  });
 });

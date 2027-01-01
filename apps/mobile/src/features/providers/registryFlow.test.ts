@@ -27,10 +27,6 @@ vi.mock("@/push/native", () => ({
   syncRoomNotificationChannelsFromState: vi.fn(async () => undefined),
 }));
 
-vi.mock("@/features/diary/store", () => ({
-  isOlderServer: () => false,
-}));
-
 vi.mock("./hooks", () => ({}));
 
 vi.mock("@/state/hooks", () => ({

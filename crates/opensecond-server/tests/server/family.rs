@@ -12,7 +12,7 @@ use opensecond_api::family::{FamilyHistory, FamilyState, FamilyTalkReply};
 use opensecond_api::theme::ThemePage;
 use opensecond_core::RoomId;
 use opensecond_core::push::{ApnsEnv, ApnsToken};
-use opensecond_server::services::family::FamilyError;
+use opensecond_plugin_family::FamilyError;
 use opensecond_server::services::talk::MAX_WAITING;
 use serde_json::json;
 
@@ -248,7 +248,13 @@ pub(crate) async fn what_a_family_member_sends_is_checked() {
     assert_eq!(kept.json(), json!({ "ok": true }));
     let db = opensecond_db::Database::connect(&app.url).await.unwrap();
     assert_eq!(
-        db.family().devices_of("sam").await.unwrap(),
+        app.state
+            .family()
+            .unwrap()
+            .store()
+            .devices_of("sam")
+            .await
+            .unwrap(),
         vec![(token, "production".to_owned())]
     );
     assert_eq!(

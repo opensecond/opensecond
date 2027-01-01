@@ -21,6 +21,8 @@ import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { createDesktopHostUi, registerDesktopToastSink, type DesktopToastInput } from "./hostUi.ts";
+import { CALENDAR_PAGE_ROUTE_ID } from "./calendar/index.ts";
+import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "./diary/index.ts";
 import {
   DESKTOP_PERF_TOKEN,
   DESKTOP_STORE_TOKEN,
@@ -283,7 +285,7 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("registers host SDK tokens, all 13 default built-in extensions, work_strip contribution, and event error accounting", async () => {
+  it("registers host SDK tokens, all 15 default built-in extensions, work_strip contribution, and event error accounting", async () => {
     const perf = createClientPerfBuffer({ capacity: 16 });
     const kernel = createDesktopKernel({ services: { perf } });
 
@@ -301,6 +303,8 @@ describe("desktop client kernel lifecycle", () => {
       "wake",
       "jisr",
       "dark",
+      "calendar",
+      "diary",
       "compact",
       "onboarding",
       "routines",
@@ -552,11 +556,11 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("lazily activates simple built-in extensions by slot event, syncs server enablement, and preserves slot overrides", async () => {
+  it("lazily activates built-in extensions by slot/route event, syncs server enablement, and preserves slot overrides", async () => {
     const kernel = createDesktopKernel();
 
-    // Eager core extensions activate immediately; the 5 simple extensions remain pending.
-    for (const eagerId of ["focus", "memory", "dark"] as const) {
+    // Eager core extensions activate immediately; lazy extensions remain pending until triggered.
+    for (const eagerId of ["focus", "memory"] as const) {
       expect(kernel.isPluginActivated(eagerId)).toBe(true);
     }
     for (const lazyId of [
@@ -565,6 +569,9 @@ describe("desktop client kernel lifecycle", () => {
       "perceive",
       "wake",
       "jisr",
+      "dark",
+      "calendar",
+      "diary",
       "compact",
       "onboarding",
       "routines",
@@ -592,6 +599,8 @@ describe("desktop client kernel lifecycle", () => {
       makeDesc("focus", true),
       makeDesc("memory", true),
       makeDesc("dark", true),
+      makeDesc("calendar", true),
+      makeDesc("diary", true),
       makeDesc("health", true),
       makeDesc("briefings", true),
       makeDesc("perceive", false),
@@ -652,6 +661,8 @@ describe("desktop client kernel lifecycle", () => {
     "wake",
     "jisr",
     "dark",
+    "calendar",
+    "diary",
     "compact",
     "onboarding",
     "routines",
@@ -668,6 +679,8 @@ describe("desktop client kernel lifecycle", () => {
       "wake",
       "jisr",
       "dark",
+      "calendar",
+      "diary",
       "compact",
       "onboarding",
       "routines",
@@ -690,7 +703,15 @@ describe("desktop client kernel lifecycle", () => {
       expect(await kernel.activatePlugin(extensionId)).toBe(true);
     }
     const probeTopic = extensionId === "onboarding" ? "onboarding_changed" : "probe";
-    expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(1);
+    if (extensionId === "calendar") {
+      expect(kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)).toBeDefined();
+    } else {
+      expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(1);
+    }
+    if (extensionId === "diary") {
+      expect(kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)).toBeDefined();
+      expect(kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)).toBeDefined();
+    }
     expect(kernel.unregisterPlugin(extensionId)).toBe(true);
     expect(kernel.unregisterPlugin(extensionId)).toBe(false);
 
@@ -700,6 +721,50 @@ describe("desktop client kernel lifecycle", () => {
     }
     expect(kernel.resolveContributions("work_strip.room_focus").filter((c) => c.pluginId === extensionId)).toEqual([]);
     expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(0);
+    if (extensionId === "calendar") {
+      expect(kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "diary") {
+      expect(kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)).toBeUndefined();
+      expect(kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)).toBeUndefined();
+    }
+  });
+
+  it("maps server notes plugin enablement onto diary and routes calendar/diary/note via HostNavigation", () => {
+    const store = createWorkspaceStore({ demoMode: null });
+    const kernel = createDesktopKernel({ services: { store } });
+    const unbind = bindDesktopKernelLifecycle(store, { kernel, emitBoot: false });
+
+    const nav = kernel.getService(HOST_NAVIGATION_TOKEN);
+    nav?.openRoute("calendar");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID });
+    nav?.openRoute("diary");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID });
+    nav?.openRoute("note");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID });
+
+    const notesDesc = (enabled: boolean): PluginDescriptor => ({
+      id: "notes",
+      name: "Notes",
+      version: "0.1.0",
+      description: "Notes & Diary",
+      enabled,
+      defaultEnabled: true,
+      capabilities: [],
+      hooks: [],
+      migrations: [],
+      uiSlots: [],
+      health: { status: enabled ? "healthy" : "disabled", consecutiveFailures: 0, totalFailures: 0 },
+    });
+
+    store.setState({ plugins: [notesDesc(false)], pluginsLoaded: true });
+    expect(kernel.isPluginEnabled("diary")).toBe(false);
+
+    store.setState({ plugins: [notesDesc(true)], pluginsLoaded: true });
+    expect(kernel.isPluginEnabled("diary")).toBe(true);
+
+    unbind();
+    store.getState().dispose();
   });
 
   it("satisfies the delete-one-extension invariant when all 8 extensions are unregistered or kernel is null", async () => {

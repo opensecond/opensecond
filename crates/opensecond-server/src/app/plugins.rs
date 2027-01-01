@@ -5,14 +5,26 @@ use std::sync::Arc;
 
 use opensecond_core::{Clock, RandomSource};
 use opensecond_db::Database;
-use tokio_util::sync::CancellationToken;
+use opensecond_plugin_dark::DarkService;
+use opensecond_plugin_family::{
+    FamilyPlugin, FamilyService, FamilyThemePort, NoFamilyTheme, PluginFamilyStorage,
+    SdkFamilyRoomBridge,
+};
+use opensecond_plugin_hands::mac::MacHelper;
+use opensecond_plugin_routines::{PluginRoutineStorage, RoutineService};
+use opensecond_plugin_sdk::PluginStoreHandle;
 
 use super::build::{Foundation, TalkAndMemory, UiServices};
 use super::deps::Dependencies;
+use super::plugin_bridges::{
+    KernelCalendarActivity, KernelCloudCalendar, KernelFamilyHost, KernelFamilyTheme,
+    KernelHealthActivity, KernelNoteRecall, KernelRoutineControl, KernelRoutineEvents,
+    KernelRoutineSignals, SyncedRoutineStorage,
+};
 use super::wiring::{MessagingAndCompute, StateAndBackups, WiredRunners};
 use crate::plugins::{
-    ConnectorBridgeHandle, MemoryGraphHandle, OnboardingNotifierHandle, PluginRegistry,
-    PluginServiceMap,
+    ConnectorBridgeHandle, DbPluginStorage, KernelRoomReader, KernelTurnReader, MemoryGraphHandle,
+    OnboardingNotifierHandle, PluginRegistry, PluginServiceMap,
 };
 use crate::services::accounts::AccountService;
 use crate::services::activity::ActivityLog;
@@ -24,9 +36,7 @@ use crate::services::browser::files::Places;
 use crate::services::browser::surface::Kit;
 use crate::services::browser::{GuardDesk, GuardGate};
 use crate::services::chrome::{ChromeProfileDiscoverer, LocalChromeDiscoverer};
-use crate::services::dark::{DarkModels, DarkService};
 use crate::services::environments::EnvironmentService;
-use crate::services::family::{FamilyDirectory, FamilyService, RoomReminders};
 use crate::services::guard::Guard;
 use crate::services::jobs::JobService;
 use crate::services::live::LiveHub;
@@ -39,10 +49,8 @@ use crate::services::runner_pairing::{RunnerPairingParts, RunnerPairingService};
 use crate::services::runner_registry::RunnerRegistry;
 use crate::services::runners::{RunnerParts, RunnerService};
 use crate::services::switches::{SwitchParts, SwitchService};
-use crate::services::theme::ThemeService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::{Roots, TransferParts, TransferService};
-use opensecond_plugin_hands::mac::MacHelper;
 
 pub(super) struct BindContext<'a> {
     pub(super) db: &'a Database,
@@ -129,12 +137,20 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) {
     {
         services.insert(ConnectorBridgeHandle::new(Arc::new(plugin.clone())));
     }
-    if ctx
+    if let Some(plugin) = ctx
         .foundation
         .plugins
-        .has_plugin(opensecond_plugin_health::HEALTH_PLUGIN_ID)
+        .plugin_as::<opensecond_plugin_health::HealthPlugin>(
+            opensecond_plugin_health::HEALTH_PLUGIN_ID,
+        )
     {
-        services.insert(ctx.foundation.personal.health_data.clone());
+        if let Some(walks) = ctx.deps.personal.walk_tasks.clone() {
+            plugin.bind_walks(walks);
+        }
+        plugin.bind_activity(Arc::new(KernelHealthActivity(
+            ctx.foundation.core.activity.clone(),
+        )));
+        services.insert(plugin.clone());
     }
     if let Some(plugin) = ctx
         .foundation
@@ -162,34 +178,40 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginSe
         ctx.deps,
     );
     let clock = &deps.clock;
-    let dark_plugin = f
+    let folder = db.path().parent().unwrap_or_else(|| Path::new(""));
+    let dark = match f
         .plugins
-        .plugin_as::<opensecond_plugin_dark::DarkPlugin>(opensecond_plugin_dark::DARK_PLUGIN_ID);
-    let (dark, family) = side_apps(
-        db,
-        clock,
-        &ui.stopping,
-        ui.theme.as_ref(),
-        SideParts {
-            dark: deps.dark.clone(),
-            family_directory: Arc::clone(&deps.family_directory),
-            room_reminders: Arc::clone(&deps.room_reminders),
-        },
-        dark_plugin,
-    );
+        .plugin_as::<opensecond_plugin_dark::DarkPlugin>(opensecond_plugin_dark::DARK_PLUGIN_ID)
+    {
+        Some(plugin) => plugin.build_sqlite_service(
+            folder,
+            Arc::clone(clock),
+            deps.dark.clone(),
+            ui.stopping.clone(),
+        ),
+        None => DarkService::new_sqlite(
+            folder,
+            Arc::clone(clock),
+            deps.dark.clone(),
+            ui.stopping.clone(),
+        ),
+    };
     f.plugins
         .use_dark_status_reader(Arc::new(crate::plugins::KernelDarkStatusReader::new(dark)));
-    if let Some(plugin) = f
+    let calendar_plugin = f
         .plugins
         .plugin_as::<opensecond_plugin_calendar::CalendarPlugin>(
             opensecond_plugin_calendar::CALENDAR_PLUGIN_ID,
         )
-    {
-        plugin.bind_service(f.personal.calendar.clone());
-        plugin.bind_cloud(Arc::new(
-            crate::services::calendar::KernelCloudCalendar::new(mc.connections.clone()),
-        ));
-        services.insert(f.personal.calendar.clone());
+        .cloned();
+    if let Some(plugin) = calendar_plugin.as_ref() {
+        plugin.bind_provider(Arc::clone(&deps.personal.calendar));
+        if let Some(items) = deps.personal.calendar_items.clone() {
+            plugin.bind_items(items);
+        }
+        plugin.bind_activity(Arc::new(KernelCalendarActivity(f.core.activity.clone())));
+        plugin.bind_cloud(Arc::new(KernelCloudCalendar::new(mc.connections.clone())));
+        services.insert(plugin.clone());
     }
     if let Some(plugin) = f
         .plugins
@@ -202,7 +224,7 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginSe
         services.insert(f.personal.voice.clone());
     }
     let meeting_prep = crate::services::meeting_prep::build_meeting_prep(
-        f.personal.calendar.clone(),
+        calendar_plugin,
         db.rooms(),
         db.messages(),
         db.settings(),
@@ -221,52 +243,82 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginSe
         .plugin_as::<opensecond_plugin_routines::RoutinesPlugin>(
             opensecond_plugin_routines::ROUTINES_PLUGIN_ID,
         )
+        && let Ok(store) = db.plugin_store(opensecond_plugin_routines::ROUTINES_PLUGIN_ID)
     {
-        plugin.bind_service(ui.routines.clone());
-        plugin.bind_control(Arc::new(
-            crate::services::routines::KernelRoutineControl::new(
-                ui.routines.clone(),
-                meeting_prep,
-                f.core.activity.clone(),
-            ),
-        ));
-        services.insert(ui.routines.clone());
+        let handle = PluginStoreHandle::new(Arc::new(DbPluginStorage::new(store)));
+        let bridge = Arc::new(KernelRoutineEvents {
+            events: db.events(),
+            dependencies: db.dependencies(),
+        });
+        let storage = Arc::new(SyncedRoutineStorage {
+            inner: PluginRoutineStorage::with_bridge(handle, bridge),
+            settings: db.settings(),
+        });
+        let routines = RoutineService::new(storage, Arc::clone(clock), deps.zone.clone());
+        routines.use_signal_sink(Arc::new(KernelRoutineSignals(f.plugins.hooks().clone())));
+        plugin.bind_service(routines.clone());
+        plugin.bind_control(Arc::new(KernelRoutineControl {
+            routines,
+            settings: db.settings(),
+            meeting_prep,
+            activity: f.core.activity.clone(),
+        }));
+        services.insert(plugin.clone());
     }
-    bind_notes_and_family_plugins(f, ui, tm, family, services);
+    bind_notes_and_family_plugins(db, f, ui, tm, deps, services);
     bind_ui_appearance_plugins(f, ui, services);
 }
 
 fn bind_notes_and_family_plugins(
+    db: &Database,
     f: &Foundation,
     ui: &UiServices,
     tm: &TalkAndMemory,
-    family: FamilyService,
+    deps: &Dependencies,
     services: &mut PluginServiceMap,
 ) {
     if let Some(plugin) = f
         .plugins
         .plugin_as::<opensecond_plugin_notes::NotesPlugin>(opensecond_plugin_notes::NOTES_PLUGIN_ID)
     {
-        plugin.bind_service(ui.notes.clone());
-        plugin.bind_recall(Arc::new(crate::services::notes::KernelNoteRecall::new(
-            tm.recall.clone(),
-        )));
-        services.insert(ui.notes.clone());
+        plugin.bind_recall(Arc::new(KernelNoteRecall::new(tm.recall.clone())));
+        services.insert(plugin.clone());
     }
     if let Some(plugin) = f
         .plugins
-        .plugin_as::<opensecond_plugin_family::FamilyPlugin>(
-            opensecond_plugin_family::FAMILY_PLUGIN_ID,
-        )
+        .plugin_as::<FamilyPlugin>(opensecond_plugin_family::FAMILY_PLUGIN_ID)
+        && let Ok(store) = db.plugin_store(opensecond_plugin_family::FAMILY_PLUGIN_ID)
     {
-        plugin.bind_service(family.clone());
-        plugin.bind_host(Arc::new(crate::services::family::KernelFamilyHost::new(
-            ui.presence.clone(),
-            f.live.clone(),
-            ui.stopping.clone(),
-            tm.talk.clone(),
-        )));
-        services.insert(family);
+        let handle = PluginStoreHandle::new(Arc::new(DbPluginStorage::new(store)));
+        let room_reader = Arc::new(KernelRoomReader::new(db.rooms()).with_scopes(db.scopes()));
+        let turn_reader = Arc::new(KernelTurnReader::new(db.messages()));
+        let rooms_bridge = Arc::new(SdkFamilyRoomBridge::new(
+            room_reader,
+            Arc::clone(&f.room_writer) as _,
+            turn_reader,
+        ));
+        let storage = Arc::new(PluginFamilyStorage::new(handle, rooms_bridge));
+        let theme_port: Arc<dyn FamilyThemePort> = match ui.theme.as_ref() {
+            Some(theme) => Arc::new(KernelFamilyTheme {
+                theme: theme.clone(),
+            }),
+            None => Arc::new(NoFamilyTheme),
+        };
+        let family = FamilyService::new(
+            storage,
+            Arc::clone(&deps.clock),
+            Arc::clone(&deps.family_directory),
+            Arc::clone(&deps.room_reminders),
+            theme_port,
+        );
+        plugin.bind_service(family);
+        plugin.bind_host(Arc::new(KernelFamilyHost {
+            presence: ui.presence.clone(),
+            live: f.live.clone(),
+            stopping: ui.stopping.clone(),
+            talk: tm.talk.clone(),
+        }));
+        services.insert(plugin.clone());
     }
 }
 
@@ -603,41 +655,6 @@ pub(super) fn browser_service(
     (browser, kit)
 }
 
-/// What the side apps are built from, besides the database, clock and theme.
-struct SideParts {
-    dark: DarkModels,
-    family_directory: Arc<dyn FamilyDirectory>,
-    room_reminders: Arc<dyn RoomReminders>,
-}
-
-/// The side apps: the off-the-record room (kept beside the database) and family
-/// members' rooms.
-fn side_apps(
-    db: &Database,
-    clock: &Arc<dyn Clock>,
-    stopping: &CancellationToken,
-    theme: Option<&ThemeService>,
-    parts: SideParts,
-    dark_plugin: Option<&opensecond_plugin_dark::DarkPlugin>,
-) -> (DarkService, FamilyService) {
-    let folder = db.path().parent().unwrap_or_else(|| Path::new(""));
-    let dark = crate::services::dark::build_dark_service(
-        folder,
-        Arc::clone(clock),
-        parts.dark,
-        stopping.clone(),
-        dark_plugin,
-    );
-    let family = crate::services::family::build_family_service(
-        db.family(),
-        Arc::clone(clock),
-        parts.family_directory,
-        parts.room_reminders,
-        theme.cloned(),
-    );
-    (dark, family)
-}
-
 /// Connects every broadcast hub and in-memory state holder to the shared `StateVersioner`.
 #[expect(
     clippy::too_many_arguments,
@@ -672,4 +689,54 @@ pub(super) fn wire_state_versioner(
     live_screen.use_state_notifier(crate::services::live_screen::live_screen_state_notifier(
         versioner.clone(),
     ));
+}
+
+impl super::AppState {
+    /// The quick notes and the diary, when the Notes plugin is registered and initialized.
+    #[must_use]
+    pub fn notes(&self) -> Option<&opensecond_plugin_notes::NoteService> {
+        self.inner
+            .plugins
+            .service::<opensecond_plugin_notes::NotesPlugin>()
+            .and_then(opensecond_plugin_notes::NotesPlugin::service)
+    }
+
+    /// The owner's calendar and reminders, when the Calendar plugin is registered and initialized.
+    #[must_use]
+    pub fn calendar(&self) -> Option<&opensecond_plugin_calendar::CalendarService> {
+        self.inner
+            .plugins
+            .service::<opensecond_plugin_calendar::CalendarPlugin>()
+            .and_then(opensecond_plugin_calendar::CalendarPlugin::service)
+    }
+
+    /// The owner's health and screen time, when the Health plugin is registered and initialized.
+    #[must_use]
+    pub fn health_data(&self) -> Option<&opensecond_plugin_health::HealthDataService> {
+        self.inner
+            .plugins
+            .service::<opensecond_plugin_health::HealthPlugin>()
+            .and_then(opensecond_plugin_health::HealthPlugin::data_service)
+    }
+
+    /// Family members' rooms, theme and phones, when the Family plugin is registered and
+    /// initialized.
+    #[must_use]
+    pub fn family(&self) -> Option<&FamilyService> {
+        self.inner
+            .plugins
+            .service::<FamilyPlugin>()
+            .filter(|plugin| plugin.plugin_store().is_some())
+            .and_then(FamilyPlugin::service)
+    }
+
+    /// The routines and quiet hours, when the Routines plugin is registered and initialized.
+    #[must_use]
+    pub fn routines(&self) -> Option<&RoutineService> {
+        self.inner
+            .plugins
+            .service::<opensecond_plugin_routines::RoutinesPlugin>()
+            .filter(|plugin| plugin.plugin_store().is_some())
+            .and_then(opensecond_plugin_routines::RoutinesPlugin::service)
+    }
 }

@@ -4,22 +4,17 @@ use tokio_util::sync::CancellationToken;
 
 use super::AppState;
 use crate::services::browser::BrowserService;
-use crate::services::calendar::CalendarService;
 use crate::services::calls::{CallService, LiveCallService};
 use crate::services::chrome::ChromeService;
 use crate::services::connections::ConnectionService;
 use crate::services::facts::FactService;
-use crate::services::family::FamilyService;
 use crate::services::hands::MacService;
-use crate::services::health_data::HealthDataService;
 use crate::services::learning::LearningService;
 use crate::services::live_screen::LiveScreenService;
 use crate::services::meeting_prep::MeetingPrep;
 use crate::services::messaging::Messaging;
 use crate::services::nightly::NightlyService;
-use crate::services::notes::NoteService;
 use crate::services::recall::RecallService;
-use crate::services::routines::RoutineService;
 use crate::services::theme::ThemeService;
 use crate::services::voice::VoiceService;
 
@@ -35,12 +30,6 @@ impl AppState {
     #[must_use]
     pub fn facts(&self) -> Option<&FactService> {
         self.inner.plugins.service::<FactService>()
-    }
-
-    /// The quick notes and the diary, when the Notes plugin is registered.
-    #[must_use]
-    pub fn notes(&self) -> Option<&NoteService> {
-        self.inner.plugins.service::<NoteService>()
     }
 
     /// The corrections, standing rules, trial rules and the chat log, when the Memory plugin is
@@ -80,23 +69,11 @@ impl AppState {
         self.inner.plugins.service::<LiveScreenService>()
     }
 
-    /// The routines and quiet hours, when the Routines plugin is registered.
-    #[must_use]
-    pub fn routines(&self) -> Option<&RoutineService> {
-        self.inner.plugins.service::<RoutineService>()
-    }
-
     /// Meeting prep: a task to prepare the owner before each meeting, when the Briefings plugin
     /// is registered.
     #[must_use]
     pub fn meeting_prep(&self) -> Option<&MeetingPrep> {
         self.inner.plugins.service::<MeetingPrep>()
-    }
-
-    /// The owner's calendar and reminders, when the Calendar plugin is registered.
-    #[must_use]
-    pub fn calendar(&self) -> Option<&CalendarService> {
-        self.inner.plugins.service::<CalendarService>()
     }
 
     /// Recorded and shared calls, and their transcripts, when the Calls plugin is registered.
@@ -118,12 +95,6 @@ impl AppState {
         self.inner.plugins.service::<VoiceService>()
     }
 
-    /// The owner's health and screen time, when the Health plugin is registered.
-    #[must_use]
-    pub fn health_data(&self) -> Option<&HealthDataService> {
-        self.inner.plugins.service::<HealthDataService>()
-    }
-
     /// The owner's messages from outside the app, and the assistant's own WhatsApp number, when
     /// the Messaging plugin is registered.
     #[must_use]
@@ -142,12 +113,6 @@ impl AppState {
     #[must_use]
     pub fn chrome(&self) -> Option<&ChromeService> {
         self.inner.plugins.service::<ChromeService>()
-    }
-
-    /// Family members' rooms, theme and phones, when the Family plugin is registered.
-    #[must_use]
-    pub fn family(&self) -> Option<&FamilyService> {
-        self.inner.plugins.service::<FamilyService>()
     }
 
     /// Cancelled when the server starts shutting down, so long-lived responses (live streams)

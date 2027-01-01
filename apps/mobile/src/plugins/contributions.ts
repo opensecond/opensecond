@@ -70,6 +70,12 @@ function useKernelVersion(kernel: ClientKernel): number {
   return useSyncExternalStore(kernel.subscribe, kernel.getVersion, kernel.getVersion);
 }
 
+/** Reactively subscribes to whether `pluginId` is currently registered and enabled on `kernel` (defaults to `mobileKernel`). */
+export function usePluginEnabled(pluginId: string, kernel: ClientKernel = mobileKernel): boolean {
+  const version = useKernelVersion(kernel);
+  return version >= 0 && kernel.isPluginEnabled(pluginId);
+}
+
 /** Subscribes to `roomViewOverrides` registered on `kernel` (defaults to `mobileKernel`). */
 export function useRoomViewOverrides(kernel: ClientKernel = mobileKernel): readonly MobileRoomViewOverrideEntry[] {
   const version = useKernelVersion(kernel);

@@ -6,7 +6,7 @@ import { handoffLine } from "@opensecond/ext-browser/model";
 import { useBrowserDevice } from "@/features/browser/browserDevice";
 import { FloatingPage, useFloatingChrome } from "@/features/settings/FloatingPage";
 import type { RootScreenProps } from "@/navigation/types";
-import { PluginSlot } from "@/plugins";
+import { PluginSlot, usePluginEnabled } from "@/plugins";
 import { prefsStore } from "@/services";
 import { connectionDiagnosis } from "@/state/connection";
 import { useConnection, usePrefs } from "@/state/hooks";
@@ -33,6 +33,7 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   const state = useOpenSecondState();
   const spaces = useSpaces();
   const homeDeviceName = usePrefs((s) => s.homeDeviceName);
+  const diaryEnabled = usePluginEnabled("diary");
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
   const slowConnecting = diagnosis === "slow_connecting";
@@ -147,7 +148,9 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
 
       <SettingsCard testID="profile-day-tools" style={styles.group}>
         <PluginSlot slot="task_badge" context={{ navigation }} bare />
-        <SettingsRow key="diary" variant="plain" icon="book-outline" title="Diary" onPress={() => navigation.navigate("Diary")} />
+        {diaryEnabled ? (
+          <SettingsRow key="diary" variant="plain" icon="book-outline" title="Diary" onPress={() => navigation.navigate("Diary")} />
+        ) : null}
       </SettingsCard>
 
       <SettingsCard testID="profile-settings-group" style={styles.group}>

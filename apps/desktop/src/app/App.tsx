@@ -8,6 +8,8 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
 import { WorkspaceStoreProvider, useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
+import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled, navigateToCalendarRoute } from "@/plugins/calendar/index.ts";
+import { DIARY_PAGE_ROUTE_ID, isDiaryPluginEnabled, navigateToDiaryRoute } from "@/plugins/diary/index.ts";
 import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { parseDeepLink, type DesktopRoute } from "./routes.ts";
 import { startupServerOrder } from "./startupServers.ts";
@@ -238,13 +240,13 @@ function AppInner({ startup }: { startup: StartupParams }) {
           st.selectRoom(1);
           break;
         case "quickNote":
-          st.setQuickNoteOpen(true);
+          if (isDiaryPluginEnabled()) st.setQuickNoteOpen(true);
           break;
         case "diary":
-          st.navigate({ kind: "diary" });
+          navigateToDiaryRoute(st.navigate, DIARY_PAGE_ROUTE_ID);
           break;
         case "calendar":
-          st.navigate({ kind: "calendar" });
+          navigateToCalendarRoute(st.navigate, CALENDAR_PAGE_ROUTE_ID);
           break;
         case "toggleSidebar":
           st.toggleSidebar();
@@ -368,18 +370,24 @@ function AppInner({ startup }: { startup: StartupParams }) {
       // Quick Capture & Workspace shortcuts
       if (mod && e.shiftKey && !e.altKey) {
         if (lower === "n") {
-          e.preventDefault();
-          store.getState().setQuickNoteOpen(!store.getState().quickNoteOpen);
+          if (isDiaryPluginEnabled()) {
+            e.preventDefault();
+            store.getState().setQuickNoteOpen(!store.getState().quickNoteOpen);
+          }
           return;
         }
         if (lower === "d") {
-          e.preventDefault();
-          store.getState().navigate({ kind: "diary" });
+          if (isDiaryPluginEnabled()) {
+            e.preventDefault();
+            navigateToDiaryRoute(store.getState().navigate, DIARY_PAGE_ROUTE_ID);
+          }
           return;
         }
         if (lower === "y") {
-          e.preventDefault();
-          store.getState().navigate({ kind: "calendar" });
+          if (isCalendarPluginEnabled()) {
+            e.preventDefault();
+            navigateToCalendarRoute(store.getState().navigate, CALENDAR_PAGE_ROUTE_ID);
+          }
           return;
         }
         if (lower === "t") {

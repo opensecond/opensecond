@@ -3,7 +3,7 @@
 
 use jiff::tz::TimeZone;
 use opensecond_core::RoomId;
-use opensecond_server::services::routines::Routine;
+use opensecond_plugin_routines::Routine;
 use serde_json::json;
 
 use crate::common::{TestApp, text};

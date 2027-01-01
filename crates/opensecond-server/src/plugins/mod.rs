@@ -54,9 +54,9 @@ pub use hook_bus::{
 };
 pub use ops_host::{EmptyOpsReportHost, KernelOpsHost};
 pub use readers::{
-    DbPluginStorage, KernelCalendarReader, KernelDarkStatusReader, KernelHealthReader,
-    KernelMemoryReader, KernelOnboardingHost, KernelRoomReader, KernelTaskReader, KernelTurnReader,
-    KernelWorkspaceReadinessReader,
+    DbPluginStorage, KernelCalendarReader, KernelDarkStatusReader, KernelMemoryReader,
+    KernelOnboardingHost, KernelRoomReader, KernelTaskReader, KernelTurnReader,
+    KernelWorkspaceReadinessReader, PluginFamilyMembership,
 };
 pub use runtime_loader::RuntimeExtensionLoader;
 pub use runtime_mcp::{
@@ -1060,6 +1060,33 @@ impl PluginRegistry {
                         tracing::error!(
                             %err,
                             "failed migrating legacy Core task rows into tasks plugin tables"
+                        );
+                        return Err(PluginError::Storage(err.to_string()));
+                    }
+                }
+            } else if matches!(
+                id.as_str(),
+                opensecond_plugin_notes::NOTES_PLUGIN_ID
+                    | opensecond_plugin_calendar::CALENDAR_PLUGIN_ID
+                    | opensecond_plugin_health::HEALTH_PLUGIN_ID
+                    | opensecond_plugin_family::FAMILY_PLUGIN_ID
+                    | opensecond_plugin_routines::ROUTINES_PLUGIN_ID
+            ) {
+                match self.db.migrate_legacy_verticals_to_plugin_tables().await {
+                    Ok(report) => {
+                        if report.rows_copied > 0 {
+                            tracing::info!(
+                                plugin = %id,
+                                rows_copied = report.rows_copied,
+                                "migrated legacy Core vertical rows into plugin tables"
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        tracing::error!(
+                            plugin = %id,
+                            %err,
+                            "failed migrating legacy Core vertical rows into plugin tables"
                         );
                         return Err(PluginError::Storage(err.to_string()));
                     }

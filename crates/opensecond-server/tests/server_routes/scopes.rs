@@ -1055,7 +1055,14 @@ pub(crate) async fn delete_channel_enforces_guards_stops_turns_and_cascades() {
     assert!(db.rooms().get(agent_room).await.unwrap().is_some());
 
     // Family room cannot be deleted (403).
-    let family = db.family().home_room("alex", now).await.unwrap();
+    let family = app
+        .state
+        .family()
+        .unwrap()
+        .store()
+        .home_room("alex", now)
+        .await
+        .unwrap();
     let family_refused = app
         .call(
             Call::delete(&paths::room(opensecond_api::ids::RoomId::new(
@@ -1617,7 +1624,14 @@ pub(crate) async fn patch_room_updates_channel_enforces_guards_space_isolation_a
     assert_eq!(agent_refused.status, 403, "{}", agent_refused.text);
     assert_eq!(agent_refused.json()["code"], "agent_room_protected");
 
-    let family = db.family().home_room("morgan", now).await.unwrap();
+    let family = app
+        .state
+        .family()
+        .unwrap()
+        .store()
+        .home_room("morgan", now)
+        .await
+        .unwrap();
     let family_refused = app
         .call(
             Call::patch(&paths::room(opensecond_api::ids::RoomId::new(

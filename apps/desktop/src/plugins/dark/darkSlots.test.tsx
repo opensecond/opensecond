@@ -7,7 +7,6 @@ import { bindDesktopKernelLifecycle, resetDesktopKernelForTests } from "@/plugin
 import { clearPluginSlotRegistry } from "@/plugins/registry.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { resetDarkSummaryCache } from "./darkSummaryCache.ts";
 
 function makeDarkDescriptor(enabled = true): PluginDescriptor {
   return {
@@ -85,7 +84,6 @@ let errorSpy: ReturnType<typeof vi.spyOn> | null = null;
 
 beforeEach(() => {
   clearPluginSlotRegistry();
-  resetDarkSummaryCache();
   resetDesktopKernelForTests();
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -96,7 +94,6 @@ afterEach(() => {
     unbind();
   }
   clearPluginSlotRegistry();
-  resetDarkSummaryCache();
   resetDesktopKernelForTests();
   errorSpy?.mockRestore();
   errorSpy = null;

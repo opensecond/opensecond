@@ -62,6 +62,7 @@ export {
   resolveAvatarDecoratorBadge,
   useAvatarDecorators,
   useMessageDecorators,
+  usePluginEnabled,
   useRoomViewOverrides,
   type ActiveAvatarDecoratorPopover,
   type MobileAvatarDecoratorContext,

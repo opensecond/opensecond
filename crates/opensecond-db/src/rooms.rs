@@ -17,7 +17,7 @@ use sea_orm::{
 };
 
 use crate::entity::{
-    approval_request, call, configured_agent, failover_event, family_room, live_activity, message,
+    approval_request, call, configured_agent, failover_event, live_activity, message,
     prefix_ledger, room, room_thread, scope_agent, setting, space, wa_chat, wa_sent,
 };
 use crate::time::{instant, millis};
@@ -1316,13 +1316,6 @@ impl RoomStore {
         let Some(parent_row) = room::Entity::find_by_id(new.parent.get()).one(&txn).await? else {
             return Err(TreeRefusal::MissingParent(new.parent).into());
         };
-        if family_room::Entity::find_by_id(new.parent.get())
-            .one(&txn)
-            .await?
-            .is_some()
-        {
-            return Err(TreeRefusal::FamilyRoom(new.parent).into());
-        }
         if let Some(anchor) = new.anchor {
             let Some(msg) = message::Entity::find_by_id(anchor.get()).one(&txn).await? else {
                 return Err(TreeRefusal::MissingAnchor(anchor).into());
@@ -1955,13 +1948,6 @@ pub(crate) async fn insert_thread<C: ConnectionTrait>(
     let Some(parent_row) = room::Entity::find_by_id(new.parent.get()).one(conn).await? else {
         return Err(TreeRefusal::MissingParent(new.parent).into());
     };
-    if family_room::Entity::find_by_id(new.parent.get())
-        .one(conn)
-        .await?
-        .is_some()
-    {
-        return Err(TreeRefusal::FamilyRoom(new.parent).into());
-    }
     // The task owns an empty bounded Scope already (made with it, before anyone wrote there):
     // it is moved where this thread is asked for instead of refused.
     if let Some(existing) = thread_of_task(conn, new.task).await?
@@ -2159,14 +2145,6 @@ async fn check_delete_guards<C: ConnectionTrait>(
     {
         return Err(RoomStoreError::AgentRoomProtected);
     }
-    if family_room::Entity::find()
-        .filter(family_room::Column::RoomId.eq(id.get()))
-        .one(conn)
-        .await?
-        .is_some()
-    {
-        return Err(RoomStoreError::FamilyRoomProtected);
-    }
     if row.task.is_some() || row.kind == "bounded" {
         return Err(RoomStoreError::TaskThreadNotChannel);
     }
@@ -2189,14 +2167,6 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
         .into_iter()
         .flatten()
         .collect();
-    let family_rooms: BTreeSet<i64> = family_room::Entity::find()
-        .select_only()
-        .column(family_room::Column::RoomId)
-        .into_tuple::<i64>()
-        .all(conn)
-        .await?
-        .into_iter()
-        .collect();
 
     let mut visited = BTreeSet::from([root_id]);
     let mut queue = VecDeque::from([root_id]);
@@ -2213,11 +2183,7 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
             }
             let is_bounded = child.task.is_some() || child.kind == "bounded";
             let is_direct = child.kind == ScopeLifetime::Direct.as_str();
-            if !is_bounded
-                || is_direct
-                || agent_rooms.contains(&child.id)
-                || family_rooms.contains(&child.id)
-            {
+            if !is_bounded || is_direct || agent_rooms.contains(&child.id) {
                 continue;
             }
             out.push(child.id);
@@ -2227,17 +2193,9 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
     Ok(out)
 }
 
-/// The rows of the owner's top-level rooms (every non-thread room except family members' own),
-/// oldest first.
+/// The rows of the owner's top-level rooms (every non-thread room), oldest first.
 pub(crate) async fn owners_rows<C: ConnectionTrait>(conn: &C) -> Result<Vec<room::Model>, DbError> {
-    let family: Vec<i64> = family_room::Entity::find()
-        .select_only()
-        .column(family_room::Column::RoomId)
-        .into_tuple()
-        .all(conn)
-        .await?;
     Ok(room::Entity::find()
-        .filter(room::Column::Id.is_not_in(family))
         .filter(room::Column::Task.is_null())
         .filter(room::Column::Kind.ne("bounded"))
         .order_by_asc(room::Column::Id)

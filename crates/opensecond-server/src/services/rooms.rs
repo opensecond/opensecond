@@ -25,9 +25,10 @@ use opensecond_core::task::ProjectId;
 use opensecond_core::tree::validate_card;
 use opensecond_core::{Clock, RoomId, SpaceId};
 use opensecond_db::{
-    AgentStore, DbError, DeletedRoom, EventStore, FamilyStore, MessageStore, RoomCardStore,
-    RoomOwnerUpdate, RoomStore, RoomStoreError, ScopeStore, SpaceStore,
+    AgentStore, DbError, DeletedRoom, EventStore, MessageStore, RoomCardStore, RoomOwnerUpdate,
+    RoomStore, RoomStoreError, ScopeStore, SpaceStore,
 };
+use opensecond_server_foundation::family_lookup::FamilyMembership;
 use tokio::sync::broadcast;
 
 use crate::convert::{project_to_api, room_to_api, timestamp_to_api};
@@ -441,7 +442,7 @@ pub struct RoomsService {
     scopes: Option<ScopeStore>,
     cards: Option<RoomCardStore>,
     agents: Option<AgentStore>,
-    family: Option<FamilyStore>,
+    family: Option<Arc<dyn FamilyMembership>>,
     hooks: Arc<OnceLock<crate::plugins::HookBus>>,
     targets: Arc<OnceLock<RoomTargetService>>,
     agent_turns: Arc<OnceLock<crate::services::agent_turns::AgentTurns>>,
@@ -507,11 +508,25 @@ impl RoomsService {
         self
     }
 
-    /// Attaches the [`FamilyStore`] so family rooms are protected from room management.
+    /// Attaches the [`FamilyMembership`] port so family rooms are protected from room management.
     #[must_use]
-    pub fn with_family(mut self, family: FamilyStore) -> Self {
+    pub fn with_family(mut self, family: Arc<dyn FamilyMembership>) -> Self {
         self.family = Some(family);
         self
+    }
+
+    async fn is_family_room(&self, id: RoomId) -> bool {
+        let Some(family) = &self.family else {
+            return false;
+        };
+        match family.person_of(id).await {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(error) => {
+                tracing::warn!(%id, %error, "family lookup failed; protecting room");
+                true
+            }
+        }
     }
 
     /// Binds [`crate::plugins::HookBus`] so deleted rooms notify subscribed plugins via
@@ -1156,6 +1171,9 @@ impl RoomsService {
     ///
     /// [`RoomDeleteError`] when the room is missing, protected, a task thread, or storage fails.
     pub async fn prepare_delete(&self, id: RoomId) -> Result<Vec<RoomId>, RoomDeleteError> {
+        if self.is_family_room(id).await {
+            return Err(RoomDeleteError::FamilyRoomProtected);
+        }
         Ok(self.rooms.check_deletable(id).await?)
     }
 
@@ -1166,6 +1184,9 @@ impl RoomsService {
     ///
     /// [`RoomDeleteError`] when the room is missing, protected, a task thread, or storage fails.
     pub async fn delete_confirmed(&self, id: RoomId) -> Result<DeletedRoom, RoomDeleteError> {
+        if self.is_family_room(id).await {
+            return Err(RoomDeleteError::FamilyRoomProtected);
+        }
         let space_id = match &self.scopes {
             Some(scopes) => scopes.meta(id).await?.map(|meta| meta.space),
             None => None,
@@ -1281,6 +1302,12 @@ impl RoomsService {
     }
 
     async fn guard_non_owner_room(&self, room: &Room) -> Result<(), RoomManageError> {
+        if self.is_family_room(room.id).await {
+            return Err(RoomManageError::Protected {
+                message: "Family rooms cannot be modified with room management tools.".to_owned(),
+                code: "family_room_protected",
+            });
+        }
         if room.is_thread() {
             return Err(RoomManageError::TaskThreadNotChannel);
         }
@@ -1291,14 +1318,6 @@ impl RoomsService {
                 .is_some_and(|meta| meta.lifetime == ScopeLifetime::Bounded)
         {
             return Err(RoomManageError::TaskThreadNotChannel);
-        }
-        if let Some(family) = &self.family
-            && family.person_of(room.id).await?.is_some()
-        {
-            return Err(RoomManageError::Protected {
-                message: "Family rooms cannot be modified with room management tools.".to_owned(),
-                code: "family_room_protected",
-            });
         }
         if let Some(agents) = &self.agents
             && agents

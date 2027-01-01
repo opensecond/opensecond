@@ -116,6 +116,7 @@ import { delivered } from "@/state/talk";
 import {
   matchRoomViewOverride,
   renderIsolatedContribution,
+  usePluginEnabled,
   useRoomViewOverrides,
   type MobileRoomViewOverrideContext,
 } from "@/plugins/contributions";
@@ -1677,6 +1678,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     [queryClient, room],
   );
 
+  const diaryEnabled = usePluginEnabled("diary");
   const roomViewOverrides = useRoomViewOverrides();
   const roomViewOverrideContext = useMemo<MobileRoomViewOverrideContext>(
     () => ({
@@ -1782,7 +1784,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             homeName={homeName}
             topInset={topInset}
             bottomInset={bottomInset}
-            onQuickNote={() => navigation.navigate("QuickNote")}
+            onQuickNote={diaryEnabled ? () => navigation.navigate("QuickNote") : undefined}
             onOpenDevices={() => navigation.navigate("Machines")}
             onLinkComputer={() => navigation.navigate("AddServer", { role: "server" })}
             onOpenAccount={() => navigation.navigate("Account")}
@@ -2103,7 +2105,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onSend={send}
             disabled={hideComposer || (emberLiteActive && liteSending)}
             hidden={hideComposer}
-            onQuickNote={() => navigation.navigate("QuickNote")}
+            onQuickNote={diaryEnabled ? () => navigation.navigate("QuickNote") : undefined}
             mentionables={emberLiteActive ? undefined : mentionables}
             onMentionQueryChange={emberLiteActive || isDirectDm ? undefined : setMentionQuery}
             onMentionOutside={addToRoster}
