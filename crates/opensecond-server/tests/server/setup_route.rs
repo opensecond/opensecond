@@ -7,9 +7,12 @@ use jiff::Timestamp;
 use opensecond_api::setup::{SetupItemId, SetupPage, SetupState};
 use opensecond_db::Database;
 use opensecond_plugin_hands::mac::{MacHealth, NoMacHelper};
+use opensecond_plugin_hands::{ChromeProfileStore as _, HANDS_PLUGIN_ID, PluginChromeProfileStore};
+use opensecond_plugin_messaging::MessagingDeps;
+use opensecond_plugin_sdk::PluginStoreHandle;
 use opensecond_server::app::Dependencies;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::messaging::MessagingDeps;
+use opensecond_server::plugins::DbPluginStorage;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
@@ -119,7 +122,10 @@ async fn set_up_app() -> TestApp {
     // A paired Chrome profile, the Google client and an account, a Slack token, and the
     // daemon's token.
     let db = Database::connect(&app.url).await.unwrap();
-    db.chrome()
+    let chrome = PluginChromeProfileStore::new(PluginStoreHandle::new(Arc::new(
+        DbPluginStorage::new(db.plugin_store(HANDS_PLUGIN_ID).unwrap()),
+    )));
+    chrome
         .insert("work", "Work laptop", "token-hash", Timestamp::now())
         .await
         .unwrap();

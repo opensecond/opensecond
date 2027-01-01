@@ -6,9 +6,14 @@ use std::sync::Arc;
 use opensecond_api::chrome::DiscoveredChromeProfilesPage;
 use opensecond_api::paths;
 use opensecond_core::chrome_profiles::DiscoveredBrowserProfile;
-use opensecond_db::{ChromeAbout, Database};
+use opensecond_db::Database;
+use opensecond_plugin_hands::chrome::ChromeProfileDiscoverer;
+use opensecond_plugin_hands::{
+    ChromeProfileAbout, ChromeProfileStore as _, HANDS_PLUGIN_ID, PluginChromeProfileStore,
+};
+use opensecond_plugin_sdk::PluginStoreHandle;
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::chrome::ChromeProfileDiscoverer;
+use opensecond_server::plugins::DbPluginStorage;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
@@ -65,17 +70,19 @@ pub(crate) async fn chrome_discovered_lists_local_and_runner_profiles_with_pairi
     let db = Database::connect(&app.url).await.unwrap();
 
     // Seed one paired Chrome extension profile matching ada@example.com.
-    let paired_row = db
-        .chrome()
+    let chrome = PluginChromeProfileStore::new(PluginStoreHandle::new(Arc::new(
+        DbPluginStorage::new(db.plugin_store(HANDS_PLUGIN_ID).unwrap()),
+    )));
+    let paired_row = chrome
         .insert("personal", "Personal", "token-hash-1", app.clock_now())
         .await
         .unwrap();
-    db.chrome()
+    chrome
         .about(
             paired_row.id,
-            ChromeAbout {
+            ChromeProfileAbout {
                 email: Some("ada@example.com".to_owned()),
-                ..ChromeAbout::default()
+                ..ChromeProfileAbout::default()
             },
         )
         .await

@@ -174,6 +174,29 @@ describe("threadPaneHelpers", () => {
         },
       } as unknown as OpenSecondState),
     ).toEqual({ kind: "cloudVm", vmId: "vm-1", hostname: "work-vm", label: "Live screen" });
+
+    // Respects plugin enablement flags: disabled browser falls back to Cloud VM; disabled Cloud VM hides Cloud VM target.
+    const bothState = {
+      browser: { connected: true, control: "owner" },
+      cloudVms: {
+        total: 1,
+        running: 1,
+        displayAsleep: 0,
+        hibernated: 0,
+        waking: 0,
+        zeroOpenPorts: true,
+        vms: [
+          { id: "vm-1", hostname: "work-vm", state: "running", hasDisplay: true, activeViewers: 0, zeroOpenPorts: true, updatedAt: "" },
+        ],
+      },
+    } as unknown as OpenSecondState;
+    expect(resolveDesktopLiveScreen(bothState, { browserEnabled: false, cloudVmEnabled: true })).toEqual({
+      kind: "cloudVm",
+      vmId: "vm-1",
+      hostname: "work-vm",
+      label: "Live screen",
+    });
+    expect(resolveDesktopLiveScreen(bothState, { browserEnabled: false, cloudVmEnabled: false })).toBeNull();
   });
 
   it("collects HTML preview, files, media, logs, and PR links", () => {

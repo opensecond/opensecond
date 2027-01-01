@@ -4,8 +4,8 @@
 //! reported nothing goes out as the owner on an OK a request without a session could give.
 
 use futures_util::future::join_all;
+use opensecond_plugin_messaging::hooks::{Ask, Tasks};
 use opensecond_server::config::AuthMode;
-use opensecond_server::services::messaging::hooks::{Ask, Tasks};
 use serde_json::json;
 
 use crate::common::Call;

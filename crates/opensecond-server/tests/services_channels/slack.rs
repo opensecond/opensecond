@@ -5,8 +5,8 @@
 use jiff::SignedDuration;
 use opensecond_api::mcp::Content;
 use opensecond_core::RoomId;
-use opensecond_server::services::messaging::guard::{CardAnswer, Draft};
-use opensecond_server::services::messaging::hooks::{Ask, Tasks};
+use opensecond_plugin_messaging::guard::{CardAnswer, Draft};
+use opensecond_plugin_messaging::hooks::{Ask, Tasks};
 use serde_json::{Value, json};
 
 use crate::common::text;

@@ -12,7 +12,7 @@
 use opensecond_core::RoomId;
 use serde_json::{Value, json};
 
-use opensecond_server::services::messaging::whatsapp::DaemonError;
+use opensecond_plugin_messaging::whatsapp::DaemonError;
 
 use crate::common::{Call, text};
 use crate::messaging_fakes::Kit;
@@ -518,7 +518,7 @@ pub(crate) async fn whatsapp_send_types_the_draft_and_sends_only_after_the_owner
         .await;
     assert!(text(&missing).contains("needs task_id"));
     kit.web
-        .refuses(opensecond_server::services::messaging::whatsapp_web::WebSendError::NotAvailable);
+        .refuses(opensecond_plugin_messaging::whatsapp_web::WebSendError::NotAvailable);
     let no_browser = kit
         .app
         .call_tool(
@@ -532,7 +532,7 @@ pub(crate) async fn whatsapp_send_types_the_draft_and_sends_only_after_the_owner
 
 #[tokio::test]
 async fn a_whatsapp_draft_kept_as_a_card_is_sent_on_the_owner_s_tap() {
-    use opensecond_server::services::messaging::guard::{CardAnswer, Draft};
+    use opensecond_plugin_messaging::guard::{CardAnswer, Draft};
     let kit = Kit::new().await;
     kit.mac.answers(
         "/wa-contact",
@@ -571,7 +571,7 @@ async fn a_whatsapp_draft_kept_as_a_card_is_sent_on_the_owner_s_tap() {
 
 #[tokio::test]
 async fn a_press_of_send_that_fails_is_never_a_send() {
-    use opensecond_server::services::messaging::whatsapp_web::WebSendError;
+    use opensecond_plugin_messaging::whatsapp_web::WebSendError;
     let kit = Kit::new().await;
     kit.mac.answers(
         "/wa-contact",
@@ -732,17 +732,25 @@ async fn a_chat_bound_to_a_room_an_agent_was_given_still_wakes_only_the_owners_a
         .unwrap();
     let now = kit.app.clock_now();
     let room = db.rooms().create("Garden", now).await.unwrap();
-    db.whatsapp()
-        .change(
-            GROUP,
-            opensecond_db::messaging::ChatChange {
-                room: Some(Some(room.id)),
-                ..opensecond_db::messaging::ChatChange::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
+    let wa_store = opensecond_plugin_messaging::PluginWhatsAppStorage::new(
+        opensecond_plugin_sdk::PluginStoreHandle::new(std::sync::Arc::new(
+            opensecond_server::plugins::DbPluginStorage::new(
+                db.plugin_store(opensecond_plugin_messaging::MESSAGING_PLUGIN_ID)
+                    .unwrap(),
+            ),
+        )),
+    );
+    opensecond_plugin_messaging::WhatsAppStorage::change(
+        &wa_store,
+        GROUP,
+        opensecond_plugin_messaging::WaChatChange {
+            room: Some(Some(room.id)),
+            ..opensecond_plugin_messaging::WaChatChange::default()
+        },
+        now,
+    )
+    .await
+    .unwrap();
     // The room is given to a configured agent after the chat was bound to it.
     db.agents()
         .create(

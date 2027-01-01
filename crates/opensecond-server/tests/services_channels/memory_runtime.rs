@@ -116,11 +116,20 @@ async fn the_owner_s_rules_are_in_each_session_s_boot_envelope() {
 
 #[tokio::test]
 async fn recall_indexes_the_voice_notes() {
+    use std::sync::Arc;
+
     use opensecond_core::messaging::voice::{SeenNote, VoiceSource};
+    use opensecond_plugin_messaging::{
+        MESSAGING_PLUGIN_ID, PluginVoiceNoteStorage, VoiceNoteOutcome, VoiceNoteStorage as _,
+    };
+    use opensecond_plugin_sdk::PluginStoreHandle;
+    use opensecond_server::plugins::DbPluginStorage;
 
     let app = TestApp::new().await;
     let db = opensecond_db::Database::connect(&app.url).await.unwrap();
-    let voice = db.voice_notes();
+    let voice = PluginVoiceNoteStorage::new(PluginStoreHandle::new(Arc::new(
+        DbPluginStorage::new(db.plugin_store(MESSAGING_PLUGIN_ID).unwrap()),
+    )));
     let now = app.clock_now();
     voice
         .seen(
@@ -143,7 +152,7 @@ async fn recall_indexes_the_voice_notes() {
     voice
         .finish(
             "wa:voice-1",
-            &opensecond_db::messaging::Outcome::Done {
+            &VoiceNoteOutcome::Done {
                 text: "Bring the lanterns on Friday".to_owned(),
                 seconds: Some(12.0),
             },

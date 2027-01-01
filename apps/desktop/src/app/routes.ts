@@ -48,7 +48,6 @@ export type DesktopRoute =
   | { kind: "nodeDetails"; roomId: number }
   | { kind: "settings"; pane?: SettingsPane; pluginId?: string; agentId?: string }
   | { kind: "connections" }
-  | { kind: "browser" }
   | { kind: "onboarding" }
   | { kind: "connect" }
   | { kind: "gallery" }
@@ -133,12 +132,6 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
     label: "Apps",
     phase: 4,
     summary: "Everything your assistant can reach, and what it may do there.",
-  },
-  browser: {
-    kind: "browser",
-    label: "Live Browser",
-    phase: 4,
-    summary: "Remote browser viewport with live frames and Take Over controls.",
   },
   onboarding: {
     kind: "onboarding",
@@ -393,8 +386,6 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
       const id = parsePositiveInt(segments[0]);
       return id ? { route: { kind: "approval", approvalId: id } } : { route: { kind: "approvals" } };
     }
-    case "browser":
-      return { route: { kind: "browser" } };
     case "dark":
       // The Dark room isn't shown in the app; old links land in Main chat.
       return { route: { kind: "room", roomId: 1 } };

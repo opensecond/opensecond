@@ -99,15 +99,24 @@ async fn imported() -> TestApp {
              ('sendTaps', '{{\"7\":{{\"state\":\"sent\",\"at\":\"{AT}\",\"via\":\"Slack\",\"to\":\"Ada\"}}}}'), \
              ('lastCall', '{{\"report\":\"Ten minutes\",\"transcript\":\"Hello\"}}')"
         ),
-        // Reset the one-time legacy bridge marker so the rows seeded above migrate into
-        // `plugin_tasks_*` just as they would on first boot of an upgraded database.
-        "DELETE FROM settings WHERE key = 'plugin:tasks:legacy_migrated'".to_owned(),
+        // Reset the one-time legacy bridge markers so the rows seeded above migrate into
+        // `plugin_tasks_*` and `plugin:voice:*` just as they would on first boot of an upgraded
+        // database.
+        "DELETE FROM settings WHERE key IN ('plugin:tasks:legacy_migrated', 'plugin:voice:legacy_migrated')".to_owned(),
     ];
     write(&app, &rows.iter().map(String::as_str).collect::<Vec<_>>()).await;
     let db = Database::connect(&app.url).await.unwrap();
     let report = db.migrate_legacy_tasks_to_plugin_tables().await.unwrap();
     assert!(!report.already_migrated);
     assert!(report.rows_copied >= 5, "{report:?}");
+    let verticals = db
+        .migrate_legacy_verticals_to_plugin_tables()
+        .await
+        .unwrap();
+    assert!(
+        verticals.migrated_plugins.iter().any(|id| id == "voice"),
+        "{verticals:?}"
+    );
     app
 }
 

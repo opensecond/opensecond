@@ -4,6 +4,7 @@ import { App } from "@/app/App.tsx";
 import { parseDeepLink, PHASE_ROUTE_META, routeKey, routeTitle, type DesktopRoute } from "@/app/routes.ts";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { BROWSER_PAGE_ROUTE_ID } from "@/plugins/browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "@/plugins/diary/index.ts";
 import { desktopKernel, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
@@ -34,6 +35,7 @@ describe("Desktop router & opensecond:// deep links", () => {
     expect(routeKey({ kind: "settings", pane: "appearance" })).toBe("settings:appearance");
     expect(routeTitle({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou }, null)).toBe("Needs You");
     expect(routeTitle({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks }, null)).toBe("Tasks");
+    expect(routeTitle({ kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID }, null)).toBe("Live Browser");
     expect(routeTitle({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID }, null)).toBe("Calendar");
     expect(routeTitle({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID }, null)).toBe("Diary");
     expect(routeTitle({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID }, null)).toBe("Quick Note");
@@ -41,6 +43,9 @@ describe("Desktop router & opensecond:// deep links", () => {
 
   it("parses deep links across Core routes and delegates extension aliases via ClientKernel", () => {
     resetDesktopKernelForTests();
+    expect(parseDeepLink("opensecond://browser")).toEqual({
+      route: { kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID },
+    });
     expect(parseDeepLink("opensecond://calendar")).toEqual({
       route: { kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID },
     });

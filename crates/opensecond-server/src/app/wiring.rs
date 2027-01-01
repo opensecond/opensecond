@@ -11,6 +11,11 @@ use super::kernels::{
     AgentKernel, AuthKernel, ChatKernel, ExecutionKernel, Inner, KernelCore, RunnerKernel,
     ThreadWorkKernel,
 };
+use super::plugin_bridges_w23::{
+    BrowserWhatsAppWeb, KernelCloudVmRevoker, KernelIntakeRoutingStorage,
+    KernelMessagingCoreStorage, KernelMessagingRoomStore, KernelProvisioningLivePublisher,
+    KernelScreenVmBridge, KernelSignalDispatcher, KernelTransferCodeMinter, plugin_store_handle,
+};
 use super::plugins::{RunnerArea, RunnerInputs, runner_area, wire_state_versioner};
 use crate::config::AuthMode;
 use crate::services::accounts::AccountService;
@@ -33,6 +38,15 @@ use crate::services::state::{Sections, StateService};
 use crate::services::switches::SwitchService;
 use crate::services::transfer::TransferService;
 use opensecond_plugin_hands::mac::MacService;
+use opensecond_plugin_messaging::{
+    MESSAGING_PLUGIN_ID, Messaging, MessagingParts, PluginMailStorage, PluginMessagingSettings,
+    PluginSlackStorage, PluginVoiceNoteStorage, PluginWhatsAppStorage,
+};
+use opensecond_plugin_provisioning::{
+    CloudVmService, PROVISIONING_PLUGIN_ID, PluginCloudVmStorage, PluginProvisioningStorage,
+    ProvisioningDeps, ProvisioningService,
+};
+use opensecond_plugin_screen::LiveScreenService;
 
 pub(super) struct WiredRunners {
     pub(super) transfer: TransferService,
@@ -48,8 +62,8 @@ pub(super) struct WiredRunners {
     pub(super) runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
     pub(super) agent_turns: crate::services::agent_turns::AgentTurns,
     pub(super) runner_dispatch: RunnerTaskDispatcher,
-    pub(super) cloud_vm: crate::services::cloud_vm::CloudVmService,
-    pub(super) live_screen: crate::services::live_screen::LiveScreenService,
+    pub(super) cloud_vm: CloudVmService,
+    pub(super) live_screen: LiveScreenService,
 }
 
 pub(super) struct StateAndBackups {
@@ -58,7 +72,7 @@ pub(super) struct StateAndBackups {
     pub(super) workspace_transfer: crate::services::workspace_transfer::WorkspaceTransferService,
     pub(super) workspace_transfer_hooks:
         Arc<crate::services::workspace_transfer::KernelWorkspaceHooks>,
-    pub(super) provisioning: crate::services::provisioning::ProvisioningService,
+    pub(super) provisioning: ProvisioningService,
 }
 
 pub(super) struct MessagingAndCompute {
@@ -71,7 +85,7 @@ pub(super) struct MessagingAndCompute {
     pub(super) agent_provider: AgentProviderService,
     pub(super) mac_service: MacService,
     pub(super) setup: SetupService,
-    pub(super) messaging: crate::services::messaging::Messaging,
+    pub(super) messaging: Messaging,
 }
 
 pub(super) struct AssembleInputs {
@@ -226,15 +240,16 @@ pub(super) fn build_runners_and_wires(
             rooms: db.rooms(),
             scopes: db.scopes(),
         });
-    let cloud_vm =
-        crate::services::cloud_vm::build_cloud_vm_service(db.settings(), Arc::clone(clock));
+    let prov_store = plugin_store_handle(db, PROVISIONING_PLUGIN_ID);
+    let cloud_vm = CloudVmService::new(
+        Arc::new(PluginCloudVmStorage::new(prov_store)),
+        Arc::clone(clock),
+    );
     f.core
         .execution_gate
-        .add_revoker(Arc::new(crate::services::cloud_vm::KernelCloudVmRevoker(
-            cloud_vm.clone(),
-        )));
-    let live_screen = crate::services::live_screen::build_live_screen_service(
-        cloud_vm.clone(),
+        .add_revoker(Arc::new(KernelCloudVmRevoker(cloud_vm.clone())));
+    let live_screen = LiveScreenService::new(
+        Arc::new(KernelScreenVmBridge(cloud_vm.clone())),
         Arc::clone(clock),
         Arc::clone(&deps.random),
     );
@@ -295,8 +310,8 @@ fn build_state_service(
             context: tm.context.clone(),
             runners: wr.runner_service.clone(),
             accounts: wr.accounts.clone(),
-            calls: f.personal.calls.clone(),
-            voice: f.personal.voice.clone(),
+            calls: f.calls.clone(),
+            voice: f.voice.clone(),
             health_reader: Arc::clone(&f.health_reader),
             browser: ui.browser.clone(),
             agents: f.agents.clone(),
@@ -362,17 +377,16 @@ pub(super) fn build_state_and_backups(
                 directory_url: deps.directory_url.take(),
             },
         );
-    let provisioning = crate::services::provisioning::build_provisioning_service(
-        crate::services::provisioning::KernelProvisioningParts {
-            settings: db.settings(),
-            workspace_transfer: workspace_transfer.clone(),
-            live: f.live.clone(),
-            clock: Arc::clone(clock),
-            random: Arc::clone(&deps.random),
-            stopping: ui.stopping.clone(),
-            config: deps.provisioning.clone(),
-        },
-    );
+    let prov_store = plugin_store_handle(db, PROVISIONING_PLUGIN_ID);
+    let provisioning = ProvisioningService::new(ProvisioningDeps {
+        storage: Arc::new(PluginProvisioningStorage::new(prov_store)),
+        transfer_codes: Arc::new(KernelTransferCodeMinter(workspace_transfer.clone())),
+        live: Arc::new(KernelProvisioningLivePublisher(f.live.clone())),
+        clock: Arc::clone(clock),
+        random: Arc::clone(&deps.random),
+        stopping: ui.stopping.clone(),
+        config: deps.provisioning.clone(),
+    });
     StateAndBackups {
         state,
         backups,
@@ -385,7 +399,7 @@ pub(super) fn build_state_and_backups(
 struct ConnectionsAndMessaging {
     connections: crate::services::connections::ConnectionService,
     connections_host: Arc<crate::services::connections::KernelConnectionHost>,
-    messaging: crate::services::messaging::Messaging,
+    messaging: Messaging,
 }
 
 fn build_connections_and_messaging(
@@ -409,23 +423,44 @@ fn build_connections_and_messaging(
         },
     );
     if !deps.messaging.wa_web.available() {
-        deps.messaging.wa_web = Arc::new(
-            crate::services::messaging::whatsapp_web::BrowserWhatsAppWeb::new(ui.browser.clone()),
-        );
+        deps.messaging.wa_web = Arc::new(BrowserWhatsAppWeb::new(ui.browser.clone()));
     }
     connections.set_whatsapp_web(deps.messaging.wa_web.available());
-    let messaging = crate::services::messaging::build_messaging(
-        db,
+    let msg_store = plugin_store_handle(db, MESSAGING_PLUGIN_ID);
+    let files_dir = crate::services::uploads::UploadService::folder_beside(db.path())
+        .with_file_name("files")
+        .join("slack");
+    let whatsapp_storage = PluginWhatsAppStorage::new(msg_store.clone());
+    let core = Arc::new(KernelMessagingCoreStorage::new(
+        PluginMessagingSettings::new(msg_store.clone()),
+        db.settings(),
+        db.log(),
+        db.events(),
+        db.messages(),
+        db.agents(),
+        ui.push.clone(),
+        Some(tm.facts.clone()),
+    ));
+    let messaging = Messaging::new(
         std::mem::take(&mut deps.messaging),
-        crate::services::messaging::KernelMessagingParams {
-            card_oks_only: auth_mode == AuthMode::Report,
+        MessagingParts {
             clock: Arc::clone(clock),
             random: Arc::clone(&deps.random),
-            push: ui.push.clone(),
+            core,
+            slack_store: Arc::new(PluginSlackStorage::new(msg_store.clone())),
+            mail_store: Arc::new(PluginMailStorage::new(msg_store.clone())),
+            voice_store: Arc::new(PluginVoiceNoteStorage::new(msg_store)),
+            whatsapp_store: Arc::new(whatsapp_storage.clone()),
+            rooms: Arc::new(KernelMessagingRoomStore(db.rooms())),
+            routing: Arc::new(KernelIntakeRoutingStorage::new(
+                db.clone(),
+                whatsapp_storage,
+            )),
+            files_dir,
             secrets_dir: f.core.secrets_dir_for_messaging.clone(),
             public_url: f.core.public_url_for_messaging.clone(),
-            tasks: Arc::new(crate::services::messaging::hooks::NoTasks),
-            facts: Some(tm.facts.clone()),
+            tasks: Arc::new(opensecond_plugin_messaging::hooks::NoTasks),
+            card_oks_only: auth_mode == AuthMode::Report,
             mail_auth: Arc::new(crate::services::connections::KernelConnectionsMailAuth(
                 connections.clone(),
             )),
@@ -481,10 +516,12 @@ pub(super) fn build_messaging_and_compute(
         push: ui.push.clone(),
         mac: mac_service.clone(),
         chrome: ui.browser.chrome().clone(),
+        plugins: f.plugins.clone(),
         messaging: cm.messaging.clone(),
     });
     f.core.guard.use_messaging(cm.messaging.clone());
-    crate::services::messaging::attach_hooks(&cm.messaging, f.plugins.hooks().clone());
+    cm.messaging
+        .use_hooks(Arc::new(KernelSignalDispatcher(f.plugins.hooks().clone())));
     MessagingAndCompute {
         connections: cm.connections,
         connections_host: cm.connections_host,

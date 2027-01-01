@@ -48,7 +48,7 @@ pub const VERSION: &str = match option_env!("OPENSECOND_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
-use app::{AppState, Dependencies, router};
+use app::{AppState, Dependencies, PersonalDependencies, router};
 use config::{
     AuthMode, IdConfig, MacHelperConfig, PairConfig, PairRunnerConfig, PublicUrl, ServeConfig,
     VoiceSettings,
@@ -56,14 +56,14 @@ use config::{
 use identity::{KeyFileError, Machine};
 use opensecond_plugin_calendar::{CalendarProvider, HttpMacCalendar, NoCalendar};
 use opensecond_plugin_calls::live_call::{LiveTranscriber, NoLiveTranscriber, ResidentTranscriber};
+use opensecond_plugin_calls::{CallTranscriber, CallsConfig, CommandTranscriber, NoTranscriber};
 use opensecond_plugin_dark::DarkModels;
 use opensecond_plugin_dark::chat_model::{ChatModel, NoChatModel, OpenAiChat};
 use opensecond_plugin_family::{HttpFamilyDirectory, NoFamily};
 use opensecond_plugin_hands::mac::{HttpMacHelper, MacHelper, NoMacHelper};
-use services::calls::{CallTranscriber, CallsConfig, CommandTranscriber, NoTranscriber};
+use opensecond_plugin_voice::{self, OpenAiConfig, OpenAiVoice, VoiceConfig};
 use services::coding_app::McpCodingApp;
 use services::pairing::{CodeMaker, IssuedCode, PairingError, PairingService};
-use services::personal::PersonalDependencies;
 use services::push::PushSenders;
 use services::push::apns::{self, ApnsConfig, HttpApns};
 use services::push::fcm::{self, FcmEndpoints, HttpFcm};
@@ -73,7 +73,6 @@ use services::recall::{
 use services::runner_api::{HttpRunners, RunnerAt};
 use services::runners::TICK_EVERY;
 use services::threads::POLL_EVERY;
-use services::voice::{self, OpenAiConfig, OpenAiVoice, VoiceConfig};
 
 /// How often approvals that are due expire.
 const APPROVALS_TICK: Duration = Duration::from_mins(1);
@@ -262,8 +261,10 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     // The coding-thread app's threads are polled by the wake rule, so a followed thread's end
     // wakes Main.
     let collecting = state
-        .messaging()
-        .cloned()
+        .plugins()
+        .is_plugin_enabled("messaging")
+        .then(|| state.messaging().cloned())
+        .flatten()
         .map(|messaging| tokio::spawn(messaging.keep_collecting(state.stopping().clone())));
     let polling = tokio::spawn(
         state
@@ -277,16 +278,23 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .clone()
             .keep_ticking(services::wake::TICK_EVERY, state.stopping().clone()),
     );
-    let prepping = state.meeting_prep().cloned().map(|mp| {
-        tokio::spawn(mp.keep_ticking(services::meeting_prep::TICK, state.stopping().clone()))
-    });
+    let prepping = state
+        .plugins()
+        .is_plugin_enabled("briefings")
+        .then(|| state.meeting_prep().cloned())
+        .flatten()
+        .map(|mp| {
+            tokio::spawn(mp.keep_ticking(services::meeting_prep::TICK, state.stopping().clone()))
+        });
     let indexing = state
         .recall()
         .cloned()
         .map(|recall| tokio::spawn(recall.keep_indexing(RECALL_EVERY, state.stopping().clone())));
     let reviewing = state
-        .nightly()
-        .cloned()
+        .plugins()
+        .is_plugin_enabled("briefings")
+        .then(|| state.nightly().cloned())
+        .flatten()
         .map(|nightly| tokio::spawn(nightly.keep_running(state.stopping().clone())));
     let looking = tokio::spawn(
         state
@@ -295,13 +303,20 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .keep_looking(TICK_EVERY, state.stopping().clone()),
     );
     let calls_work = state
-        .calls()
-        .cloned()
+        .plugins()
+        .is_plugin_enabled("calls")
+        .then(|| state.calls().cloned())
+        .flatten()
         .map(|calls| tokio::spawn(calls.keep_working(state.stopping().clone())));
     // Connections going out and coming back: the steps waiting on them, their Needs-you items.
-    let watching_connections = state.connections().cloned().map(|connections| {
-        tokio::spawn(connections.keep_watching(CONNECTIONS_TICK, state.stopping().clone()))
-    });
+    let watching_connections = state
+        .plugins()
+        .is_plugin_enabled("connections")
+        .then(|| state.connections().cloned())
+        .flatten()
+        .map(|connections| {
+            tokio::spawn(connections.keep_watching(CONNECTIONS_TICK, state.stopping().clone()))
+        });
     let expiring = tokio::spawn(
         state
             .approvals()
@@ -325,8 +340,10 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .keep_pruning(services::sync::SYNC_PRUNE_EVERY, state.stopping().clone()),
     );
     let live_ticks = state
-        .live_calls()
-        .cloned()
+        .plugins()
+        .is_plugin_enabled("calls")
+        .then(|| state.live_calls().cloned())
+        .flatten()
         .map(|live_calls| tokio::spawn(live_calls.keep_ticking(state.stopping().clone())));
     let live_activities = tokio::spawn(
         state
@@ -391,7 +408,10 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     };
     // Its first round runs beside start-up, which neither waits for it nor fails with it.
     let keeping_folder = state.chrome().cloned().map(|chrome| {
-        tokio::spawn(chrome.keep_folder(services::chrome::FOLDER_EVERY, state.stopping().clone()))
+        tokio::spawn(chrome.keep_folder(
+            opensecond_plugin_hands::chrome::FOLDER_EVERY,
+            state.stopping().clone(),
+        ))
     });
     match listener.local_addr() {
         Ok(address) => tracing::info!(%address, auth_mode = ?config.auth_mode, "listening"),
@@ -1129,14 +1149,14 @@ fn time_zone(name: Option<&str>) -> jiff::tz::TimeZone {
 fn messaging(
     config: &ServeConfig,
     http: reqwest::Client,
-) -> Result<services::messaging::MessagingDeps, RunError> {
-    use opensecond_plugin_sdk::secrets::Secrets;
-    use services::messaging::{
+) -> Result<opensecond_plugin_messaging::MessagingDeps, RunError> {
+    use opensecond_plugin_messaging::{
         MessagingDeps, gmail::HttpGoogle, mac::HttpMacMessages, slack::HttpSlack,
         voice_notes::OpenAiTranscriber, whatsapp::HttpWaDaemon,
     };
+    use opensecond_plugin_sdk::secrets::Secrets;
     let settings = &config.messaging;
-    let web = services::messaging::web::WebClient::new(http);
+    let web = opensecond_plugin_messaging::web::WebClient::new(http);
     let secrets = Secrets::new(config.secrets_dir.clone());
     let mut deps = MessagingDeps {
         slack: Arc::new(HttpSlack::new(web.clone(), &settings.slack_api)),
@@ -1177,16 +1197,16 @@ fn messaging(
 fn browser_engine(
     config: &config::BrowserConfig,
     http: reqwest::Client,
-) -> Arc<dyn services::browser::engine::BrowserEngine> {
+) -> Arc<dyn opensecond_plugin_hands::browser::engine::BrowserEngine> {
     match &config.cdp {
         Some(address) => {
             tracing::info!(%address, "the assistant's browser");
-            services::browser::cdp::CdpEngine::new(
-                services::browser::cdp::DirectLink::new(http, address),
+            opensecond_plugin_hands::browser::cdp::CdpEngine::new(
+                opensecond_plugin_hands::browser::cdp::DirectLink::new(http, address),
                 true,
             )
         }
-        None => Arc::new(services::browser::engine::NoBrowser),
+        None => Arc::new(opensecond_plugin_hands::browser::engine::NoBrowser),
     }
 }
 
@@ -1289,7 +1309,7 @@ fn openai_voice(config: &ServeConfig, http: reqwest::Client) -> OpenAiVoice {
     OpenAiVoice::new(
         OpenAiConfig {
             url: config.voice.openai_url.trim_end_matches('/').to_owned(),
-            key_file: config.secrets_dir.join(voice::KEY_FILE),
+            key_file: config.secrets_dir.join(opensecond_plugin_voice::KEY_FILE),
             voice_model: config.voice.voice_model.clone(),
             transcribe_model: config.voice.transcribe_model.clone(),
             voice: config.voice.voice.clone(),

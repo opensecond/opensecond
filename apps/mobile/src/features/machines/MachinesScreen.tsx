@@ -7,6 +7,7 @@ import { accountConfig } from "@/config/account";
 import { checkMobileEnvironmentSetup, ENVIRONMENT_SETUP_SIGN_IN_MESSAGE } from "@/features/account/onboardingGate";
 import { CloudVmCard } from "@opensecond/ext-cloud-vm/mobile";
 import { inBackground } from "@/log";
+import { usePluginEnabled } from "@/plugins";
 import { useCloudVmMobileUiKit } from "@/plugins/mobileHostUiKit";
 import { prefsStore } from "@/services";
 import { useSession } from "@/state/hooks";
@@ -26,8 +27,9 @@ export function MachinesScreen() {
   const serverUrl = useSession((s) => s.serverUrl);
   const homeMachineId = useSession((s) => s.machineId);
   const hasServer = serverUrl !== null;
+  const cloudVmEnabled = usePluginEnabled("cloud-vm");
   const page = useMachines(focused && hasServer);
-  const cloudVms = useCloudVms(focused && hasServer);
+  const cloudVms = useCloudVms(focused && hasServer && cloudVmEnabled);
   const wakeVm = useWakeCloudVm();
   const sleepVm = useSleepCloudVm();
   const state = useOpenSecondState();
@@ -146,7 +148,7 @@ export function MachinesScreen() {
             />
           ))
         : null}
-      {cloudVms.data && cloudVms.data.vms.length > 0 ? (
+      {cloudVmEnabled && cloudVms.data && cloudVms.data.vms.length > 0 ? (
         <View style={{ gap: spacing.sm }}>
           <Text variant="footnote" tone="secondary">
             Cloud VMs

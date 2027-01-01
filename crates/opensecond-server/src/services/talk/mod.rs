@@ -113,7 +113,7 @@ pub(super) struct Inner {
     pub(super) turn_usage: OnceLock<crate::services::room_context::RoomContextService>,
     pub(super) heard: OnceLock<Arc<dyn OwnerHeard>>,
     pub(super) agent_turns: OnceLock<crate::services::agent_turns::AgentTurns>,
-    pub(super) browser: OnceLock<crate::services::browser::BrowserService>,
+    pub(super) browser: OnceLock<opensecond_plugin_hands::BrowserService>,
     pub(super) sync: OnceLock<crate::services::sync::SyncService>,
     pub(super) decorators: OnceLock<crate::plugins::PluginStateRegistry>,
     pub(super) redelivered: Mutex<std::collections::HashSet<MessageId>>,
@@ -628,8 +628,8 @@ impl TalkService {
         drop(self.inner.turn_usage.set(context));
     }
 
-    /// Binds [`crate::services::browser::BrowserService`].
-    pub fn use_browser(&self, browser: crate::services::browser::BrowserService) {
+    /// Binds [`opensecond_plugin_hands::BrowserService`].
+    pub fn use_browser(&self, browser: opensecond_plugin_hands::BrowserService) {
         drop(self.inner.browser.set(browser));
     }
 

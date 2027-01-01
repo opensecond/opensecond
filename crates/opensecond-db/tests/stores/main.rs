@@ -6,7 +6,6 @@
 mod agents;
 mod approvals;
 mod builds;
-mod calls;
 mod common;
 mod compute;
 mod connections;
@@ -19,7 +18,6 @@ mod memory;
 mod message_blocks;
 mod message_suggested_replies;
 mod message_traces;
-mod messaging;
 mod paired_runners;
 mod pairing;
 mod phase4_migration;

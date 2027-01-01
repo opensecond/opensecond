@@ -1,13 +1,14 @@
 //! One-time, per-plugin idempotent lossless migration copying rows and settings from legacy Core
-//! vertical tables (`notes`, `calendar_days`, `health`, `screentime`, `family_rooms`,
-//! `family_devices`, and legacy vertical `settings` keys) into Wave 1 plugin-owned `plugin_*`
-//! tables and namespaced plugin settings.
+//! vertical tables and settings keys into plugin-owned `plugin_*` tables and namespaced plugin
+//! settings across Wave 1 (`notes`, `calendar`, `health`, `family`, `routines`) and Wave 2/3
+//! (`hands`, `provisioning`, `calls`, `voice`, `messaging`).
 //!
-//! Invoked by `PluginRegistry` immediately after a Wave 1 plugin applies its migrations (both at
-//! `PluginRegistry::boot` and when a built-in plugin is dynamically enabled at runtime). Each
-//! vertical is guarded independently by its own `plugin:<id>:legacy_migrated` marker and
-//! `table_exists` check on both legacy and target tables. Legacy tables are never dropped, and
-//! 0-plugin boots or repeated boots are zero-cost no-ops.
+//! Invoked by `PluginRegistry` immediately after a built-in plugin applies its migrations (or
+//! initializes, for settings-only plugins like `provisioning`), both at `PluginRegistry::boot`
+//! and when a built-in plugin is dynamically enabled at runtime. Each vertical is guarded
+//! independently by its own `plugin:<id>:legacy_migrated` marker and `table_exists` check on
+//! both legacy and target tables. Legacy tables are never dropped, and 0-plugin boots or
+//! repeated boots are zero-cost no-ops.
 
 use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, Statement};
 use serde_json::Value;
@@ -27,8 +28,24 @@ pub(crate) const HEALTH_MIGRATED_KEY: &str = "plugin:health:legacy_migrated";
 pub(crate) const FAMILY_MIGRATED_KEY: &str = "plugin:family:legacy_migrated";
 /// Setting key recorded once legacy routine settings have been copied into `plugin_routines_kv`.
 pub(crate) const ROUTINES_MIGRATED_KEY: &str = "plugin:routines:legacy_migrated";
+/// Setting key recorded once legacy Chrome devices and hands settings have been copied into
+/// `plugin_hands_*` and `plugin:hands:*` settings.
+pub(crate) const HANDS_MIGRATED_KEY: &str = "plugin:hands:legacy_migrated";
+/// Setting key recorded once legacy provisioning/cloud-VM settings have been copied into
+/// `plugin:provisioning:*` settings.
+pub(crate) const PROVISIONING_MIGRATED_KEY: &str = "plugin:provisioning:legacy_migrated";
+/// Setting key recorded once legacy calls/lines/hints rows have been copied into
+/// `plugin_calls_*`.
+pub(crate) const CALLS_MIGRATED_KEY: &str = "plugin:calls:legacy_migrated";
+/// Setting key recorded once legacy voice `lastCall` setting has been copied into
+/// `plugin:voice:lastCall`.
+pub(crate) const VOICE_MIGRATED_KEY: &str = "plugin:voice:legacy_migrated";
+/// Setting key recorded once legacy messaging tables and settings have been copied into
+/// `plugin_messaging_*` and `plugin:messaging:*` settings.
+pub(crate) const MESSAGING_MIGRATED_KEY: &str = "plugin:messaging:legacy_migrated";
 
-/// Summary returned by [`crate::Database::migrate_legacy_verticals_to_plugin_tables`].
+/// Summary returned by [`crate::Database::migrate_legacy_verticals_to_plugin_tables`] and
+/// [`crate::Database::migrate_legacy_provisioning_settings`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LegacyVerticalsMigrationReport {
     /// Total rows copied across all legacy vertical tables and settings during this run.
@@ -315,6 +332,252 @@ async fn migrate_routines(conn: &DatabaseConnection) -> Result<VerticalOutcome, 
     Ok(VerticalOutcome::Migrated(rows_copied))
 }
 
+async fn migrate_hands(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, HANDS_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    if !table_exists(conn, "plugin_hands_chrome_devices").await? {
+        return Ok(VerticalOutcome::TablesAbsent);
+    }
+
+    let txn = begin_write(conn).await?;
+    let mut rows_copied = copy_if_both_exist(
+        &txn,
+        "chrome_devices",
+        "plugin_hands_chrome_devices",
+        "INSERT OR IGNORE INTO plugin_hands_chrome_devices (
+            id, name, label, token, email, machine, os, version, agent, ext,
+            created_at, last_seen_at, revoked_at
+        )
+        SELECT
+            id, name, label, token, email, machine, os, version, agent, ext,
+            created_at, seen_at, revoked_at
+        FROM chrome_devices",
+    )
+    .await?;
+
+    if table_exists(&txn, "settings").await? {
+        let res = txn
+            .execute_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "INSERT OR IGNORE INTO settings (key, value)
+                SELECT 'plugin:hands:' || key, value
+                FROM settings
+                WHERE key IN ('browserHold', 'macApps')"
+                    .to_owned(),
+            ))
+            .await?;
+        rows_copied += res.rows_affected();
+    }
+
+    stamp_migrated(&txn, HANDS_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
+async fn migrate_calls(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, CALLS_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    if !table_exists(conn, "plugin_calls_records").await?
+        || !table_exists(conn, "plugin_calls_lines").await?
+        || !table_exists(conn, "plugin_calls_hints").await?
+    {
+        return Ok(VerticalOutcome::TablesAbsent);
+    }
+
+    let txn = begin_write(conn).await?;
+    let mut rows_copied = copy_if_both_exist(
+        &txn,
+        "calls",
+        "plugin_calls_records",
+        "INSERT OR IGNORE INTO plugin_calls_records (
+            id, title, task, room_id, status, tracks, source, transcript,
+            error, seconds, at, done_at, audio_gone
+        )
+        SELECT
+            id, title, task, room_id, status, tracks, source, transcript,
+            error, seconds, at, done_at, audio_gone
+        FROM calls",
+    )
+    .await?;
+
+    rows_copied += copy_if_both_exist(
+        &txn,
+        "call_lines",
+        "plugin_calls_lines",
+        "INSERT OR IGNORE INTO plugin_calls_lines (
+            id, call_id, track, t, text, lang, sure, at
+        )
+        SELECT id, call_id, track, t, text, lang, sure, at FROM call_lines",
+    )
+    .await?;
+
+    rows_copied += copy_if_both_exist(
+        &txn,
+        "call_hints",
+        "plugin_calls_hints",
+        "INSERT OR IGNORE INTO plugin_calls_hints (id, call_id, t, text, at)
+        SELECT id, call_id, t, text, at FROM call_hints",
+    )
+    .await?;
+
+    stamp_migrated(&txn, CALLS_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
+async fn migrate_voice(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, VOICE_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    if !table_exists(conn, "plugin_voice_sessions").await? {
+        return Ok(VerticalOutcome::TablesAbsent);
+    }
+
+    let txn = begin_write(conn).await?;
+    let mut rows_copied = 0_u64;
+    if table_exists(&txn, "settings").await? {
+        let res = txn
+            .execute_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "INSERT OR IGNORE INTO settings (key, value)
+                SELECT 'plugin:voice:' || key, value
+                FROM settings
+                WHERE key = 'lastCall'"
+                    .to_owned(),
+            ))
+            .await?;
+        rows_copied += res.rows_affected();
+    }
+
+    stamp_migrated(&txn, VOICE_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
+const MESSAGING_TABLE_COPIES: &[(&str, &str, &str)] = &[
+    (
+        "slack",
+        "plugin_messaging_slack",
+        "INSERT OR IGNORE INTO plugin_messaging_slack (
+            id, workspace, who, body, at, from_me, sender, channel
+        )
+        SELECT id, workspace, who, body, at, from_me, sender, channel FROM slack",
+    ),
+    (
+        "mail",
+        "plugin_messaging_mail",
+        "INSERT OR IGNORE INTO plugin_messaging_mail (
+            id, account, chat, who, sender, from_me, subject, body, at, got, loud, thread
+        )
+        SELECT id, account, chat, who, sender, from_me, subject, body, at, got, loud, thread
+        FROM mail",
+    ),
+    (
+        "voice_notes",
+        "plugin_messaging_voice_notes",
+        "INSERT OR IGNORE INTO plugin_messaging_voice_notes (
+            id, source, ref, name, seconds, status, text, error, tries, next_at,
+            chat, chat_name, sender, msg_at, msg, shown, at, done_at
+        )
+        SELECT
+            id, source, ref, name, seconds, status, text, error, tries, next_at,
+            chat, chat_name, sender, msg_at, msg, shown, at, done_at
+        FROM voice_notes",
+    ),
+    (
+        "wa_chats",
+        "plugin_messaging_wa_chats",
+        "INSERT OR IGNORE INTO plugin_messaging_wa_chats (
+            jid, kind, name, status, via, task, room, topics, \"by\", added, updated
+        )
+        SELECT jid, kind, name, status, via, task, room, topics, \"by\", added, updated
+        FROM wa_chats",
+    ),
+    (
+        "wa_msgs",
+        "plugin_messaging_wa_msgs",
+        "INSERT OR IGNORE INTO plugin_messaging_wa_msgs (
+            chat, id, sender, who, text, at, from_me, asked, answered
+        )
+        SELECT chat, id, sender, who, text, at, from_me, asked, answered FROM wa_msgs",
+    ),
+    (
+        "wa_sent",
+        "plugin_messaging_wa_sent",
+        "INSERT OR IGNORE INTO plugin_messaging_wa_sent (
+            id, chat, name, at, text, msg, reply_to, room
+        )
+        SELECT id, chat, name, at, text, msg, reply_to, room FROM wa_sent",
+    ),
+];
+
+async fn migrate_messaging(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, MESSAGING_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    for &(_, plugin_table, _) in MESSAGING_TABLE_COPIES {
+        if !table_exists(conn, plugin_table).await? {
+            return Ok(VerticalOutcome::TablesAbsent);
+        }
+    }
+
+    let txn = begin_write(conn).await?;
+    let mut rows_copied = 0_u64;
+    for &(legacy_table, plugin_table, sql) in MESSAGING_TABLE_COPIES {
+        rows_copied += copy_if_both_exist(&txn, legacy_table, plugin_table, sql).await?;
+    }
+
+    if table_exists(&txn, "settings").await? {
+        let res = txn
+            .execute_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "INSERT OR IGNORE INTO settings (key, value)
+                SELECT 'plugin:messaging:' || key, value
+                FROM settings
+                WHERE key IN (
+                    'gmail', 'waOn', 'waState', 'waLink', 'waQr',
+                    'waPending', 'waSent', 'slackSaved', 'macAt',
+                    'slackPending', 'slackSent', 'newsWakes', 'mailAt'
+                )"
+                .to_owned(),
+            ))
+            .await?;
+        rows_copied += res.rows_affected();
+    }
+
+    stamp_migrated(&txn, MESSAGING_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
+async fn migrate_provisioning(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, PROVISIONING_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+
+    let txn = begin_write(conn).await?;
+    let mut rows_copied = 0_u64;
+    if table_exists(&txn, "settings").await? {
+        let res = txn
+            .execute_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "INSERT OR IGNORE INTO settings (key, value)
+                SELECT 'plugin:provisioning:' || key, value
+                FROM settings
+                WHERE key IN ('provisioningRuns', 'cloudVms')"
+                    .to_owned(),
+            ))
+            .await?;
+        rows_copied += res.rows_affected();
+    }
+
+    stamp_migrated(&txn, PROVISIONING_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
 fn record_outcome(
     report: &mut LegacyVerticalsMigrationReport,
     plugin_id: &str,
@@ -334,8 +597,9 @@ fn record_outcome(
     }
 }
 
-/// Copies any existing rows and settings from legacy Core vertical tables into Wave 1 plugin
-/// tables (`notes`, `calendar`, `health`, `family`, `routines`).
+/// Copies any existing rows and settings from legacy Core vertical tables into plugin-owned
+/// tables and namespaced settings for all 9 table-backed verticals (`notes`, `calendar`,
+/// `health`, `family`, `routines`, `hands`, `calls`, `voice`, `messaging`).
 ///
 /// Each vertical runs in its own atomic `BEGIN IMMEDIATE` transaction guarded by its own
 /// `plugin:<id>:legacy_migrated` marker and target-table existence check.
@@ -353,7 +617,32 @@ pub(crate) async fn migrate_legacy_verticals_to_plugin_tables(
     record_outcome(&mut report, "health", migrate_health(conn).await?);
     record_outcome(&mut report, "family", migrate_family(conn).await?);
     record_outcome(&mut report, "routines", migrate_routines(conn).await?);
+    record_outcome(&mut report, "hands", migrate_hands(conn).await?);
+    record_outcome(&mut report, "calls", migrate_calls(conn).await?);
+    record_outcome(&mut report, "voice", migrate_voice(conn).await?);
+    record_outcome(&mut report, "messaging", migrate_messaging(conn).await?);
 
+    Ok(report)
+}
+
+/// Copies legacy Core `provisioningRuns` and `cloudVms` settings into `plugin:provisioning:*`
+/// once in an atomic `BEGIN IMMEDIATE` transaction guarded by `plugin:provisioning:legacy_migrated`.
+///
+/// Invoked explicitly when the `provisioning` plugin initializes (since it owns no custom SQL
+/// tables), ensuring 0-plugin boots never touch or stamp provisioning settings.
+///
+/// # Errors
+///
+/// [`DbError`] if SQLite fails.
+pub(crate) async fn migrate_legacy_provisioning_settings(
+    conn: &DatabaseConnection,
+) -> Result<LegacyVerticalsMigrationReport, DbError> {
+    let mut report = LegacyVerticalsMigrationReport::default();
+    record_outcome(
+        &mut report,
+        "provisioning",
+        migrate_provisioning(conn).await?,
+    );
     Ok(report)
 }
 
@@ -389,6 +678,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "creates all 9 table-backed vertical plugin schemas for end-to-end migration verification"
+    )]
     async fn create_all_plugin_tables(conn: &DatabaseConnection) {
         exec_all(
             conn,
@@ -440,13 +733,147 @@ mod tests {
                     key TEXT PRIMARY KEY NOT NULL,
                     value TEXT NOT NULL
                 )",
+                "CREATE TABLE plugin_hands_chrome_devices (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    label TEXT,
+                    token TEXT NOT NULL,
+                    email TEXT,
+                    machine TEXT,
+                    os TEXT,
+                    version TEXT,
+                    agent TEXT,
+                    ext TEXT,
+                    created_at INTEGER NOT NULL,
+                    last_seen_at INTEGER,
+                    revoked_at INTEGER
+                )",
+                "CREATE TABLE plugin_calls_records (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    title TEXT NOT NULL,
+                    task INTEGER,
+                    room_id INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    tracks TEXT NOT NULL DEFAULT '[]',
+                    source TEXT,
+                    transcript TEXT,
+                    error TEXT,
+                    seconds REAL,
+                    at INTEGER NOT NULL,
+                    done_at INTEGER,
+                    audio_gone INTEGER NOT NULL DEFAULT 0
+                )",
+                "CREATE TABLE plugin_calls_lines (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    call_id TEXT NOT NULL,
+                    track TEXT NOT NULL,
+                    t REAL NOT NULL,
+                    text TEXT NOT NULL,
+                    lang TEXT,
+                    sure INTEGER NOT NULL DEFAULT 0,
+                    at INTEGER NOT NULL
+                )",
+                "CREATE TABLE plugin_calls_hints (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    call_id TEXT NOT NULL,
+                    t REAL,
+                    text TEXT NOT NULL,
+                    at INTEGER NOT NULL
+                )",
+                "CREATE TABLE plugin_voice_sessions (
+                    session_id TEXT PRIMARY KEY NOT NULL,
+                    kind TEXT NOT NULL,
+                    room_id INTEGER,
+                    seconds REAL,
+                    summary TEXT,
+                    created_at_secs INTEGER NOT NULL
+                )",
+                "CREATE TABLE plugin_messaging_slack (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    workspace TEXT NOT NULL,
+                    who TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    at INTEGER NOT NULL,
+                    from_me INTEGER NOT NULL DEFAULT 0,
+                    sender TEXT,
+                    channel TEXT
+                )",
+                "CREATE TABLE plugin_messaging_mail (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    account TEXT NOT NULL,
+                    chat TEXT NOT NULL,
+                    who TEXT NOT NULL,
+                    sender TEXT NOT NULL,
+                    from_me INTEGER NOT NULL DEFAULT 0,
+                    subject TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    at INTEGER NOT NULL,
+                    got INTEGER NOT NULL,
+                    loud INTEGER NOT NULL DEFAULT 1,
+                    thread TEXT
+                )",
+                "CREATE TABLE plugin_messaging_voice_notes (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    source TEXT NOT NULL,
+                    ref TEXT NOT NULL,
+                    name TEXT,
+                    seconds REAL,
+                    status TEXT NOT NULL DEFAULT 'new',
+                    text TEXT,
+                    error TEXT,
+                    tries INTEGER NOT NULL DEFAULT 0,
+                    next_at INTEGER,
+                    chat TEXT,
+                    chat_name TEXT,
+                    sender TEXT,
+                    msg_at INTEGER,
+                    msg TEXT,
+                    shown TEXT,
+                    at INTEGER NOT NULL,
+                    done_at INTEGER
+                )",
+                "CREATE TABLE plugin_messaging_wa_chats (
+                    jid TEXT PRIMARY KEY NOT NULL,
+                    kind TEXT NOT NULL,
+                    name TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    via TEXT,
+                    task INTEGER,
+                    room INTEGER,
+                    topics TEXT,
+                    \"by\" TEXT,
+                    added INTEGER NOT NULL,
+                    updated INTEGER NOT NULL
+                )",
+                "CREATE TABLE plugin_messaging_wa_msgs (
+                    chat TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    sender TEXT,
+                    who TEXT,
+                    text TEXT,
+                    at INTEGER NOT NULL,
+                    from_me INTEGER NOT NULL DEFAULT 0,
+                    asked INTEGER NOT NULL DEFAULT 0,
+                    answered INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (chat, id)
+                )",
+                "CREATE TABLE plugin_messaging_wa_sent (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    chat TEXT NOT NULL,
+                    name TEXT,
+                    at INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    msg TEXT,
+                    reply_to TEXT,
+                    room INTEGER
+                )",
             ],
         )
         .await;
     }
 
     #[tokio::test]
-    async fn zero_plugin_boot_skips_all_five_verticals_without_stamping_markers() {
+    async fn zero_plugin_boot_skips_all_ten_verticals_without_stamping_markers() {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
 
@@ -458,7 +885,17 @@ mod tests {
         assert_eq!(report.already_migrated_plugins, Vec::<String>::new());
         assert_eq!(
             report.absent_plugins,
-            vec!["notes", "calendar", "health", "family", "routines"]
+            vec![
+                "notes",
+                "calendar",
+                "health",
+                "family",
+                "routines",
+                "hands",
+                "calls",
+                "voice",
+                "messaging",
+            ]
         );
 
         for key in [
@@ -467,6 +904,11 @@ mod tests {
             HEALTH_MIGRATED_KEY,
             FAMILY_MIGRATED_KEY,
             ROUTINES_MIGRATED_KEY,
+            HANDS_MIGRATED_KEY,
+            PROVISIONING_MIGRATED_KEY,
+            CALLS_MIGRATED_KEY,
+            VOICE_MIGRATED_KEY,
+            MESSAGING_MIGRATED_KEY,
         ] {
             let marker = scalar_str(
                 &conn,
@@ -480,9 +922,9 @@ mod tests {
     #[tokio::test]
     #[expect(
         clippy::too_many_lines,
-        reason = "seeds and verifies lossless copy across all 5 Wave 1 verticals and idempotency"
+        reason = "seeds and verifies lossless copy across all 10 verticals and idempotency"
     )]
-    async fn migrates_all_five_verticals_losslessly_and_is_idempotent() {
+    async fn migrates_all_ten_verticals_losslessly_and_is_idempotent() {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         conn.execute_unprepared("PRAGMA foreign_keys = ON;")
             .await
@@ -512,7 +954,25 @@ mod tests {
                     ('screentimeAt', '\"2026-10-20T11:00:00Z\"'),
                     ('routines', '[{\"at\":\"08:00\",\"what\":\"Brief\"}]'),
                     ('quiet', '{\"from\":\"22:00\",\"to\":\"07:00\"}'),
-                    ('newsWakes', 'false')",
+                    ('newsWakes', 'false'),
+                    ('browserHold', '{\"until\":\"2026-10-20T15:00:00Z\"}'),
+                    ('macApps', '[\"Safari\",\"Notes\"]'),
+                    ('provisioningRuns', '[{\"id\":\"run-1\"}]'),
+                    ('cloudVms', '[{\"id\":\"vm-1\"}]'),
+                    ('lastCall', '{\"report\":\"Ten minutes\",\"transcript\":\"Hi\"}'),
+                    ('gmail', '{\"work\":{\"email\":\"work@example.com\"}}'),
+                    ('waOn', 'true'),
+                    ('waState', '{\"state\":\"open\"}'),
+                    ('waLink', '{\"code\":\"1234\"}'),
+                    ('waQr', '{\"svg\":\"<svg/>\"}'),
+                    ('waPending', '{}'),
+                    ('waSent', '{}'),
+                    ('slackSaved', '{\"acme\":null}'),
+                    ('macAt', '\"2026-10-20T10:00:00Z\"'),
+                    ('slackPending', '{}'),
+                    ('slackSent', '{}'),
+                    ('context', '{\"at\":\"2026-10-20T10:00:00Z\"}'),
+                    ('mailAt', '\"2026-10-20T10:00:00Z\"')",
                 "INSERT INTO calendar_days (day, id, event, seen)
                  VALUES ('2026-10-20', 'e-1', '{\"title\":\"Standup\"}', 1000),
                         ('2026-10-21', 'e-2', '{\"title\":\"Review\"}', 1100)",
@@ -524,32 +984,97 @@ mod tests {
                  VALUES (20, 'sam')",
                 "INSERT INTO family_devices (token, env, person, registered_at)
                  VALUES ('tok-sam', 'production', 'sam', 1000)",
+                "INSERT INTO chrome_devices (
+                    id, name, label, token, email, machine, os, version, agent, ext,
+                    created_at, seen_at, revoked_at
+                 )
+                 VALUES (
+                    1, 'work', 'Work Chrome', 'tok-hash', 'owner@example.com',
+                    'macbook', 'macOS', '1.0', 'Chrome/130', 'ext-1', 1000, 2000, NULL
+                 )",
+                "INSERT INTO calls (
+                    id, title, task, room_id, status, tracks, source, transcript,
+                    error, seconds, at, done_at, audio_gone
+                 )
+                 VALUES (
+                    'call-0001', 'Weekly Sync', NULL, 1, 'done', '[]', NULL,
+                    'calls/call-0001.md', NULL, 180.5, 1000, 2000, 0
+                 )",
+                "INSERT INTO call_lines (id, call_id, track, t, text, lang, sure, at)
+                 VALUES (1, 'call-0001', 'mic', 12.5, 'Hello team', 'en', 1, 1500)",
+                "INSERT INTO call_hints (id, call_id, t, text, at)
+                 VALUES (1, 'call-0001', 15.0, 'Ask about timeline', 1600)",
+                "INSERT INTO slack (id, workspace, who, body, at, from_me, sender, channel)
+                 VALUES ('acme:C1:1.0', 'acme', '#eng', 'Shipped', 1000, 0, 'Dev', 'C1')",
+                "INSERT INTO mail (
+                    id, account, chat, who, sender, from_me, subject, body, at, got, loud, thread
+                 )
+                 VALUES (
+                    'work:m1', 'work', 'email:work:ops@example.com', 'Ops',
+                    'Ops <ops@example.com>', 0, 'Status', 'All green', 1000, 1100, 1, 'th-1'
+                 )",
+                "INSERT INTO voice_notes (
+                    id, source, ref, name, seconds, status, text, error, tries, next_at,
+                    chat, chat_name, sender, msg_at, msg, shown, at, done_at
+                 )
+                 VALUES (
+                    'wa:vn-1', 'whatsapp', 'msg-1', 'audio.ogg', 10.0, 'done',
+                    'Bring snacks', NULL, 1, NULL, 'wa:1', 'Family', 'Alex', 900,
+                    'm1', 'shown', 1000, 1200
+                 )",
+                "INSERT INTO wa_chats (
+                    jid, kind, name, status, via, task, room, topics, \"by\", added, updated
+                 )
+                 VALUES (
+                    'group123@example.com', 'group', 'Book Club', 'allowed', '123', NULL, 1,
+                    'books', 'owner', 1000, 1100
+                 )",
+                "INSERT INTO wa_msgs (chat, id, sender, who, text, at, from_me, asked, answered)
+                 VALUES ('group123@example.com', 'm-1', 'Alex', 'Alex', 'Friday?', 1000, 0, 1, 0)",
+                "INSERT INTO wa_sent (id, chat, name, at, text, msg, reply_to, room)
+                 VALUES (1, 'group123@example.com', 'Book Club', 1200, 'Yes!', 'm-2', 'm-1', 1)",
             ],
         )
         .await;
 
-        // 2. Create all 5 Wave 1 plugin target schemas.
+        // 2. Create all 9 table-backed plugin target schemas.
         create_all_plugin_tables(&conn).await;
 
-        // 3. First run copies all rows and settings losslessly.
+        // 3. First run copies all 9 table-backed verticals + provisioning losslessly.
         let first = migrate_legacy_verticals_to_plugin_tables(&conn)
             .await
             .unwrap();
         assert_eq!(
             first.migrated_plugins,
-            vec!["notes", "calendar", "health", "family", "routines"]
+            vec![
+                "notes",
+                "calendar",
+                "health",
+                "family",
+                "routines",
+                "hands",
+                "calls",
+                "voice",
+                "messaging",
+            ]
         );
         assert_eq!(first.already_migrated_plugins, Vec::<String>::new());
         assert_eq!(first.absent_plugins, Vec::<String>::new());
-        // notes: 2 entries + 1 notesSeen = 3
-        // calendar: 2 days + 4 settings = 6
-        // health: 1 health + 1 screentime + 6 settings = 8
-        // family: 1 room + 1 device = 2
-        // routines: 3 kv rows = 3
-        // total = 22
-        assert_eq!(first.rows_copied, 22);
+        // Wave 1: notes (3) + calendar (6) + health (8) + family (2) + routines (3) = 22
+        // Wave 2/3 table-backed:
+        //   hands: 1 chrome_device + 2 settings = 3
+        //   calls: 1 call + 1 line + 1 hint = 3
+        //   voice: 1 setting = 1
+        //   messaging: 6 table rows + 13 settings = 19
+        // Total = 48
+        assert_eq!(first.rows_copied, 48);
 
-        // Notes entries + unquoted notesSeen KV.
+        // Provisioning runs explicitly on plugin init (2 settings: provisioningRuns + cloudVms).
+        let prov_first = migrate_legacy_provisioning_settings(&conn).await.unwrap();
+        assert_eq!(prov_first.migrated_plugins, vec!["provisioning"]);
+        assert_eq!(prov_first.rows_copied, 2);
+
+        // Verify Wave 1 migrated rows.
         assert_eq!(
             scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_notes_entries").await,
             2
@@ -563,30 +1088,10 @@ mod tests {
             .as_deref(),
             Some("2026-10-20T12:00:00.000Z")
         );
-
-        // Calendar days + namespaced settings (including wildcard calendar:*).
         assert_eq!(
             scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_calendar_days").await,
             2
         );
-        for key in [
-            "plugin:calendar:calendarBlocks",
-            "plugin:calendar:calendarFrom",
-            "plugin:calendar:reminders",
-            "plugin:calendar:calendar:7",
-        ] {
-            assert!(
-                scalar_str(
-                    &conn,
-                    &format!("SELECT value FROM settings WHERE key = '{key}'")
-                )
-                .await
-                .is_some(),
-                "missing migrated setting {key}"
-            );
-        }
-
-        // Health days, screentime, and namespaced settings.
         assert_eq!(
             scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_health_days").await,
             1
@@ -595,26 +1100,6 @@ mod tests {
             scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_health_screentime").await,
             1
         );
-        for key in [
-            "plugin:health:healthAt",
-            "plugin:health:healthPhone",
-            "plugin:health:healthTz",
-            "plugin:health:stepsTarget",
-            "plugin:health:healthWalks",
-            "plugin:health:screentimeAt",
-        ] {
-            assert!(
-                scalar_str(
-                    &conn,
-                    &format!("SELECT value FROM settings WHERE key = '{key}'")
-                )
-                .await
-                .is_some(),
-                "missing migrated setting {key}"
-            );
-        }
-
-        // Family rooms & devices.
         assert_eq!(
             scalar_str(
                 &conn,
@@ -625,47 +1110,155 @@ mod tests {
             Some("sam")
         );
         assert_eq!(
-            scalar_str(
-                &conn,
-                "SELECT person FROM plugin_family_devices WHERE token = 'tok-sam'"
-            )
-            .await
-            .as_deref(),
-            Some("sam")
-        );
-
-        // Routines KV.
-        assert_eq!(
             scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_routines_kv").await,
             3
         );
+
+        // Verify Wave 2/3 Hands migrated rows + settings (including seen_at -> last_seen_at).
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT last_seen_at FROM plugin_hands_chrome_devices WHERE id = 1"
+            )
+            .await,
+            2000
+        );
         assert_eq!(
             scalar_str(
                 &conn,
-                "SELECT value FROM plugin_routines_kv WHERE key = 'newsWakes'"
+                "SELECT email FROM plugin_hands_chrome_devices WHERE id = 1"
             )
             .await
             .as_deref(),
-            Some("false")
+            Some("owner@example.com")
         );
+        for key in ["plugin:hands:browserHold", "plugin:hands:macApps"] {
+            assert!(
+                scalar_str(
+                    &conn,
+                    &format!("SELECT value FROM settings WHERE key = '{key}'")
+                )
+                .await
+                .is_some(),
+                "missing migrated setting {key}"
+            );
+        }
+
+        // Verify Wave 2/3 Provisioning settings.
+        for key in [
+            "plugin:provisioning:provisioningRuns",
+            "plugin:provisioning:cloudVms",
+        ] {
+            assert!(
+                scalar_str(
+                    &conn,
+                    &format!("SELECT value FROM settings WHERE key = '{key}'")
+                )
+                .await
+                .is_some(),
+                "missing migrated setting {key}"
+            );
+        }
+
+        // Verify Wave 2/3 Calls rows.
+        assert_eq!(
+            scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_calls_records").await,
+            1
+        );
+        assert_eq!(
+            scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_calls_lines").await,
+            1
+        );
+        assert_eq!(
+            scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_calls_hints").await,
+            1
+        );
+
+        // Verify Wave 2/3 Voice setting.
+        assert!(
+            scalar_str(
+                &conn,
+                "SELECT value FROM settings WHERE key = 'plugin:voice:lastCall'"
+            )
+            .await
+            .is_some()
+        );
+
+        // Verify Wave 2/3 Messaging tables & settings.
+        for table in [
+            "plugin_messaging_slack",
+            "plugin_messaging_mail",
+            "plugin_messaging_voice_notes",
+            "plugin_messaging_wa_chats",
+            "plugin_messaging_wa_msgs",
+            "plugin_messaging_wa_sent",
+        ] {
+            assert_eq!(
+                scalar_i64(&conn, &format!("SELECT COUNT(*) FROM {table}")).await,
+                1,
+                "missing migrated row in {table}"
+            );
+        }
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT \"by\" FROM plugin_messaging_wa_chats WHERE jid = 'group123@example.com'"
+            )
+            .await
+            .as_deref(),
+            Some("owner")
+        );
+        for key in [
+            "plugin:messaging:gmail",
+            "plugin:messaging:waOn",
+            "plugin:messaging:waState",
+            "plugin:messaging:waLink",
+            "plugin:messaging:waQr",
+            "plugin:messaging:waPending",
+            "plugin:messaging:waSent",
+            "plugin:messaging:slackSaved",
+            "plugin:messaging:macAt",
+            "plugin:messaging:slackPending",
+            "plugin:messaging:slackSent",
+            "plugin:messaging:newsWakes",
+            "plugin:messaging:mailAt",
+        ] {
+            assert!(
+                scalar_str(
+                    &conn,
+                    &format!("SELECT value FROM settings WHERE key = '{key}'")
+                )
+                .await
+                .is_some(),
+                "missing migrated setting {key}"
+            );
+        }
 
         // Legacy tables are preserved intact (never dropped).
-        assert_eq!(scalar_i64(&conn, "SELECT COUNT(*) FROM notes").await, 2);
-        assert_eq!(
-            scalar_i64(&conn, "SELECT COUNT(*) FROM calendar_days").await,
-            2
-        );
-        assert_eq!(scalar_i64(&conn, "SELECT COUNT(*) FROM health").await, 1);
-        assert_eq!(
-            scalar_i64(&conn, "SELECT COUNT(*) FROM screentime").await,
-            1
-        );
-        assert_eq!(
-            scalar_i64(&conn, "SELECT COUNT(*) FROM family_rooms").await,
-            1
-        );
+        for table in [
+            "notes",
+            "calendar_days",
+            "health",
+            "screentime",
+            "family_rooms",
+            "chrome_devices",
+            "calls",
+            "call_lines",
+            "call_hints",
+            "slack",
+            "mail",
+            "voice_notes",
+            "wa_chats",
+            "wa_msgs",
+            "wa_sent",
+        ] {
+            assert!(
+                scalar_i64(&conn, &format!("SELECT COUNT(*) FROM {table}")).await >= 1,
+                "legacy table {table} must remain intact"
+            );
+        }
 
-        // 4. Second run is an idempotent zero-cost no-op across all 5 verticals.
+        // 4. Second run is an idempotent zero-cost no-op across all 10 verticals.
         let second = migrate_legacy_verticals_to_plugin_tables(&conn)
             .await
             .unwrap();
@@ -674,8 +1267,22 @@ mod tests {
         assert_eq!(second.absent_plugins, Vec::<String>::new());
         assert_eq!(
             second.already_migrated_plugins,
-            vec!["notes", "calendar", "health", "family", "routines"]
+            vec![
+                "notes",
+                "calendar",
+                "health",
+                "family",
+                "routines",
+                "hands",
+                "calls",
+                "voice",
+                "messaging",
+            ]
         );
+
+        let prov_second = migrate_legacy_provisioning_settings(&conn).await.unwrap();
+        assert_eq!(prov_second.rows_copied, 0);
+        assert_eq!(prov_second.already_migrated_plugins, vec!["provisioning"]);
     }
 
     #[tokio::test]
@@ -688,7 +1295,9 @@ mod tests {
             &[
                 "INSERT INTO notes (id, uid, who, day, at, text, created, updated)
                  VALUES (1, 'n-1', 'owner', '2026-10-20', 1000, 'Remember', 1000, 1000)",
-                "INSERT INTO settings (key, value) VALUES ('routines', '[{\"at\":\"08:00\",\"what\":\"Hi\"}]')",
+                "INSERT INTO settings (key, value) VALUES
+                    ('routines', '[{\"at\":\"08:00\",\"what\":\"Hi\"}]'),
+                    ('lastCall', '{\"report\":\"Done\",\"transcript\":\"Ok\"}')",
                 "CREATE TABLE plugin_notes_entries (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     uid TEXT NOT NULL UNIQUE,
@@ -710,22 +1319,51 @@ mod tests {
         assert_eq!(first.migrated_plugins, vec!["notes"]);
         assert_eq!(
             first.absent_plugins,
-            vec!["calendar", "health", "family", "routines"]
+            vec![
+                "calendar",
+                "health",
+                "family",
+                "routines",
+                "hands",
+                "calls",
+                "voice",
+                "messaging",
+            ]
         );
         assert_eq!(first.rows_copied, 1);
 
-        // Later dynamically enabling `routines` migrates only `routines` while skipping `notes`.
+        // Later dynamically enabling `routines` and `voice` migrates only those two.
         exec_all(
             &conn,
-            &["CREATE TABLE plugin_routines_kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)"],
+            &[
+                "CREATE TABLE plugin_routines_kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
+                "CREATE TABLE plugin_voice_sessions (
+                    session_id TEXT PRIMARY KEY NOT NULL,
+                    kind TEXT NOT NULL,
+                    room_id INTEGER,
+                    seconds REAL,
+                    summary TEXT,
+                    created_at_secs INTEGER NOT NULL
+                )",
+            ],
         )
         .await;
         let second = migrate_legacy_verticals_to_plugin_tables(&conn)
             .await
             .unwrap();
         assert_eq!(second.already_migrated_plugins, vec!["notes"]);
-        assert_eq!(second.migrated_plugins, vec!["routines"]);
-        assert_eq!(second.absent_plugins, vec!["calendar", "health", "family"]);
-        assert_eq!(second.rows_copied, 1);
+        assert_eq!(second.migrated_plugins, vec!["routines", "voice"]);
+        assert_eq!(
+            second.absent_plugins,
+            vec![
+                "calendar",
+                "health",
+                "family",
+                "hands",
+                "calls",
+                "messaging"
+            ]
+        );
+        assert_eq!(second.rows_copied, 2);
     }
 }

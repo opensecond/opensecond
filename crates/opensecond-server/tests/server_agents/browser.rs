@@ -1026,7 +1026,7 @@ async fn browser_upload_and_browser_download_move_files_by_the_rules() {
 
 #[tokio::test]
 async fn whatsapp_web_types_a_draft_reads_it_back_and_sends_it_on_its_own() {
-    use opensecond_server::services::browser::whatsapp::{WaChat, WaError, WaTick};
+    use opensecond_plugin_hands::browser::whatsapp::{WaChat, WaError, WaTick};
     let app = TestApp::new().await;
     app.browser.site(FakePage::new(
         "https://web.whatsapp.com/",
@@ -1054,7 +1054,7 @@ async fn whatsapp_web_types_a_draft_reads_it_back_and_sends_it_on_its_own() {
     app.state
         .browser()
         .unwrap()
-        .input(&opensecond_server::services::browser::BrowserInput {
+        .input(&opensecond_plugin_hands::browser::BrowserInput {
             kind: Some("handback".into()),
             ..Default::default()
         })

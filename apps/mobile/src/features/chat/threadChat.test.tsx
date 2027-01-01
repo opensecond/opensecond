@@ -163,8 +163,8 @@ vi.mock("@/services", () => ({
   prefsStore: { getState: () => ({ room: 40, setRoom: vi.fn() }) },
   roomSyncStore: { getState: () => ({ clearJumpToMessage: vi.fn(), requestJumpToMessage: vi.fn() }) },
 }));
-vi.mock("@/features/browser/browserDevice", () => ({ useBrowserDevice: () => null }));
-vi.mock("@/features/browser/useBrowserInput", () => ({ useBrowserInput: () => ({ mutate: vi.fn(), isPending: false }) }));
+vi.mock("@/plugins/browser/browserDevice", () => ({ useBrowserDevice: () => null }));
+vi.mock("@/plugins/browser/useBrowserInput", () => ({ useBrowserInput: () => ({ mutate: vi.fn(), isPending: false }) }));
 vi.mock("@/features/ember/RuntimeSheet", () => ({ RuntimeSheet: () => null }));
 vi.mock("@/features/ember/TargetSheet", () => ({ TargetSheet: () => null }));
 vi.mock("@/features/connection/ConnectionPill", () => ({ ConnectionPill: piece("ConnectionPill"), useConnectionStatus: () => null }));
@@ -222,12 +222,14 @@ function open({
   threadValue = thread,
   routeParams = { room: 40 },
   nav = {},
+  browser,
 }: {
   asks?: boolean;
   pinned?: PinnedMessage[];
   threadValue?: ThreadMeta | null;
   routeParams?: { room?: number };
   nav?: NavOverrides;
+  browser?: OpenSecondState["browser"];
 } = {}) {
   shown.state = {
     room: 40,
@@ -235,6 +237,7 @@ function open({
     rooms: [],
     pinned,
     issues: [asks ? { ...issue, status: "waiting" } : issue],
+    ...(browser ? { browser } : {}),
   } as unknown as OpenSecondState;
   const props = {
     route: { params: routeParams },
@@ -535,6 +538,30 @@ describe("an open thread's conversation", () => {
     } finally {
       if (wasEnabled) mobileKernel.enablePlugin("diary");
       else mobileKernel.disablePlugin("diary");
+    }
+  });
+
+  it("gates HandoffBanner on whether the browser plugin is enabled", () => {
+    const wasEnabled = mobileKernel.isPluginEnabled("browser");
+    const browser: OpenSecondState["browser"] = {
+      connected: true,
+      url: "https://example.com",
+      title: "Bank",
+      control: "owner",
+      device: "",
+      handoff: "Sign in",
+    };
+    try {
+      mobileKernel.enablePlugin("browser");
+      const enabled = open({ threadValue: null, routeParams: { room: 40 }, browser });
+      expect(enabled.pieces).toContain("HandoffBanner");
+
+      mobileKernel.disablePlugin("browser");
+      const disabled = open({ threadValue: null, routeParams: { room: 40 }, browser });
+      expect(disabled.pieces).not.toContain("HandoffBanner");
+    } finally {
+      if (wasEnabled) mobileKernel.enablePlugin("browser");
+      else mobileKernel.disablePlugin("browser");
     }
   });
 });

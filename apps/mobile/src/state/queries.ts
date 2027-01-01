@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { AppState } from "react-native";
-import { mobileKernel } from "@/plugins/kernel";
+import { syncMobileServerPlugins } from "@/plugins/kernel";
 import {
   ApiError,
   LIVE_DELIVERY_BUFFERED,
@@ -522,7 +522,7 @@ export function usePlugins() {
     queryKey: queryKeys.plugins,
     queryFn: async ({ signal }) => {
       const page = await api.plugins.list(signal);
-      mobileKernel.syncServerPlugins(page.plugins ?? []);
+      syncMobileServerPlugins(page.plugins ?? []);
       return page;
     },
     enabled: hasServer,
@@ -536,7 +536,7 @@ export function useSetBuiltinPluginEnabled() {
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.plugins.setBuiltinEnabled(id, { enabled }),
     onSuccess: (res) => {
       client.setQueryData(queryKeys.plugins, { plugins: res.plugins ?? [] });
-      mobileKernel.syncServerPlugins(res.plugins ?? []);
+      syncMobileServerPlugins(res.plugins ?? []);
       client.invalidateQueries({ queryKey: queryKeys.allStates }).catch(() => undefined);
     },
   });

@@ -59,7 +59,9 @@ import type { DesktopRoute, SettingsPane } from "@/app/routes.ts";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import type { ConnectionMode, WorkspaceState } from "@/state/workspaceStore/types.ts";
 import { desktopBriefingsSummaryStore } from "./briefings/briefingsSummaryCache.ts";
+import { BROWSER_PLUGIN_ID, registerBrowserDesktopPlugin } from "./browser/index.ts";
 import { registerCalendarDesktopPlugin } from "./calendar/index.ts";
+import { CLOUD_VM_PLUGIN_ID, registerCloudVmDesktopPlugin } from "./cloudVm/index.ts";
 import { DIARY_PLUGIN_ID, registerDiaryDesktopPlugin } from "./diary/index.ts";
 import { bindDesktopFocusRoomStore, desktopFocusRoomStore } from "./focus/roomFocusState.ts";
 import { desktopHealthSummaryStore } from "./health/healthSummaryCache.ts";
@@ -120,7 +122,7 @@ const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
 );
 
 const SIMPLE_ROUTE_KINDS: ReadonlySet<DesktopRoute["kind"]> = new Set(
-  "approvals people memory teammates appAccounts machines environment jobs scheduled connections browser onboarding connect gallery lab".split(
+  "approvals people memory teammates appAccounts machines environment jobs scheduled connections onboarding connect gallery lab".split(
     " ",
   ) as DesktopRoute["kind"][],
 );
@@ -508,7 +510,7 @@ function registerLazyDesktopPlugin(
   kernel.registerLazyPlugin(manifest, () => Promise.resolve(createExtension(manifest)));
 }
 
-/** Registers all 15 built-in Desktop extensions onto `kernel` using shared live state stores and lazy dynamic imports. */
+/** Registers all 17 built-in Desktop extensions onto `kernel` using shared live state stores and lazy dynamic imports. */
 export function registerDesktopExtensions(kernel: ClientKernel): void {
   const hasPlugin = (id: string): boolean => kernel.listPlugins().some((entry) => entry.manifest.id === id);
   const lazyManifest = (
@@ -619,7 +621,9 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
     });
   }
 
+  registerBrowserDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
   registerCalendarDesktopPlugin(kernel);
+  registerCloudVmDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
   registerDiaryDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
 
   const lazyExtensionManifest = (
@@ -834,11 +838,22 @@ function activeServerId(state: WorkspaceState): string | null {
   return state.activeUrl ?? state.primaryUrl ?? null;
 }
 
+const SERVER_TO_DESKTOP_PLUGIN_ALIASES: readonly (readonly [serverId: string, desktopId: string])[] = [
+  ["notes", DIARY_PLUGIN_ID],
+  ["hands", BROWSER_PLUGIN_ID],
+  ["provisioning", CLOUD_VM_PLUGIN_ID],
+];
+
 function normalizeServerPluginsForDesktop(descriptors: readonly PluginDescriptor[]): readonly ServerPluginDescriptor[] {
-  if (descriptors.some((d) => d.id === DIARY_PLUGIN_ID)) return descriptors;
-  const notes = descriptors.find((d) => d.id === "notes");
-  if (!notes) return descriptors;
-  return [...descriptors, { id: DIARY_PLUGIN_ID, enabled: notes.enabled }];
+  let extras: ServerPluginDescriptor[] | null = null;
+  for (const [serverId, desktopId] of SERVER_TO_DESKTOP_PLUGIN_ALIASES) {
+    if (descriptors.some((d) => d.id === desktopId)) continue;
+    const source = descriptors.find((d) => d.id === serverId);
+    if (!source) continue;
+    extras ??= [];
+    extras.push({ id: desktopId, enabled: source.enabled });
+  }
+  return extras ? [...descriptors, ...extras] : descriptors;
 }
 
 /**

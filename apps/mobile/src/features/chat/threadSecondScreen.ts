@@ -229,10 +229,17 @@ export interface ThreadPillSummary {
 }
 
 /** Resolves the active Live Screen target (Browser handoff / active browser, or running Cloud VM display). */
-export function resolveThreadLiveScreen(data: OpenSecondState | undefined, handoff: string | null): ThreadLiveScreenTarget {
-  if (handoff || data?.browser?.connected) {
+export function resolveThreadLiveScreen(
+  data: OpenSecondState | undefined,
+  handoff: string | null,
+  options?: { readonly browserEnabled?: boolean; readonly cloudVmEnabled?: boolean },
+): ThreadLiveScreenTarget {
+  const browserEnabled = options?.browserEnabled ?? true;
+  const cloudVmEnabled = options?.cloudVmEnabled ?? true;
+  if (browserEnabled && (handoff || data?.browser?.connected)) {
     return { kind: "browser", label: handoff ? "Browser · handoff" : "Live screen" };
   }
+  if (!cloudVmEnabled) return null;
   const activeScreen = data?.liveScreen?.sessions?.find((s) => s.sidecarState === "running") ?? null;
   const vms = data?.cloudVms?.vms ?? [];
   if (activeScreen) {
@@ -399,8 +406,10 @@ export function buildThreadPillSummary(input: {
   fullTask?: TaskPage;
   data?: OpenSecondState;
   handoff: string | null;
+  browserEnabled?: boolean;
+  cloudVmEnabled?: boolean;
 }): ThreadPillSummary {
-  const { thread, issue, detail, data, handoff } = input;
+  const { thread, issue, detail, data, handoff, browserEnabled, cloudVmEnabled } = input;
   const fullTask = input.fullTask ?? (detail ? threadDetailToTaskPage(detail) : undefined);
   const merged: Issue | undefined = issue
     ? {
@@ -422,7 +431,7 @@ export function buildThreadPillSummary(input: {
   const waitingApproval = threadWaitingApproval(detail?.approvals ?? data?.approvals, thread, data?.agents);
   const waitingSince = waitingDecision?.asked ?? waitingApproval?.createdAt ?? null;
   const { outputs, media, logs, prLinks } = collectThreadOutputArtifacts(issue, fullTask, plan, waitingDecision);
-  const liveScreen = resolveThreadLiveScreen(data, handoff);
+  const liveScreen = resolveThreadLiveScreen(data, handoff, { browserEnabled, cloudVmEnabled });
   const outputsCount = outputs.length + media.length + prLinks.length;
   const assigneeKind: ThreadAssigneeKind = detail?.assigneeKind ?? (detail?.assigneeAgentId ? "agent" : "human");
   const assigneeAgentId = detail?.assigneeAgentId ?? null;

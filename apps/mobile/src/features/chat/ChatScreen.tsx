@@ -40,8 +40,8 @@ import {
 import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { agentsByRoom, agentWaitingOnYou, visible } from "@/features/approvals/model";
 import { handoffLine } from "@opensecond/ext-browser/model";
-import { useBrowserDevice } from "@/features/browser/browserDevice";
-import { useBrowserInput } from "@/features/browser/useBrowserInput";
+import { useBrowserDevice } from "@/plugins/browser/browserDevice";
+import { useBrowserInput } from "@/plugins/browser/useBrowserInput";
 import { chipText } from "@/features/ember/picker";
 import { resolveActiveRuntime, summarizeRuntime } from "@/features/ember/runtime";
 import { RuntimeSheet } from "@/features/ember/RuntimeSheet";
@@ -449,8 +449,10 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   );
   const isDirectDm = current?.kind === "direct" || agent != null || room === mainRoom;
   useRoomLive(room, { delivery: isDirectDm ? LIVE_DELIVERY_STREAMING : LIVE_DELIVERY_BUFFERED });
-  const device = useBrowserDevice();
-  const handoff = handoffLine(data?.browser, device);
+  const browserEnabled = usePluginEnabled("browser");
+  const cloudVmEnabled = usePluginEnabled("cloud-vm");
+  const device = useBrowserDevice(browserEnabled);
+  const handoff = browserEnabled ? handoffLine(data?.browser, device) : null;
   const threadBrief = useMemo(() => {
     if (!thread) return null;
     const raw = threadIssue?.body ?? threadDetail?.work?.brief ?? threadTaskPage?.body ?? null;
@@ -467,9 +469,11 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             fullTask: threadTaskPage,
             data: here ? data : undefined,
             handoff,
+            browserEnabled,
+            cloudVmEnabled,
           })
         : null,
-    [thread, threadIssue, threadDetail, threadTaskPage, here, data, handoff],
+    [thread, threadIssue, threadDetail, threadTaskPage, here, data, handoff, browserEnabled, cloudVmEnabled],
   );
   // The request waiting on you that asks in this room (including inside a thread), inline above the composer.
   const inlineAsk = useMemo(
@@ -1375,11 +1379,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     const targetScreen = pillSummary?.liveScreen;
     if (!targetScreen) return;
     if (targetScreen.kind === "cloudVm") {
+      if (!cloudVmEnabled) return;
       navigation.navigate("LiveScreen", { vmId: targetScreen.vmId, hostname: targetScreen.hostname });
     } else {
+      if (!browserEnabled) return;
       navigation.navigate("Browser");
     }
-  }, [navigation, pillSummary?.liveScreen]);
+  }, [browserEnabled, cloudVmEnabled, navigation, pillSummary?.liveScreen]);
   const openThreadOutputFile = useCallback(
     (a: TaskArtifact) => {
       if (a.kind === "link" || /^https?:\/\//.test(a.url)) void Linking.openURL(a.url).catch(() => undefined);

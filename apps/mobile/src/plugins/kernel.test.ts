@@ -44,8 +44,10 @@ import {
   dispatchMobileLifecycle,
   initMobileKernel,
   mobileKernel,
+  normalizeServerPluginsForMobile,
   resetMobileKernelForTests,
   resolveMobileKernelMessageBlockRenderer,
+  syncMobileServerPlugins,
   toClientNetworkLink,
 } from "./kernel";
 import {
@@ -1074,5 +1076,49 @@ describe("mobile microkernel plugin host", () => {
     expect(resolveMobileKernelMessageBlockRenderer("demo.mobile_owned")).toBeUndefined();
 
     resetMobileKernelForTests();
+  });
+
+  it("syncs server plugin aliases notes -> diary, hands -> browser, and provisioning -> cloud-vm onto mobileKernel", () => {
+    const kernel = createMobileKernel();
+    expect(kernel.isPluginEnabled("diary")).toBe(true);
+    expect(kernel.isPluginEnabled("browser")).toBe(true);
+    expect(kernel.isPluginEnabled("cloud-vm")).toBe(true);
+
+    syncMobileServerPlugins(
+      [
+        { id: "notes", enabled: false },
+        { id: "hands", enabled: false },
+        { id: "provisioning", enabled: false },
+      ],
+      kernel,
+    );
+    expect(kernel.isPluginEnabled("diary")).toBe(false);
+    expect(kernel.isPluginEnabled("browser")).toBe(false);
+    expect(kernel.isPluginEnabled("cloud-vm")).toBe(false);
+
+    syncMobileServerPlugins(
+      [
+        { id: "notes", enabled: true },
+        { id: "hands", enabled: true },
+        { id: "provisioning", enabled: false },
+      ],
+      kernel,
+    );
+    expect(kernel.isPluginEnabled("diary")).toBe(true);
+    expect(kernel.isPluginEnabled("browser")).toBe(true);
+    expect(kernel.isPluginEnabled("cloud-vm")).toBe(false);
+
+    // Explicit client IDs take precedence over server aliases.
+    const normalized = normalizeServerPluginsForMobile([
+      { id: "hands", enabled: false },
+      { id: "browser", enabled: true },
+      { id: "provisioning", enabled: true },
+    ]);
+    expect(normalized).toEqual([
+      { id: "hands", enabled: false },
+      { id: "browser", enabled: true },
+      { id: "provisioning", enabled: true },
+      { id: "cloud-vm", enabled: true },
+    ]);
   });
 });

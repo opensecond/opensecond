@@ -21,7 +21,9 @@ import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { createDesktopHostUi, registerDesktopToastSink, type DesktopToastInput } from "./hostUi.ts";
+import { BROWSER_PAGE_ROUTE_ID, BROWSER_PLUGIN_ID } from "./browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "./calendar/index.ts";
+import { CLOUD_VM_PLUGIN_ID } from "./cloudVm/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "./diary/index.ts";
 import {
   DESKTOP_PERF_TOKEN,
@@ -285,7 +287,7 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("registers host SDK tokens, all 15 default built-in extensions, work_strip contribution, and event error accounting", async () => {
+  it("registers host SDK tokens, all 17 default built-in extensions, work_strip contribution, and event error accounting", async () => {
     const perf = createClientPerfBuffer({ capacity: 16 });
     const kernel = createDesktopKernel({ services: { perf } });
 
@@ -303,7 +305,9 @@ describe("desktop client kernel lifecycle", () => {
       "wake",
       "jisr",
       "dark",
+      "browser",
       "calendar",
+      "cloud-vm",
       "diary",
       "compact",
       "onboarding",
@@ -570,7 +574,9 @@ describe("desktop client kernel lifecycle", () => {
       "wake",
       "jisr",
       "dark",
+      "browser",
       "calendar",
+      "cloud-vm",
       "diary",
       "compact",
       "onboarding",
@@ -599,7 +605,9 @@ describe("desktop client kernel lifecycle", () => {
       makeDesc("focus", true),
       makeDesc("memory", true),
       makeDesc("dark", true),
+      makeDesc("browser", true),
       makeDesc("calendar", true),
+      makeDesc("cloud-vm", true),
       makeDesc("diary", true),
       makeDesc("health", true),
       makeDesc("briefings", true),
@@ -661,7 +669,9 @@ describe("desktop client kernel lifecycle", () => {
     "wake",
     "jisr",
     "dark",
+    "browser",
     "calendar",
+    "cloud-vm",
     "diary",
     "compact",
     "onboarding",
@@ -679,7 +689,9 @@ describe("desktop client kernel lifecycle", () => {
       "wake",
       "jisr",
       "dark",
+      "browser",
       "calendar",
+      "cloud-vm",
       "diary",
       "compact",
       "onboarding",
@@ -708,6 +720,9 @@ describe("desktop client kernel lifecycle", () => {
     } else {
       expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(1);
     }
+    if (extensionId === "browser") {
+      expect(kernel.resolveRoute(BROWSER_PAGE_ROUTE_ID)).toBeDefined();
+    }
     if (extensionId === "diary") {
       expect(kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)).toBeDefined();
       expect(kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)).toBeDefined();
@@ -721,6 +736,9 @@ describe("desktop client kernel lifecycle", () => {
     }
     expect(kernel.resolveContributions("work_strip.room_focus").filter((c) => c.pluginId === extensionId)).toEqual([]);
     expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(0);
+    if (extensionId === "browser") {
+      expect(kernel.resolveRoute(BROWSER_PAGE_ROUTE_ID)).toBeUndefined();
+    }
     if (extensionId === "calendar") {
       expect(kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)).toBeUndefined();
     }
@@ -730,12 +748,14 @@ describe("desktop client kernel lifecycle", () => {
     }
   });
 
-  it("maps server notes plugin enablement onto diary and routes calendar/diary/note via HostNavigation", () => {
+  it("maps server notes/hands/provisioning enablement onto diary/browser/cloud-vm and routes aliases via HostNavigation", () => {
     const store = createWorkspaceStore({ demoMode: null });
     const kernel = createDesktopKernel({ services: { store } });
     const unbind = bindDesktopKernelLifecycle(store, { kernel, emitBoot: false });
 
     const nav = kernel.getService(HOST_NAVIGATION_TOKEN);
+    nav?.openRoute("browser");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID });
     nav?.openRoute("calendar");
     expect(store.getState().route).toEqual({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID });
     nav?.openRoute("diary");
@@ -743,11 +763,11 @@ describe("desktop client kernel lifecycle", () => {
     nav?.openRoute("note");
     expect(store.getState().route).toEqual({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID });
 
-    const notesDesc = (enabled: boolean): PluginDescriptor => ({
-      id: "notes",
-      name: "Notes",
+    const makeServerDesc = (id: string, enabled: boolean): PluginDescriptor => ({
+      id,
+      name: id,
       version: "0.1.0",
-      description: "Notes & Diary",
+      description: id,
       enabled,
       defaultEnabled: true,
       capabilities: [],
@@ -757,11 +777,21 @@ describe("desktop client kernel lifecycle", () => {
       health: { status: enabled ? "healthy" : "disabled", consecutiveFailures: 0, totalFailures: 0 },
     });
 
-    store.setState({ plugins: [notesDesc(false)], pluginsLoaded: true });
+    store.setState({
+      plugins: [makeServerDesc("notes", false), makeServerDesc("hands", false), makeServerDesc("provisioning", false)],
+      pluginsLoaded: true,
+    });
     expect(kernel.isPluginEnabled("diary")).toBe(false);
+    expect(kernel.isPluginEnabled(BROWSER_PLUGIN_ID)).toBe(false);
+    expect(kernel.isPluginEnabled(CLOUD_VM_PLUGIN_ID)).toBe(false);
 
-    store.setState({ plugins: [notesDesc(true)], pluginsLoaded: true });
+    store.setState({
+      plugins: [makeServerDesc("notes", true), makeServerDesc("hands", true), makeServerDesc("provisioning", true)],
+      pluginsLoaded: true,
+    });
     expect(kernel.isPluginEnabled("diary")).toBe(true);
+    expect(kernel.isPluginEnabled(BROWSER_PLUGIN_ID)).toBe(true);
+    expect(kernel.isPluginEnabled(CLOUD_VM_PLUGIN_ID)).toBe(true);
 
     unbind();
     store.getState().dispose();

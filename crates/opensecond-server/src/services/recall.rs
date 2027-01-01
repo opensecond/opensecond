@@ -1,6 +1,7 @@
 //! Kernel adapter bridging `opensecond-plugin-memory`'s [`RecallService`] to `opensecond-db`
-//! stores (`RecallStore`, `ConversationStore`, `VoiceNoteStore`, `ScopeStore`) and an optional
-//! [`RecallNotesSource`] backed by `opensecond-plugin-notes`.
+//! stores (`RecallStore`, `ConversationStore`, `ScopeStore`) and optional [`RecallNotesSource`] /
+//! [`RecallVoiceNotesSource`] ports backed by `opensecond-plugin-notes` and
+//! `opensecond-plugin-messaging`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -15,9 +16,7 @@ use opensecond_core::memory::recall::{Doc, NewDoc, ReadableScope, VectorScope, V
 use opensecond_core::messaging::voice::VoiceNote;
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
-use opensecond_db::{
-    ConversationStore, IndexBatch, RecallStore, ScopeStore, TranscriptOffset, VoiceNoteStore,
-};
+use opensecond_db::{ConversationStore, IndexBatch, RecallStore, ScopeStore, TranscriptOffset};
 use opensecond_plugin_memory::MemoryPlugin;
 pub use opensecond_plugin_memory::{
     EMBED_MARK, EmbedError, Embedder, Forgotten, HttpEmbedder, HttpRecallReranker, MAX_PER_PASS,
@@ -25,6 +24,7 @@ pub use opensecond_plugin_memory::{
     RecallParts, RecallReranker, RecallService, RecallStorage, RecallTaskLineRecord,
     RecallTaskRecord, RecallTranscriptOffset, RerankedText, SLICE_BYTES, SaidRecord,
 };
+use opensecond_plugin_messaging::{MessagingPlugin, PluginVoiceNoteStorage};
 use opensecond_plugin_notes::{NoteService, NotesPlugin};
 
 use crate::services::facts::FactService;
@@ -97,6 +97,66 @@ impl RecallNotesSource for NotesPlugin {
     }
 }
 
+/// Read-only completed voice-notes source consumed by [`RecallService`] without depending on
+/// legacy Core `VoiceNoteStore`.
+pub trait RecallVoiceNotesSource: fmt::Debug + Send + Sync {
+    /// Returns completed voice notes after `after`.
+    fn done_after(
+        &self,
+        after: Option<Timestamp>,
+        limit: u64,
+    ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>>;
+}
+
+/// Empty [`RecallVoiceNotesSource`] used when `opensecond-plugin-messaging` is absent or disabled.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoRecallVoiceNotes;
+
+impl RecallVoiceNotesSource for NoRecallVoiceNotes {
+    fn done_after(
+        &self,
+        _after: Option<Timestamp>,
+        _limit: u64,
+    ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+impl RecallVoiceNotesSource for PluginVoiceNoteStorage {
+    fn done_after(
+        &self,
+        after: Option<Timestamp>,
+        limit: u64,
+    ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>> {
+        Box::pin(async move {
+            <Self as opensecond_plugin_messaging::VoiceNoteStorage>::done_after(self, after, limit)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+}
+
+impl RecallVoiceNotesSource for MessagingPlugin {
+    fn done_after(
+        &self,
+        after: Option<Timestamp>,
+        limit: u64,
+    ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>> {
+        Box::pin(async move {
+            let Some(store) = self.plugin_store() else {
+                return Ok(Vec::new());
+            };
+            opensecond_plugin_messaging::VoiceNoteStorage::done_after(
+                &PluginVoiceNoteStorage::new(store),
+                after,
+                limit,
+            )
+            .await
+            .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+}
+
 /// Kernel store bundle used to construct a [`RecallService`].
 #[derive(Clone, Debug)]
 pub struct KernelRecallParts {
@@ -108,8 +168,8 @@ pub struct KernelRecallParts {
     pub notes: Option<Arc<dyn RecallNotesSource>>,
     /// Facts service.
     pub facts: FactService,
-    /// Voice-notes store.
-    pub voice: VoiceNoteStore,
+    /// Optional completed voice-notes source (backed by `MessagingPlugin` when enabled).
+    pub voice: Option<Arc<dyn RecallVoiceNotesSource>>,
     /// Optional ADR 0045 scopes store.
     pub scopes: Option<ScopeStore>,
     /// Embedding model backend.
@@ -131,7 +191,7 @@ pub fn build_recall_service(
         store: parts.store,
         conversation: parts.conversation,
         notes: parts.notes.unwrap_or_else(|| Arc::new(NoRecallNotes)),
-        voice: parts.voice,
+        voice: parts.voice.unwrap_or_else(|| Arc::new(NoRecallVoiceNotes)),
         scopes: parts.scopes,
     });
     let service = RecallService::new(RecallParts {
@@ -156,7 +216,7 @@ struct KernelRecallStorage {
     store: RecallStore,
     conversation: ConversationStore,
     notes: Arc<dyn RecallNotesSource>,
-    voice: VoiceNoteStore,
+    voice: Arc<dyn RecallVoiceNotesSource>,
     scopes: Option<ScopeStore>,
 }
 
@@ -497,12 +557,7 @@ impl RecallStorage for KernelRecallStorage {
         after: Option<Timestamp>,
         limit: u64,
     ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>> {
-        Box::pin(async move {
-            self.voice
-                .done_after(after, limit)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))
-        })
+        self.voice.done_after(after, limit)
     }
 
     fn room_spaces(&self) -> BoxFuture<'_, Result<HashMap<RoomId, SpaceId>, MemoryStorageError>> {

@@ -8,7 +8,7 @@
 //! - [`outward`]: a push, merge or deploy held until the owner's words cover it.
 //! - [`go_ahead`]: the Go ahead cards of a job's final steps (the browser's and the Mac's).
 //! - [`desk`]: [`desk::GuardHeard`], handing each of the owner's messages to these rails
-//!   (the browser and Mac tools' `GuardDesk` / `GuardGate` live in `crate::services::browser`).
+//!   (the browser and Mac tools' `GuardDesk` / `GuardGate` live in `app::plugin_bridges_w23`).
 //! - [`ask_guard`]: an ask the owner's words already cover comes back "do it".
 //! - [`agents`]: a task made in a configured agent's room, decided by the agent's policies.
 //! - [`send_tap`]: the owner's Send it on a message's card sends it there and then, and the
@@ -27,8 +27,9 @@ use opensecond_core::task::{Owner, Status, Task, TaskId};
 use opensecond_core::{Clock, RoomId};
 use opensecond_db::{Database, DbError, EventStore, MessageStore, RoomStore, SettingStore};
 
+use opensecond_plugin_messaging::Messaging;
+
 use crate::convert::timestamp_to_api;
-use crate::services::messaging::Messaging;
 
 mod agent_files;
 pub mod agents;

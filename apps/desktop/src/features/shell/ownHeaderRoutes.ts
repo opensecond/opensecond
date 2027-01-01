@@ -10,7 +10,6 @@ export const OWN_HEADER_ROUTES: ReadonlySet<RouteKind> = new Set<RouteKind>([
   "person",
   "memory",
   "teammates",
-  "browser",
   "jobs",
   "scheduled",
   "machines",

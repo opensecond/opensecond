@@ -29,8 +29,6 @@ mod archive_imports;
 mod backup;
 mod budget_ledger;
 mod builds;
-mod calls;
-mod chrome;
 mod compute;
 mod connections;
 mod connectors;
@@ -55,7 +53,6 @@ mod message_refs;
 mod message_suggested_replies;
 mod message_traces;
 mod messages;
-pub mod messaging;
 mod migration;
 mod paired_runners;
 mod pairing;
@@ -106,8 +103,6 @@ pub use budget_ledger::{
     period_month,
 };
 pub use builds::BuildStore;
-pub use calls::{CallStore, LiveCall};
-pub use chrome::{ChromeAbout, ChromeProfileRow, ChromeStore};
 pub use compute::{ComputeStore, StoredComputePolicy};
 pub use connections::{
     ConnectionStore, LedgerCounts, LedgerEntry, LedgerRow, StoredConnectionState,
@@ -146,7 +141,6 @@ pub use message_refs::MessageRefStore;
 pub use message_suggested_replies::SuggestedReplyStore;
 pub use message_traces::{MessageTraceStore, StoredTrace};
 pub use messages::{AroundPage, MessageStore, TurnMark};
-pub use messaging::{MailStore, SlackStore, VoiceNoteStore, WhatsAppStore};
 pub use migration::legacy_tasks_bridge::LegacyTasksMigrationReport;
 pub use migration::legacy_verticals_bridge::LegacyVerticalsMigrationReport;
 pub use paired_runners::{PairedRunner, PairedRunnerStore, RunnerPairing, RunnerRedemption};
@@ -795,12 +789,6 @@ impl Database {
         ConversationStore::new(self.conn.clone())
     }
 
-    /// The owner's paired Chrome profiles.
-    #[must_use]
-    pub fn chrome(&self) -> ChromeStore {
-        ChromeStore::new(self.conn.clone())
-    }
-
     /// The store of coding threads and their follows.
     #[must_use]
     pub fn threads(&self) -> ThreadStore {
@@ -843,12 +831,6 @@ impl Database {
         PullStore::new(self.conn.clone())
     }
 
-    /// The store of recorded and shared calls.
-    #[must_use]
-    pub fn calls(&self) -> CallStore {
-        CallStore::new(self.conn.clone())
-    }
-
     /// The store of durable SHA-256 execution token leases.
     #[must_use]
     pub fn token_leases(&self) -> ExecutionTokenLeaseStore {
@@ -865,30 +847,6 @@ impl Database {
     #[must_use]
     pub fn delegation(&self) -> DelegationStore {
         DelegationStore::new(self.conn.clone())
-    }
-
-    /// The owner's Slack messages.
-    #[must_use]
-    pub fn slack(&self) -> SlackStore {
-        SlackStore::new(self.conn.clone())
-    }
-
-    /// The owner's mail.
-    #[must_use]
-    pub fn mail(&self) -> MailStore {
-        MailStore::new(self.conn.clone())
-    }
-
-    /// Voice notes and what they said.
-    #[must_use]
-    pub fn voice_notes(&self) -> VoiceNoteStore {
-        VoiceNoteStore::new(self.conn.clone())
-    }
-
-    /// The assistant's own WhatsApp number's chats, messages and log.
-    #[must_use]
-    pub fn whatsapp(&self) -> WhatsAppStore {
-        WhatsAppStore::new(self.conn.clone())
     }
 
     /// The store of agents, their lists, approvers, policies, trusted requesters and threads.
@@ -926,7 +884,8 @@ impl Database {
     }
 
     /// Copies any legacy Core vertical rows and settings (`notes`, `calendar`, `health`,
-    /// `family`, `routines`) into their plugin-owned `plugin_*` tables and namespaced settings.
+    /// `family`, `routines`, `hands`, `calls`, `voice`, `messaging`) into their plugin-owned
+    /// `plugin_*` tables and namespaced settings.
     ///
     /// Each vertical runs once in an atomic `BEGIN IMMEDIATE` transaction guarded by its own
     /// `plugin:<id>:legacy_migrated` marker and target-table existence check. No-op on 0-plugin
@@ -940,6 +899,18 @@ impl Database {
     ) -> Result<LegacyVerticalsMigrationReport, DbError> {
         migration::legacy_verticals_bridge::migrate_legacy_verticals_to_plugin_tables(&self.conn)
             .await
+    }
+
+    /// Copies legacy Core `provisioningRuns` and `cloudVms` settings into `plugin:provisioning:*`
+    /// once in an atomic `BEGIN IMMEDIATE` transaction when the `provisioning` plugin initializes.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn migrate_legacy_provisioning_settings(
+        &self,
+    ) -> Result<LegacyVerticalsMigrationReport, DbError> {
+        migration::legacy_verticals_bridge::migrate_legacy_provisioning_settings(&self.conn).await
     }
 
     /// Returns `true` when this database already contains prior workspace state (at least one

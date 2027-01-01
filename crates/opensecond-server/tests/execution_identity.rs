@@ -36,13 +36,13 @@ use opensecond_core::scope::{
 use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{Clock as _, DeviceDetails, ManualClock, OsRandom, RoomId, SpaceId};
 use opensecond_db::{Database, DatabaseUrl, NewBoundedThread, NewChannel};
+use opensecond_server::app::PersonalDependencies;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::mcp::execution_tokens::ExecutionTokenRegistry;
 use opensecond_server::plugins::builtin_plugins;
 use opensecond_server::services::agent_turns::direct_dm_lane;
 use opensecond_server::services::execution_gate::LeaseRevoker;
-use opensecond_server::services::personal::PersonalDependencies;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};

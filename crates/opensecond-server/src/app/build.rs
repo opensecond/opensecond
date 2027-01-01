@@ -6,11 +6,20 @@ use std::sync::{Arc, Weak};
 use opensecond_core::Clock;
 use opensecond_db::Database;
 use opensecond_identity::Scheme;
+use opensecond_plugin_calls::{
+    CALLS_PLUGIN_ID, CallParts, CallService, LiveCallParts, LiveCallService, PluginCallStorage,
+};
+use opensecond_plugin_hands::mac::MacService;
+use opensecond_plugin_hands::{BrowserService, HandsService};
+use opensecond_plugin_voice::{PluginVoiceStorage, VOICE_PLUGIN_ID, VoiceParts, VoiceService};
 use tokio_util::sync::CancellationToken;
 
 use super::AppState;
-use super::deps::Dependencies;
+use super::deps::{Dependencies, PersonalDependencies};
 use super::kernels::{Inner, KernelMemoryExportNotes, KernelMemoryToolHost};
+use super::plugin_bridges_w23::{
+    KernelCallRecorder, KernelCallsHostBridge, KernelVoiceHostBridge, plugin_store_handle,
+};
 use super::plugins::{BindContext, bind_plugins, build_browser_and_hands};
 use super::router::direct_scheme;
 use super::wiring::{
@@ -30,18 +39,15 @@ use crate::services::agents::scope::AgentRoots;
 use crate::services::agents::{AgentConversations, AgentService, ConversationParts};
 use crate::services::approvals::{ApprovalParts, ApprovalService};
 use crate::services::auth::AuthService;
-use crate::services::browser::BrowserService;
 use crate::services::context::ContextService;
 use crate::services::display::DisplayService;
 use crate::services::ember_name::EmberNameService;
 use crate::services::execution_gate::ExecutionGateService;
 use crate::services::guard::{Guard, GuardConfig, GuardParts};
-use crate::services::hands::HandsService;
 use crate::services::history::HistoryService;
 use crate::services::live::LiveHub;
 use crate::services::nodes::NodeService;
 use crate::services::pairing::PairingService;
-use crate::services::personal::PersonalServices;
 use crate::services::presence::Presence;
 use crate::services::push::PushService;
 use crate::services::push::live_activity::LiveActivityService;
@@ -90,7 +96,9 @@ pub(super) struct Foundation {
     pub(super) history: HistoryService,
     pub(super) live: LiveHub,
     pub(super) plugins: PluginRegistry,
-    pub(super) personal: PersonalServices,
+    pub(super) calls: CallService,
+    pub(super) live_calls: LiveCallService,
+    pub(super) voice: VoiceService,
     pub(super) family_membership:
         Arc<dyn opensecond_server_foundation::family_lookup::FamilyMembership>,
     pub(super) health_reader: Arc<dyn opensecond_plugin_sdk::HealthReader>,
@@ -437,7 +445,61 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         .with_suggested_replies(db.suggested_replies())
         .with_blocks(db.message_blocks())
         .with_decorators(plugins.state_registry().clone());
-    let personal = PersonalServices::new(db, &clock, &random, &deps.mac, deps.personal.clone());
+    let PersonalDependencies {
+        call_transcriber,
+        live_transcriber,
+        copilot,
+        speech,
+        realtime,
+        zone: voice_zone,
+        calls: calls_config,
+        voice: voice_config,
+        ..
+    } = deps.personal.clone();
+    let calls_store = plugin_store_handle(db, CALLS_PLUGIN_ID);
+    let calls = CallService::new(CallParts {
+        storage: Arc::new(PluginCallStorage::new(
+            calls_store.clone(),
+            Arc::new(KernelCallsHostBridge::new(db.rooms(), db.events(), None)),
+        )),
+        recorder: Arc::new(KernelCallRecorder(MacService::new(Arc::clone(&deps.mac)))),
+        transcriber: call_transcriber,
+        clock: Arc::clone(&clock),
+        random: Arc::clone(&random),
+        data_dir: db.path().parent().map_or_default(Path::to_path_buf),
+        uploads_dir: UploadService::folder_beside(db.path()),
+        config: calls_config,
+    });
+    let live_calls = LiveCallService::new(LiveCallParts {
+        storage: Arc::new(PluginCallStorage::new(
+            calls_store,
+            Arc::new(KernelCallsHostBridge::new(
+                db.rooms(),
+                db.events(),
+                Some(db.messages()),
+            )),
+        )),
+        transcriber: live_transcriber,
+        copilot,
+        clock: Arc::clone(&clock),
+        dir: calls.dir().to_path_buf(),
+    });
+    let voice_store = plugin_store_handle(db, VOICE_PLUGIN_ID);
+    let voice = VoiceService::new(VoiceParts {
+        speech,
+        realtime,
+        storage: Arc::new(PluginVoiceStorage::new(
+            voice_store,
+            Arc::new(KernelVoiceHostBridge::new(
+                db.settings(),
+                db.events(),
+                db.messages(),
+            )),
+        )),
+        clock: Arc::clone(&clock),
+        zone: voice_zone,
+        config: voice_config,
+    });
     let family_plugin = plugins
         .plugin_as::<opensecond_plugin_family::FamilyPlugin>(
             opensecond_plugin_family::FAMILY_PLUGIN_ID,
@@ -500,7 +562,9 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         history,
         live,
         plugins,
-        personal,
+        calls,
+        live_calls,
+        voice,
         family_membership,
         health_reader,
         kernel_events,
@@ -761,6 +825,10 @@ fn build_talk_and_wake(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "wires talk, facts, recall, nightly, and memory/notes/messaging plugin readers together"
+)]
 fn build_talk_and_memory(
     db: &Database,
     f: &Foundation,
@@ -797,13 +865,20 @@ fn build_talk_and_memory(
         .notes_plugin
         .clone()
         .map(|plugin| Arc::new(plugin) as Arc<dyn crate::services::recall::RecallNotesSource>);
+    let recall_voice = f
+        .plugins
+        .plugin_as::<opensecond_plugin_messaging::MessagingPlugin>(
+            opensecond_plugin_messaging::MESSAGING_PLUGIN_ID,
+        )
+        .cloned()
+        .map(|plugin| Arc::new(plugin) as Arc<dyn crate::services::recall::RecallVoiceNotesSource>);
     let mut recall = crate::services::recall::build_recall_service(
         crate::services::recall::KernelRecallParts {
             store: db.recall(),
             conversation: db.conversation(),
             notes: recall_notes,
             facts: facts.clone(),
-            voice: db.voice_notes(),
+            voice: recall_voice,
             scopes: Some(db.scopes()),
             embedder: Arc::clone(&deps.embedder),
             transcripts: deps.transcripts.take(),

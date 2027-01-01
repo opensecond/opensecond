@@ -5,6 +5,7 @@ import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/inde
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { OnboardingFlow } from "@/features/onboarding/OnboardingFlow.tsx";
 import { PREVIEW_SAMPLE_FILES } from "@/features/phase4PreviewData.ts";
+import { BROWSER_PAGE_ROUTE_ID } from "@/plugins/browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "@/plugins/diary/index.ts";
 import { DESKTOP_STORE_TOKEN, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
@@ -226,7 +227,7 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(parseDeepLink("opensecond://diary")?.route).toEqual({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID });
     expect(parseDeepLink("opensecond://note")?.route).toEqual({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID });
     expect(parseDeepLink("opensecond://dark")?.route).toEqual({ kind: "room", roomId: 1 });
-    expect(parseDeepLink("opensecond://browser")?.route).toEqual({ kind: "browser" });
+    expect(parseDeepLink("opensecond://browser")?.route).toEqual({ kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID });
     expect(parseDeepLink("opensecond://onboarding")?.route).toEqual({ kind: "onboarding" });
     expect(parseDeepLink("opensecond://connect")?.route).toEqual({ kind: "connect" });
     expect(parseDeepLink("opensecond://gallery")?.route).toEqual({ kind: "gallery" });

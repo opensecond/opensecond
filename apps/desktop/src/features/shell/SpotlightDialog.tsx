@@ -9,6 +9,7 @@ import { desktopPerf } from "@/state/clientPerf.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { BROWSER_PAGE_ROUTE_ID, isBrowserPluginEnabled } from "@/plugins/browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID, isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
 import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
@@ -487,11 +488,20 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         },
       );
     }
+    if (isBrowserPluginEnabled() && isServerPluginActive("hands") && isServerPluginActive("browser")) {
+      items.push({
+        id: "view-browser",
+        section: "Views",
+        label: "Live Browser",
+        subtitle: "Remote browser viewport with live frames and Take Over controls.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID }),
+      });
+    }
     const simpleViews: RouteKind[] = [
       "approvals",
       "people",
       "environment",
-      ...(isServerPluginActive("hands") ? (["browser"] as const) : []),
       ...(isServerPluginActive("onboarding") ? (["onboarding"] as const) : []),
       "settings",
       ...(developerMode && isServerPluginActive("lab") ? (["lab"] as const) : []),

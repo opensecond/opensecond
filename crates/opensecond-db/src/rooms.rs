@@ -17,8 +17,8 @@ use sea_orm::{
 };
 
 use crate::entity::{
-    approval_request, call, configured_agent, failover_event, live_activity, message,
-    prefix_ledger, room, room_thread, scope_agent, setting, space, wa_chat, wa_sent,
+    approval_request, configured_agent, failover_event, live_activity, message, prefix_ledger,
+    room, room_thread, scope_agent, setting, space,
 };
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
@@ -1122,29 +1122,13 @@ impl RoomStore {
             .exec(&txn)
             .await?;
 
-        // Clear non-FK room references on messaging and failover logs.
-        wa_chat::Entity::update_many()
-            .col_expr(wa_chat::Column::Room, Expr::value(Option::<i64>::None))
-            .filter(wa_chat::Column::Room.is_in(removed_ids.clone()))
-            .exec(&txn)
-            .await?;
-        wa_sent::Entity::update_many()
-            .col_expr(wa_sent::Column::Room, Expr::value(Option::<i64>::None))
-            .filter(wa_sent::Column::Room.is_in(removed_ids.clone()))
-            .exec(&txn)
-            .await?;
+        // Clear non-FK room references on failover logs.
         failover_event::Entity::update_many()
             .col_expr(
                 failover_event::Column::RoomId,
                 Expr::value(Option::<i64>::None),
             )
             .filter(failover_event::Column::RoomId.is_in(removed_ids.clone()))
-            .exec(&txn)
-            .await?;
-
-        // Remove call rows linked to deleted rooms (call_lines and call_hints cascade via FK).
-        call::Entity::delete_many()
-            .filter(call::Column::RoomId.is_in(removed_ids.clone()))
             .exec(&txn)
             .await?;
 
