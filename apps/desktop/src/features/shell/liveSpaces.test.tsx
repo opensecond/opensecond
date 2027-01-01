@@ -3,14 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpaceView } from "@/api/types.ts";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
-import { resetWorkStrip } from "@/features/workStrip/workStripStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  resetWorkStrip();
   vi.unstubAllGlobals();
 });
 

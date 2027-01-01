@@ -4,6 +4,8 @@ import { App } from "@/app/App.tsx";
 import { parseDeepLink, PHASE_ROUTE_META, routeKey, routeTitle, type DesktopRoute } from "@/app/routes.ts";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { desktopKernel, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore, readSidebarOpen } from "@/state/workspaceStore.ts";
@@ -20,32 +22,68 @@ afterEach(() => {
 });
 
 describe("Desktop router & opensecond:// deep links", () => {
-  it("defines route metadata and stable keys across all workspace pages plus connect and gallery", () => {
-    expect(Object.keys(PHASE_ROUTE_META).length).toBeGreaterThanOrEqual(24);
+  it("defines route metadata and stable keys across Core workspace pages and extension routes", () => {
+    void desktopKernel;
+    expect(Object.keys(PHASE_ROUTE_META).length).toBeGreaterThanOrEqual(20);
     expect(routeKey({ kind: "room", roomId: 2 })).toBe("room:2");
-    expect(routeKey({ kind: "task", taskId: 42 })).toBe("task:42");
+    expect(routeKey({ kind: "extension", routeId: TASKS_ROUTE_IDS.taskDetail, params: { taskId: "42" } })).toBe(
+      "extension:tasks.detail:taskId=42",
+    );
     expect(routeKey({ kind: "settings", pane: "appearance" })).toBe("settings:appearance");
-    expect(routeKey({ kind: "tasks", owner: "assistant" })).toBe("tasks:assistant");
-    expect(routeKey({ kind: "tasks", owner: "owner" })).toBe("tasks:owner");
-    expect(routeTitle({ kind: "needs" }, null)).toBe("Needs You");
-    // Tasks is only the person's own list: older owner links still open it, under its one name.
-    expect(routeTitle({ kind: "tasks", owner: "assistant" }, null)).toBe("Tasks");
-    expect(routeTitle({ kind: "tasks", owner: "owner" }, null)).toBe("Tasks");
+    expect(routeTitle({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou }, null)).toBe("Needs You");
+    expect(routeTitle({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks }, null)).toBe("Tasks");
   });
 
-  it("parses deep links across chat, tasks, approvals, sessions, calendar, diary, browser, and sends dark to Main chat", () => {
+  it("parses deep links across Core routes and delegates Tasks aliases via ClientKernel", () => {
+    resetDesktopKernelForTests();
     expect(parseDeepLink("opensecond://chat?room=3&text=hello%20world")).toEqual({
       route: { kind: "room", roomId: 3 },
       draftText: "hello world",
     });
-    expect(parseDeepLink("opensecond://task/42")).toEqual({ route: { kind: "task", taskId: 42 } });
+    expect(parseDeepLink("opensecond://task/42")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.taskDetail, params: { taskId: "42" } },
+    });
     expect(parseDeepLink("opensecond://approval/9")).toEqual({ route: { kind: "approval", approvalId: 9 } });
-    expect(parseDeepLink("opensecond://sessions")).toEqual({ route: { kind: "tasks" } });
-    expect(parseDeepLink("opensecond://session/r-1")).toEqual({ route: { kind: "session", sessionId: "r-1" } });
+    expect(parseDeepLink("opensecond://sessions")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.tasks },
+    });
+    expect(parseDeepLink("opensecond://session/r-1")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.session, params: { sessionId: "r-1" } },
+    });
     expect(parseDeepLink("opensecond://dark")).toEqual({ route: { kind: "room", roomId: 1 } });
-    expect(parseDeepLink("opensecond://with-agent")).toEqual({ route: { kind: "tasks", owner: "assistant" } });
-    expect(parseDeepLink("opensecond://my-tasks")).toEqual({ route: { kind: "tasks", owner: "owner" } });
-    expect(parseDeepLink("opensecond://tasks?owner=assistant")).toEqual({ route: { kind: "tasks", owner: "assistant" } });
+    expect(parseDeepLink("opensecond://with-agent")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.tasks },
+    });
+    expect(parseDeepLink("opensecond://my-tasks")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.tasks },
+    });
+    expect(parseDeepLink("opensecond://tasks?owner=assistant")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.tasks, params: { owner: "assistant" } },
+    });
+    expect(parseDeepLink("opensecond://needs")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou },
+    });
+    expect(parseDeepLink("opensecond://waiting")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou },
+    });
+    expect(parseDeepLink("opensecond://projects")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.projects },
+    });
+    expect(parseDeepLink("opensecond://project/10")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.projectDetail, params: { projectId: "10" } },
+    });
+    expect(parseDeepLink("opensecond://goals")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.goals },
+    });
+    expect(parseDeepLink("opensecond://goal/2")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.goalDetail, params: { goalId: "2" } },
+    });
+    expect(parseDeepLink("opensecond://report")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.weekly },
+    });
+    expect(parseDeepLink("opensecond://weekly")).toEqual({
+      route: { kind: "extension", routeId: TASKS_ROUTE_IDS.weekly },
+    });
     expect(parseDeepLink("https://opensecond.ai")).toBeNull();
   });
 });
@@ -100,8 +138,8 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
 
   it("keeps the Weekly Report and Goals in Spotlight now they are out of the sidebar", () => {
     const cases: Array<[string, DesktopRoute]> = [
-      ["Weekly Report", { kind: "report" }],
-      ["Goals ultimate concern", { kind: "goals" }],
+      ["Weekly Report", { kind: "extension", routeId: TASKS_ROUTE_IDS.weekly }],
+      ["Goals ultimate concern", { kind: "extension", routeId: TASKS_ROUTE_IDS.goals }],
     ];
     for (const [query, route] of cases) {
       const store = createWorkspaceStore({ demoMode: "spotlight" });
@@ -148,10 +186,10 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
     expect(screen.queryByTestId("sidebar-nav-needs")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("sidebar-row-1-waiting"));
-    expect(store.getState().route).toEqual({ kind: "needs" });
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou });
     expect(await screen.findByTestId("needs-you-page")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    store.getState().goBack();
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
 
     // Show all sidebar sections does not bring back Tasks, Notes, Review, With Ember, Approvals or Goals.
@@ -161,9 +199,9 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
     expect(screen.queryByTestId("sidebar-nav-review")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sidebar-nav-with-agent")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sidebar-nav-approvals")).not.toBeInTheDocument();
-    // Underlying routes remain reachable directly.
-    store.getState().navigate({ kind: "tasks" });
-    expect(store.getState().route).toEqual({ kind: "tasks" });
+    // Underlying routes remain reachable directly via extension routes.
+    store.getState().navigate({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks });
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks });
     expect(await screen.findByTestId("tasks-page")).toBeInTheDocument();
     // Every section is out, and none of them offers the Dark room.
     expect(screen.queryByText(/Dark Room/i)).not.toBeInTheDocument();
@@ -491,7 +529,7 @@ describe("Quiet shell geometry", () => {
     const store = createWorkspaceStore({ demoMode: null });
     renderShell(store);
 
-    store.getState().navigate({ kind: "needs" });
+    store.getState().navigate({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou });
     store.getState().navigate({ kind: "settings", pane: "appearance" });
 
     const page = await screen.findByTestId("settings-page");
@@ -507,7 +545,7 @@ describe("Quiet shell geometry", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("settings-page")).not.toBeInTheDocument());
-    expect(store.getState().route).toEqual({ kind: "needs" });
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou });
     expect(store.getState().history.some((h) => h.kind === "settings")).toBe(false);
   });
 

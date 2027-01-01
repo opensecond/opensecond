@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Approval, OpenSecondState } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { GreetingStrip } from "@/features/chat/GreetingStrip.tsx";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { greetingFor, pendingApprovalsByAgent, waitingSubtitle, waitingThings } from "./waiting.ts";
@@ -10,6 +12,7 @@ import { greetingFor, pendingApprovalsByAgent, waitingSubtitle, waitingThings } 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetDesktopKernelForTests();
   vi.useRealTimers();
 });
 
@@ -52,6 +55,7 @@ const quiet = (s: OpenSecondState): Partial<OpenSecondState> => ({
 
 describe("Greeting strip at the top of the Lead's chat", () => {
   it("greets by the time of day and counts what waits for your yes, then opens it", () => {
+    resetDesktopKernelForTests();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 21, 8, 30));
     const store = renderWarm(<GreetingStrip roomId={1} />, (s) => ({
@@ -62,7 +66,7 @@ describe("Greeting strip at the top of the Lead's chat", () => {
     expect(strip).toHaveTextContent("Good morning. Most of it is handled.");
     expect(strip).toHaveTextContent("Three things are waiting for your yes");
     fireEvent.click(within(strip).getByRole("button"));
-    expect(store.getState().route).toEqual({ kind: "needs" });
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou });
   });
 
   it("says one thing in the evening, and disappears when nothing waits", () => {

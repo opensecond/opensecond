@@ -2,6 +2,7 @@ import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import { DropdownMenu, Icon, type IconName } from "@/design-system/index.ts";
 import { clearFirstChat, useIsFirstChat } from "@/features/onboarding/firstChat.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
+import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 const FirstChatWelcome = lazy(() => import("@/features/onboarding/FirstChatWelcome.tsx").then((m) => ({ default: m.FirstChatWelcome })));
@@ -106,7 +107,12 @@ export function AskHome({ roomId, roomName, composer, onPrefill, onFocusComposer
           <button
             type="button"
             data-testid="ask-home-needs"
-            onClick={() => store.getState().navigate({ kind: "needs", agentId: own?.agent.id })}
+            onClick={() => {
+              const params = own?.agent.id ? { agentId: own.agent.id } : undefined;
+              if (!navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.needsYou, params)) {
+                store.getState().navigate({ kind: "approvals", ...(own?.agent.id ? { agentId: own.agent.id } : {}) });
+              }
+            }}
             className={TRAY_BUTTON}
           >
             <Icon name="zap" className="h-[20px] w-[20px]" />

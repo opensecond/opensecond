@@ -6,8 +6,7 @@ import type { Machine, MachinePoint, MachinesPage } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { renderPhase4Route } from "@/features/phase4Routes.tsx";
 import { ScheduledPage } from "@/features/scheduled/ScheduledPage.tsx";
-import { EnvironmentDetailPage } from "@/features/working/EnvironmentDetailPage.tsx";
-import { WorkingPage } from "@/features/working/WorkingPage.tsx";
+import { EnvironmentDetailPage } from "@/features/activity/EnvironmentDetailPage.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { HutCard } from "./HutCard.tsx";
@@ -66,36 +65,7 @@ describe("Devices, Activity, Scheduled & Connection Diagnostics views", () => {
     expect(screen.getAllByText(/PAIR-9241/i).length).toBeGreaterThan(0);
   });
 
-  it("renders Activity page tabs (Running, Device runs, Services, Scheduled) and cross-links", () => {
-    const { container, store } = renderWithWorkspace(<WorkingPage />);
-    expect(screen.getByTestId("working-page")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
-    expect(container.querySelectorAll("[data-testid^='job-row-']").length).toBeGreaterThan(0);
-    const stopButtons = screen.getAllByRole("button", { name: /stop/i });
-    expect(stopButtons.length).toBeGreaterThan(0);
-
-    // Machine chip and task badge cross-links
-    fireEvent.click(screen.getByTestId("job-machine-link-unit:vite-dev"));
-    expect(store.getState().route).toEqual({ kind: "machines" });
-    fireEvent.click(screen.getByTestId("job-task-link-unit:vite-dev"));
-    expect(roomSidebarStore.getState().open).toBe(true);
-    expect(roomSidebarStore.getState().rooms[store.getState().activeRoom]?.activeThreadId).toBe("task:204");
-
-    // Device runs tab
-    fireEvent.click(screen.getByRole("tab", { name: /Device runs/i }));
-    expect(screen.getByTestId("activity-session-row-r-demo01")).toBeInTheDocument();
-
-    // Services tab
-    fireEvent.click(screen.getByRole("tab", { name: /Services/i }));
-    expect(screen.getByTestId("job-row-service:hut")).toBeInTheDocument();
-
-    // Scheduled tab embeds ScheduledPage
-    fireEvent.click(screen.getByRole("tab", { name: /Scheduled/i }));
-    expect(screen.getByTestId("scheduled-page")).toBeInTheDocument();
-    expect(screen.getByText(/Quiet hours & routines:/i)).toBeInTheDocument();
-  });
-
-  it("routes opensecond://scheduled through renderPhase4Route into Activity Scheduled tab", async () => {
+  it("routes opensecond://scheduled through renderPhase4Route into Settings Activity Scheduled tab", async () => {
     const node = renderPhase4Route(
       { kind: "scheduled" },
       {
@@ -108,9 +78,7 @@ describe("Devices, Activity, Scheduled & Connection Diagnostics views", () => {
       },
     );
     renderWithWorkspace(<>{node}</>);
-    expect(await screen.findByTestId("working-page")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Scheduled/i })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("scheduled-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("settings-page")).toBeInTheDocument();
   });
 
   it("reframes EnvironmentDetailPage as Connection Diagnostics while keeping environment-detail-page testid", () => {

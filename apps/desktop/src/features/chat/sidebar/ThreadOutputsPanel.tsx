@@ -1,7 +1,7 @@
 import type { TaskArtifact } from "@/api/types.ts";
 import { Icon, useToast } from "@/design-system/index.ts";
-import { MediaGallery } from "@/features/tasks/MediaGallery.tsx";
-import { HtmlPreviewCard, OutputFiles } from "@/features/tasks/TaskOutputs.tsx";
+import { MediaGallery } from "./MediaGallery.tsx";
+import { HtmlPreviewCard, OutputFiles } from "./ThreadOutputs.tsx";
 import { useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { ThreadOutputsBundle } from "./threadPaneHelpers.ts";
 

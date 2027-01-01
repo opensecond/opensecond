@@ -150,12 +150,7 @@ describe("ApprovalDetailPanel & ApprovalsPage", () => {
 describe("Phase 3 token compliance", () => {
   it("contains zero hardcoded hex color literals in Phase 3 .tsx files", () => {
     const featuresRoot = path.resolve(import.meta.dirname, "..");
-    const targetDirs = [
-      path.join(featuresRoot, "needsYou"),
-      path.join(featuresRoot, "tasks"),
-      path.join(featuresRoot, "sessions"),
-      path.join(featuresRoot, "approvals"),
-    ];
+    const targetDirs = [path.join(featuresRoot, "sessions"), path.join(featuresRoot, "approvals")];
     const extraFiles = [path.join(featuresRoot, "phase3Routes.tsx")];
     const hexRegex = /#[0-9a-fA-F]{3,8}\b/g;
 

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { renderPhase4Route } from "@/features/phase4Routes.tsx";
+import { DESKTOP_STORE_TOKEN, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import type { SettingsPane } from "@/app/routes.ts";
@@ -22,6 +23,8 @@ const NOOP_HUT = {
 function renderSettings(opts: { demo?: boolean; pane?: SettingsPane } = {}) {
   window.history.replaceState({}, "", opts.demo ? "/?demo=1" : "/");
   const store = createWorkspaceStore({ demoMode: "preview" });
+  const kernel = resetDesktopKernelForTests();
+  kernel.registerService(DESKTOP_STORE_TOKEN, store);
   return {
     store,
     ...render(
@@ -45,6 +48,7 @@ function renderSettings(opts: { demo?: boolean; pane?: SettingsPane } = {}) {
 
 afterEach(() => {
   cleanup();
+  resetDesktopKernelForTests();
   window.history.replaceState({}, "", "/");
 });
 

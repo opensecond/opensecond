@@ -100,9 +100,9 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
 
     const matched: ResolvedSlotEntry[] = [];
     const matchedKeys = new Set<string>();
-    const serverPluginIds = new Set<string>();
+    const serverPluginEnabled = new Map<string, boolean>();
     for (const plugin of plugins) {
-      serverPluginIds.add(plugin.id);
+      serverPluginEnabled.set(plugin.id, plugin.enabled);
       if (!plugin.enabled) continue;
       for (const uiSlot of plugin.uiSlots ?? []) {
         if (!matchesSlotKind(uiSlot.slot, slot, kernelKind)) continue;
@@ -120,7 +120,10 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
     if (kernel && kernelSlots.length > 0 && typeof kernel.listPlugins === "function") {
       const runtimeRecords = new Map<string, ClientPluginRecord>();
       for (const record of kernel.listPlugins()) {
-        if (record.enabled && record.manifest.serverManaged === false && !serverPluginIds.has(record.manifest.id)) {
+        if (!record.enabled) continue;
+        const serverFlag = serverPluginEnabled.get(record.manifest.id);
+        if (serverFlag === false) continue;
+        if (record.manifest.serverManaged === false || serverFlag === true) {
           runtimeRecords.set(record.manifest.id, record);
         }
       }

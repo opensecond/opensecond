@@ -5,6 +5,8 @@ import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/inde
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { OnboardingFlow } from "@/features/onboarding/OnboardingFlow.tsx";
 import { PREVIEW_SAMPLE_FILES } from "@/features/phase4PreviewData.ts";
+import { DESKTOP_STORE_TOKEN, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { SettingsAppearancePane, SettingsEmberPane } from "./SettingsEmberAndAppearancePanes.tsx";
@@ -15,6 +17,7 @@ import { resolveMachineRole } from "./hutRole.ts";
 
 afterEach(() => {
   cleanup();
+  resetDesktopKernelForTests();
 });
 
 const NOOP_HUT = {
@@ -32,6 +35,8 @@ const NOOP_HUT = {
 function renderInApp(node: React.ReactNode, customize?: (store: ReturnType<typeof createWorkspaceStore>) => void) {
   const store = createWorkspaceStore({ demoMode: "preview" });
   customize?.(store);
+  const kernel = resetDesktopKernelForTests();
+  kernel.registerService(DESKTOP_STORE_TOKEN, store);
   return {
     store,
     ...render(
@@ -131,9 +136,9 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     fireEvent.click(screen.getByTestId("settings-nav-ember"));
     expect(screen.getByTestId("settings-weekly-review")).toHaveTextContent("Weekly Review & Goals");
     fireEvent.click(screen.getByTestId("settings-open-weekly-report"));
-    expect(store.getState().route).toEqual({ kind: "report" });
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.weekly });
     fireEvent.click(screen.getByTestId("settings-open-goals"));
-    expect(store.getState().route).toEqual({ kind: "goals" });
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.goals });
 
     // Searching Settings for the report finds the pane that holds it.
     fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "weekly report" } });
@@ -189,14 +194,23 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
   });
 
   it("parses all Phase 4 opensecond:// deep links cleanly", () => {
-    expect(parseDeepLink("opensecond://projects")?.route).toEqual({ kind: "projects" });
-    expect(parseDeepLink("opensecond://project/10")?.route).toEqual({ kind: "project", projectId: 10 });
-    expect(parseDeepLink("opensecond://goals")?.route).toEqual({ kind: "goals" });
-    expect(parseDeepLink("opensecond://goal/2")?.route).toEqual({ kind: "goal", goalId: 2 });
+    resetDesktopKernelForTests();
+    expect(parseDeepLink("opensecond://projects")?.route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.projects });
+    expect(parseDeepLink("opensecond://project/10")?.route).toEqual({
+      kind: "extension",
+      routeId: TASKS_ROUTE_IDS.projectDetail,
+      params: { projectId: "10" },
+    });
+    expect(parseDeepLink("opensecond://goals")?.route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.goals });
+    expect(parseDeepLink("opensecond://goal/2")?.route).toEqual({
+      kind: "extension",
+      routeId: TASKS_ROUTE_IDS.goalDetail,
+      params: { goalId: "2" },
+    });
     expect(parseDeepLink("opensecond://people")?.route).toEqual({ kind: "people" });
     expect(parseDeepLink("opensecond://person/alex")?.route).toEqual({ kind: "person", personId: "alex" });
-    expect(parseDeepLink("opensecond://report")?.route).toEqual({ kind: "report" });
-    expect(parseDeepLink("opensecond://weekly")?.route).toEqual({ kind: "report" });
+    expect(parseDeepLink("opensecond://report")?.route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.weekly });
+    expect(parseDeepLink("opensecond://weekly")?.route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.weekly });
     expect(parseDeepLink("opensecond://machines")?.route).toEqual({ kind: "machines" });
     expect(parseDeepLink("opensecond://huts")?.route).toEqual({ kind: "machines" });
     expect(parseDeepLink("opensecond://environment/env-local")?.route).toEqual({ kind: "environment", environmentId: "env-local" });

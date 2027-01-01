@@ -10,9 +10,9 @@ const MAIN_BUNDLE = path.join(DIST_DIR, "main", "index.cjs");
 const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 
 const BUDGETS = {
-  // Tightened after colocating the 6 rich extension views into standalone lazy chunks (`ext-*-desktop`, `ops-report-dialog`), reducing Entry JS from 831.2/249.8 KiB to 726.6/218.2 KiB (+headroom for Ubuntu CI zlib delta).
-  entryJsRawBytes: 760_000,
-  entryJsGzipBytes: 232_000,
+  // Tightened after Phase 5 Empty Core extracted Tasks/Issues/Projects/Goals/NeedsYou/Working/Weekly into the lazy `@opensecond/ext-tasks/desktop` chunk (`ext-tasks-desktop`), reducing Entry JS from 726.6/218.2 KiB to 461.1/135.8 KiB (+~25 KiB raw / ~8 KiB gzip headroom for CI zlib delta).
+  entryJsRawBytes: 498_000,
+  entryJsGzipBytes: 148_000,
   // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
   entryCssRawBytes: 124_000,
   entryCssGzipBytes: 21_500,

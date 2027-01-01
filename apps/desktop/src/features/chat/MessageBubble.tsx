@@ -28,13 +28,11 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { CHAT_PROSE, recapLabel } from "./agent/agentSurfaces.ts";
 import { RecapLine, WorkedRecap } from "./agent/ThreadMarks.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
-import { ProposalCards } from "./ProposalCards.tsx";
 import { QuickReplies } from "./QuickReplies.tsx";
 import { EventBatch } from "./EventBatch.tsx";
 import { GroupEventPill } from "./GroupEventPill.tsx";
 import { getGroupEventBlock } from "./groupInfoModel.ts";
 import { isRollup } from "./eventRows.ts";
-import { isThreadUpdate } from "./threadUpdateDetect.ts";
 import { openRoomSidebarAgentInfo } from "./sidebar/roomSidebarStore.ts";
 import { buildExtraMessageMenuEntries, formatForPasting } from "./messageExtraActions.ts";
 import { QuoteCard } from "./QuoteCard.tsx";
@@ -44,8 +42,6 @@ import { canQuoteMessage, readDomMessageSelection } from "./quoteSelection.ts";
 import { messageQuotesOf } from "./quoteTargets.ts";
 import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks.ts";
 import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
-import { IssueEmblem } from "@/features/issues/IssueIcons.tsx";
-import { linkedIssueIdOf } from "@/features/issues/issuesChannel.ts";
 import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import {
@@ -57,7 +53,6 @@ import {
 
 const LazyMessageBlocks = lazy(() => import("./MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 const LazyOpsReportReceiptPill = lazy(() => import("./OpsReportReceiptPill.tsx").then((m) => ({ default: m.OpsReportReceiptPill })));
-const LazyThreadUpdateRow = lazy(() => import("./ThreadUpdateRow.tsx").then((m) => ({ default: m.ThreadUpdateRow })));
 
 export function isHtmlReportTarget(href: string): boolean {
   const clean = href.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
@@ -141,7 +136,6 @@ export function MessageBubble({
   authorRole = "lead",
   authorTitle,
   isDirectDm = false,
-  isLatestAskForThread,
   justArrived = false,
   canReport = false,
   localOpsReport = null,
@@ -149,7 +143,6 @@ export function MessageBubble({
   onReportToOps,
   onRetryOpsReport,
   onReportAgainFromCard,
-  onTrackAsIssue,
   onPullBack,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
@@ -300,36 +293,6 @@ export function MessageBubble({
     return <EventBatch text={message.text} noticer={authorLabel} ids={[message.id]} isHighlighted={isHighlighted} />;
   }
 
-  if (isThreadUpdate(message)) {
-    return (
-      <Suspense fallback={null}>
-        <LazyThreadUpdateRow
-          message={message}
-          roomId={roomId}
-          isDirectDm={isDirectDm}
-          isHighlighted={isHighlighted}
-          isLatestAskForThread={isLatestAskForThread}
-          onOpenThread={onOpenThread}
-          onOpenReport={onOpenReport}
-          onOpenExternal={onOpenExternal}
-          onOpenLink={(href) => {
-            if (isHtmlReportTarget(href)) {
-              const label = href.split("/").pop()?.split("?")[0] ?? "HTML Report";
-              onOpenReport(label, href);
-              return;
-            }
-            if (href.startsWith("opensecond://")) {
-              openOpensecondHref(store, href, roomId, onNavigate);
-              return;
-            }
-            onOpenExternal(href);
-          }}
-          resolveTaskTitle={resolveTaskTitle}
-        />
-      </Suspense>
-    );
-  }
-
   const handleLink = (href: string) => {
     if (isHtmlReportTarget(href)) {
       const label = href.split("/").pop()?.split("?")[0] ?? "HTML Report";
@@ -463,17 +426,8 @@ export function MessageBubble({
     });
     entries.push(...extraEntries);
     const hasTrailingSep = extraEntries.some((entry) => entry.kind === "separator");
-    if ((canTrackIssue || canReportMessage) && !hasTrailingSep) {
+    if (canReportMessage && !hasTrailingSep) {
       entries.push({ kind: "separator", id: "issue-ops-sep" });
-    }
-    if (canTrackIssue) {
-      entries.push({
-        id: "track-issue",
-        label: linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue",
-        subtitle: linkedIssueId != null ? "Tracked for your team" : "Something for your team to do",
-        icon: <IssueEmblem size={14} />,
-        onSelect: () => onTrackAsIssue?.(message),
-      });
     }
     if (canReportMessage) {
       const desc = buildOpsMenuDescriptor(opsReceipt, localOpsReport);
@@ -588,8 +542,6 @@ export function MessageBubble({
 
   const isIncidentCard = hasIncidentReportBlock(message.blocks);
   const opsReceipt = getOpsReportReceiptBlock(message.blocks);
-  const linkedIssueId = linkedIssueIdOf(message);
-  const canTrackIssue = Boolean(onTrackAsIssue && !message.event && message.id > 0 && !isIncidentCard);
   const canReportMessage = Boolean(canReport && onReportToOps && !message.event && message.id > 0 && !isIncidentCard);
   const opsReceiptPill =
     localOpsReport || opsReceipt ? (
@@ -629,17 +581,6 @@ export function MessageBubble({
         icon={<Icon name="quote" className="h-4 w-4" />}
         onClick={replyWhole}
       />
-      {canTrackIssue && (
-        <IconButton
-          size="sm"
-          variant="ghost"
-          data-testid={`track-issue-btn-${message.id}`}
-          aria-label={linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue"}
-          tooltip={linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue"}
-          icon={<IssueEmblem size={16} />}
-          onClick={() => onTrackAsIssue?.(message)}
-        />
-      )}
       {message.mine && !message.event && message.id > 0 && onPullBack && (
         <button
           type="button"
@@ -851,9 +792,6 @@ export function MessageBubble({
             {sharedAttachments}
             {sharedRefs}
             {sharedThreads}
-            {roomId !== undefined && message.proposals?.length ? (
-              <ProposalCards message={message} roomId={roomId} onNavigate={onNavigate} />
-            ) : null}
             {message.blocks?.length ? (
               <Suspense fallback={null}>
                 <LazyMessageBlocks

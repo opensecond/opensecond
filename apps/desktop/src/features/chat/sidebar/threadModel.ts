@@ -26,10 +26,16 @@ import type {
   ThreadDetail,
   ThreadSummary,
 } from "@/api/types.ts";
-import { pausedIssueSummary, resolveIssueAgentId, ringIssueStateOf, ringLiveContextOf } from "@/features/issues/ringsModel.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
-import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
-import { hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
+import {
+  applyTaskLiveOverlay,
+  hasActiveRunner,
+  pausedThreadSummary,
+  resolveThreadAgentId,
+  threadLiveContextOf,
+  threadRingStateOf,
+  threadState,
+} from "./threadHelpers.ts";
 import { resolveTaskThreadRoomId } from "./openThread.ts";
 import type { RoomPreviewEdits, ThreadFilterMode } from "./roomSidebarStore.ts";
 
@@ -821,7 +827,7 @@ export function collectSpaceIssues(input: {
 }): ChannelThreadItem[] {
   const nowMs = input.nowMs ?? Date.now();
   const agents = input.agents ?? [];
-  const { pendingApprovalTaskIds, busyRooms, liveRunningTaskIds } = ringLiveContextOf(input);
+  const { pendingApprovalTaskIds, busyRooms, liveRunningTaskIds } = threadLiveContextOf(input);
   const items: ChannelThreadItem[] = [];
 
   for (const raw of input.issues) {
@@ -829,7 +835,7 @@ export function collectSpaceIssues(input: {
     if (input.hasSharedSpaces && input.spaceId !== null && raw.spaceId != null && raw.spaceId !== input.spaceId) continue;
     const evt = input.taskLiveById?.[raw.id];
     const issue: Issue & Partial<TaskPage> = evt ? { ...raw, ...applyTaskLiveOverlay(raw, evt) } : raw;
-    const ringState = ringIssueStateOf(issue, pendingApprovalTaskIds, liveRunningTaskIds, busyRooms, issue.threadRoom ?? null);
+    const ringState = threadRingStateOf(issue, pendingApprovalTaskIds, liveRunningTaskIds, busyRooms, issue.threadRoom ?? null);
     const group: ThreadGroupKey =
       ringState === "needs"
         ? "waiting"
@@ -840,14 +846,14 @@ export function collectSpaceIssues(input: {
             : ringState === "waiting"
               ? "idle"
               : "resolved";
-    const resolvedAgentId = resolveIssueAgentId(issue, agents, input.rooms) ?? "main";
+    const resolvedAgentId = resolveThreadAgentId(issue, agents, input.rooms) ?? "main";
     const detail =
       group === "waiting"
         ? issue.decision?.question?.trim() || issue.action?.trim() || issue.body?.trim() || "Waiting for your decision"
         : group === "working"
           ? issue.live?.doing?.trim() || issue.plan?.current?.title?.trim() || issue.body?.trim() || "Working…"
           : group === "paused"
-            ? pausedIssueSummary(issue)
+            ? pausedThreadSummary(issue)
             : group === "resolved"
               ? issue.last?.trim() || "Resolved"
               : issue.body?.trim() || issue.last?.trim() || "Up next";

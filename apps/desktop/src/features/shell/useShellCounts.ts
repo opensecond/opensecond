@@ -1,14 +1,15 @@
 import { useMemo } from "react";
-import { openPersonalTasks } from "@/features/tasks/personalTasks.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 
-/** The counts the sidebar and its rail share: what needs you and your own open tasks (agent work lives in Rooms). */
+/** The counts the sidebar and its rail share: what waits on you and open owner items. */
 export function useShellCounts() {
   const state = useWorkspace((s) => s.state);
   const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
 
   const openTaskCount = useMemo(() => {
-    const open = openPersonalTasks(state?.issues ?? []);
+    const open = (state?.issues ?? []).filter(
+      (i) => i.owner === "owner" && i.status !== "done" && i.status !== "canceled" && i.section !== "done" && i.section !== "archived",
+    );
     return activeSpaceId > 1 ? open.filter((i) => (i.spaceId ?? 1) === activeSpaceId).length : open.length;
   }, [activeSpaceId, state?.issues]);
   const fallbackNeedsTasks = useMemo(

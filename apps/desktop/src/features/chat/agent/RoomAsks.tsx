@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AccountPickerBlock, Approval, ApprovalDecision } from "@/api/types.ts";
 import { useToast } from "@/design-system/index.ts";
-import { UNDO_WINDOW_MS, UndoStrip } from "@/features/needsYou/UndoStrip.tsx";
+import { UNDO_WINDOW_MS, UndoStrip } from "@/design-system/primitives/UndoStrip.tsx";
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";

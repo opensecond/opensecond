@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Fact, FactsPage, SettingsChange, TrialRule } from "@/api/types.ts";
 import { CastTile, Icon, InitialsTile, useToast } from "@/design-system/index.ts";
+import { WorkHeader, type WorkHeaderTabOption } from "@/design-system/primitives/WorkHeader.tsx";
 import { WarmButton, WarmPage, WarmProgress, WarmTag } from "@/design-system/warm/Warm.tsx";
 import { bytesToBase64DataUrl } from "@/features/fileViewer/fileViewerUtils.ts";
-import { W3_DEMO_MEMORY } from "@/features/goals/w3Demo.ts";
-import { WorkHeader } from "@/features/goals/WorkHeader.tsx";
 import { PREVIEW_FACTS } from "@/features/phase4PreviewData.ts";
+import { SunMoonToggle } from "@/features/shell/SunMoonToggle.tsx";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { isTasksPluginEnabled, navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { W3_DEMO_MEMORY } from "./memoryDemo.ts";
+import "./memory.css";
 
 const EMPTY: FactsPage = { facts: [], lessons: [], trials: [] };
 const DAY_MS = 86_400_000;
@@ -196,9 +199,24 @@ export function MemoryPage() {
   const trials = page.trials ?? [];
   const lessons = page.lessons ?? [];
 
+  const tasksEnabled = isTasksPluginEnabled();
+  const workTabs: WorkHeaderTabOption<"goals" | "people" | "review" | "memory">[] = [
+    ...(tasksEnabled ? [{ id: "goals" as const, label: "Goals" }] : []),
+    { id: "people", label: "People" },
+    ...(tasksEnabled ? [{ id: "review" as const, label: "Review" }] : []),
+    { id: "memory", label: "Memory" },
+  ];
+
   const header = (
     <WorkHeader
       active="memory"
+      tabs={workTabs}
+      onTabChange={(tab) => {
+        if (tab === "people") store.getState().navigate({ kind: "people" });
+        else if (tab === "goals") navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.goals);
+        else if (tab === "review") navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.weekly);
+      }}
+      trailing={<SunMoonToggle />}
       action={
         <WarmButton
           size="sm"

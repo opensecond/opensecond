@@ -1,12 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider, ThemeProvider } from "@/design-system/index.ts";
+import { DESKTOP_STORE_TOKEN, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { ChatRoomView } from "./ChatRoomView.tsx";
-import { BranchTaskDialog } from "./BranchTaskDialog.tsx";
 import { EventBatch } from "./EventBatch.tsx";
-import { LivePlanDock } from "./LivePlanDock.tsx";
 import { LiveTurnView } from "./LiveTurnView.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 import { MessageList } from "./MessageList.tsx";
@@ -26,6 +25,7 @@ afterEach(() => {
   resetPickerStore();
   resetProvidersStore();
   resetRoomSidebar();
+  resetDesktopKernelForTests();
   vi.unstubAllGlobals();
   window.getSelection()?.removeAllRanges();
 });
@@ -137,12 +137,6 @@ describe("Flagship Chat UI surfaces", () => {
               ],
             }}
           />
-          <LivePlanDock
-            items={[
-              { id: "1", title: "Wire API client", status: "done" },
-              { id: "2", title: "Verify UI parity", status: "in_progress", activeLabel: "Testing Chronicle Spine" },
-            ]}
-          />
         </div>
       </ThemeProvider>,
     );
@@ -159,9 +153,6 @@ describe("Flagship Chat UI surfaces", () => {
     expect(screen.getByText("Verifying handoff")).toBeInTheDocument();
     expect(screen.getByTestId("thinking-sheet")).not.toHaveTextContent("openapi.json");
     expect(screen.queryByTestId("working-group-drawer")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Turn plan: 1 of 2 done/i }));
-    expect(screen.getByText("Wire API client")).toBeInTheDocument();
   });
 
   it("strips raw tool hints and mid-word streaming text from the calm waiting row", () => {
@@ -366,6 +357,11 @@ describe("EventBatch folding, rollup separation & MessageBubble footer", () => {
   });
 
   it("folds consecutive events in MessageList, keeps rollups standalone, and highlights jumped event batches", async () => {
+    const store = createWorkspaceStore({ demoMode: null });
+    const kernel = resetDesktopKernelForTests();
+    kernel.registerService(DESKTOP_STORE_TOKEN, store);
+    await kernel.activatePlugin("tasks");
+
     const messages: ChatMsg[] = [
       { id: 1, mine: false, event: true, time: "09:00", at: "2026-12-03T09:00:00Z", text: "- [messages] First item\nRaw detail" },
       { id: 2, mine: false, event: true, time: "09:01", at: "2026-12-03T09:01:00Z", text: "- [note] Second item" },
@@ -408,6 +404,7 @@ describe("EventBatch folding, rollup separation & MessageBubble footer", () => {
         onConnectHut={vi.fn()}
         isMac={false}
       />,
+      store,
     );
 
     const batch = screen.getByTestId("chat-event-batch");
@@ -726,7 +723,7 @@ describe("QueuedMessagesTray standalone", () => {
     expect(onOpenExternal).not.toHaveBeenCalled();
   });
 
-  it("renders Slack-style anchor thread pills under a Worked recap, and branches directly to task view", async () => {
+  it("renders Slack-style anchor thread pills under a Worked recap", () => {
     const store = createWorkspaceStore({ demoMode: null });
     const onNavigate = vi.fn();
     renderWithProviders(
@@ -780,45 +777,5 @@ describe("QueuedMessagesTray standalone", () => {
     expect(roomSidebarStore.getState().open).toBe(true);
     expect(roomSidebarStore.getState().rooms[1]?.activeThreadId).toBe("task:204");
     expect(onNavigate).not.toHaveBeenCalled();
-
-    // BranchTaskDialog live submit navigates to the created task view
-    const liveStore = createWorkspaceStore({ demoMode: null });
-    liveStore.setState({ connectionMode: "live", activeUrl: "http://localhost:8787" });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL) => {
-        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-        if (url.pathname === "/api/messages/88/branch") {
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                ok: true,
-                task: 901,
-                key: "E-901",
-                room: 91,
-                parent: 1,
-                anchor: 88,
-                thread: { room: 91, task: 901, key: "E-901", title: "Track API fix", status: "working", replies: 0 },
-              }),
-              { status: 200 },
-            ),
-          );
-        }
-        return Promise.resolve(new Response(JSON.stringify(liveStore.getState().state), { status: 200 }));
-      }),
-    );
-
-    renderWithProviders(
-      <BranchTaskDialog
-        message={{ id: 88, mine: false, time: "10:20", at: "2026-12-03T10:20:00Z", text: "Track API fix" }}
-        onClose={vi.fn()}
-      />,
-      liveStore,
-    );
-    fireEvent.click(screen.getByTestId("branch-task-submit"));
-    await waitFor(() => {
-      expect(roomSidebarStore.getState().open).toBe(true);
-      expect(roomSidebarStore.getState().rooms[liveStore.getState().activeRoom]?.activeThreadId).toBe("task:901");
-    });
   });
 });

@@ -19,18 +19,6 @@ import {
   type TeammateRole,
 } from "@/design-system/index.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
-import { DesktopGroupAvatar, TeammateFaceRing, type DesktopGroupFace } from "@/features/issues/IssueIcons.tsx";
-import { isIssuesChannel, issuesChannelSummary } from "@/features/issues/issuesChannel.ts";
-import { useIssuesBoardStore } from "@/features/issues/issuesBoardStore.ts";
-import {
-  buildTeammateRings,
-  RING_STATE_ORDER,
-  ringIssueStateOf,
-  type RingIssue,
-  type RingIssueState,
-  type TeammateRingSummary,
-} from "@/features/issues/ringsModel.ts";
-import { openRoomSidebarThread } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { ProviderGlyph, providerMarkKind } from "@/features/providers/ProviderGlyph.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import {
@@ -39,6 +27,7 @@ import {
   type DesktopAvatarDecoratorContext,
   type DesktopAvatarDecoratorEntry,
 } from "@/plugins/contributionSockets.tsx";
+import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { castRoleFor } from "./castRole.ts";
 import { externalConnections, isStarred } from "./channels.ts";
@@ -55,9 +44,6 @@ const LazyCreateChannelDialog = lazy(() => import("./ChannelDialogs.tsx").then((
 const LazyTeamDrawer = lazy(() => import("./TeamDrawer.tsx").then((m) => ({ default: m.TeamDrawer })));
 const LazyRoomNotificationModal = lazy(() =>
   import("@/features/notifications/RoomNotificationModal.tsx").then((m) => ({ default: m.RoomNotificationModal })),
-);
-const LazyTeammateIssuesPopover = lazy(() =>
-  import("@/features/issues/TeammateIssuesPopover.tsx").then((m) => ({ default: m.TeammateIssuesPopover })),
 );
 
 /** "now", "12m", "3h", "2d": how long ago a row last moved. */
@@ -84,7 +70,6 @@ export interface UnifiedRow {
   face:
     | { kind: "teammate"; role: TeammateRole }
     | { kind: "model"; provider: UnifiedProviderLogo }
-    | { kind: "issues" }
     | { kind: "group"; roles: TeammateRole[] }
     | { kind: "person"; name: string };
   status: UnifiedRowStatus;
@@ -169,9 +154,7 @@ function toUnifiedRow(
   }
 
   let face: UnifiedRow["face"];
-  if (isIssuesChannel(room)) {
-    face = { kind: "issues" };
-  } else if (isMainRow) {
+  if (isMainRow) {
     face = { kind: "teammate", role: "lead" };
   } else if (item.circleOwner === "bot") {
     face = { kind: "teammate", role: castRoleFor(agent ?? { id: item.circleAgentId ?? "", name: item.title }) };
@@ -282,24 +265,7 @@ export function unifiedRows(
   return part.main ? [part.main, ...part.active] : part.active;
 }
 
-function RowFace({
-  face,
-  issuesFaces = [],
-  issuesStates = [],
-  size = 40,
-}: {
-  face: UnifiedRow["face"];
-  issuesFaces?: readonly DesktopGroupFace[];
-  issuesStates?: readonly RingIssueState[];
-  size?: number;
-}) {
-  if (face.kind === "issues") {
-    return (
-      <span data-testid="sidebar-issues-tile" aria-hidden="true" className="-m-1 flex h-12 w-12 shrink-0 items-center justify-center">
-        <DesktopGroupAvatar faces={issuesFaces} states={issuesStates} size={48} showRing />
-      </span>
-    );
-  }
+function RowFace({ face, size = 40 }: { face: UnifiedRow["face"]; size?: number }) {
   if (face.kind === "teammate") return <CastTile role={face.role} size={size} radius={999} />;
   if (face.kind === "model") {
     return (
@@ -318,37 +284,26 @@ function RowFace({
 
 function SidebarRow({
   row,
-  ring,
-  ringOpen,
   avatarDecorators,
   decoratorPopoverOpen,
-  issuesFaces,
-  issuesStates,
   selected,
   now,
   menu,
   onOpen,
-  onOpenRing,
   onToggleDecoratorPopover,
   onReviewWaiting,
 }: {
   row: UnifiedRow;
-  ring?: TeammateRingSummary;
-  ringOpen: boolean;
   avatarDecorators: readonly DesktopAvatarDecoratorEntry[];
   decoratorPopoverOpen: boolean;
-  issuesFaces?: readonly DesktopGroupFace[];
-  issuesStates?: readonly RingIssueState[];
   selected: boolean;
   now: number;
   menu: readonly MenuEntry[];
   onOpen: () => void;
-  onOpenRing: (agentId: string, rect: DOMRect) => void;
   onToggleDecoratorPopover: (rowKey: string) => void;
   onReviewWaiting: () => void;
 }) {
   const ago = relativeAgo(row.lastAt, now);
-  const hasTeammateRing = row.face.kind === "teammate" && Boolean(row.agentId);
   const chatAria = row.subtitle ? `${row.label}: ${row.subtitle}` : row.label;
   const decoratorCtx = useMemo<DesktopAvatarDecoratorContext | null>(() => {
     if (avatarDecorators.length === 0) return null;
@@ -361,28 +316,7 @@ function SidebarRow({
     };
   }, [avatarDecorators.length, row.agentId, row.label, row.room]);
 
-  const baseAvatar =
-    hasTeammateRing && row.face.kind === "teammate" && row.agentId ? (
-      <TeammateFaceRing
-        role={row.face.role}
-        name={row.label}
-        ring={ring}
-        size="md"
-        interactive
-        expanded={ringOpen}
-        data-testid={`sidebar-row-ring-${row.room.id}`}
-        onClick={() => {
-          const btn = document.querySelector<HTMLElement>(`[data-testid="sidebar-row-ring-${row.room.id}"]`);
-          if (ring && ring.issues.length > 0 && btn) {
-            onOpenRing(row.agentId!, btn.getBoundingClientRect());
-          } else {
-            onOpen();
-          }
-        }}
-      />
-    ) : (
-      <RowFace face={row.face} issuesFaces={issuesFaces} issuesStates={issuesStates} />
-    );
+  const baseAvatar = <RowFace face={row.face} />;
 
   return (
     <ContextMenu aria-label={`${row.label} actions`} items={menu}>
@@ -502,28 +436,8 @@ export function useUnifiedPartition(spaceOverride?: number | null): UnifiedSideb
     () => buildUnifiedSidebarPartition(state?.rooms ?? [], state?.agents, effectiveSpaceId, approvalsByAgent, leadLabel, hasSharedSpaces),
     [state?.rooms, state?.agents, effectiveSpaceId, approvalsByAgent, leadLabel, hasSharedSpaces],
   );
-  const activeUrl = useWorkspace((s) => s.activeUrl);
-  const boardKey = `${activeUrl}:${effectiveSpaceId ?? activeSpaceId}`;
-  const boardCounts = useIssuesBoardStore((s) => s.boardCountsBySpace[boardKey]);
-  const issuesSummary = useMemo(() => {
-    if (boardCounts) {
-      const { openCount, needsCount: bn } = boardCounts;
-      const preview =
-        openCount === 0 ? "No open issues" : bn > 0 ? `${bn} need${bn === 1 ? "s" : ""} you, ${openCount} open` : `${openCount} open`;
-      return { openCount, needsCount: bn, preview };
-    }
-    return issuesChannelSummary(state?.issues, effectiveSpaceId ?? activeSpaceId, effectiveSpaceId !== null && hasSharedSpaces);
-  }, [activeSpaceId, boardCounts, effectiveSpaceId, hasSharedSpaces, state?.issues]);
   return useMemo(() => {
     const patch = (r: UnifiedRow): UnifiedRow => {
-      if (r.face.kind === "issues") {
-        return {
-          ...r,
-          subtitle: issuesSummary.preview,
-          waiting: issuesSummary.needsCount,
-          status: issuesSummary.needsCount > 0 ? "needs_you" : r.status,
-        };
-      }
       if (r.pinned && r.waiting === 0 && needsCount > 0) {
         return { ...r, waiting: needsCount, status: "needs_you", subtitle: r.subtitle || waitingSubtitle(needsCount) };
       }
@@ -535,7 +449,7 @@ export function useUnifiedPartition(spaceOverride?: number | null): UnifiedSideb
       quietBots: part.quietBots.map(patch),
       finished: part.finished.map(patch),
     };
-  }, [issuesSummary, needsCount, part]);
+  }, [needsCount, part]);
 }
 
 /** The sidebar's active rows for the open Space, the Lead carrying what waits when no row says it itself. */
@@ -568,13 +482,6 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const [finishedOpen, setFinishedOpen] = useState(false);
   const [openDecoratorRowKey, setOpenDecoratorRowKey] = useState<string | null>(null);
   const avatarDecorators = useAvatarDecorators();
-  const [openRing, setOpenRing] = useState<{
-    agentId: string;
-    anchorRect: { top: number; left: number; right: number; bottom: number };
-    visitedIds: Set<string>;
-  } | null>(null);
-  const ensuredSpacesRef = useRef<Set<string>>(new Set());
-  const activeUrl = useWorkspace((s) => s.activeUrl);
   const prevSpaceIdRef = useRef(activeSpaceId);
   useEffect(() => {
     if (prevSpaceIdRef.current !== activeSpaceId) {
@@ -601,87 +508,6 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
     () => (partition.main ? [partition.main, ...partition.active] : partition.active),
     [partition.active, partition.main],
   );
-  const hasSharedSpaces = sharedSpaces.length > 0;
-  const rings = useMemo(
-    () => buildTeammateRings(state, activeSpaceId, !allSpacesSelected && hasSharedSpaces),
-    [state, activeSpaceId, allSpacesSelected, hasSharedSpaces],
-  );
-  const issuesFaces = useMemo<DesktopGroupFace[]>(() => {
-    const enabled = (state?.agents ?? []).filter((a) => a.enabled);
-    const ordered = [...enabled].sort((a, b) => Number(b.id === MAIN_AGENT_ID) - Number(a.id === MAIN_AGENT_ID));
-    return ordered.slice(0, 4).map((a) => ({ id: a.id, name: a.name, role: castRoleFor(a) }));
-  }, [state?.agents]);
-  const issuesRingStates = useMemo<RingIssueState[]>(() => {
-    const states: RingIssueState[] = [];
-    for (const issue of state?.issues ?? []) {
-      if (hasSharedSpaces && activeSpaceId !== null && issue.spaceId != null && issue.spaceId !== activeSpaceId) continue;
-      const st = ringIssueStateOf(issue);
-      if (st) states.push(st);
-    }
-    states.sort((a, b) => RING_STATE_ORDER.indexOf(a) - RING_STATE_ORDER.indexOf(b));
-    return states;
-  }, [activeSpaceId, hasSharedSpaces, state?.issues]);
-  const orderedAgentIds = useMemo(() => shownRows.map((r) => r.agentId).filter((id): id is string => Boolean(id)), [shownRows]);
-
-  useEffect(() => {
-    if (connectionMode !== "live") return;
-    const client = store.getState().getClient();
-    if (!client?.ensureIssuesChannel || !state?.rooms) return;
-    if (shownRows.some((r) => r.face.kind === "issues")) return;
-    const key = `${activeUrl}:${activeSpaceId}`;
-    if (ensuredSpacesRef.current.has(key)) return;
-    ensuredSpacesRef.current.add(key);
-    client
-      .ensureIssuesChannel({ spaceId: activeSpaceId })
-      .then((res) => (res.created ? store.getState().refreshRoomState() : undefined))
-      .catch(() => undefined);
-  }, [activeSpaceId, activeUrl, connectionMode, shownRows, state?.rooms, store]);
-
-  const sidebarEdgeOf = (rect: DOMRect) => {
-    const sidebarRight = document.querySelector<HTMLElement>("[data-testid='workspace-sidebar']")?.getBoundingClientRect().right;
-    return {
-      top: rect.top,
-      left: rect.left,
-      right: sidebarRight && sidebarRight > 0 ? sidebarRight : rect.right,
-      bottom: rect.bottom,
-    };
-  };
-
-  const handleOpenRing = (agentId: string, rect: DOMRect) => {
-    setOpenRing((cur) =>
-      cur && cur.agentId === agentId
-        ? null
-        : {
-            agentId,
-            anchorRect: sidebarEdgeOf(rect),
-            visitedIds: new Set([agentId]),
-          },
-    );
-  };
-
-  const handleSelectRingAgent = (nextAgentId: string) => {
-    const nextRow = shownRows.find((r) => r.agentId === nextAgentId);
-    const btn = nextRow ? document.querySelector<HTMLElement>(`[data-testid="sidebar-row-ring-${nextRow.room.id}"]`) : null;
-    const rect = btn?.getBoundingClientRect();
-    setOpenRing((cur) => {
-      const visited = new Set(cur?.visitedIds ?? []);
-      visited.add(nextAgentId);
-      return {
-        agentId: nextAgentId,
-        anchorRect: rect ? sidebarEdgeOf(rect) : (cur?.anchorRect ?? { top: 80, left: 16, right: 272, bottom: 128 }),
-        visitedIds: visited,
-      };
-    });
-  };
-
-  const closeRingPopover = (restoreFocus = false) => {
-    const prevId = openRing?.agentId;
-    setOpenRing(null);
-    if (restoreFocus && prevId) {
-      const row = shownRows.find((r) => r.agentId === prevId);
-      if (row) document.querySelector<HTMLElement>(`[data-testid="sidebar-row-ring-${row.room.id}"]`)?.focus();
-    }
-  };
 
   const handleRowsKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;
@@ -731,27 +557,25 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const me = (ownerName?.trim() || "You").slice(0, 1).toUpperCase();
   const pills = [{ id: 1, name: "Personal" }, ...sharedSpaces.map((s) => ({ id: s.id, name: s.name }))];
   const pillTabs = [{ id: null as number | null, name: "All" }, ...pills];
-  const renderRow = (row: UnifiedRow, withIssues = false) => (
+  const renderRow = (row: UnifiedRow) => (
     <SidebarRow
       key={row.key}
       row={row}
-      ring={row.agentId ? rings.get(row.agentId) : undefined}
-      ringOpen={Boolean(openRing && row.agentId && openRing.agentId === row.agentId)}
       avatarDecorators={avatarDecorators}
       decoratorPopoverOpen={openDecoratorRowKey === row.key}
-      issuesFaces={withIssues && row.face.kind === "issues" ? issuesFaces : undefined}
-      issuesStates={withIssues && row.face.kind === "issues" ? issuesRingStates : undefined}
       now={now}
       selected={inRoom(row.room.id)}
       menu={menuFor(row.room)}
       onOpen={() => {
-        setOpenRing(null);
         setOpenDecoratorRowKey(null);
         store.getState().selectRoom(row.room.id);
       }}
-      onOpenRing={handleOpenRing}
       onToggleDecoratorPopover={(rowKey) => setOpenDecoratorRowKey((cur) => (cur === rowKey ? null : rowKey))}
-      onReviewWaiting={() => store.getState().navigate({ kind: "needs" })}
+      onReviewWaiting={() => {
+        if (!navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.needsYou)) {
+          store.getState().navigate({ kind: "approvals" });
+        }
+      }}
     />
   );
 
@@ -892,7 +716,7 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
         onKeyDown={handleRowsKeyDown}
         className="mx-3 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto border-t border-[var(--eh-border-subtle)] pt-2.5 pb-3"
       >
-        {shownRows.map((row) => renderRow(row, true))}
+        {shownRows.map((row) => renderRow(row))}
         {partition.quietBots.length > 0 && (
           <div className="mt-1">
             <button
@@ -1043,24 +867,6 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
       {notifyRoom !== null && (
         <Suspense fallback={null}>
           <LazyRoomNotificationModal roomId={notifyRoom} open onOpenChange={(open) => !open && setNotifyRoom(null)} />
-        </Suspense>
-      )}
-      {openRing && (
-        <Suspense fallback={null}>
-          <LazyTeammateIssuesPopover
-            agentId={openRing.agentId}
-            anchorRect={openRing.anchorRect}
-            orderedAgentIds={orderedAgentIds}
-            rings={rings}
-            visitedIds={openRing.visitedIds}
-            onSelectAgent={handleSelectRingAgent}
-            onOpenChat={(roomId) => store.getState().selectRoom(roomId)}
-            onOpenThread={(issue: RingIssue) => {
-              store.getState().selectRoom(issue.channelId ?? issue.chatRoom);
-              openRoomSidebarThread(issue.channelId ?? issue.chatRoom, `task:${issue.taskId}`);
-            }}
-            onClose={(restoreFocus) => closeRingPopover(restoreFocus)}
-          />
         </Suspense>
       )}
     </div>

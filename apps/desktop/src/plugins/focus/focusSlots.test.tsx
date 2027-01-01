@@ -12,7 +12,7 @@ import type {
 } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
-import { resetWorkStrip, setFocusOpen } from "@/features/workStrip/workStripStore.ts";
+import { resetFocusRailState as resetWorkStrip, setFocusOpen } from "@/features/chat/focusRailStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { bindDesktopKernelLifecycle, desktopKernel, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { clearPluginSlotRegistry, registerBuiltInPluginSlots } from "@/plugins/registry.ts";

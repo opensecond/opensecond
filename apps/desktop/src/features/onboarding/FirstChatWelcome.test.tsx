@@ -6,6 +6,7 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
 import { MessageBubble } from "@/features/chat/MessageBubble.tsx";
 import { clearFirstChat, isFirstChat, markFirstChat } from "@/features/onboarding/firstChat.ts";
+import { DESKTOP_STORE_TOKEN, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
@@ -14,6 +15,7 @@ type WorkspaceStore = ReturnType<typeof createWorkspaceStore>;
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  resetDesktopKernelForTests();
   vi.unstubAllGlobals();
 });
 
@@ -395,6 +397,11 @@ describe("Live onboarding plugin & MessageBlock cards", () => {
   });
 
   it("renders all 7 MessageBlock variants inside MessageBubble and ignores unknown kinds cleanly", async () => {
+    const store = createWorkspaceStore({ demoMode: "preview" });
+    const kernel = resetDesktopKernelForTests();
+    kernel.registerService(DESKTOP_STORE_TOKEN, store);
+    await kernel.activatePlugin("tasks");
+
     const blocks: MessageBlock[] = [
       { kind: "first_steps", payload: sampleOnboardingState() },
       {
@@ -446,7 +453,6 @@ describe("Live onboarding plugin & MessageBlock cards", () => {
       { kind: "future_unknown_block", payload: { raw: true } },
     ];
     const msg: ChatMsg = { id: 50, mine: false, text: "Interactive overview", time: "10:15", at: "2026-12-20T10:15:00Z", blocks };
-    const store = createWorkspaceStore({ demoMode: "preview" });
     withProviders(
       <MessageBubble
         message={msg}

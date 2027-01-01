@@ -7,7 +7,6 @@ import { useLiteTokenForwarding } from "@/features/account/useLiteTokenForwardin
 import { RoomSidebarHostContext, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { UnifiedSidebar } from "@/features/shell/UnifiedSidebar.tsx";
 import { useSpaces, useWorkspaceSpaces } from "@/features/shell/spaces.ts";
-import { TaskLauncherHost } from "@/features/tasks/TaskLauncherHost.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
 import { CompatibilityBanner } from "@/features/shell/CompatibilityBanner.tsx";
 import { UpdateBanner } from "@/features/shell/UpdateBanner.tsx";
@@ -298,7 +297,6 @@ export function WorkspaceShell({
       <Suspense fallback={null}>
         <LazyAnswerPeekBanner />
       </Suspense>
-      <TaskLauncherHost />
     </div>
   );
 }

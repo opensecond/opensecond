@@ -29,8 +29,10 @@ import { W6TeammatesPrivacy, useCastStrip } from "./w6/W6TeammatesPrivacy.tsx";
 import { W6_DEMO_ACTIVITY, W6_DEMO_CAST, W6_DEMO_DECISIONS, W6_DEMO_DEVICES, W6_DEMO_MODELS } from "./w6/w6Demo.ts";
 import type { W6ModelsChrome } from "./w6/w6Model.ts";
 import { WhereItLivesPane } from "./where/WhereItLivesPane.tsx";
+import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 
-const WorkingPage = lazy(() => import("@/features/working/WorkingPage.tsx").then((m) => ({ default: m.WorkingPage })));
+const LazyPluginRouteView = lazy(() => import("@/plugins/PluginRouteView.tsx").then((m) => ({ default: m.PluginRouteView })));
+const LazyScheduledPage = lazy(() => import("@/features/scheduled/ScheduledPage.tsx").then((m) => ({ default: m.ScheduledPage })));
 const HutsPage = lazy(() => import("@/features/huts/HutsPage.tsx").then((m) => ({ default: m.HutsPage })));
 
 type NavGroup = "General" | "Runtime" | "System" | "More";
@@ -466,12 +468,17 @@ function DemoActivityPane({ initialTab }: { initialTab: ActivityPill }) {
 /** W6.1 live: jobs and schedules from the server, then every session, service and job in full. */
 function LiveActivityPane({ initialTab }: { initialTab: "running" | "scheduled" }) {
   const { model, stop } = useLiveActivity();
+  const tasksEnabled = isTasksPluginEnabled();
   return (
     <>
       <W6ActivityView model={model} onStop={stop} initialPill={initialTab} />
       <W6More label="Sessions, services and every job" testId="w6-more-activity" open={initialTab === "scheduled"}>
         <Suspense fallback={null}>
-          <WorkingPage embedded initialTab={initialTab} />
+          {tasksEnabled ? (
+            <LazyPluginRouteView routeId={TASKS_ROUTE_IDS.working} params={{ tab: initialTab, embedded: "true" }} />
+          ) : (
+            <LazyScheduledPage embedded />
+          )}
         </Suspense>
       </W6More>
     </>

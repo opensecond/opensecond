@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Fact, ThreadSummary } from "@/api/types.ts";
 import { CastTile, EmptyState, Icon, Input, Textarea, useToast } from "@/design-system/index.ts";
+import { WorkHeader, type WorkHeaderTabOption } from "@/design-system/primitives/WorkHeader.tsx";
 import { WarmButton, WarmLabel, WarmPage, WarmSearchField, WarmSwitch } from "@/design-system/warm/Warm.tsx";
-import { W3_DEMO_MAYA, W3_DEMO_PEOPLE, W3_DEMO_PEOPLE_COUNT } from "@/features/goals/w3Demo.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { tryThreadRoute } from "@/features/chat/sidebar/sendToThread.ts";
+import { SunMoonToggle } from "@/features/shell/SunMoonToggle.tsx";
+import { isTasksPluginEnabled, navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
+import { W3_DEMO_MAYA, W3_DEMO_PEOPLE, W3_DEMO_PEOPLE_COUNT } from "./peopleDemo.ts";
+import "./people.css";
 
 interface RelatedThreadLink {
   key: string;
@@ -13,7 +17,6 @@ interface RelatedThreadLink {
   threadRoomId?: number;
   channelId?: number;
 }
-import { WorkHeader } from "@/features/goals/WorkHeader.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { PREVIEW_FACTS } from "@/features/phase4PreviewData.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -248,9 +251,24 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
     store.getState().selectRoom(1);
   };
 
+  const tasksEnabled = isTasksPluginEnabled();
+  const workTabs: WorkHeaderTabOption<"goals" | "people" | "review" | "memory">[] = [
+    ...(tasksEnabled ? [{ id: "goals" as const, label: "Goals" }] : []),
+    { id: "people", label: "People" },
+    ...(tasksEnabled ? [{ id: "review" as const, label: "Review" }] : []),
+    { id: "memory", label: "Memory" },
+  ];
+
   const header = (
     <WorkHeader
       active="people"
+      tabs={workTabs}
+      onTabChange={(tab) => {
+        if (tab === "memory") store.getState().navigate({ kind: "memory" });
+        else if (tab === "goals") navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.goals);
+        else if (tab === "review") navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.weekly);
+      }}
+      trailing={<SunMoonToggle />}
       action={
         <WarmButton
           size="sm"

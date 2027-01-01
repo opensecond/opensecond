@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon, cn, type TeammateRole } from "@/design-system/index.ts";
-import { HoldToConfirmButton } from "@/features/needsYou/HoldToConfirmButton.tsx";
-import { NeedsYouHeader } from "@/features/needsYou/NeedsYouHeader.tsx";
+import { HoldToConfirmButton } from "@/design-system/primitives/HoldToConfirmButton.tsx";
+import { NeedsYouHeader } from "@/design-system/primitives/NeedsYouHeader.tsx";
 import { isTypingTarget } from "./agentSurfaces.ts";
 
 const CARD_SHELL =

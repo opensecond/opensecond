@@ -15,7 +15,6 @@ import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
 import { isDirectDmRoom, roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspaceSpaces } from "@/features/shell/spaces.ts";
-import { isIssuesChannel } from "@/features/issues/issuesChannel.ts";
 import { useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ContextTabView } from "./ContextTabView.tsx";
@@ -144,7 +143,9 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const isDemo = isPreview && isRightSidebarDemo(demoVariant);
   const { state, threads: collectedThreads } = useRoomCollectedThreads(roomId, extraTasks, extraSessions, canonicalThreads, edits);
   const currentRoom = state?.rooms?.find((r) => r.id === roomId);
-  const isIssuesRoom = isIssuesChannel(currentRoom);
+  const isIssuesRoom = Boolean(
+    currentRoom && currentRoom.task == null && currentRoom.kind !== "direct" && currentRoom.name.trim().toLowerCase() === "issues",
+  );
   const effectiveScope: "room" | "issues" = isIssuesRoom ? "issues" : (scopeOverride ?? "room");
   const spaceIssues = useMemo(
     () =>

@@ -113,7 +113,7 @@ describe("WorkspaceHeader calm channel layout", () => {
     expect(localStorage.getItem("opensecond:appearance")).toBe("dark");
 
     // Away from a room the calm header keeps only the switch.
-    act(() => store.getState().navigate({ kind: "projects" }));
+    act(() => store.getState().navigate({ kind: "approvals" }));
     expect(within(screen.getByTestId("workspace-header-actions")).getByRole("switch", { name: "Evening" })).toBeInTheDocument();
     expect(within(screen.getByTestId("workspace-header-actions")).queryAllByRole("button")).toHaveLength(0);
   });
