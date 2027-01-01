@@ -32,6 +32,13 @@ import {
 } from "@/features/issues/ringsModel.ts";
 import { openRoomSidebarThread } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { ProviderGlyph, providerMarkKind } from "@/features/providers/ProviderGlyph.tsx";
+import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import {
+  DecoratedAvatarHost,
+  useAvatarDecorators,
+  type DesktopAvatarDecoratorContext,
+  type DesktopAvatarDecoratorEntry,
+} from "@/plugins/contributionSockets.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { castRoleFor } from "./castRole.ts";
 import { externalConnections, isStarred } from "./channels.ts";
@@ -313,6 +320,8 @@ function SidebarRow({
   row,
   ring,
   ringOpen,
+  avatarDecorators,
+  decoratorPopoverOpen,
   issuesFaces,
   issuesStates,
   selected,
@@ -320,11 +329,14 @@ function SidebarRow({
   menu,
   onOpen,
   onOpenRing,
+  onToggleDecoratorPopover,
   onReviewWaiting,
 }: {
   row: UnifiedRow;
   ring?: TeammateRingSummary;
   ringOpen: boolean;
+  avatarDecorators: readonly DesktopAvatarDecoratorEntry[];
+  decoratorPopoverOpen: boolean;
   issuesFaces?: readonly DesktopGroupFace[];
   issuesStates?: readonly RingIssueState[];
   selected: boolean;
@@ -332,11 +344,46 @@ function SidebarRow({
   menu: readonly MenuEntry[];
   onOpen: () => void;
   onOpenRing: (agentId: string, rect: DOMRect) => void;
+  onToggleDecoratorPopover: (rowKey: string) => void;
   onReviewWaiting: () => void;
 }) {
   const ago = relativeAgo(row.lastAt, now);
   const hasTeammateRing = row.face.kind === "teammate" && Boolean(row.agentId);
   const chatAria = row.subtitle ? `${row.label}: ${row.subtitle}` : row.label;
+  const decoratorCtx = useMemo<DesktopAvatarDecoratorContext | null>(() => {
+    if (avatarDecorators.length === 0) return null;
+    return {
+      roomId: row.room.id,
+      room: row.room,
+      agentId: row.agentId,
+      label: row.label,
+      surface: "sidebar",
+    };
+  }, [avatarDecorators.length, row.agentId, row.label, row.room]);
+
+  const baseAvatar =
+    hasTeammateRing && row.face.kind === "teammate" && row.agentId ? (
+      <TeammateFaceRing
+        role={row.face.role}
+        name={row.label}
+        ring={ring}
+        size="md"
+        interactive
+        expanded={ringOpen}
+        data-testid={`sidebar-row-ring-${row.room.id}`}
+        onClick={() => {
+          const btn = document.querySelector<HTMLElement>(`[data-testid="sidebar-row-ring-${row.room.id}"]`);
+          if (ring && ring.issues.length > 0 && btn) {
+            onOpenRing(row.agentId!, btn.getBoundingClientRect());
+          } else {
+            onOpen();
+          }
+        }}
+      />
+    ) : (
+      <RowFace face={row.face} issuesFaces={issuesFaces} issuesStates={issuesStates} />
+    );
+
   return (
     <ContextMenu aria-label={`${row.label} actions`} items={menu}>
       <div
@@ -346,7 +393,13 @@ function SidebarRow({
         data-working={row.working ? "true" : undefined}
         onClick={(e) => {
           const target = e.target as HTMLElement | null;
-          if (target?.closest?.("[data-ring-button='true']") || target?.closest?.("[data-waiting-button='true']")) return;
+          if (
+            target?.closest?.("[data-ring-button='true']") ||
+            target?.closest?.("[data-waiting-button='true']") ||
+            target?.closest?.("[data-avatar-decorator='true']")
+          ) {
+            return;
+          }
           onOpen();
         }}
         className={cn(
@@ -356,27 +409,16 @@ function SidebarRow({
             : "hover:bg-[var(--eh-nav-hover)]",
         )}
       >
-        {hasTeammateRing && row.face.kind === "teammate" && row.agentId ? (
-          <TeammateFaceRing
-            role={row.face.role}
-            name={row.label}
-            ring={ring}
-            size="md"
-            interactive
-            expanded={ringOpen}
-            data-testid={`sidebar-row-ring-${row.room.id}`}
-            onClick={() => {
-              const btn = document.querySelector<HTMLElement>(`[data-testid="sidebar-row-ring-${row.room.id}"]`);
-              if (ring && ring.issues.length > 0 && btn) {
-                onOpenRing(row.agentId!, btn.getBoundingClientRect());
-              } else {
-                onOpen();
-              }
-            }}
-          />
-        ) : (
-          <RowFace face={row.face} issuesFaces={issuesFaces} issuesStates={issuesStates} />
-        )}
+        <DecoratedAvatarHost
+          decorators={avatarDecorators}
+          context={decoratorCtx}
+          popoverOpen={decoratorPopoverOpen}
+          onTogglePopover={() => onToggleDecoratorPopover(row.key)}
+          onFallbackClick={onOpen}
+          testIdPrefix=""
+        >
+          {baseAvatar}
+        </DecoratedAvatarHost>
         <button
           type="button"
           data-chat-button="true"
@@ -524,6 +566,8 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const [allSpacesSelected, setAllSpacesSelected] = useState(false);
   const [quietBotsOpen, setQuietBotsOpen] = useState(false);
   const [finishedOpen, setFinishedOpen] = useState(false);
+  const [openDecoratorRowKey, setOpenDecoratorRowKey] = useState<string | null>(null);
+  const avatarDecorators = useAvatarDecorators();
   const [openRing, setOpenRing] = useState<{
     agentId: string;
     anchorRect: { top: number; left: number; right: number; bottom: number };
@@ -693,6 +737,8 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
       row={row}
       ring={row.agentId ? rings.get(row.agentId) : undefined}
       ringOpen={Boolean(openRing && row.agentId && openRing.agentId === row.agentId)}
+      avatarDecorators={avatarDecorators}
+      decoratorPopoverOpen={openDecoratorRowKey === row.key}
       issuesFaces={withIssues && row.face.kind === "issues" ? issuesFaces : undefined}
       issuesStates={withIssues && row.face.kind === "issues" ? issuesRingStates : undefined}
       now={now}
@@ -700,9 +746,11 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
       menu={menuFor(row.room)}
       onOpen={() => {
         setOpenRing(null);
+        setOpenDecoratorRowKey(null);
         store.getState().selectRoom(row.room.id);
       }}
       onOpenRing={handleOpenRing}
+      onToggleDecoratorPopover={(rowKey) => setOpenDecoratorRowKey((cur) => (cur === rowKey ? null : rowKey))}
       onReviewWaiting={() => store.getState().navigate({ kind: "needs" })}
     />
   );
@@ -915,6 +963,7 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
             </span>
           </button>
         )}
+        <PluginSlot slot="sidebar_section" context={{ route, activeSpaceId }} className="mt-1" />
       </nav>
 
       <div className="flex h-16 shrink-0 items-center gap-2 border-t border-[var(--eh-border-subtle)] px-3">

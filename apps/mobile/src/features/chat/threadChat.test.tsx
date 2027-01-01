@@ -1,8 +1,11 @@
+import { CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES, type RoomViewOverrideContribution } from "@opensecond/client-kernel";
 import { createRequire } from "node:module";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import type { Issue, OpenSecondState, PinnedMessage, ThreadMeta } from "@/api";
+import type { MobileRoomViewOverrideContext } from "@/plugins/contributions";
+import { mobileKernel } from "@/plugins/kernel";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
@@ -465,5 +468,51 @@ describe("an open thread's conversation", () => {
     (topBar().right as unknown as { onPress: () => void }).onPress();
     expect(setParams).toHaveBeenCalledWith({ room: 40 });
     expect(navigate).toHaveBeenCalledWith("Threads", { room: 40 });
+  });
+
+  it("mounts roomViewOverrides alternate body and header toggle on ChatScreen and passes slot contexts", () => {
+    const pluginId = "test-room-override";
+    mobileKernel.registerPlugin({
+      manifest: {
+        id: pluginId,
+        name: "Test Room Override",
+        version: "0.1.0",
+        description: "Supplies an alternate room body and header toggle",
+        platforms: ["mobile"],
+        capabilities: ["ui_slots"],
+      },
+      setup(ctx) {
+        const override: RoomViewOverrideContribution<MobileRoomViewOverrideContext, ReactNode> = {
+          id: "board-view",
+          defaultMode: "board",
+          modes: [
+            { id: "board", label: "Board" },
+            { id: "chat", label: "Chat" },
+          ],
+          matches: (c) => c.roomId === 40,
+          renderBody: (c, mode) => <section data-testid={`ext-room-body-${c.roomId}-${mode}`}>Extension Room Body</section>,
+          renderHeaderToggle: (_c, mode) => <button data-testid={`ext-room-toggle-${mode}`}>Toggle</button>,
+        };
+        ctx.registerContribution(CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES, "board-view", override, 100);
+      },
+    });
+    try {
+      const { html, pieces } = open({ threadValue: null, routeParams: { room: 40 } });
+      expect(html).toContain('data-testid="ext-room-body-40-board"');
+      expect(pieces).not.toContain("MessageList");
+      const bar = drawn<{ right: { kind: string; element?: ReactElement }; headerSlotContext?: Record<string, unknown> }>("ChatTopBar");
+      expect(bar.right.kind).toBe("custom");
+      expect(renderToStaticMarkup(bar.right.element!)).toContain('data-testid="ext-room-toggle-board"');
+      expect(bar.headerSlotContext).toMatchObject({ roomId: 40, isThread: false, isNewThread: false });
+      const composer = drawn<{ slotContext?: Record<string, unknown> }>("Composer");
+      expect(composer.slotContext).toMatchObject({ roomId: 40, isThread: false, isNewThread: false });
+    } finally {
+      mobileKernel.unregisterPlugin(pluginId);
+    }
+
+    // After unregistering, ChatScreen cleanly falls back to MessageList with standard Threads header button.
+    const { pieces: plainPieces } = open({ threadValue: null, routeParams: { room: 40 } });
+    expect(plainPieces).toContain("MessageList");
+    expect((topBar().right as unknown as { kind: string }).kind).toBe("threads");
   });
 });

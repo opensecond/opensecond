@@ -37,6 +37,8 @@ import { useWorkspaceSpaces } from "./spaces.ts";
 import { isIssuesChannel, issuesChannelSummary } from "@/features/issues/issuesChannel.ts";
 import { DesktopGroupAvatar, type DesktopGroupFace } from "@/features/issues/IssueIcons.tsx";
 import { useIssuesBoardStore, useIssuesRoomView } from "@/features/issues/issuesBoardStore.ts";
+import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { RoomOverrideHeaderToggle, useRoomViewOverride, useRoomViewOverrideMode } from "@/plugins/contributionSockets.tsx";
 
 export interface WorkspaceHeaderProps {
   isMac: boolean;
@@ -161,6 +163,22 @@ export function WorkspaceHeader({
   const activeUrl = useWorkspace((s) => s.activeUrl);
   const isIssuesRoom = isIssuesChannel(room);
   const issuesView = useIssuesRoomView(activeRoom);
+  const roomOverrideEntry = useRoomViewOverride(activeRoom, isRoom ? room : undefined);
+  const roomOverrideDefaultMode = roomOverrideEntry?.value.defaultMode ?? roomOverrideEntry?.value.modes?.[0]?.id ?? "default";
+  const [roomOverrideMode, setRoomOverrideMode] = useRoomViewOverrideMode(
+    activeRoom,
+    roomOverrideEntry?.value.id ?? null,
+    roomOverrideDefaultMode,
+  );
+  const roomOverrideToggle =
+    isRoom && roomOverrideEntry ? (
+      <RoomOverrideHeaderToggle
+        entry={roomOverrideEntry}
+        context={{ roomId: activeRoom, room }}
+        mode={roomOverrideMode}
+        onChangeMode={setRoomOverrideMode}
+      />
+    ) : null;
   const boardCounts = useIssuesBoardStore((s) => s.boardCountsBySpace[`${activeUrl}:${activeSpaceId}`]);
   const issuesBadge = useMemo(() => {
     if (!isIssuesRoom) return null;
@@ -476,6 +494,8 @@ export function WorkspaceHeader({
       <span className="flex-1" />
 
       <div data-testid="workspace-header-actions" className="eh-no-drag flex shrink-0 items-center gap-3.5">
+        {roomOverrideToggle}
+        {isRoom && <PluginSlot slot="chat_header_action" inline context={{ roomId: activeRoom, room }} />}
         {isRoom && isIssuesRoom ? (
           <>
             <div

@@ -24,9 +24,11 @@ import {
   type TextInputSelectionChangeEvent,
 } from "react-native";
 import * as RN from "react-native";
+import type { ClientKernel } from "@opensecond/client-kernel";
 import type { ScheduledMessageItem, SendOption } from "@opensecond/client-sync/scheduledAndGestures";
 import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
 import { inBackground } from "@/log";
+import { PluginSlot } from "@/plugins/PluginSlot";
 import { monoFont, useTheme } from "@/theme";
 import { ActionSheet, GlassPill, Icon, Text, castRoleFor, mentionTagColor, type IconName, type MentionChipRole } from "@/ui";
 import { appendSaid, busySendHint, composerActions, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
@@ -124,6 +126,10 @@ export interface ComposerProps {
   pendingPhotoUris?: readonly string[];
   /** Called after `pendingPhotoUris` have been handed to the upload pipeline. */
   onConsumedPendingPhotoUris?: () => void;
+  /** Optional context passed to `composer_action` extension slot plugins. */
+  slotContext?: Readonly<Record<string, unknown>>;
+  /** Optional client kernel override for testing. */
+  kernel?: ClientKernel;
 }
 
 /** What a running turn's composer does with a message, and its Stop. */
@@ -175,6 +181,8 @@ export function Composer({
   onOpenGallery,
   pendingPhotoUris,
   onConsumedPendingPhotoUris,
+  slotContext,
+  kernel,
 }: ComposerProps) {
   const { colors, scheme, spacing } = useTheme();
   const resolvedScheme: "light" | "dark" = scheme === "dark" ? "dark" : "light";
@@ -696,6 +704,9 @@ export function Composer({
               onPress={() => setAttaching(true)}
               disabled={disabled}
             />
+            {slotContext !== undefined || kernel !== undefined ? (
+              <PluginSlot slot="composer_action" kernel={kernel} context={slotContext} inline bare />
+            ) : null}
             <TextInput
               ref={assignInputRef}
               {...(mentionables && inputText.length > 0 ? { children: inlineMentionNodes } : { value: inputText })}

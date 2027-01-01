@@ -130,6 +130,7 @@ const {
   RootStack,
   chatScreenOptions,
   linking,
+  resolveLinkingStateFromPath,
 } = await import("./RootStack");
 renderToStaticMarkup(<RootStack />);
 
@@ -305,6 +306,41 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     expect(optionsOf(extensionRoute!, { routeId: "Focus" })).toEqual({ title: "Focus" });
     expect(optionsOf(extensionRoute!, { routeId: "Unregistered" })).toEqual({ title: "Unregistered" });
     expect(optionsOf(extensionRoute!, {})).toEqual({ title: "Extension" });
+  });
+
+  it("delegates unmatched cold-launch deep-link paths to ExtensionRoute with Tabs beneath via resolveLinkingStateFromPath", async () => {
+    const { createClientKernel } = await import("@opensecond/client-kernel");
+    const kernel = createClientKernel({ platform: "mobile" });
+    kernel.registerPlugin({
+      manifest: {
+        id: "tracker",
+        name: "Tracker",
+        version: "0.1.0",
+        description: "Test route alias plugin",
+        platforms: ["mobile"],
+        capabilities: ["routes"],
+        routes: [{ routeId: "TrackerDetail", title: "Tracker Detail", aliases: ["tracker/:slug"] }],
+      },
+    });
+
+    const extState = resolveLinkingStateFromPath("tracker/sprint-4", linking.config, kernel, getStateFromPath);
+    expect(extState?.routes).toEqual([
+      { name: "Tabs" },
+      {
+        name: "ExtensionRoute",
+        params: {
+          routeId: "TrackerDetail",
+          title: "Tracker Detail",
+          params: { slug: "sprint-4" },
+        },
+      },
+    ]);
+
+    // Built-in routes retain precedence and unmatched non-alias paths remain undefined.
+    const chatState = resolveLinkingStateFromPath("chat?room=9", linking.config, kernel, getStateFromPath);
+    expect(chatState?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
+    expect(resolveLinkingStateFromPath("unmatched/path", linking.config, kernel, getStateFromPath)).toBeUndefined();
+    expect(resolveLinkingStateFromPath("sso-callback?code=1", linking.config, kernel, getStateFromPath)).toBeUndefined();
   });
 
   it("removes all static imports of optional extension screens from RootStack.tsx", () => {

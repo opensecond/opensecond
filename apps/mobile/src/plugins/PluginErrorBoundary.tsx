@@ -8,7 +8,7 @@ export interface PluginErrorBoundaryProps {
   readonly slotId: string;
   readonly inline?: boolean;
   readonly onError?: (error: Error, info: ErrorInfo) => void;
-  readonly children: ReactNode;
+  readonly children?: ReactNode;
 }
 
 interface PluginErrorBoundaryState {

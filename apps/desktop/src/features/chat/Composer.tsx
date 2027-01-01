@@ -17,6 +17,7 @@ import { isHeicFile } from "@/features/fileViewer/heicClient.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { clearTeammateChatContext, useTeammateChatContext } from "@/features/teammates/teammateChatContext.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { ComposerAttachment, ReplyTarget } from "@/state/workspaceStore.ts";
 import type { ScheduledMessageItem } from "@opensecond/client-sync/scheduledAndGestures";
@@ -1049,6 +1050,7 @@ export function Composer({
               {attachButton}
               {!target && templatesButton}
               {!target && mentionButton}
+              {!target && roomId !== null && <PluginSlot slot="composer_action" inline context={{ roomId, roomName, isWorking, draft }} />}
               <span className="flex-1" />
               {roomId !== null && (
                 // At rest the toolbar is as quiet as W1 draws it; the model and context show while you write or point at it.

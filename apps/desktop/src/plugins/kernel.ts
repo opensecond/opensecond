@@ -73,7 +73,13 @@ import { desktopHealthSummaryStore } from "./health/healthSummaryCache.ts";
 import { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource } from "./hostHttp.ts";
 import { createDesktopHostUi } from "./hostUi.ts";
 import { desktopJisrStatusStore } from "./jisr/jisrSummaryCache.ts";
-import { markDesktopKernelBoundStore, notifyDesktopKernelChange, setDesktopKernel, setDesktopMessageBlockResolver } from "./kernelRef.ts";
+import {
+  getDesktopKernel,
+  markDesktopKernelBoundStore,
+  notifyDesktopKernelChange,
+  setDesktopKernel,
+  setDesktopMessageBlockResolver,
+} from "./kernelRef.ts";
 import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
 import { desktopPerceiveSummaryStore } from "./perceive/perceiveSummaryCache.ts";
 import type { PluginSlotComponentProps } from "./registry.ts";
@@ -343,8 +349,21 @@ function toSettingsPane(value: string | undefined): SettingsPane | undefined {
   return SETTINGS_PANES.has(value as SettingsPane) ? (value as SettingsPane) : undefined;
 }
 
+function toExtensionRouteParams(params?: Readonly<Record<string, unknown>>): Record<string, string> | undefined {
+  if (!params) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === "string") out[key] = value;
+    else if (typeof value === "number" || typeof value === "boolean") out[key] = String(value);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Creates a `HostNavigation` adapter mapping extension route and settings requests onto Desktop's store router. */
-export function createDesktopHostNavigation(getStore: () => StoreApi<WorkspaceState> | undefined): HostNavigation {
+export function createDesktopHostNavigation(
+  getStore: () => StoreApi<WorkspaceState> | undefined,
+  getKernel: () => ClientKernel | null = getDesktopKernel,
+): HostNavigation {
   const openSettings = (target: HostSettingsTarget): void => {
     if (target.section) {
       try {
@@ -405,6 +424,31 @@ export function createDesktopHostNavigation(getStore: () => StoreApi<WorkspaceSt
     }
     if (SIMPLE_ROUTE_KINDS.has(routeId as DesktopRoute["kind"])) {
       state.navigate({ kind: routeId } as DesktopRoute);
+      return;
+    }
+    const kernel = getKernel();
+    if (!kernel) return;
+    const isRegisteredExtensionRoute =
+      Boolean(kernel.resolveRoute(routeId)) ||
+      kernel.listPlugins().some((record) => record.enabled && (record.manifest.routes?.some((r) => r.routeId === routeId) ?? false));
+    if (isRegisteredExtensionRoute) {
+      const strParams = toExtensionRouteParams(params);
+      state.navigate({
+        kind: "extension",
+        routeId,
+        ...(strParams ? { params: strParams } : {}),
+      });
+      return;
+    }
+    const aliasMatch = typeof kernel.resolveRouteByAlias === "function" ? kernel.resolveRouteByAlias(routeId) : undefined;
+    if (aliasMatch) {
+      const extraParams = toExtensionRouteParams(params);
+      const merged = { ...aliasMatch.params, ...(extraParams ?? {}) };
+      state.navigate({
+        kind: "extension",
+        routeId: aliasMatch.routeId,
+        ...(Object.keys(merged).length > 0 ? { params: merged } : {}),
+      });
     }
   };
 
@@ -457,7 +501,11 @@ function ensureDesktopServices(kernel: ClientKernel, services?: Partial<DesktopS
   if (services?.navigation !== undefined || !kernel.hasService(HOST_NAVIGATION_TOKEN)) {
     kernel.registerService(
       HOST_NAVIGATION_TOKEN,
-      services?.navigation ?? createDesktopHostNavigation(() => kernel.getService(DESKTOP_STORE_TOKEN)),
+      services?.navigation ??
+        createDesktopHostNavigation(
+          () => kernel.getService(DESKTOP_STORE_TOKEN),
+          () => kernel,
+        ),
     );
   }
   if (services?.ui !== undefined || !kernel.hasService(HOST_UI_TOKEN)) {

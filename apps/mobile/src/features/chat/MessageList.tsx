@@ -1,3 +1,4 @@
+import type { ClientKernel } from "@opensecond/client-kernel";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import type { PullBackCheckMessage } from "@opensecond/client-sync/scheduledAndGestures";
 import * as Clipboard from "expo-clipboard";
@@ -36,6 +37,13 @@ import { deriveDonePillState } from "@opensecond/client-sync/chatMotions";
 import { daysFromToday, parseInstant, shortDate, weekdayClock } from "@/format/time";
 import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { inBackground } from "@/log";
+import {
+  matchMessageDecorators,
+  renderIsolatedContribution,
+  useMessageDecorators,
+  type MobileMessageDecoratorContext,
+  type MobileMessageDecoratorEntry,
+} from "@/plugins/contributions";
 import { OWN_LIVE_KEY, liveAgentKey, type TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
 import { MOTION, makeUpwardSettle, useTheme, type CastRole } from "@/theme";
@@ -303,6 +311,8 @@ export interface MessageListProps {
   onSendNow?: (messageId: number) => void;
   /** Talk-service queued messages waiting to be read in this thread. */
   threadQueuedItems?: readonly QueuedMessage[];
+  /** Optional client kernel override for testing. */
+  kernel?: ClientKernel;
 }
 
 /**
@@ -348,6 +358,7 @@ export function MessageList(props: MessageListProps) {
     insets,
   } = props;
   const { colors, spacing } = useTheme();
+  const messageDecorators = useMessageDecorators(props.kernel);
   const reduced = useReducedMotion();
   const warmLook = useWarmChat();
   const list = useRef<FlashListRef<MessageListItem>>(null);
@@ -906,6 +917,7 @@ export function MessageList(props: MessageListProps) {
     threadStatusFooter: propsThreadStatusFooter,
     onRetryStuck: propsOnRetryStuck,
     onSendNow: propsOnSendNow,
+    kernel: propsKernel,
   } = props;
   const resolvedThreadAgentName = propsThreadAgentName ?? agent?.name ?? noticer;
   const ownTypingState = typingStates[agent?.id ?? MAIN_AGENT_ID] ?? typingStates[OWN_LIVE_KEY] ?? null;
@@ -1042,6 +1054,8 @@ export function MessageList(props: MessageListProps) {
               queuedAgentName={resolvedThreadAgentName}
               queuedWorking={Boolean(active)}
               onSendNow={propsOnSendNow}
+              messageDecorators={messageDecorators}
+              kernel={propsKernel}
             />
           );
         }
@@ -1115,6 +1129,8 @@ export function MessageList(props: MessageListProps) {
       propsOnPullBack,
       propsChat,
       taskStatus,
+      messageDecorators,
+      propsKernel,
     ],
   );
 
@@ -1218,6 +1234,7 @@ export function MessageList(props: MessageListProps) {
       propsRooms,
       propsOpsReportsByMessage,
       propsServerUnreachable,
+      messageDecorators,
     }),
     [
       pinnedIds,
@@ -1231,6 +1248,7 @@ export function MessageList(props: MessageListProps) {
       propsRooms,
       propsOpsReportsByMessage,
       propsServerUnreachable,
+      messageDecorators,
     ],
   );
   const minIndexForVisible = visibleContentAnchor(holdingPosition, ephemeralHeadCount, opening ? 0 : items.length).minIndexForVisible;
@@ -1520,6 +1538,8 @@ const MessageRow = memo(function MessageRow({
   queuedAgentName,
   queuedWorking,
   onSendNow,
+  messageDecorators,
+  kernel,
 }: {
   msg: ChatMsg;
   stamp?: Date | null;
@@ -1575,6 +1595,8 @@ const MessageRow = memo(function MessageRow({
   queuedAgentName?: string;
   queuedWorking?: boolean;
   onSendNow?: (messageId: number) => void;
+  messageDecorators?: readonly MobileMessageDecoratorEntry[];
+  kernel?: ClientKernel;
 }) {
   const handleMenu = useCallback(() => onOpenMenu(msg), [onOpenMenu, msg]);
   const handleReply = useCallback(() => onReply(msg), [onReply, msg]);
@@ -1612,6 +1634,41 @@ const MessageRow = memo(function MessageRow({
     () => [{ gap: spacingXs }, msg.mine && !warmLook && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacingSm + 2)) }],
     [spacingXs, spacingSm, msg.mine, warmLook],
   );
+  const decoratorRowNodes = useMemo(() => {
+    if (!messageDecorators || messageDecorators.length === 0) return null;
+    const ctx: MobileMessageDecoratorContext = {
+      roomId: room,
+      messageId: msg.id,
+      message: msg,
+      text: msg.text,
+      mine: msg.mine,
+      event: msg.event,
+      at: msg.at,
+      blocks: visibleBlocks,
+      onLink,
+      onOpenThread,
+    };
+    const matched = matchMessageDecorators(messageDecorators, ctx);
+    if (matched.length === 0) return null;
+    const out: ReactNode[] = [];
+    for (const entry of matched) {
+      if (!entry.value.renderRow) continue;
+      const node = renderIsolatedContribution(entry.pluginId, `message-decorator-row:${entry.id}`, () => entry.value.renderRow!(ctx));
+      if (node !== null) out.push(node);
+    }
+    return out.length > 0 ? out : null;
+  }, [messageDecorators, room, msg, visibleBlocks, onLink, onOpenThread]);
+  if (decoratorRowNodes) {
+    const baseEnter = isEntering ? makeUpwardSettle(MOTION.settle, reduced) : undefined;
+    return (
+      <Animated.View entering={baseEnter}>
+        <View style={{ gap: spacingXs }}>
+          {stamp && <Stamp date={stamp} />}
+          {decoratorRowNodes}
+        </View>
+      </Animated.View>
+    );
+  }
   if (isThreadUpdate(msg)) {
     const baseEnter = isEntering ? makeUpwardSettle(MOTION.settle, reduced) : undefined;
     return (
@@ -1663,6 +1720,9 @@ const MessageRow = memo(function MessageRow({
       onReportAgainFromCard={onReportAgainFromCard}
       allMessages={allMessages}
       onPullBack={onPullBack}
+      roomId={room}
+      messageDecorators={messageDecorators}
+      kernel={kernel}
     />
   ) : (
     <AssistantBubble
@@ -1711,6 +1771,9 @@ const MessageRow = memo(function MessageRow({
       onOpenOpsReview={handleOpenOpsReview}
       onRetryOpsReport={handleRetryOps}
       onReportAgainFromCard={onReportAgainFromCard}
+      roomId={room}
+      messageDecorators={messageDecorators}
+      kernel={kernel}
     />
   );
   const baseEnter = isEntering ? makeUpwardSettle(msg.mine ? MOTION.base : MOTION.settle, reduced) : undefined;

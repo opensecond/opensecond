@@ -1,5 +1,6 @@
 import type { OpenSecondState } from "@/api/types.ts";
 import { COMPOSER_TEXT_MAX, LINK_SCHEME } from "@/api/wire.ts";
+import { getDesktopKernel } from "@/plugins/kernelRef.ts";
 
 export type SettingsPane =
   | "ember"
@@ -66,7 +67,9 @@ export type DesktopRoute =
   | { kind: "connect" }
   | { kind: "gallery" }
   /** Developer Mode's Lab: gate receipts, scoreboard, breakage queue and replay. */
-  | { kind: "lab" };
+  | { kind: "lab" }
+  /** Dynamic full-screen view registered by an extension via `ClientKernel`. */
+  | { kind: "extension"; routeId: string; params?: Record<string, string> };
 
 export type RouteKind = DesktopRoute["kind"];
 
@@ -195,6 +198,12 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
     phase: 4,
     summary: "Guided setup for your Home device, remote pairing, model provider, and mobile reach.",
   },
+  extension: {
+    kind: "extension",
+    label: "Extension",
+    phase: 4,
+    summary: "Dynamic view contributed by an installed extension.",
+  },
 };
 
 export function routeKey(route: DesktopRoute): string {
@@ -237,6 +246,11 @@ export function routeKey(route: DesktopRoute): string {
     case "settings":
       if (route.pane && (route.pluginId ?? route.agentId)) return `settings:${route.pane}:${route.pluginId ?? route.agentId}`;
       return route.pane ? `settings:${route.pane}` : "settings";
+    case "extension": {
+      const entries = route.params ? Object.entries(route.params).sort(([a], [b]) => a.localeCompare(b)) : [];
+      const suffix = entries.length > 0 ? `:${entries.map(([k, v]) => `${k}=${v}`).join("&")}` : "";
+      return `extension:${route.routeId}${suffix}`;
+    }
     default:
       return route.kind;
   }
@@ -268,6 +282,17 @@ export function routeTitle(route: DesktopRoute, state?: OpenSecondState | null):
   }
   if (route.kind === "settings" && route.pane === "connections") {
     return "Connections";
+  }
+  if (route.kind === "extension") {
+    const k = getDesktopKernel();
+    return (
+      k?.resolveRoute(route.routeId)?.declaration.title ??
+      k
+        ?.listPlugins()
+        .find((e) => e.enabled && e.manifest.routes?.some((r) => r.routeId === route.routeId))
+        ?.manifest.routes?.find((r) => r.routeId === route.routeId)?.title ??
+      (route.routeId || PHASE_ROUTE_META.extension.label)
+    );
   }
   return PHASE_ROUTE_META[route.kind].label;
 }
@@ -368,6 +393,21 @@ function normalizeDeepLinkPluginId(raw: string | undefined): string | undefined 
   return cleaned || undefined;
 }
 
+function resolveExtensionAliasDeepLink(rawUrl: string): ParsedDeepLink | null {
+  const kernel = getDesktopKernel();
+  if (!kernel || typeof kernel.resolveRouteByAlias !== "function") return null;
+  const match = kernel.resolveRouteByAlias(rawUrl);
+  if (!match) return null;
+  const params = Object.keys(match.params).length > 0 ? { ...match.params } : undefined;
+  return {
+    route: {
+      kind: "extension",
+      routeId: match.routeId,
+      ...(params ? { params } : {}),
+    },
+  };
+}
+
 /** Parses `opensecond://...` deep links matching `docs/desktop-parity-matrix.md` across all 20+ desktop routes. */
 export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
   if (!rawUrl || !rawUrl.toLowerCase().startsWith(LINK_SCHEME)) return null;
@@ -385,7 +425,7 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
     .map((s) => s.trim())
     .filter(Boolean);
 
-  if (segments.length > 2) return null;
+  if (segments.length > 2) return resolveExtensionAliasDeepLink(withoutHash);
 
   switch (host) {
     case "chat": {
@@ -538,6 +578,6 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
       return slug ? { route: { kind: "connections" }, importTeammate: slug } : null;
     }
     default:
-      return null;
+      return resolveExtensionAliasDeepLink(withoutHash);
   }
 }

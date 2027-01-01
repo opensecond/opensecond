@@ -8,7 +8,14 @@ import { OWN_LIVE_KEY, liveAgentKey } from "@/state/liveStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import type { FailedOutgoing } from "@/state/workspaceStore.ts";
+import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import {
+  RoomOverrideHeaderToggle,
+  safeContributionCall,
+  useRoomViewOverride,
+  useRoomViewOverrideMode,
+} from "@/plugins/contributionSockets.tsx";
 import { clearFirstChat, isFirstChat } from "@/features/onboarding/firstChat.ts";
 import { agentDmRoomId, isDirectDmRoom, roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { TaskSplitPane } from "@/features/workStrip/TaskSplitPane.tsx";
@@ -150,6 +157,35 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
   const room = state?.rooms?.find((r) => r.id === roomId) ?? state?.rooms?.[0];
   const issuesRoom = isIssuesChannel(room);
   const issuesView = useIssuesRoomView(roomId);
+  const roomOverrideEntry = useRoomViewOverride(roomId, room);
+  const roomOverrideDefaultMode = roomOverrideEntry?.value.defaultMode ?? roomOverrideEntry?.value.modes?.[0]?.id ?? "default";
+  const [roomOverrideMode, setRoomOverrideMode] = useRoomViewOverrideMode(
+    roomId,
+    roomOverrideEntry?.value.id ?? null,
+    roomOverrideDefaultMode,
+  );
+  const roomOverrideBody = useMemo(() => {
+    if (!roomOverrideEntry) return null;
+    const rendered = safeContributionCall(() => roomOverrideEntry.value.renderBody({ roomId, room }, roomOverrideMode));
+    return rendered === false ? null : rendered;
+  }, [room, roomId, roomOverrideEntry, roomOverrideMode]);
+  const standaloneOverrideToggle =
+    !sidebarHosted &&
+    roomOverrideEntry &&
+    (roomOverrideEntry.value.renderHeaderToggle || (roomOverrideEntry.value.modes?.length ?? 0) > 1) ? (
+      <div
+        data-testid={`room-override-standalone-header-${roomOverrideEntry.value.id}`}
+        className="flex shrink-0 items-center justify-end border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] px-4 py-2"
+      >
+        <RoomOverrideHeaderToggle
+          entry={roomOverrideEntry}
+          context={{ roomId, room }}
+          mode={roomOverrideMode}
+          onChangeMode={setRoomOverrideMode}
+          compact
+        />
+      </div>
+    ) : null;
   const enteringUnread = useWorkspace((s) =>
     s.enteringRoomUnread?.roomId === roomId ? s.enteringRoomUnread.count : (s.state?.rooms?.find((r) => r.id === roomId)?.unread ?? 0),
   );
@@ -433,7 +469,21 @@ export function ChatRoomView({ roomId, isMac, onOpenExternal }: ChatRoomViewProp
 
   const body = (
     <ReportSplitPane onOpenExternal={onOpenExternal}>
-      {issuesRoom && issuesView === "board" ? (
+      {standaloneOverrideToggle}
+      {roomOverrideEntry && roomOverrideBody !== null ? (
+        <div
+          data-testid={`room-override-body-${roomOverrideEntry.value.id}`}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--eh-bg)]"
+        >
+          <PluginErrorBoundary
+            pluginId={roomOverrideEntry.pluginId}
+            pluginName={roomOverrideEntry.pluginId}
+            slotId={`room-override:${roomOverrideEntry.value.id}`}
+          >
+            {roomOverrideBody}
+          </PluginErrorBoundary>
+        </div>
+      ) : issuesRoom && issuesView === "board" ? (
         <Suspense
           fallback={
             <div className="flex flex-1 items-center justify-center bg-[var(--eh-bg)] text-body text-[var(--eh-text-faint)]">

@@ -1,6 +1,6 @@
 import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
 import type { MemoryAttributionItem } from "@opensecond/client-sync/mentionsAndActions";
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, IncidentReportBlock, MessageRef } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import {
@@ -46,6 +46,14 @@ import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBloc
 import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
 import { IssueEmblem } from "@/features/issues/IssueIcons.tsx";
 import { linkedIssueIdOf } from "@/features/issues/issuesChannel.ts";
+import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
+import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import {
+  safeContributionCall,
+  safeContributionMatch,
+  useMessageDecorators,
+  type DesktopMessageDecoratorContext,
+} from "@/plugins/contributionSockets.tsx";
 
 const LazyMessageBlocks = lazy(() => import("./MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 const LazyOpsReportReceiptPill = lazy(() => import("./OpsReportReceiptPill.tsx").then((m) => ({ default: m.OpsReportReceiptPill })));
@@ -221,6 +229,67 @@ export function MessageBubble({
     const agent = roomAgent(t.room, rooms ?? [], agents);
     return agent ? castRoleFor(agent) : authorRole;
   };
+
+  const messageDecorators = useMessageDecorators();
+  const { decoratedEventRow, decoratedFooterNode } = useMemo(() => {
+    if (messageDecorators.length === 0) return { decoratedEventRow: null, decoratedFooterNode: null };
+    const ctx: DesktopMessageDecoratorContext = { message, roomId, isPinned, isHighlighted, authorLabel, isDirectDm };
+    const matched = messageDecorators.filter((e) => safeContributionMatch(e.value, ctx));
+    if (matched.length === 0) return { decoratedEventRow: null, decoratedFooterNode: null };
+    for (const entry of matched) {
+      if (!entry.value.renderRow) continue;
+      const node = safeContributionCall(() => entry.value.renderRow!(ctx));
+      if (node !== null && node !== false) return { decoratedEventRow: { entry, node }, decoratedFooterNode: null };
+    }
+    const items: React.ReactNode[] = [];
+    for (const entry of matched) {
+      if (!entry.value.renderFooter) continue;
+      const node = safeContributionCall(() => entry.value.renderFooter!(ctx));
+      if (node !== null && node !== false) {
+        items.push(
+          <PluginErrorBoundary
+            key={`${entry.pluginId}:${entry.id}`}
+            pluginId={entry.pluginId}
+            pluginName={entry.pluginId}
+            slotId={`message-footer:${entry.id}`}
+          >
+            {node}
+          </PluginErrorBoundary>,
+        );
+      }
+    }
+    const footer =
+      items.length > 0 ? (
+        <div
+          data-testid={`message-decorator-footer-${message.id}`}
+          className={cn("flex flex-col gap-1 pt-0.5", message.mine && "items-end")}
+        >
+          {items}
+        </div>
+      ) : null;
+    return { decoratedEventRow: null, decoratedFooterNode: footer };
+  }, [authorLabel, isDirectDm, isHighlighted, isPinned, message, messageDecorators, roomId]);
+
+  if (decoratedEventRow) {
+    return (
+      <div
+        data-message-id={message.id}
+        data-testid={`message-decorator-row-${message.id}`}
+        className={cn(
+          "flex w-full items-center justify-center rounded-[var(--eh-radius-md)]",
+          isHighlighted && "bg-[var(--eh-selected-bg)] px-2 ring-2 ring-[var(--eh-text)]",
+        )}
+      >
+        <PluginErrorBoundary
+          pluginId={decoratedEventRow.entry.pluginId}
+          pluginName={decoratedEventRow.entry.pluginId}
+          slotId={`message-row:${decoratedEventRow.entry.id}`}
+        >
+          {decoratedEventRow.node}
+        </PluginErrorBoundary>
+      </div>
+    );
+  }
 
   const groupBlock = getGroupEventBlock(message);
   if (groupBlock) {
@@ -583,6 +652,7 @@ export function MessageBubble({
           <span>Pull back</span>
         </button>
       )}
+      <PluginSlot slot="chat_message_action" inline context={{ message, roomId, isPinned }} />
       <DropdownMenu
         align={message.mine ? "end" : "start"}
         items={buildMenuItems()}
@@ -657,6 +727,7 @@ export function MessageBubble({
             </div>
           )}
           {opsReceiptPill}
+          {decoratedFooterNode}
           {statusBadges}
 
           {quietActions}
@@ -831,6 +902,7 @@ export function MessageBubble({
               <QuickReplies replies={message.suggestedReplies} onPick={onQuickReply} />
             ) : null}
             {opsReceiptPill}
+            {decoratedFooterNode}
           </div>
 
           <div className="-ml-1.5 contents">{quietActions}</div>

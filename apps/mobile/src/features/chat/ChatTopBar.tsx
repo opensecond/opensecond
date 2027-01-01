@@ -1,15 +1,18 @@
+import type { ClientKernel } from "@opensecond/client-kernel";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
+import { PluginSlot } from "@/plugins/PluginSlot";
 import { useTheme } from "@/theme";
 import { ActionSheet, FloatingTopBar, GlassCircle, GlassPill, Icon, Text } from "@/ui";
 import type { ChatHeaderLeftState, ChatMenuItem } from "./chatHeader";
 import { ThreadsGlyph } from "./ThreadGlyphs";
 
-/** The circle at the right: the room's Threads with their status, the `# issues` Board/Chat toggle, a thread menu, or an empty spacer to keep the capsule centered. */
+/** The circle at the right: the room's Threads with their status, the `# issues` Board/Chat toggle, a custom override toggle, a thread menu, or an empty spacer to keep the capsule centered. */
 export type ChatTopBarRight =
   | { kind: "threads"; tone: "waiting" | "working" | "idle"; onPress: () => void }
   | { kind: "issuesToggle"; mode: "board" | "chat"; onPress: () => void }
+  | { kind: "custom"; element: ReactNode }
   /** `waiting`: a sun dot, as something behind the menu waits on you. */
   | { kind: "menu"; waiting: boolean }
   | { kind: "none" };
@@ -32,6 +35,10 @@ export interface ChatTopBarProps {
   onMenu: (id: ChatMenuItem["id"]) => void;
   /** How far under the bar the room pins more (its connection and pinned bars): the veil holds behind them too. */
   below?: number;
+  /** Optional context passed to `chat_header_action` extension slot plugins. */
+  headerSlotContext?: Readonly<Record<string, unknown>>;
+  /** Optional client kernel override for testing. */
+  kernel?: ClientKernel;
 }
 
 /**
@@ -39,8 +46,41 @@ export interface ChatTopBarProps {
  * room's title capsule in the middle, and at the right its Threads, whose glyph wears a dot: amber while a thread waits on
  * you, blue while one works. Inside a thread the right circle is that thread's own menu.
  */
-export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuOpen, onMenuOpen, onMenu, below }: ChatTopBarProps) {
+export function ChatTopBar({
+  left,
+  onBack,
+  onBackLong,
+  title,
+  right,
+  menu,
+  menuOpen,
+  onMenuOpen,
+  onMenu,
+  below,
+  headerSlotContext,
+  kernel,
+}: ChatTopBarProps) {
   const { colors, warm } = useTheme();
+  const rightControl =
+    right.kind === "threads" ? (
+      <GlassCircle testID="chat-threads" label={THREADS_LABEL[right.tone]} onPress={right.onPress}>
+        <ThreadsGlyph tone={right.tone} />
+      </GlassCircle>
+    ) : right.kind === "issuesToggle" ? (
+      <GlassCircle
+        testID="issues-view-toggle"
+        label={right.mode === "board" ? "Open issues chat" : "Open issues board"}
+        onPress={right.onPress}
+      >
+        {right.mode === "board" ? <Icon name="chatbubble-outline" size={20} color={colors.text} /> : <BoardToggleGlyph />}
+      </GlassCircle>
+    ) : right.kind === "custom" ? (
+      right.element
+    ) : right.kind === "menu" ? (
+      <GlassCircle testID="chat-menu" icon="ellipsis-horizontal" label="Thread menu" dot={right.waiting} onPress={() => onMenuOpen(true)} />
+    ) : (
+      <View style={{ width: warm.circle, height: warm.circle }} />
+    );
   return (
     <>
       <FloatingTopBar
@@ -49,29 +89,10 @@ export function ChatTopBar({ left, onBack, onBackLong, title, right, menu, menuO
         left={<BackCircle state={left} onPress={onBack} onLongPress={left.kind === "rooms" ? onBackLong : undefined} />}
         center={title}
         right={
-          right.kind === "threads" ? (
-            <GlassCircle testID="chat-threads" label={THREADS_LABEL[right.tone]} onPress={right.onPress}>
-              <ThreadsGlyph tone={right.tone} />
-            </GlassCircle>
-          ) : right.kind === "issuesToggle" ? (
-            <GlassCircle
-              testID="issues-view-toggle"
-              label={right.mode === "board" ? "Open issues chat" : "Open issues board"}
-              onPress={right.onPress}
-            >
-              {right.mode === "board" ? <Icon name="chatbubble-outline" size={20} color={colors.text} /> : <BoardToggleGlyph />}
-            </GlassCircle>
-          ) : right.kind === "menu" ? (
-            <GlassCircle
-              testID="chat-menu"
-              icon="ellipsis-horizontal"
-              label="Thread menu"
-              dot={right.waiting}
-              onPress={() => onMenuOpen(true)}
-            />
-          ) : (
-            <View style={{ width: warm.circle, height: warm.circle }} />
-          )
+          <View style={styles.rightCluster}>
+            <PluginSlot slot="chat_header_action" kernel={kernel} context={headerSlotContext} inline bare />
+            {rightControl}
+          </View>
         }
       />
       <ActionSheet
@@ -144,6 +165,7 @@ function BackCircle({ state, onPress, onLongPress }: { state: ChatHeaderLeftStat
 
 const styles = StyleSheet.create({
   fill: { flex: 1, alignItems: "center", justifyContent: "center" },
+  rightCluster: { flexDirection: "row", alignItems: "center", gap: 6 },
   pressed: { opacity: 0.6 },
   badge: {
     position: "absolute",
