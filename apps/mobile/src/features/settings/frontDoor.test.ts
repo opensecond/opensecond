@@ -46,4 +46,11 @@ describe("Settings' front door", () => {
     expect(row("notifications").subtitle).toBe("4 channels customized");
     expect(row("apps").to).toEqual({ screen: "Apps" });
   });
+
+  it("hides the About You & Memory row when the memory plugin is disabled", () => {
+    const disabled = keys(frontDoorSections(now(), { homeDeviceName: null, customRooms: 0, memoryEnabled: false }));
+    expect(disabled).not.toContain("about-you");
+    expect(disabled).toContain("privacy");
+    expect(disabled).toContain("sharing");
+  });
 });

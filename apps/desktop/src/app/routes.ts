@@ -30,8 +30,6 @@ export type DesktopRoute =
   | { kind: "approval"; approvalId: number; agentId?: string }
   | { kind: "people" }
   | { kind: "person"; personId: string }
-  /** Work › Memory: what OpenSecond knows, what waits for a check, and the habits it is trying (W3.4). */
-  | { kind: "memory" }
   /** Every teammate, what each one knows and may do, and adding one (W4.2). */
   | { kind: "teammates" }
   /** Apps › one app's setup: what it may do and its sign-in (W7.2); `ai`, `gmail`, `chrome` and `whatsapp` have their own flows (W8). */
@@ -48,11 +46,8 @@ export type DesktopRoute =
   | { kind: "nodeDetails"; roomId: number }
   | { kind: "settings"; pane?: SettingsPane; pluginId?: string; agentId?: string }
   | { kind: "connections" }
-  | { kind: "onboarding" }
   | { kind: "connect" }
   | { kind: "gallery" }
-  /** Developer Mode's Lab: gate receipts, scoreboard, breakage queue and replay. */
-  | { kind: "lab" }
   /** Dynamic full-screen view registered by an extension via `ClientKernel`. */
   | { kind: "extension"; routeId: string; params?: Record<string, string> };
 
@@ -80,12 +75,6 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
     summary: "Local background service, remote device pairing, and credentials vault.",
   },
   gallery: { kind: "gallery", label: "Design System", phase: 1, summary: "Live design tokens and primitive component gallery." },
-  lab: {
-    kind: "lab",
-    label: "Lab",
-    phase: 4,
-    summary: "Developer Mode: the math behind each gate, the scoreboard, labels and a 7-day replay.",
-  },
   approvals: { kind: "approvals", label: "Approvals", phase: 3, summary: "Pending and past action approval requests across agents." },
   approval: {
     kind: "approval",
@@ -95,7 +84,6 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
   },
   people: { kind: "people", label: "People", phase: 4, summary: "Searchable directory of people, 'now' cards, linked chats, and facts." },
   person: { kind: "person", label: "People", phase: 4, summary: "Shared context, recent rooms, and remembered facts." },
-  memory: { kind: "memory", label: "Memory", phase: 4, summary: "What OpenSecond knows, what waits for a check, and what it is learning." },
   teammates: { kind: "teammates", label: "Teammates", phase: 4, summary: "Who works with you, what each one knows, and what it may do." },
   appConnect: { kind: "appConnect", label: "Connect", phase: 4, summary: "What an app may do, and signing in to it." },
   appAccounts: { kind: "appAccounts", label: "Accounts", phase: 4, summary: "Apps used from several accounts, and AI plan usage." },
@@ -132,12 +120,6 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
     label: "Apps",
     phase: 4,
     summary: "Everything your assistant can reach, and what it may do there.",
-  },
-  onboarding: {
-    kind: "onboarding",
-    label: "Setup Wizard",
-    phase: 4,
-    summary: "Guided setup for your Home device, remote pairing, model provider, and mobile reach.",
   },
   extension: {
     kind: "extension",
@@ -391,8 +373,6 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
       return { route: { kind: "room", roomId: 1 } };
     case "people":
       return { route: { kind: "people" } };
-    case "memory":
-      return { route: { kind: "memory" } };
     case "teammates":
     case "agents":
       return { route: { kind: "teammates" } };
@@ -429,15 +409,10 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
       const id = parsePositiveInt(segments[0]) ?? 1;
       return { route: { kind: "nodeDetails", roomId: id } };
     }
-    case "onboarding":
-    case "setup":
-      return { route: { kind: "onboarding" } };
     case "connect":
       return { route: { kind: "connect" } };
     case "gallery":
       return { route: { kind: "gallery" } };
-    case "lab":
-      return { route: { kind: "lab" } };
     case "import": {
       // opensecond://import/teammate/<slug>: the website's Import. It carries the teammate's name and nothing else.
       if (segments[0]?.toLowerCase() !== "teammate") return null;

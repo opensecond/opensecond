@@ -51,6 +51,7 @@ use opensecond_db::{
     AgentStore, EventStore, FileStore, MessageBlockStore, MessageRefStore, MessageStore,
     MessageTraceStore, QueuedMessageStore, RoomStore, SettingStore, SuggestedReplyStore,
 };
+use opensecond_plugin_memory::LearningService;
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -64,7 +65,6 @@ pub use types::{
 
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::activity::ActivityLog;
-use crate::services::learning::LearningService;
 use crate::services::live::LiveHub;
 use crate::services::private::PrivatePaths;
 use crate::services::push::PushService;

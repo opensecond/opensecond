@@ -8,10 +8,11 @@
 
 use opensecond_core::memory::facts::origin;
 use opensecond_core::memory::learning::TrialJudge;
+use opensecond_plugin_memory::facts::{ProjectChange, SetFact, SetPerson};
+use opensecond_plugin_memory::{FactError, FactService, LearningService};
 use serde_json::Value;
 
 use super::{Action, ActionContext, ActionError, Body};
-use crate::services::facts::{FactError, ProjectChange, SetFact, SetPerson};
 
 /// A fact change refused (a category that isn't one, an id that isn't a fact) or failed.
 fn fact_error(error: FactError) -> ActionError {
@@ -21,15 +22,13 @@ fn fact_error(error: FactError) -> ActionError {
     }
 }
 
-fn require_facts(ctx: &ActionContext) -> Result<&crate::services::facts::FactService, ActionError> {
+fn require_facts(ctx: &ActionContext) -> Result<&FactService, ActionError> {
     ctx.app
         .facts()
         .ok_or_else(|| ActionError::refused("Memory plugin is not available."))
 }
 
-fn require_learning(
-    ctx: &ActionContext,
-) -> Result<&crate::services::learning::LearningService, ActionError> {
+fn require_learning(ctx: &ActionContext) -> Result<&LearningService, ActionError> {
     ctx.app
         .learning()
         .ok_or_else(|| ActionError::refused("Memory plugin is not available."))

@@ -11,12 +11,15 @@ use opensecond_plugin_calls::{
 };
 use opensecond_plugin_hands::mac::MacService;
 use opensecond_plugin_hands::{BrowserService, HandsService};
+use opensecond_plugin_memory::{FactService, LearningService};
+use opensecond_plugin_theme::{PluginThemeStorage, THEME_PLUGIN_ID, ThemeService};
 use opensecond_plugin_voice::{PluginVoiceStorage, VOICE_PLUGIN_ID, VoiceParts, VoiceService};
 use tokio_util::sync::CancellationToken;
 
 use super::AppState;
 use super::deps::{Dependencies, PersonalDependencies};
 use super::kernels::{Inner, KernelMemoryExportNotes, KernelMemoryToolHost};
+use super::plugin_bridges::{KernelThemeLogSink, build_fact_service, build_learning_service};
 use super::plugin_bridges_w23::{
     KernelCallRecorder, KernelCallsHostBridge, KernelVoiceHostBridge, plugin_store_handle,
 };
@@ -58,7 +61,6 @@ use crate::services::scheduled_messages::{CompositePeriodicTick, ScheduledMessag
 use crate::services::secret_links::{SecretLinkParts, SecretLinkService};
 use crate::services::settings_build::BuildService;
 use crate::services::talk::{Assistant, TalkParts, TalkService};
-use crate::services::theme::ThemeService;
 use crate::services::threads::ThreadService;
 use crate::services::uploads::UploadService;
 use crate::services::wake::{WakeParts, WakeService};
@@ -133,7 +135,7 @@ pub(super) struct UiServices {
     pub(super) routines_plugin: Option<opensecond_plugin_routines::RoutinesPlugin>,
     pub(super) notes_plugin: Option<opensecond_plugin_notes::NotesPlugin>,
     pub(super) memory_plugin: Option<opensecond_plugin_memory::MemoryPlugin>,
-    pub(super) learning: crate::services::learning::LearningService,
+    pub(super) learning: LearningService,
     pub(super) assistant_weak: Weak<dyn Assistant>,
     pub(super) node_service: NodeService,
     pub(super) live_activities: LiveActivityService,
@@ -146,7 +148,7 @@ pub(super) struct TalkAndMemory {
     pub(super) agent_conversations: AgentConversations,
     pub(super) scheduled: ScheduledService,
     pub(super) scheduled_messages: ScheduledMessagesService,
-    pub(super) facts: crate::services::facts::FactService,
+    pub(super) facts: FactService,
     pub(super) briefings: Option<opensecond_plugin_briefings::BriefingsPlugin>,
     pub(super) recall: opensecond_plugin_memory::RecallService,
     pub(super) memory_tool_host: Arc<KernelMemoryToolHost>,
@@ -594,12 +596,16 @@ fn build_display_and_push(
     .with_turn_log(db.turn_usage());
     let display = DisplayService::new(db.settings(), db.log(), Arc::clone(clock))
         .with_task_plans(deps.task_plans);
-    let theme = f
-        .plugins
-        .has_plugin(opensecond_plugin_theme::THEME_PLUGIN_ID)
-        .then(|| {
-            crate::services::theme::build_theme_service(db.settings(), db.log(), Arc::clone(clock))
-        });
+    let theme = f.plugins.has_plugin(THEME_PLUGIN_ID).then(|| {
+        let store = plugin_store_handle(db, THEME_PLUGIN_ID);
+        ThemeService::new(
+            Arc::new(PluginThemeStorage::new(
+                store,
+                Arc::new(KernelThemeLogSink(db.log())),
+            )),
+            Arc::clone(clock),
+        )
+    });
     let ember_name = EmberNameService::new(db.settings(), db.log(), Arc::clone(clock));
     let agent_permissions = AgentPermissionsService::new(
         db.settings(),
@@ -688,12 +694,7 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
             opensecond_plugin_memory::MEMORY_PLUGIN_ID,
         )
         .cloned();
-    let learning = crate::services::learning::build_learning_service(
-        db.corrections(),
-        db.settings(),
-        db.conversation(),
-        Arc::clone(clock),
-    );
+    let learning = build_learning_service(db, Arc::clone(clock));
     let assistant_weak = Arc::downgrade(&deps.assistant);
     let node_service =
         NodeService::with_family(db, Arc::clone(clock), Arc::clone(&f.family_membership));
@@ -837,8 +838,8 @@ fn build_talk_and_memory(
 ) -> TalkAndMemory {
     let tw = build_talk_and_wake(db, f, ui, deps);
     let clock = &deps.clock;
-    let facts = crate::services::facts::build_fact_service(
-        crate::services::facts::FactService::folder_beside(db.path()),
+    let facts = build_fact_service(
+        FactService::folder_beside(db.path()),
         Arc::clone(clock),
         db.events(),
         ui.memory_plugin.as_ref(),

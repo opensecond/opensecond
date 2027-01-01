@@ -3,11 +3,12 @@
 
 use opensecond_core::agents::Agent;
 use opensecond_core::memory::facts::Fact;
+use opensecond_plugin_memory::FactError;
+use opensecond_plugin_memory::facts::{ProjectChange, SetFact};
 use serde::{Deserialize, Serialize};
 
 use super::agent_set::calling_agent;
 use super::{NoArgs, Tool, ToolContext, ToolError, ToolOutput};
-use crate::services::facts::{FactError, ProjectChange, SetFact};
 
 /// A fact refused (its text for the agent) or failed.
 fn fact_error(error: FactError) -> ToolError {

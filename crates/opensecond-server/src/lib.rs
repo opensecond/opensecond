@@ -287,8 +287,10 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             tokio::spawn(mp.keep_ticking(services::meeting_prep::TICK, state.stopping().clone()))
         });
     let indexing = state
-        .recall()
-        .cloned()
+        .plugins()
+        .is_plugin_enabled("memory")
+        .then(|| state.recall().cloned())
+        .flatten()
         .map(|recall| tokio::spawn(recall.keep_indexing(RECALL_EVERY, state.stopping().clone())));
     let reviewing = state
         .plugins()
@@ -937,15 +939,10 @@ fn assistant(
             db.rooms(),
             Arc::clone(clock),
         )
-        .with_rules(services::learning::build_learning_service(
-            db.corrections(),
-            db.settings(),
-            db.conversation(),
-            Arc::clone(clock),
-        ))
+        .with_rules(app::build_learning_service(db, Arc::clone(clock)))
         .with_profile(services::profile::build_profile_service(
-            services::facts::build_fact_service(
-                services::facts::FactService::folder_beside(db.path()),
+            app::build_fact_service(
+                opensecond_plugin_memory::FactService::folder_beside(db.path()),
                 Arc::clone(clock),
                 db.events(),
                 None,

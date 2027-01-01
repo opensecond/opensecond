@@ -263,9 +263,17 @@ async fn the_owner_keeps_a_rule_on_trial_before_the_review() {
     assert_eq!(page.lessons.len(), 1);
     assert_eq!(page.lessons[0].text, "Story reels run at least 60 seconds.");
     let db = Database::connect(&app.url).await.unwrap();
+    let mem_store = opensecond_plugin_sdk::PluginStoreHandle::new(std::sync::Arc::new(
+        opensecond_server::plugins::DbPluginStorage::new(
+            db.plugin_store(opensecond_plugin_memory::MEMORY_PLUGIN_ID)
+                .unwrap(),
+        ),
+    ));
+    let corrections =
+        opensecond_plugin_memory::PluginCorrectionStorage::from_plugin_store(mem_store);
     assert_eq!(
-        db.corrections().trial_end(1).await.unwrap(),
-        Some(opensecond_db::TrialEnd::Kept(Some(
+        corrections.trial_end(1).await.unwrap(),
+        Some(opensecond_plugin_memory::TrialEnd::Kept(Some(
             page.lessons[0].id.get()
         )))
     );

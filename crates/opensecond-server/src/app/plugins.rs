@@ -33,9 +33,10 @@ use opensecond_plugin_voice::VoiceService;
 use super::build::{Foundation, TalkAndMemory, UiServices};
 use super::deps::Dependencies;
 use super::plugin_bridges::{
-    KernelCalendarActivity, KernelCloudCalendar, KernelFamilyHost, KernelFamilyTheme,
-    KernelHealthActivity, KernelNoteRecall, KernelRoutineControl, KernelRoutineEvents,
-    KernelRoutineSignals, SyncedRoutineStorage,
+    KernelCalendarActivity, KernelCloudCalendar, KernelEnabledPluginCheck, KernelFamilyHost,
+    KernelFamilyTheme, KernelHealthActivity, KernelLabPluginStoreProvider, KernelLabWakeCounter,
+    KernelNoteRecall, KernelRoutineControl, KernelRoutineEvents, KernelRoutineSignals,
+    SyncedRoutineStorage,
 };
 use super::plugin_bridges_w23::{
     GuardDesk, GuardGate, KernelBrowserGateControl, KernelCloudVmStateNotifier,
@@ -142,6 +143,9 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) {
             opensecond_plugin_onboarding::ONBOARDING_PLUGIN_ID,
         )
     {
+        plugin.bind_enabled_plugins(Arc::new(KernelEnabledPluginCheck::new(
+            &ctx.foundation.plugins,
+        )));
         services.insert(OnboardingNotifierHandle::new(Arc::new(plugin.clone())));
     }
     if let Some(plugin) = ctx
@@ -400,9 +404,18 @@ fn bind_ops_and_host_plugins(ctx: &BindContext<'_>, services: &mut PluginService
         .plugins
         .plugin_as::<opensecond_plugin_lab::LabPlugin>(opensecond_plugin_lab::LAB_PLUGIN_ID)
     {
-        plugin.bind_service(crate::services::lab::build_lab_service(
-            db.lab(),
+        let storage = Arc::new(opensecond_plugin_lab::PluginLabStorage::new(
+            plugin_store_handle(db, opensecond_plugin_lab::LAB_PLUGIN_ID),
+            Arc::new(KernelLabPluginStoreProvider(db.clone())),
+            Arc::new(KernelLabWakeCounter {
+                log: db.log(),
+                quiet_line: crate::services::talk::QUIET_TURN_LINE,
+            }),
+        ));
+        plugin.bind_service(opensecond_plugin_lab::LabService::new(
+            storage,
             Arc::clone(clock),
+            crate::services::talk::QUIET_TURN_LINE,
         ));
     }
     if let Some(plugin) = f
@@ -793,5 +806,30 @@ impl super::AppState {
     #[must_use]
     pub fn chrome(&self) -> Option<&ChromeService> {
         self.inner.plugins.service::<ChromeService>()
+    }
+
+    /// The facts: the context folder, when the Memory plugin is registered.
+    #[must_use]
+    pub fn facts(&self) -> Option<&opensecond_plugin_memory::FactService> {
+        self.inner
+            .plugins
+            .service::<opensecond_plugin_memory::FactService>()
+    }
+
+    /// The corrections, standing rules, trial rules and the chat log, when the Memory plugin is
+    /// registered.
+    #[must_use]
+    pub fn learning(&self) -> Option<&opensecond_plugin_memory::LearningService> {
+        self.inner
+            .plugins
+            .service::<opensecond_plugin_memory::LearningService>()
+    }
+
+    /// The theme choice, when the Theme plugin is registered.
+    #[must_use]
+    pub fn theme(&self) -> Option<&opensecond_plugin_theme::ThemeService> {
+        self.inner
+            .plugins
+            .service::<opensecond_plugin_theme::ThemeService>()
     }
 }

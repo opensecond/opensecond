@@ -17,17 +17,15 @@ use opensecond_core::messaging::voice::VoiceNote;
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
 use opensecond_db::{ConversationStore, IndexBatch, RecallStore, ScopeStore, TranscriptOffset};
-use opensecond_plugin_memory::MemoryPlugin;
 pub use opensecond_plugin_memory::{
     EMBED_MARK, EmbedError, Embedder, Forgotten, HttpEmbedder, HttpRecallReranker, MAX_PER_PASS,
     MemoryStorageError, NoEmbedder, NoReranker, RECALL_EVERY, RecallError, RecallIndexBatch,
     RecallParts, RecallReranker, RecallService, RecallStorage, RecallTaskLineRecord,
     RecallTaskRecord, RecallTranscriptOffset, RerankedText, SLICE_BYTES, SaidRecord,
 };
+use opensecond_plugin_memory::{FactService, MemoryPlugin};
 use opensecond_plugin_messaging::{MessagingPlugin, PluginVoiceNoteStorage};
 use opensecond_plugin_notes::{NoteService, NotesPlugin};
-
-use crate::services::facts::FactService;
 
 /// Read-only notes source consumed by [`RecallService`] to index quick notes and diary entries
 /// without depending on legacy Core `NoteStore`.

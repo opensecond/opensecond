@@ -345,7 +345,11 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn chrome_summary(&self) -> BoxFuture<'_, Result<Vec<HostChromeProfile>, String>> {
         Box::pin(async move {
-            let Some(chrome) = self.app().and_then(|app| app.chrome().cloned()) else {
+            let Some(chrome) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("hands"))
+                .and_then(|app| app.chrome().cloned())
+            else {
                 return Ok(Vec::new());
             };
             Ok(chrome
@@ -366,7 +370,11 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn chrome_disconnect(&self, profile: i64) -> BoxFuture<'_, Result<bool, String>> {
         Box::pin(async move {
-            let Some(chrome) = self.app().and_then(|app| app.chrome().cloned()) else {
+            let Some(chrome) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("hands"))
+                .and_then(|app| app.chrome().cloned())
+            else {
                 return Ok(false);
             };
             chrome.disconnect(profile).await.map_err(|e| e.to_string())
@@ -379,14 +387,20 @@ impl ConnectionHost for KernelConnectionHost {
         task: Option<i64>,
     ) -> BoxFuture<'a, Option<i64>> {
         Box::pin(async move {
-            let app = self.app()?;
+            let app = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("hands"))?;
             app.chrome()?.connection_profile(said, task).await
         })
     }
 
     fn mac_health(&self) -> BoxFuture<'_, HostMacHealth> {
         Box::pin(async move {
-            let Some(mac) = self.app().and_then(|app| app.mac().cloned()) else {
+            let Some(mac) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("hands"))
+                .and_then(|app| app.mac().cloned())
+            else {
                 return HostMacHealth::NotSetUp;
             };
             match mac.helper().health().await {
@@ -399,14 +413,20 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn gmail_error<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move {
-            let app = self.app()?;
+            let app = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("messaging"))?;
             app.messaging()?.gmail().state(account).await.error
         })
     }
 
     fn slack_saved_workspaces(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async move {
-            let Some(messaging) = self.app().and_then(|app| app.messaging().cloned()) else {
+            let Some(messaging) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("messaging"))
+                .and_then(|app| app.messaging().cloned())
+            else {
                 return Vec::new();
             };
             messaging.slack().saved_workspaces().await
@@ -415,7 +435,11 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn whatsapp_connection(&self) -> BoxFuture<'_, HostWhatsAppConnection> {
         Box::pin(async move {
-            let Some(messaging) = self.app().and_then(|app| app.messaging().cloned()) else {
+            let Some(messaging) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("messaging"))
+                .and_then(|app| app.messaging().cloned())
+            else {
                 return HostWhatsAppConnection::default();
             };
             let w = messaging.whatsapp().connection().await;

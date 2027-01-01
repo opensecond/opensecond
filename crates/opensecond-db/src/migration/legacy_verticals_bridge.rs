@@ -1,7 +1,8 @@
 //! One-time, per-plugin idempotent lossless migration copying rows and settings from legacy Core
 //! vertical tables and settings keys into plugin-owned `plugin_*` tables and namespaced plugin
-//! settings across Wave 1 (`notes`, `calendar`, `health`, `family`, `routines`) and Wave 2/3
-//! (`hands`, `provisioning`, `calls`, `voice`, `messaging`).
+//! settings across Wave 1 (`notes`, `calendar`, `health`, `family`, `routines`), Wave 2/3
+//! (`hands`, `provisioning`, `calls`, `voice`, `messaging`), and Wave 4/5 (`lab`, `memory`,
+//! `theme`).
 //!
 //! Invoked by `PluginRegistry` immediately after a built-in plugin applies its migrations (or
 //! initializes, for settings-only plugins like `provisioning`), both at `PluginRegistry::boot`
@@ -43,6 +44,14 @@ pub(crate) const VOICE_MIGRATED_KEY: &str = "plugin:voice:legacy_migrated";
 /// Setting key recorded once legacy messaging tables and settings have been copied into
 /// `plugin_messaging_*` and `plugin:messaging:*` settings.
 pub(crate) const MESSAGING_MIGRATED_KEY: &str = "plugin:messaging:legacy_migrated";
+/// Setting key recorded once legacy `lab_labels` rows have been copied into `plugin_lab_labels`.
+pub(crate) const LAB_MIGRATED_KEY: &str = "plugin:lab:legacy_migrated";
+/// Setting key recorded once legacy `corrections` rows and `lessons` setting have been copied into
+/// `plugin_memory_corrections` and `plugin:memory:lessons`.
+pub(crate) const MEMORY_MIGRATED_KEY: &str = "plugin:memory:legacy_migrated";
+/// Setting key recorded once legacy `theme` and `theme:*` settings have been copied into
+/// `plugin:theme:*` settings.
+pub(crate) const THEME_MIGRATED_KEY: &str = "plugin:theme:legacy_migrated";
 
 /// Summary returned by [`crate::Database::migrate_legacy_verticals_to_plugin_tables`] and
 /// [`crate::Database::migrate_legacy_provisioning_settings`].
@@ -552,6 +561,101 @@ async fn migrate_messaging(conn: &DatabaseConnection) -> Result<VerticalOutcome,
     Ok(VerticalOutcome::Migrated(rows_copied))
 }
 
+async fn migrate_lab(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, LAB_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    if !table_exists(conn, "plugin_lab_labels").await? {
+        return Ok(VerticalOutcome::TablesAbsent);
+    }
+
+    let txn = begin_write(conn).await?;
+    let rows_copied = copy_if_both_exist(
+        &txn,
+        "lab_labels",
+        "plugin_lab_labels",
+        "INSERT OR IGNORE INTO plugin_lab_labels (receipt_id, verdict, note, labeled_at)
+        SELECT receipt_id, verdict, note, labeled_at FROM lab_labels",
+    )
+    .await?;
+
+    stamp_migrated(&txn, LAB_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
+async fn migrate_memory(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, MEMORY_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    if !table_exists(conn, "plugin_memory_corrections").await? {
+        return Ok(VerticalOutcome::TablesAbsent);
+    }
+
+    let txn = begin_write(conn).await?;
+    let mut rows_copied = copy_if_both_exist(
+        &txn,
+        "corrections",
+        "plugin_memory_corrections",
+        "INSERT OR IGNORE INTO plugin_memory_corrections (
+            id, at, said, wrong, lesson, source, trial, trial_by, trial_at,
+            rule, lesson_to_owner, triaged
+        )
+        SELECT
+            id, at, said, wrong, lesson, source, trial, trial_by, trial_at,
+            rule, lesson_to_owner, triaged
+        FROM corrections",
+    )
+    .await?;
+
+    if table_exists(&txn, "settings").await? {
+        let res = txn
+            .execute_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "INSERT OR IGNORE INTO settings (key, value)
+                SELECT 'plugin:memory:' || key, value
+                FROM settings
+                WHERE key = 'lessons'"
+                    .to_owned(),
+            ))
+            .await?;
+        rows_copied += res.rows_affected();
+    }
+
+    stamp_migrated(&txn, MEMORY_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
+async fn migrate_theme(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, THEME_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    if !table_exists(conn, "plugin_theme_changes").await? {
+        return Ok(VerticalOutcome::TablesAbsent);
+    }
+
+    let txn = begin_write(conn).await?;
+    let mut rows_copied = 0_u64;
+    if table_exists(&txn, "settings").await? {
+        let res = txn
+            .execute_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "INSERT OR IGNORE INTO settings (key, value)
+                SELECT 'plugin:theme:' || key, value
+                FROM settings
+                WHERE key = 'theme' OR key LIKE 'theme:%'"
+                    .to_owned(),
+            ))
+            .await?;
+        rows_copied += res.rows_affected();
+    }
+
+    stamp_migrated(&txn, THEME_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
 async fn migrate_provisioning(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
     if is_marked_migrated(conn, PROVISIONING_MIGRATED_KEY).await? {
         return Ok(VerticalOutcome::AlreadyMigrated);
@@ -598,8 +702,9 @@ fn record_outcome(
 }
 
 /// Copies any existing rows and settings from legacy Core vertical tables into plugin-owned
-/// tables and namespaced settings for all 9 table-backed verticals (`notes`, `calendar`,
-/// `health`, `family`, `routines`, `hands`, `calls`, `voice`, `messaging`).
+/// tables and namespaced settings for all 12 table-backed verticals (`notes`, `calendar`,
+/// `health`, `family`, `routines`, `hands`, `calls`, `voice`, `messaging`, `lab`, `memory`,
+/// `theme`).
 ///
 /// Each vertical runs in its own atomic `BEGIN IMMEDIATE` transaction guarded by its own
 /// `plugin:<id>:legacy_migrated` marker and target-table existence check.
@@ -621,6 +726,9 @@ pub(crate) async fn migrate_legacy_verticals_to_plugin_tables(
     record_outcome(&mut report, "calls", migrate_calls(conn).await?);
     record_outcome(&mut report, "voice", migrate_voice(conn).await?);
     record_outcome(&mut report, "messaging", migrate_messaging(conn).await?);
+    record_outcome(&mut report, "lab", migrate_lab(conn).await?);
+    record_outcome(&mut report, "memory", migrate_memory(conn).await?);
+    record_outcome(&mut report, "theme", migrate_theme(conn).await?);
 
     Ok(report)
 }
@@ -680,7 +788,7 @@ mod tests {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "creates all 9 table-backed vertical plugin schemas for end-to-end migration verification"
+        reason = "creates all 12 table-backed vertical plugin schemas for end-to-end migration verification"
     )]
     async fn create_all_plugin_tables(conn: &DatabaseConnection) {
         exec_all(
@@ -867,13 +975,41 @@ mod tests {
                     reply_to TEXT,
                     room INTEGER
                 )",
+                "CREATE TABLE plugin_lab_labels (
+                    receipt_id TEXT PRIMARY KEY NOT NULL,
+                    verdict TEXT NOT NULL,
+                    note TEXT,
+                    labeled_at INTEGER NOT NULL
+                )",
+                "CREATE TABLE plugin_memory_corrections (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    at INTEGER NOT NULL,
+                    said TEXT NOT NULL,
+                    wrong TEXT NOT NULL,
+                    lesson TEXT,
+                    source TEXT NOT NULL,
+                    trial TEXT,
+                    trial_by TEXT,
+                    trial_at INTEGER,
+                    rule INTEGER,
+                    lesson_to_owner TEXT,
+                    triaged TEXT
+                )",
+                "CREATE TABLE plugin_theme_changes (
+                    change_id TEXT PRIMARY KEY NOT NULL,
+                    preset TEXT NOT NULL,
+                    appearance TEXT NOT NULL,
+                    accent TEXT,
+                    source TEXT NOT NULL,
+                    created_at_secs INTEGER NOT NULL
+                )",
             ],
         )
         .await;
     }
 
     #[tokio::test]
-    async fn zero_plugin_boot_skips_all_ten_verticals_without_stamping_markers() {
+    async fn zero_plugin_boot_skips_all_thirteen_verticals_without_stamping_markers() {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&conn, None).await.unwrap();
 
@@ -895,6 +1031,9 @@ mod tests {
                 "calls",
                 "voice",
                 "messaging",
+                "lab",
+                "memory",
+                "theme",
             ]
         );
 
@@ -909,6 +1048,9 @@ mod tests {
             CALLS_MIGRATED_KEY,
             VOICE_MIGRATED_KEY,
             MESSAGING_MIGRATED_KEY,
+            LAB_MIGRATED_KEY,
+            MEMORY_MIGRATED_KEY,
+            THEME_MIGRATED_KEY,
         ] {
             let marker = scalar_str(
                 &conn,
@@ -922,9 +1064,9 @@ mod tests {
     #[tokio::test]
     #[expect(
         clippy::too_many_lines,
-        reason = "seeds and verifies lossless copy across all 10 verticals and idempotency"
+        reason = "seeds and verifies lossless copy across all 13 verticals and idempotency"
     )]
-    async fn migrates_all_ten_verticals_losslessly_and_is_idempotent() {
+    async fn migrates_all_thirteen_verticals_losslessly_and_is_idempotent() {
         let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         conn.execute_unprepared("PRAGMA foreign_keys = ON;")
             .await
@@ -972,7 +1114,10 @@ mod tests {
                     ('slackPending', '{}'),
                     ('slackSent', '{}'),
                     ('context', '{\"at\":\"2026-10-20T10:00:00Z\"}'),
-                    ('mailAt', '\"2026-10-20T10:00:00Z\"')",
+                    ('mailAt', '\"2026-10-20T10:00:00Z\"'),
+                    ('lessons', '[{\"id\":1,\"text\":\"Check first\",\"at\":\"2026-10-20T10:00:00Z\"}]'),
+                    ('theme', '{\"preset\":\"green\",\"appearance\":\"dark\"}'),
+                    ('theme:sam', '{\"preset\":\"blue\",\"appearance\":\"light\"}')",
                 "INSERT INTO calendar_days (day, id, event, seen)
                  VALUES ('2026-10-20', 'e-1', '{\"title\":\"Standup\"}', 1000),
                         ('2026-10-21', 'e-2', '{\"title\":\"Review\"}', 1100)",
@@ -1033,14 +1178,24 @@ mod tests {
                  VALUES ('group123@example.com', 'm-1', 'Alex', 'Alex', 'Friday?', 1000, 0, 1, 0)",
                 "INSERT INTO wa_sent (id, chat, name, at, text, msg, reply_to, room)
                  VALUES (1, 'group123@example.com', 'Book Club', 1200, 'Yes!', 'm-2', 'm-1', 1)",
+                "INSERT INTO lab_labels (receipt_id, verdict, note, labeled_at)
+                 VALUES ('perceive:d-1', 'right', 'solid call', 1500)",
+                "INSERT INTO corrections (
+                    id, at, said, wrong, lesson, source, trial, trial_by, trial_at,
+                    rule, lesson_to_owner, triaged
+                 )
+                 VALUES (
+                    1, 1000, 'check first', 'guessed', 'Always check first.', 'assistant',
+                    'kept', 'owner', 2000, 1, 'I check first now.', 'correction'
+                 )",
             ],
         )
         .await;
 
-        // 2. Create all 9 table-backed plugin target schemas.
+        // 2. Create all 12 table-backed plugin target schemas.
         create_all_plugin_tables(&conn).await;
 
-        // 3. First run copies all 9 table-backed verticals + provisioning losslessly.
+        // 3. First run copies all 12 table-backed verticals + provisioning losslessly.
         let first = migrate_legacy_verticals_to_plugin_tables(&conn)
             .await
             .unwrap();
@@ -1056,6 +1211,9 @@ mod tests {
                 "calls",
                 "voice",
                 "messaging",
+                "lab",
+                "memory",
+                "theme",
             ]
         );
         assert_eq!(first.already_migrated_plugins, Vec::<String>::new());
@@ -1066,8 +1224,12 @@ mod tests {
         //   calls: 1 call + 1 line + 1 hint = 3
         //   voice: 1 setting = 1
         //   messaging: 6 table rows + 13 settings = 19
-        // Total = 48
-        assert_eq!(first.rows_copied, 48);
+        // Wave 4/5 table-backed:
+        //   lab: 1 lab_label = 1
+        //   memory: 1 correction + 1 lessons setting = 2
+        //   theme: 2 settings (theme, theme:sam) = 2
+        // Total = 53
+        assert_eq!(first.rows_copied, 53);
 
         // Provisioning runs explicitly on plugin init (2 settings: provisioningRuns + cloudVms).
         let prov_first = migrate_legacy_provisioning_settings(&conn).await.unwrap();
@@ -1234,6 +1396,79 @@ mod tests {
             );
         }
 
+        // Verify Wave 4/5 Lab, Memory, and Theme rows & settings.
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT verdict FROM plugin_lab_labels WHERE receipt_id = 'perceive:d-1'"
+            )
+            .await
+            .as_deref(),
+            Some("right")
+        );
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT note FROM plugin_lab_labels WHERE receipt_id = 'perceive:d-1'"
+            )
+            .await
+            .as_deref(),
+            Some("solid call")
+        );
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT labeled_at FROM plugin_lab_labels WHERE receipt_id = 'perceive:d-1'"
+            )
+            .await,
+            1500
+        );
+        assert_eq!(
+            scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_memory_corrections").await,
+            1
+        );
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT triaged FROM plugin_memory_corrections WHERE id = 1"
+            )
+            .await
+            .as_deref(),
+            Some("correction")
+        );
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT lesson_to_owner FROM plugin_memory_corrections WHERE id = 1"
+            )
+            .await
+            .as_deref(),
+            Some("I check first now.")
+        );
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT rule FROM plugin_memory_corrections WHERE id = 1"
+            )
+            .await,
+            1
+        );
+        for key in [
+            "plugin:memory:lessons",
+            "plugin:theme:theme",
+            "plugin:theme:theme:sam",
+        ] {
+            assert!(
+                scalar_str(
+                    &conn,
+                    &format!("SELECT value FROM settings WHERE key = '{key}'")
+                )
+                .await
+                .is_some(),
+                "missing migrated setting {key}"
+            );
+        }
+
         // Legacy tables are preserved intact (never dropped).
         for table in [
             "notes",
@@ -1251,6 +1486,8 @@ mod tests {
             "wa_chats",
             "wa_msgs",
             "wa_sent",
+            "lab_labels",
+            "corrections",
         ] {
             assert!(
                 scalar_i64(&conn, &format!("SELECT COUNT(*) FROM {table}")).await >= 1,
@@ -1258,7 +1495,7 @@ mod tests {
             );
         }
 
-        // 4. Second run is an idempotent zero-cost no-op across all 10 verticals.
+        // 4. Second run is an idempotent zero-cost no-op across all 13 verticals.
         let second = migrate_legacy_verticals_to_plugin_tables(&conn)
             .await
             .unwrap();
@@ -1277,6 +1514,9 @@ mod tests {
                 "calls",
                 "voice",
                 "messaging",
+                "lab",
+                "memory",
+                "theme",
             ]
         );
 
@@ -1328,14 +1568,18 @@ mod tests {
                 "calls",
                 "voice",
                 "messaging",
+                "lab",
+                "memory",
+                "theme",
             ]
         );
         assert_eq!(first.rows_copied, 1);
 
-        // Later dynamically enabling `routines` and `voice` migrates only those two.
+        // Later dynamically enabling `routines`, `voice`, and `theme` migrates only those three.
         exec_all(
             &conn,
             &[
+                "INSERT INTO settings (key, value) VALUES ('theme', '{\"preset\":\"paper\"}')",
                 "CREATE TABLE plugin_routines_kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
                 "CREATE TABLE plugin_voice_sessions (
                     session_id TEXT PRIMARY KEY NOT NULL,
@@ -1345,6 +1589,14 @@ mod tests {
                     summary TEXT,
                     created_at_secs INTEGER NOT NULL
                 )",
+                "CREATE TABLE plugin_theme_changes (
+                    change_id TEXT PRIMARY KEY NOT NULL,
+                    preset TEXT NOT NULL,
+                    appearance TEXT NOT NULL,
+                    accent TEXT,
+                    source TEXT NOT NULL,
+                    created_at_secs INTEGER NOT NULL
+                )",
             ],
         )
         .await;
@@ -1352,7 +1604,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(second.already_migrated_plugins, vec!["notes"]);
-        assert_eq!(second.migrated_plugins, vec!["routines", "voice"]);
+        assert_eq!(second.migrated_plugins, vec!["routines", "voice", "theme"]);
         assert_eq!(
             second.absent_plugins,
             vec![
@@ -1361,9 +1613,11 @@ mod tests {
                 "family",
                 "hands",
                 "calls",
-                "messaging"
+                "messaging",
+                "lab",
+                "memory",
             ]
         );
-        assert_eq!(second.rows_copied, 2);
+        assert_eq!(second.rows_copied, 3);
     }
 }

@@ -54,7 +54,9 @@ const dynamicScreenFiles = new Map<string, string>([
   ["Diary", "../../node_modules/@opensecond/ext-diary/dist/mobile/DiaryScreen.js"],
   ["QuickNote", "../../node_modules/@opensecond/ext-diary/dist/mobile/QuickNoteScreen.js"],
 ]);
-for (const [, names, path] of source("./RootStack.tsx").matchAll(/import \{ ([^}]*Screen[^}]*) \} from "@\/(features\/[^"]+)";/g)) {
+for (const [, names, path] of source("./RootStack.tsx").matchAll(
+  /import \{ ([^}]*Screen[^}]*) \} from "@\/((?:features|plugins)\/[^"]+)";/g,
+)) {
   const module: Record<string, { screen: string }> = {};
   for (const name of names!.split(",").map((n) => n.trim())) {
     module[name] = { screen: name };
@@ -78,7 +80,6 @@ vi.doMock("@react-navigation/native-stack", () => ({
 }));
 vi.doMock("@/config", () => ({ linkSchemes: [] }));
 vi.doMock("@/config/account", () => ({ accountConfig: null }));
-vi.doMock("@/features/aboutYou/facts", () => ({ aboutYouTitle: "About you" }));
 vi.doMock("@/features/settings/entries", () => ({ groupName: {} }));
 vi.doMock("@/features/account/onboardingGate", () => ({ shouldShowSignIn: () => false }));
 vi.doMock("@/plugins", () => ({
@@ -329,7 +330,7 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
   });
 
   it("removes all static imports of optional extension screens from RootStack.tsx", () => {
-    expect(source("./RootStack.tsx")).not.toMatch(/@\/features\/(?:focus|diary|cloudVm|browser|tasks|issues|needsYou|liveWork)\b/);
+    expect(source("./RootStack.tsx")).not.toMatch(/@\/features\/(?:focus|diary|cloudVm|browser|tasks|issues|needsYou|liveWork|aboutYou)\b/);
     for (const removed of [
       "IssueDetail",
       "OlderIssues",

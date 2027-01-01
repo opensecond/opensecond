@@ -34,6 +34,7 @@ pub(crate) mod connection_policy;
 pub(crate) mod connection_state;
 pub(crate) mod connector_request;
 pub(crate) mod connector_routing_rule;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod correction;
 pub(crate) mod dependency_link;
 pub(crate) mod device;
@@ -61,7 +62,6 @@ pub(crate) mod import_run;
 pub(crate) mod import_schema;
 pub(crate) mod import_table;
 pub(crate) mod inbound_mcp_client;
-pub(crate) mod lab_label;
 pub(crate) mod latest_build;
 pub(crate) mod live_activity;
 pub(crate) mod live_activity_start_token;

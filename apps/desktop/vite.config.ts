@@ -238,6 +238,7 @@ export default defineConfig({
           if (/[\\/]@opensecond[\\/]ext-cloud-vm[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-cloud-vm-desktop";
           if (/[\\/]@opensecond[\\/]ext-diary[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-diary-desktop";
           if (/[\\/]@opensecond[\\/]ext-browser[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-browser-desktop";
+          if (/[\\/]@opensecond[\\/]ext-lab[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-lab-desktop";
           if (
             /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]desktop[\\/]/.test(id) ||
             /[\\/]src[\\/]plugins[\\/]tasks[\\/]desktopHostBridge\.tsx$/.test(id)

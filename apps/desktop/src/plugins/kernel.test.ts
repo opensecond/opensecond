@@ -25,6 +25,9 @@ import { BROWSER_PAGE_ROUTE_ID, BROWSER_PLUGIN_ID } from "./browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "./calendar/index.ts";
 import { CLOUD_VM_PLUGIN_ID } from "./cloudVm/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "./diary/index.ts";
+import { LAB_PAGE_ROUTE_ID } from "./lab/index.ts";
+import { MEMORY_PAGE_ROUTE_ID } from "./memory/index.ts";
+import { ONBOARDING_PAGE_ROUTE_ID } from "./onboarding/index.ts";
 import {
   DESKTOP_PERF_TOKEN,
   DESKTOP_STORE_TOKEN,
@@ -287,7 +290,7 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("registers host SDK tokens, all 17 default built-in extensions, work_strip contribution, and event error accounting", async () => {
+  it("registers host SDK tokens, all 18 default built-in extensions, work_strip contribution, and event error accounting", async () => {
     const perf = createClientPerfBuffer({ capacity: 16 });
     const kernel = createDesktopKernel({ services: { perf } });
 
@@ -309,6 +312,7 @@ describe("desktop client kernel lifecycle", () => {
       "calendar",
       "cloud-vm",
       "diary",
+      "lab",
       "compact",
       "onboarding",
       "routines",
@@ -325,14 +329,13 @@ describe("desktop client kernel lifecycle", () => {
     expect(kernel.resolveSlots("command_palette").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "focus:focus-commands:80",
     ]);
-    // Before lazy slot activation, only eager extensions (focus, memory) expose slots.
+    // Before lazy slot activation, only the eager focus extension exposes slots.
     expect(kernel.resolveSlots("settings_panel").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "focus:focus-settings:60",
-      "memory:memory-settings:60",
     ]);
-    expect(kernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
-      "memory:memory-sidebar:45",
-    ]);
+    expect(kernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual(
+      [],
+    );
 
     await kernel.activateForEvent("onSlot:settings_panel");
 
@@ -563,13 +566,12 @@ describe("desktop client kernel lifecycle", () => {
   it("lazily activates built-in extensions by slot/route event, syncs server enablement, and preserves slot overrides", async () => {
     const kernel = createDesktopKernel();
 
-    // Eager core extensions activate immediately; lazy extensions remain pending until triggered.
-    for (const eagerId of ["focus", "memory"] as const) {
-      expect(kernel.isPluginActivated(eagerId)).toBe(true);
-    }
+    // Eager focus activates immediately; all other built-in extensions remain lazy until triggered.
+    expect(kernel.isPluginActivated("focus")).toBe(true);
     for (const lazyId of [
       "health",
       "briefings",
+      "memory",
       "perceive",
       "wake",
       "jisr",
@@ -578,6 +580,7 @@ describe("desktop client kernel lifecycle", () => {
       "calendar",
       "cloud-vm",
       "diary",
+      "lab",
       "compact",
       "onboarding",
       "routines",
@@ -609,6 +612,7 @@ describe("desktop client kernel lifecycle", () => {
       makeDesc("calendar", true),
       makeDesc("cloud-vm", true),
       makeDesc("diary", true),
+      makeDesc("lab", true),
       makeDesc("health", true),
       makeDesc("briefings", true),
       makeDesc("perceive", false),
@@ -634,12 +638,14 @@ describe("desktop client kernel lifecycle", () => {
       ).toBe(overrideLoader);
     });
 
-    // Activating sidebar_section activates health, onboarding, and tasks (briefings already active),
-    // without activating wake/jisr/perceive/compact/routines/theme.
-    expect(await kernel.activateForEvent("onSlot:sidebar_section")).toEqual(["health", "onboarding", "tasks"]);
+    // Activating sidebar_section activates health, memory, onboarding, and tasks (briefings already active),
+    // without activating wake/jisr/perceive/compact/routines/theme/lab.
+    expect(await kernel.activateForEvent("onSlot:sidebar_section")).toEqual(["health", "memory", "onboarding", "tasks"]);
     expect(kernel.isPluginActivated("health")).toBe(true);
+    expect(kernel.isPluginActivated("memory")).toBe(true);
     expect(kernel.isPluginActivated("onboarding")).toBe(true);
     expect(kernel.isPluginActivated("tasks")).toBe(true);
+    expect(kernel.isPluginActivated("lab")).toBe(false);
     expect(kernel.isPluginActivated("wake")).toBe(false);
     expect(kernel.isPluginActivated("jisr")).toBe(false);
     expect(kernel.isPluginActivated("perceive")).toBe(false);
@@ -673,6 +679,7 @@ describe("desktop client kernel lifecycle", () => {
     "calendar",
     "cloud-vm",
     "diary",
+    "lab",
     "compact",
     "onboarding",
     "routines",
@@ -693,6 +700,7 @@ describe("desktop client kernel lifecycle", () => {
       "calendar",
       "cloud-vm",
       "diary",
+      "lab",
       "compact",
       "onboarding",
       "routines",
@@ -717,6 +725,8 @@ describe("desktop client kernel lifecycle", () => {
     const probeTopic = extensionId === "onboarding" ? "onboarding_changed" : "probe";
     if (extensionId === "calendar") {
       expect(kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)).toBeDefined();
+    } else if (extensionId === "lab") {
+      expect(kernel.resolveRoute(LAB_PAGE_ROUTE_ID)).toBeDefined();
     } else {
       expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(1);
     }
@@ -726,6 +736,12 @@ describe("desktop client kernel lifecycle", () => {
     if (extensionId === "diary") {
       expect(kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)).toBeDefined();
       expect(kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)).toBeDefined();
+    }
+    if (extensionId === "memory") {
+      expect(kernel.resolveRoute(MEMORY_PAGE_ROUTE_ID)).toBeDefined();
+    }
+    if (extensionId === "onboarding") {
+      expect(kernel.resolveRoute(ONBOARDING_PAGE_ROUTE_ID)).toBeDefined();
     }
     expect(kernel.unregisterPlugin(extensionId)).toBe(true);
     expect(kernel.unregisterPlugin(extensionId)).toBe(false);
@@ -746,6 +762,15 @@ describe("desktop client kernel lifecycle", () => {
       expect(kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)).toBeUndefined();
       expect(kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)).toBeUndefined();
     }
+    if (extensionId === "lab") {
+      expect(kernel.resolveRoute(LAB_PAGE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "memory") {
+      expect(kernel.resolveRoute(MEMORY_PAGE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "onboarding") {
+      expect(kernel.resolveRoute(ONBOARDING_PAGE_ROUTE_ID)).toBeUndefined();
+    }
   });
 
   it("maps server notes/hands/provisioning enablement onto diary/browser/cloud-vm and routes aliases via HostNavigation", () => {
@@ -762,6 +787,14 @@ describe("desktop client kernel lifecycle", () => {
     expect(store.getState().route).toEqual({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID });
     nav?.openRoute("note");
     expect(store.getState().route).toEqual({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID });
+    nav?.openRoute("lab");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID });
+    nav?.openRoute("memory");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: MEMORY_PAGE_ROUTE_ID });
+    nav?.openRoute("onboarding");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID });
+    nav?.openRoute("setup");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID });
 
     const makeServerDesc = (id: string, enabled: boolean): PluginDescriptor => ({
       id,

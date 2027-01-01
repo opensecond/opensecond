@@ -38,7 +38,7 @@ async fn facts(app: &TestApp) -> Vec<opensecond_api::facts::Fact> {
         .await
         .unwrap()
         .into_iter()
-        .map(opensecond_server::services::facts::fact_to_api)
+        .map(opensecond_plugin_memory::facts::fact_to_api)
         .collect()
 }
 
@@ -303,7 +303,7 @@ async fn the_nightly_review_keeps_quiet_trials_and_asks_what_needs_deciding() {
     // Two lessons from 14 days ago: one never repeated, one the owner corrected again since.
     app.clock.set("2026-11-07T09:00:00Z".parse().unwrap());
     let quiet = learning
-        .log(opensecond_server::services::learning::LogCorrection {
+        .log(opensecond_plugin_memory::LogCorrection {
             said: "The invoice needs the VAT number".to_owned(),
             wrong: "Left the VAT number out".to_owned(),
             lesson: Some("Put the VAT number on every invoice".to_owned()),
@@ -312,7 +312,7 @@ async fn the_nightly_review_keeps_quiet_trials_and_asks_what_needs_deciding() {
         .await
         .unwrap();
     let again = learning
-        .log(opensecond_server::services::learning::LogCorrection {
+        .log(opensecond_plugin_memory::LogCorrection {
             said: "Wrong timezone for the call".to_owned(),
             wrong: "Booked the call in UTC".to_owned(),
             lesson: Some("Book calls in the owner's timezone".to_owned()),
@@ -322,7 +322,7 @@ async fn the_nightly_review_keeps_quiet_trials_and_asks_what_needs_deciding() {
         .unwrap();
     app.clock.set("2026-11-15T09:00:00Z".parse().unwrap());
     learning
-        .log(opensecond_server::services::learning::LogCorrection {
+        .log(opensecond_plugin_memory::LogCorrection {
             said: "The call timezone is wrong again".to_owned(),
             wrong: "Booked the call in the wrong timezone".to_owned(),
             lesson: Some("Check the timezone before booking calls".to_owned()),

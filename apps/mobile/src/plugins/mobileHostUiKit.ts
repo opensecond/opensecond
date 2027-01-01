@@ -3,11 +3,12 @@ import type { BrowserMobileUiKit, BrowserPickedFile, BrowserWebViewProps, WebVie
 import type { CloudVmMobileUiKit } from "@opensecond/ext-cloud-vm/mobile";
 import type { DiaryMobileUiKit } from "@opensecond/ext-diary/mobile";
 import type { FocusMobileUiKit } from "@opensecond/ext-focus/mobile";
+import type { MemoryMobileUiKit } from "@opensecond/ext-memory/mobile";
 import type { OpsMobileUiKit } from "@opensecond/ext-ops/mobile";
 import { createElement, useMemo, type ComponentType, type ReactNode, type RefObject } from "react";
 import * as RN from "react-native";
 import type { EdgeInsets } from "react-native-safe-area-context";
-import { useTheme } from "@/theme";
+import { minTap, useTheme } from "@/theme";
 import * as UI from "@/ui";
 
 const ZERO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -373,6 +374,37 @@ export function useBrowserMobileUiKit(): BrowserMobileUiKit {
       ...(WebView ? { WebView } : {}),
     };
   }, [scheme, colors, spacing, radius, type.callout.fontSize, warm, insets]);
+}
+
+/** Builds the native UI kit injected into `@opensecond/ext-memory/mobile` views. */
+export function useMemoryMobileUiKit(): MemoryMobileUiKit {
+  const { colors, radius, spacing } = useTheme();
+  return useMemo<MemoryMobileUiKit>(
+    () => ({
+      theme: { colors, radius, spacing, minTap },
+      minTap,
+      View: RN.View as unknown as MemoryMobileUiKit["View"],
+      Pressable: RN.Pressable as unknown as MemoryMobileUiKit["Pressable"],
+      ScrollView: RN.ScrollView as unknown as MemoryMobileUiKit["ScrollView"],
+      Screen: UI.Screen as unknown as MemoryMobileUiKit["Screen"],
+      Section: ({ title, count, footer, children }) =>
+        createElement(
+          UI.Section as ComponentType<{ title?: string; count?: number; footer?: string; children?: ReactNode }>,
+          { title, count, footer },
+          children ?? null,
+        ),
+      Text: UI.Text as unknown as MemoryMobileUiKit["Text"],
+      TextField: UI.TextField as unknown as MemoryMobileUiKit["TextField"],
+      Button: UI.Button as unknown as MemoryMobileUiKit["Button"],
+      Toggle: UI.Toggle as unknown as MemoryMobileUiKit["Toggle"],
+      ListRow: UI.ListRow as unknown as MemoryMobileUiKit["ListRow"],
+      Icon: UI.Icon as unknown as MemoryMobileUiKit["Icon"],
+      EmptyState: UI.EmptyState as unknown as MemoryMobileUiKit["EmptyState"],
+      ErrorState: UI.ErrorState as unknown as MemoryMobileUiKit["ErrorState"],
+      Loading: UI.Loading as unknown as MemoryMobileUiKit["Loading"],
+    }),
+    [colors, radius, spacing],
+  );
 }
 
 /** Shared generic native Mobile UI primitives injected into extensions so they need zero `apps/mobile/src/` imports. */

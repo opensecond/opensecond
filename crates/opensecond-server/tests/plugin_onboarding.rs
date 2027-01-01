@@ -1162,3 +1162,81 @@ async fn onboarding_openapi_routes_cover_every_documented_status() {
 
     assert_eq!(observed, expected_statuses);
 }
+
+#[tokio::test]
+async fn minimal_core_omits_tasks_steps_and_expands_live_when_tasks_enabled() {
+    let h = TestHarness::with_deps(|mut deps| {
+        deps.plugin_default_policy =
+            opensecond_server::plugins::PluginDefaultPolicy::MinimalFreshInstall;
+        deps
+    })
+    .await;
+
+    assert!(h.state.plugins().is_plugin_enabled(ONBOARDING_PLUGIN_ID));
+    assert!(h.state.plugins().is_plugin_enabled("memory"));
+    assert!(!h.state.plugins().is_plugin_enabled("tasks"));
+
+    let (st, raw) = get_json(&h.router, paths::ONBOARDING, &h.bearer).await;
+    assert_eq!(st, 200, "{raw}");
+    let minimal: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
+    assert_eq!(minimal.total_count, 7);
+    assert_eq!(minimal.required_total_count, 6);
+    assert_eq!(minimal.steps.len(), 7);
+    assert!(
+        !minimal
+            .steps
+            .iter()
+            .any(|s| matches!(s.id, OnboardingStepId::FirstTask | OnboardingStepId::Goals)),
+        "Minimal Core must omit task-owned steps: {:?}",
+        minimal.steps
+    );
+    assert!(
+        minimal
+            .steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::Memory),
+        "Minimal Core keeps memory step because memory is enabled by default"
+    );
+
+    let (st, raw) = post_json(&h.router, paths::ONBOARDING_SEED, &h.bearer, None).await;
+    assert_eq!(st, 200, "{raw}");
+    let seeded: OnboardingSeedResponse = serde_json::from_str(&raw).unwrap();
+    assert!(seeded.seeded);
+    let Some(MessageBlock::FirstSteps(card)) =
+        seeded.message.as_ref().and_then(|m| m.blocks.first())
+    else {
+        panic!("expected FirstSteps block on seed");
+    };
+    assert_eq!(card.total_count, 7);
+    assert!(
+        !card
+            .steps
+            .iter()
+            .any(|s| matches!(s.id, OnboardingStepId::FirstTask | OnboardingStepId::Goals)),
+        "seeded FirstSteps card must omit disabled tasks steps"
+    );
+
+    // Live-enabling `tasks` immediately surfaces `first_task` and `goals` without restart.
+    h.state
+        .plugins()
+        .set_plugin_enabled("tasks", true)
+        .await
+        .unwrap();
+    let (st, raw) = get_json(&h.router, paths::ONBOARDING, &h.bearer).await;
+    assert_eq!(st, 200, "{raw}");
+    let expanded: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
+    assert_eq!(expanded.total_count, 9);
+    assert_eq!(expanded.required_total_count, 7);
+    assert!(
+        expanded
+            .steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::FirstTask)
+    );
+    assert!(
+        expanded
+            .steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::Goals)
+    );
+}

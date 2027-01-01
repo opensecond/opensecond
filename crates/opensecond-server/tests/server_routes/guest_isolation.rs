@@ -42,10 +42,10 @@ use opensecond_plugin_sdk::{
     MigrationMeta, OpenSecondPlugin, PluginContext, PluginError, PluginManifest,
     SessionCompactAction, TurnCompletedEvent, TurnContextInput, TurnOutcome,
 };
+use opensecond_server::app::build_fact_service;
 use opensecond_server::mcp::execution_tokens::ExecutionTokenRegistry;
 use opensecond_server::services::approvals::{ApprovalError, Asked, StepAsk};
 use opensecond_server::services::execution_gate::LeaseRevoker;
-use opensecond_server::services::facts::build_fact_service;
 use opensecond_server::services::recall::{
     EmbedError, Embedder, KernelRecallParts, RecallService, build_recall_service,
 };

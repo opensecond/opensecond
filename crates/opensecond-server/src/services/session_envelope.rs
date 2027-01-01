@@ -642,7 +642,7 @@ impl Ledger {
 #[derive(Clone)]
 pub struct SessionEnvelope {
     rooms: RoomStore,
-    rules: Option<crate::services::learning::LearningService>,
+    rules: Option<opensecond_plugin_memory::LearningService>,
     profile: Option<crate::services::profile::ProfileService>,
     nodes: Option<crate::services::nodes::NodeService>,
     ledger: Ledger,
@@ -663,7 +663,7 @@ impl SessionEnvelope {
     #[must_use]
     pub fn new(
         rooms: RoomStore,
-        rules: Option<crate::services::learning::LearningService>,
+        rules: Option<opensecond_plugin_memory::LearningService>,
         profile: Option<crate::services::profile::ProfileService>,
         nodes: Option<crate::services::nodes::NodeService>,
         ledger: Ledger,
@@ -1590,7 +1590,7 @@ mod tests {
             .await
             .unwrap();
 
-        let facts = crate::services::facts::build_fact_service(
+        let facts = crate::app::build_fact_service(
             dir.path().join("facts"),
             Arc::clone(&clock),
             db.events(),

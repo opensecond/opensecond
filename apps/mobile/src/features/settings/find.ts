@@ -55,14 +55,25 @@ function row(entry: Entry, line: string, words: string[]): Row {
   return { entry, title: entry.title, line, marks, icon: entry.icon };
 }
 
+/** Optional extension enablement flags used to filter extension-backed Settings search results and suggestions. */
+export interface FindOptions {
+  /** Whether the `memory` extension is enabled; defaults to `true` when omitted. */
+  readonly memoryEnabled?: boolean;
+}
+
+function entryAvailable(entry: Entry, options?: FindOptions): boolean {
+  if (options?.memoryEnabled === false && "screen" in entry.to && entry.to.screen === "AboutYou") return false;
+  return true;
+}
+
 /** What a search found: the settings matching every word, best first, or else the closest few (`nothing` true). */
-export function search(query: string, now: Now): { rows: Row[]; nothing: boolean } {
+export function search(query: string, now: Now, options?: FindOptions): { rows: Row[]; nothing: boolean } {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return { rows: [], nothing: false };
   const ranked: { key: number[]; row: Row }[] = [];
   const closest: { key: number[]; row: Row }[] = [];
   entries.forEach((entry, order) => {
-    if (!groupShown(entry.group, now)) return;
+    if (!groupShown(entry.group, now) || !entryAvailable(entry, options)) return;
     const line = lineOf(entry, now);
     const scores = words.map((w) => score(entry, line, w));
     const technical = entry.technical ? 1 : 0;
@@ -103,9 +114,10 @@ export const mostSuggested = 7;
 const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /** What to suggest now, what needs a look first, at most [`mostSuggested`]. */
-export function suggestions(now: Now): Row[] {
+export function suggestions(now: Now, options?: FindOptions): Row[] {
+  const memoryEnabled = options?.memoryEnabled !== false;
   const rows: [string, string, string][] = [];
-  if (now.lessons > 0)
+  if (memoryEnabled && now.lessons > 0)
     rows.push(["lessons", `Review ${counted(now.lessons, "lesson")}`, "Your assistant is trying them out: keep or drop each"]);
   const tool = now.failingTools[0];
   if (tool) rows.push(["tools", `Reconnect ${tool}`, "It can't connect, so your assistant can't use it"]);
@@ -129,11 +141,13 @@ export function suggestions(now: Now): Row[] {
       ? ["on-duty", "Go off duty", "Stops working on its own. Still answers when you message it."]
       : ["on-duty", "Go on duty", "Starts working on its own again"],
   );
-  rows.push([
-    "about-you",
-    "See what your assistant knows about you",
-    now.facts === undefined ? "Fix or forget any of it" : `${counted(now.facts, "thing")} · fix or forget any`,
-  ]);
+  if (memoryEnabled) {
+    rows.push([
+      "about-you",
+      "See what your assistant knows about you",
+      now.facts === undefined ? "Fix or forget any of it" : `${counted(now.facts, "thing")} · fix or forget any`,
+    ]);
+  }
   return rows.slice(0, mostSuggested).flatMap(([id, title, line]) => {
     const entry = entries.find((e) => e.id === id);
     // The setting's icon is a moon; switching to light shows the sun it brings.

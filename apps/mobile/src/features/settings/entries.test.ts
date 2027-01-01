@@ -218,4 +218,14 @@ describe("suggestions", () => {
     const busy = { ...nothingKnown, lessons: 2, failingTools: ["a"], sourcesToFix: ["b"], signedIn: true };
     expect(suggestions(busy)).toHaveLength(7);
   });
+
+  it("omits AboutYou entries from search and suggestions when memory is disabled", () => {
+    const found = search("forget", nothingKnown, { memoryEnabled: false });
+    expect(found.rows.map((r) => r.entry.id)).not.toContain("about-you");
+    expect(found.rows.map((r) => r.entry.id)).not.toContain("lessons");
+
+    const suggested = suggestions({ ...nothingKnown, lessons: 3 }, { memoryEnabled: false });
+    expect(suggested.map((r) => r.entry.id)).not.toContain("about-you");
+    expect(suggested.map((r) => r.entry.id)).not.toContain("lessons");
+  });
 });

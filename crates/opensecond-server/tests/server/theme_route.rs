@@ -8,7 +8,7 @@ use opensecond_api::theme::{
     Appearance, ChatStyle, ContrastMode, Density, Font, Radius, ThemeChoice, ThemePage,
     ThemeSetReply,
 };
-use opensecond_db::{Database, SettingKey};
+use opensecond_db::Database;
 use serde_json::json;
 
 use crate::common::{Call, TestApp, fixture};
@@ -235,8 +235,10 @@ pub(crate) async fn the_embers_tint_is_kept_with_the_theme() {
         ember_tint: "rose".to_owned(),
         ..ThemeChoice::default()
     };
-    db.settings()
-        .set(&SettingKey::<ThemeChoice>::new("theme"), &saved)
+    db.plugin_store("theme")
+        .unwrap()
+        .settings()
+        .set("theme", &saved)
         .await
         .unwrap();
     let page: ThemePage = app
@@ -435,9 +437,11 @@ pub(crate) async fn appearance_options_partial_updates_high_contrast_and_legacy_
 
     // Legacy v1 DB row lacking emberTint and the 5 new appearance options loads cleanly.
     let db = Database::connect(&app.url).await.unwrap();
-    db.settings()
+    db.plugin_store("theme")
+        .unwrap()
+        .settings()
         .set(
-            &SettingKey::<serde_json::Value>::new("theme"),
+            "theme",
             &json!({
                 "preset": "paper",
                 "appearance": "dark",

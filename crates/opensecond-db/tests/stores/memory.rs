@@ -1,101 +1,14 @@
-//! What the assistant remembers: the `corrections` and recall's index (`docs`
-//! with its `docs_fts` full-text index, `vecs`, `marks` and `transcript_offsets`).
+//! Recall's index (`docs` with its `docs_fts` full-text index, `vecs`, `marks`, and
+//! `transcript_offsets`).
 
 use std::collections::HashSet;
 
 use opensecond_core::RoomId;
-use opensecond_core::memory::learning::{
-    CorrectionSource, NewCorrection, TrialJudge, trial_window,
-};
 use opensecond_core::memory::recall::NewDoc;
 use opensecond_core::message::{Author, NewMessage};
-use opensecond_db::{IndexBatch, TranscriptOffset, TrialEnd};
+use opensecond_db::{IndexBatch, TranscriptOffset};
 
 use crate::common::{at, database};
-
-fn correction(minutes: i64, lesson: Option<&str>) -> NewCorrection {
-    NewCorrection {
-        said: "you didn't check".to_owned(),
-        wrong: "I guessed".to_owned(),
-        lesson: lesson.map(str::to_owned),
-        lesson_to_owner: lesson.map(|_| "I check first now.".to_owned()),
-        source: CorrectionSource::Assistant,
-        at: at(minutes),
-    }
-}
-
-#[tokio::test]
-async fn corrections_and_their_trials() {
-    let (_dir, db) = database().await;
-    let corrections = db.corrections();
-    let with_lesson = corrections
-        .log(correction(10, Some("Check first.")))
-        .await
-        .unwrap();
-    let without = corrections.log(correction(20, None)).await.unwrap();
-    let kept = corrections
-        .log(correction(30, Some("Say when unsure.")))
-        .await
-        .unwrap();
-
-    assert_eq!(corrections.since(at(0)).await.unwrap().len(), 3);
-    assert_eq!(corrections.since(at(15)).await.unwrap()[0].id, without);
-    let open: Vec<i64> = corrections
-        .open_trials(at(0))
-        .await
-        .unwrap()
-        .iter()
-        .map(|c| c.id)
-        .collect();
-    assert_eq!(open, vec![with_lesson, kept]);
-    assert_eq!(
-        corrections.since(at(0)).await.unwrap()[0]
-            .lesson_to_owner
-            .as_deref(),
-        Some("I check first now."),
-        "the owner's line is kept with the lesson"
-    );
-
-    assert!(
-        corrections
-            .keep_trial(kept, 4, TrialJudge::Owner, at(40))
-            .await
-            .unwrap()
-    );
-    assert_eq!(
-        corrections.trial_end(kept).await.unwrap(),
-        Some(TrialEnd::Kept(Some(4)))
-    );
-    assert!(
-        !corrections
-            .drop_trial(without, TrialJudge::Owner, at(40), at(0))
-            .await
-            .unwrap(),
-        "no lesson, no trial"
-    );
-    assert!(
-        !corrections
-            .drop_trial(with_lesson, TrialJudge::Owner, at(40), at(10))
-            .await
-            .unwrap(),
-        "past its days"
-    );
-    assert!(
-        corrections
-            .drop_trial(with_lesson, TrialJudge::Owner, at(40), trial_window(at(40)))
-            .await
-            .unwrap()
-    );
-    assert_eq!(
-        corrections.trial_end(with_lesson).await.unwrap(),
-        Some(TrialEnd::Dropped(Some("owner".to_owned())))
-    );
-    assert_eq!(
-        corrections.open_trials(at(0)).await.unwrap(),
-        [] as [opensecond_core::memory::learning::Correction; 0]
-    );
-    assert_eq!(corrections.trial_end(99).await.unwrap(), None);
-}
 
 fn doc(source: &str, reference: &str, text: &str) -> NewDoc {
     NewDoc {

@@ -1,13 +1,13 @@
+import { aboutYouTitle } from "@opensecond/ext-memory/aboutYou";
 import { useNavigation } from "@react-navigation/native";
 import Constants from "expo-constants";
 import { useState } from "react";
 import { Alert, Linking, Platform, View } from "react-native";
-import { aboutYouTitle } from "@/features/aboutYou/facts";
 import { emberCalled } from "@/features/ember/name";
 import { LookPicker } from "@/features/ember/LookPicker";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
-import { PluginSlot } from "@/plugins";
+import { PluginSlot, usePluginEnabled } from "@/plugins";
 import { sessionStore } from "@/services";
 import { getMobilePerfSnapshot, mobilePerf, type ClientPerfSnapshot } from "@/state/clientPerf";
 import { connectionDiagnosis, offlineReason } from "@/state/connection";
@@ -150,6 +150,7 @@ function LookSection() {
 /** What it thinks with and what it knows, each called by the ember's name: rows that open their screens. */
 function OpensRows({ now }: { now: Now }) {
   const navigate = useNavigate();
+  const memoryEnabled = usePluginEnabled("memory");
   const called = calledIn(now);
   const knows = now.facts === undefined ? "Facts, and lessons from your corrections" : `${now.facts} things`;
   return (
@@ -184,15 +185,17 @@ function OpensRows({ now }: { now: Now }) {
           onPress={() => navigate("FailoverHistory")}
         />
       </Section>
-      <Section title={`What ${called} knows`}>
-        <ListRow
-          key="about"
-          icon="book-outline"
-          title="About you"
-          subtitle={now.lessons > 0 ? `${knows} · ${now.lessons} lessons to review` : knows}
-          onPress={() => navigate("AboutYou")}
-        />
-      </Section>
+      {memoryEnabled ? (
+        <Section title={`What ${called} knows`}>
+          <ListRow
+            key="about"
+            icon="book-outline"
+            title="About you"
+            subtitle={now.lessons > 0 ? `${knows} · ${now.lessons} lessons to review` : knows}
+            onPress={() => navigate("AboutYou")}
+          />
+        </Section>
+      ) : null}
       <Section title="Agents">
         <ListRow
           key="agents"
@@ -326,18 +329,25 @@ function SharingRows() {
 function PrivacyRows({ now, builtinAi }: { now: Now; builtinAi: boolean }) {
   const navigate = useNavigate();
   const serverUrl = useSession((s) => s.serverUrl);
+  const memoryEnabled = usePluginEnabled("memory");
   return (
     <>
       {serverUrl !== null ? <BuiltinAiSection highlight={builtinAi} /> : null}
-      <Section footer={dataFlow}>
-        <ListRow
-          key="about"
-          icon="book-outline"
-          title={aboutYouTitle}
-          subtitle={now.facts === undefined ? "Fix or forget any of it" : `${now.facts} things · fix or forget any`}
-          onPress={() => navigate("AboutYou")}
-        />
-      </Section>
+      {memoryEnabled ? (
+        <Section footer={dataFlow}>
+          <ListRow
+            key="about"
+            icon="book-outline"
+            title={aboutYouTitle}
+            subtitle={now.facts === undefined ? "Fix or forget any of it" : `${now.facts} things · fix or forget any`}
+            onPress={() => navigate("AboutYou")}
+          />
+        </Section>
+      ) : (
+        <Text variant="footnote" tone="secondary">
+          {dataFlow}
+        </Text>
+      )}
     </>
   );
 }

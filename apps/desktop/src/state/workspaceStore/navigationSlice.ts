@@ -1,6 +1,7 @@
 import { parseDeepLink, routeKey, sameRoute, teammateImportCode } from "@/app/routes.ts";
 import type { ChatMsg, PinnedMessage } from "@/api/types.ts";
 import { initRoomSidebarForDemo, isRightSidebarDemo } from "@/features/chat/sidebar/roomSidebarStore.ts";
+import { isLabExtensionRoute } from "@/plugins/lab/labRouteIds.ts";
 import { desktopPerf } from "../clientPerf.ts";
 import { readRoomFromMirrorOrCache } from "../offlineCache.ts";
 import {
@@ -76,7 +77,7 @@ export function createNavigationSlice(
       set((s) => ({
         developerMode,
         // Leaving Developer Mode leaves the Lab too.
-        ...(!developerMode && s.route.kind === "lab" ? { route: { kind: "room" as const, roomId: s.activeRoom } } : {}),
+        ...(!developerMode && isLabExtensionRoute(s.route) ? { route: { kind: "room" as const, roomId: s.activeRoom } } : {}),
       }));
     },
     setSpotlightOpen: (spotlightOpen) => set({ spotlightOpen }),

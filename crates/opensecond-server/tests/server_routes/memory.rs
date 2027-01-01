@@ -19,9 +19,10 @@ use opensecond_core::memory::recall::Filter;
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::{ManualClock, RoomId};
 use opensecond_db::Database;
+use opensecond_plugin_memory::FactService;
+use opensecond_plugin_memory::facts::SetFact;
 use opensecond_plugin_sdk::EpisodeQuery;
 use opensecond_server::services::context::{Awareness, CONTEXT};
-use opensecond_server::services::facts::{FactService, SetFact};
 use opensecond_server::services::recall::{
     EmbedError, Embedder, NoEmbedder, RecallService, SLICE_BYTES,
 };
@@ -691,7 +692,7 @@ async fn recall(dir: &Path, embedder: Arc<dyn Embedder>) -> (Database, RecallSer
     let url = opensecond_db::DatabaseUrl::from_path(&dir.join("opensecond.db")).unwrap();
     let db = Database::connect(&url).await.unwrap();
     let clock = Arc::new(ManualClock::new("2026-11-24T10:00:00Z".parse().unwrap()));
-    let facts = opensecond_server::services::facts::build_fact_service(
+    let facts = opensecond_server::app::build_fact_service(
         dir.join("context"),
         clock.clone(),
         db.events(),
@@ -1019,7 +1020,7 @@ async fn another_embedding_model_embeds_every_piece_again() {
             store: db.recall(),
             conversation: db.conversation(),
             notes: None,
-            facts: opensecond_server::services::facts::build_fact_service(
+            facts: opensecond_server::app::build_fact_service(
                 dir.path().join("context"),
                 clock.clone(),
                 db.events(),

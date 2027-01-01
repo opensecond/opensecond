@@ -15,6 +15,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
 pub use deps::{Dependencies, GuardDeps, PersonalDependencies};
 pub(crate) use kernels::Inner;
+pub use plugin_bridges::{build_fact_service, build_learning_service};
 pub use plugin_bridges_w23::intake_router;
 pub use router::router;
 

@@ -283,7 +283,9 @@ describe("Focus Desktop plugin UI slots", () => {
 
     const rail = await screen.findByTestId("focus-right-rail");
     expect(rail).toHaveAttribute("data-collapsed", "true");
-    expect(getFocusState).toHaveBeenCalledWith(1);
+    await waitFor(() => {
+      expect(getFocusState).toHaveBeenCalledWith(1);
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "Expand Focus Stack" }));
     await waitFor(() => {

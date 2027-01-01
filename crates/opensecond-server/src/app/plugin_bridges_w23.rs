@@ -36,6 +36,7 @@ use opensecond_plugin_hands::host::{
     BrowserGateControl, HandsNotifier, HandsStorageError, RemoteChromeDiscoveryPort,
 };
 use opensecond_plugin_hands::mac::MacService;
+use opensecond_plugin_memory::FactService;
 use opensecond_plugin_messaging::whatsapp_web::{Contact, Tick, WebSendError, WhatsAppWeb};
 use opensecond_plugin_messaging::{
     ConnectorRoutingRule, IntakeRoutingStorage, IntakeSnapshotData, MESSAGING_PLUGIN_ID,
@@ -60,7 +61,6 @@ use crate::plugins::{DbPluginStorage, HookBus};
 use crate::services::activity::ActivityLog;
 use crate::services::connections::ConnectionService;
 use crate::services::execution_gate::LeaseRevoker;
-use crate::services::facts::FactService;
 use crate::services::guard::Guard;
 use crate::services::live::LiveHub;
 use crate::services::push::PushService;

@@ -13,6 +13,9 @@ import { BROWSER_PAGE_ROUTE_ID, isBrowserPluginEnabled } from "@/plugins/browser
 import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID, isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
 import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
+import { isLabPluginEnabled, LAB_PAGE_ROUTE_ID } from "@/plugins/lab/labRouteIds.ts";
+import { isMemoryPluginEnabled, MEMORY_PAGE_ROUTE_ID } from "@/plugins/memory/memoryRouteIds.ts";
+import { isOnboardingPluginEnabled, ONBOARDING_PAGE_ROUTE_ID } from "@/plugins/onboarding/onboardingRouteIds.ts";
 import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { listSidebarRooms } from "./sidebarRooms.ts";
@@ -498,14 +501,37 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         run: () => go({ kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID }),
       });
     }
-    const simpleViews: RouteKind[] = [
-      "approvals",
-      "people",
-      "environment",
-      ...(isServerPluginActive("onboarding") ? (["onboarding"] as const) : []),
-      "settings",
-      ...(developerMode && isServerPluginActive("lab") ? (["lab"] as const) : []),
-    ];
+    if (isMemoryPluginEnabled() && isServerPluginActive("memory")) {
+      items.push({
+        id: "view-memory",
+        section: "Views",
+        label: "Memory",
+        subtitle: "What OpenSecond knows, what waits for a check, and what it is learning.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: MEMORY_PAGE_ROUTE_ID }),
+      });
+    }
+    if (isOnboardingPluginEnabled() && isServerPluginActive("onboarding")) {
+      items.push({
+        id: "view-onboarding",
+        section: "Views",
+        label: "Setup Wizard",
+        subtitle: "Guided setup for your Home device, remote pairing, model provider, and mobile reach.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID }),
+      });
+    }
+    if (developerMode && isLabPluginEnabled() && isServerPluginActive("lab")) {
+      items.push({
+        id: "view-lab",
+        section: "Views",
+        label: "Lab",
+        subtitle: "Developer Mode: the math behind each gate, the scoreboard, labels and a 7-day replay.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID }),
+      });
+    }
+    const simpleViews: RouteKind[] = ["approvals", "people", "environment", "settings"];
     for (const kind of simpleViews) {
       const meta = PHASE_ROUTE_META[kind];
       items.push({

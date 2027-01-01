@@ -27,6 +27,7 @@ use opensecond_db::{
 use opensecond_plugin_calendar::{CalendarPlugin, text_of, truthy};
 use opensecond_plugin_dark::DarkService;
 use opensecond_plugin_family::FamilyPlugin;
+use opensecond_plugin_memory::{FactService, LearningService};
 use opensecond_plugin_sdk::{
     AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot,
     EpisodeQuery, EpisodeSearch, FeaturedConnectorReadiness, GuidedTurnRequest, GuidedTurnResult,
@@ -41,8 +42,6 @@ use serde_json::Value;
 
 use crate::app::{AppState, Inner};
 use crate::services::agent_provider::ThinksWith;
-use crate::services::facts::FactService;
-use crate::services::learning::LearningService;
 use crate::services::pairing::CodeMaker;
 use crate::services::recall::RecallService;
 
@@ -305,7 +304,7 @@ impl PluginStorageBackend for DbPluginStorage {
             self.store
                 .execute(sql, mapped)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 
@@ -319,7 +318,7 @@ impl PluginStorageBackend for DbPluginStorage {
             self.store
                 .query(sql, mapped)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 
@@ -332,7 +331,7 @@ impl PluginStorageBackend for DbPluginStorage {
                 .settings()
                 .get_json(key)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 
@@ -346,7 +345,7 @@ impl PluginStorageBackend for DbPluginStorage {
                 .settings()
                 .set_json(key, &value)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 
@@ -356,7 +355,7 @@ impl PluginStorageBackend for DbPluginStorage {
                 .settings()
                 .delete(key)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 }

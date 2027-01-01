@@ -114,9 +114,9 @@ struct Inner {
     /// Messaging, for a card's Send it, once it is built (it is built after the guard).
     messaging: OnceLock<Messaging>,
     /// The owner's standing rules, for the ask guard, once set.
-    learning: OnceLock<crate::services::learning::LearningService>,
+    learning: OnceLock<opensecond_plugin_memory::LearningService>,
     /// The facts the owner set, for the ask guard, once set.
-    facts: OnceLock<crate::services::facts::FactService>,
+    facts: OnceLock<opensecond_plugin_memory::FactService>,
     /// The approvals and agents, for the tasks made in an agent's room, once set.
     agents: OnceLock<agents::AgentHook>,
     /// The cards whose send answer the owner just tapped: `(task, asked)`, read once by the
@@ -195,8 +195,8 @@ impl Guard {
     /// Hands the ask guard the owner's standing rules and facts, which the judge reads.
     pub fn use_memory(
         &self,
-        learning: crate::services::learning::LearningService,
-        facts: crate::services::facts::FactService,
+        learning: opensecond_plugin_memory::LearningService,
+        facts: opensecond_plugin_memory::FactService,
     ) {
         if self.inner.learning.set(learning).is_err() || self.inner.facts.set(facts).is_err() {
             tracing::warn!("the guard rails have their memory already");

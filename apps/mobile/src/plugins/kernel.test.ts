@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   HOST_HTTP_TOKEN,
   HOST_MESSAGE_BLOCKS_TOKEN,
@@ -26,6 +28,7 @@ import type { OpenSecondHttp } from "@/api/http";
 import type { NetworkLinkKind } from "@/connect/networkMonitor";
 import { foregroundEvery, type HealthState } from "@/health/sharing";
 import { setLogSink, type LogSink } from "@/log";
+import { navDrawerGroups } from "@/navigation/navDrawer";
 import type { PushState } from "@/push/registration";
 import { createConnectionStore } from "@/state/connection";
 import type { FallbackState } from "@/state/fallback";
@@ -1120,5 +1123,37 @@ describe("mobile microkernel plugin host", () => {
       { id: "provisioning", enabled: true },
       { id: "cloud-vm", enabled: true },
     ]);
+  });
+
+  it("syncs server enablement toggles onto the lazy memory extension", () => {
+    const kernel = createMobileKernel();
+    expect(kernel.isPluginEnabled("memory")).toBe(true);
+
+    syncMobileServerPlugins([{ id: "memory", enabled: false }], kernel);
+    expect(kernel.isPluginEnabled("memory")).toBe(false);
+
+    syncMobileServerPlugins([{ id: "memory", enabled: true }], kernel);
+    expect(kernel.isPluginEnabled("memory")).toBe(true);
+  });
+});
+
+describe("mobile empty-core boundary assertions", () => {
+  it("static navDrawerGroups() contains zero vertical items and no Tools group", () => {
+    const { groups, footer } = navDrawerGroups();
+    expect(groups.map((g) => g.id)).toEqual(["primary"]);
+    expect(groups.find((g) => g.id === "tools" || g.title === "Tools")).toBeUndefined();
+
+    const labels = [...groups.flatMap((g) => g.items), footer].map((item) => item.label);
+    expect(labels).toEqual(["Home", "Chat", "Channels", "Apps", "Settings"]);
+    for (const vertical of ["Diary", "Browser", "Tasks", "Today", "Needs you", "Waiting", "Focus", "Memory", "About you"]) {
+      expect(labels).not.toContain(vertical);
+    }
+  });
+
+  it("keeps extracted vertical feature directories deleted from apps/mobile/src/features/", () => {
+    for (const extracted of ["diary", "browser", "aboutYou", "focus", "cloudVm", "tasks", "issues", "needsYou", "liveWork"]) {
+      const featurePath = fileURLToPath(new URL(`../features/${extracted}`, import.meta.url));
+      expect(existsSync(featurePath), `apps/mobile/src/features/${extracted} must not exist`).toBe(false);
+    }
   });
 });

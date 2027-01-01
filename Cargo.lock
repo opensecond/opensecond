@@ -3816,7 +3816,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-beliefs"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3840,7 +3840,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-briefings"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3862,7 +3862,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-calendar"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3883,7 +3883,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-calls"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3905,7 +3905,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-compact"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3925,7 +3925,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-connections"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3954,7 +3954,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-connectors"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3982,7 +3982,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-dark"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4006,7 +4006,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-family"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "form_urlencoded",
@@ -4028,7 +4028,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-focus"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4051,7 +4051,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-hands"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4080,7 +4080,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-health"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4100,7 +4100,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-lab"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4110,6 +4110,7 @@ dependencies = [
  "opensecond-focus",
  "opensecond-perceive",
  "opensecond-plugin-sdk",
+ "opensecond-revision",
  "serde",
  "serde_json",
  "thiserror",
@@ -4121,7 +4122,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-memory"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "flate2",
@@ -4150,7 +4151,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-messaging"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4182,7 +4183,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-notes"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4202,7 +4203,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-onboarding"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4222,7 +4223,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-ops"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4242,7 +4243,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-perceive"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4269,7 +4270,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-provisioning"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4296,7 +4297,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-routines"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "futures-util",
  "garde",
@@ -4314,7 +4315,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-screen"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4352,7 +4353,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-tasks"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4373,7 +4374,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-theme"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4393,7 +4394,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-voice"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4415,7 +4416,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-wake"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=a791ff73bc5869caad2dbf1924ae305f21a431c5#a791ff73bc5869caad2dbf1924ae305f21a431c5"
+source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
 dependencies = [
  "axum",
  "futures-util",
