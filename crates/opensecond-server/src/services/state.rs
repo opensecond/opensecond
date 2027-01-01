@@ -22,6 +22,7 @@ use opensecond_plugin_calls::{CALLS_PLUGIN_ID, CallService};
 use opensecond_plugin_hands::{BrowserService, HANDS_PLUGIN_ID};
 use opensecond_plugin_provisioning::CloudVmService;
 use opensecond_plugin_screen::LiveScreenService;
+use opensecond_plugin_theme::ThemeService;
 use opensecond_plugin_voice::VoiceService;
 
 use crate::config::AuthMode;
@@ -38,7 +39,6 @@ use crate::services::push::PushService;
 use crate::services::room_notifications::prefs_to_api;
 use crate::services::runners::RunnerService;
 use crate::services::settings_build::BuildService;
-use crate::services::theme::ThemeService;
 use crate::services::threads::{ThreadError, ThreadService};
 use crate::services::wake::WakeService;
 

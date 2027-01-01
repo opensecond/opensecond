@@ -14,9 +14,8 @@ pub use opensecond_plugin_briefings::{
     AT, BriefingsHostError, NIGHTLY_ON_KEY, Night, NightlyError, NightlyHost, NightlyService,
     WEEKLY,
 };
+use opensecond_plugin_memory::{FactService, LearningService};
 
-use super::facts::FactService;
-use super::learning::LearningService;
 use super::profile::ProfileService;
 use super::talk::TalkService;
 

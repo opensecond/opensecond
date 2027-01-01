@@ -234,15 +234,10 @@ pub(crate) fn agent_kept(
 ) -> impl FnOnce(&Database, Arc<ManualClock>) -> Arc<dyn Assistant> {
     let cli = Arc::clone(cli);
     move |db, clock| {
-        let rules = opensecond_server::services::learning::build_learning_service(
-            db.corrections(),
-            db.settings(),
-            db.conversation(),
-            Arc::clone(&clock) as _,
-        );
+        let rules = opensecond_server::app::build_learning_service(db, Arc::clone(&clock) as _);
         let profile = opensecond_server::services::profile::build_profile_service(
-            opensecond_server::services::facts::build_fact_service(
-                opensecond_server::services::facts::FactService::folder_beside(db.path()),
+            opensecond_server::app::build_fact_service(
+                opensecond_plugin_memory::FactService::folder_beside(db.path()),
                 Arc::clone(&clock) as _,
                 db.events(),
                 None,

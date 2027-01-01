@@ -1,8 +1,8 @@
+import { CantKeepEarly, stillOnTrial, withChange } from "@opensecond/ext-memory/aboutYou";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { FactsPage, SettingsChange } from "@/api";
 import { api } from "@/services";
 import { queryKeys } from "@/state/query";
-import { CantKeepEarly, stillOnTrial, withChange } from "./facts";
 
 /**
  * A fix, a forget, a person's wake switch, or a kept or dropped lesson: shown at once, sent, then the page asked for again.

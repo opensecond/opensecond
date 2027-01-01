@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Fact, ThreadSummary } from "@/api/types.ts";
 import { CastTile, EmptyState, Icon, Input, Textarea, useToast } from "@/design-system/index.ts";
 import { WorkHeader, type WorkHeaderTabOption } from "@/design-system/primitives/WorkHeader.tsx";
@@ -6,6 +6,8 @@ import { WarmButton, WarmLabel, WarmPage, WarmSearchField, WarmSwitch } from "@/
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { tryThreadRoute } from "@/features/chat/sidebar/sendToThread.ts";
 import { SunMoonToggle } from "@/features/shell/SunMoonToggle.tsx";
+import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
+import { isMemoryPluginEnabled, MEMORY_PAGE_ROUTE_ID, navigateToMemoryRoute } from "@/plugins/memory/memoryRouteIds.ts";
 import { isTasksPluginEnabled, navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { W3_DEMO_MAYA, W3_DEMO_PEOPLE, W3_DEMO_PEOPLE_COUNT } from "./peopleDemo.ts";
 import "./people.css";
@@ -251,12 +253,16 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
     store.getState().selectRoom(1);
   };
 
-  const tasksEnabled = isTasksPluginEnabled();
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const { tasksEnabled, memoryEnabled } = useMemo(() => {
+    void kernelVersion;
+    return { tasksEnabled: isTasksPluginEnabled(), memoryEnabled: isMemoryPluginEnabled() };
+  }, [kernelVersion]);
   const workTabs: WorkHeaderTabOption<"goals" | "people" | "review" | "memory">[] = [
     ...(tasksEnabled ? [{ id: "goals" as const, label: "Goals" }] : []),
     { id: "people", label: "People" },
     ...(tasksEnabled ? [{ id: "review" as const, label: "Review" }] : []),
-    { id: "memory", label: "Memory" },
+    ...(memoryEnabled ? [{ id: "memory" as const, label: "Memory" }] : []),
   ];
 
   const header = (
@@ -264,7 +270,7 @@ export function PeoplePage({ initialPersonId }: PeoplePageProps) {
       active="people"
       tabs={workTabs}
       onTabChange={(tab) => {
-        if (tab === "memory") store.getState().navigate({ kind: "memory" });
+        if (tab === "memory") navigateToMemoryRoute(store.getState().navigate, MEMORY_PAGE_ROUTE_ID);
         else if (tab === "goals") navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.goals);
         else if (tab === "review") navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.weekly);
       }}

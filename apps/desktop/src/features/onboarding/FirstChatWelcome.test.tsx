@@ -159,6 +159,21 @@ describe("First Chat conversational welcome", () => {
     expect(screen.queryByTestId("first-chat-welcome")).toBeNull();
     store.getState().dispose();
   });
+
+  it("hides task and goal first-steps when the tasks plugin is disabled (Minimal Core)", async () => {
+    const kernel = resetDesktopKernelForTests();
+    kernel.disablePlugin("tasks");
+    markFirstChat();
+    const store = createWorkspaceStore({ demoMode: "ask" });
+    withProviders(<ChatRoomView roomId={1} isMac={false} onOpenExternal={vi.fn()} />, store);
+
+    await screen.findByTestId("first-chat-welcome");
+    expect(screen.getByTestId("first-steps")).toHaveTextContent("0 of 7 done");
+    expect(screen.queryByTestId("first-step-task")).toBeNull();
+    expect(screen.queryByTestId("first-step-goals")).toBeNull();
+    expect(screen.getByTestId("first-step-apps")).toBeInTheDocument();
+    store.getState().dispose();
+  });
 });
 
 function sampleOnboardingState(overrides: Partial<OnboardingStateResponse> = {}): OnboardingStateResponse {

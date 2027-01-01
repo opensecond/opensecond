@@ -905,6 +905,24 @@ impl PluginRegistry {
             .any(|entry| entry.enabled && entry.plugin.manifest().id == plugin_id)
     }
 
+    /// Returns a cycle-free read-only predicate reporting whether a plugin identifier is currently
+    /// enabled in this registry.
+    #[must_use]
+    pub fn enabled_checker(&self) -> Arc<dyn Fn(&str) -> bool + Send + Sync> {
+        let weak = Arc::downgrade(&self.registered);
+        Arc::new(move |plugin_id: &str| {
+            let Some(registered) = weak.upgrade() else {
+                return false;
+            };
+            let Ok(guard) = registered.read() else {
+                return false;
+            };
+            guard
+                .iter()
+                .any(|entry| entry.enabled && entry.plugin.manifest().id == plugin_id)
+        })
+    }
+
     /// Enables or disables a registered built-in official extension live without restarting the
     /// server. Persists `plugin:<id>:enabled`, runs storage migrations and `init()` lazily on
     /// first enable, mounts/unmounts hooks and MCP tools, updates live route gating, and emits a
@@ -1105,6 +1123,9 @@ impl PluginRegistry {
                 | opensecond_plugin_calls::CALLS_PLUGIN_ID
                 | opensecond_plugin_voice::VOICE_PLUGIN_ID
                 | opensecond_plugin_messaging::MESSAGING_PLUGIN_ID
+                | opensecond_plugin_lab::LAB_PLUGIN_ID
+                | opensecond_plugin_memory::MEMORY_PLUGIN_ID
+                | opensecond_plugin_theme::THEME_PLUGIN_ID
         ) {
             let report = self
                 .db

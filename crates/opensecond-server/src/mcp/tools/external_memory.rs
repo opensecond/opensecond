@@ -14,16 +14,16 @@ use opensecond_core::SpaceId;
 use opensecond_core::memory::external::{EXTERNAL_WRITABLE_CATEGORIES, is_external_readable_fact};
 use opensecond_core::memory::facts::{CATEGORIES, origin};
 use opensecond_core::memory::recall::{Filter, LIMITS, base_reference, read_bound, render};
-use opensecond_plugin_memory::RecallSource;
 use opensecond_plugin_memory::dto::MemoryGraphQuery;
+use opensecond_plugin_memory::facts::{ProjectChange, SetFact, SpaceChange};
 use opensecond_plugin_memory::profile::build_prompt_profile_in_space;
+use opensecond_plugin_memory::{FactError, RecallSource};
 use opensecond_plugin_sdk::PluginError;
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{Tool, ToolContext, ToolError, ToolOutput};
 use crate::services::connections::inbound::InboundCaller;
-use crate::services::facts::{FactError, ProjectChange, SetFact, SpaceChange};
 
 /// Registers the 6 Space-scoped memory tools served on `/mcp/external` (subject to Gates 1–4).
 pub(super) fn register(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {

@@ -4,12 +4,22 @@ use jiff::Timestamp;
 use opensecond_core::LogLineId;
 use opensecond_core::log::LogLine;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 
 use crate::DbError;
-use crate::entity::log_line;
+use crate::entity::{log_line, message};
 use crate::time::{instant, millis};
+
+/// The event turns the assistant was woken for, and how many it let pass quietly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WakeCounts {
+    /// Event lines put in the chats.
+    pub event_turns: u64,
+    /// Turns answered with nothing for the owner (`NO_REPLY`).
+    pub quiet_turns: u64,
+}
 
 /// Writes and reads the activity log.
 #[derive(Clone, Debug)]
@@ -53,6 +63,34 @@ impl LogStore {
             .into_iter()
             .map(from_row)
             .collect()
+    }
+
+    /// The event turns put in the chats at or after `since`, and how many activity lines say a
+    /// turn was answered with `quiet_line` (the assistant's `NO_REPLY`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn wake_counts_since(
+        &self,
+        since: Timestamp,
+        quiet_line: &str,
+    ) -> Result<WakeCounts, DbError> {
+        let since_ms = millis(since);
+        let event_turns = message::Entity::find()
+            .filter(message::Column::Author.eq(message::Author::Event))
+            .filter(message::Column::CreatedAt.gte(since_ms))
+            .count(&self.read_conn)
+            .await?;
+        let quiet_turns = log_line::Entity::find()
+            .filter(log_line::Column::Text.eq(quiet_line))
+            .filter(log_line::Column::At.gte(since_ms))
+            .count(&self.read_conn)
+            .await?;
+        Ok(WakeCounts {
+            event_turns,
+            quiet_turns,
+        })
     }
 }
 

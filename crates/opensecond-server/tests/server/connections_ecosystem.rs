@@ -517,7 +517,8 @@ pub(crate) async fn account_tokens_must_be_for_exactly_this_resource() {
 )]
 pub(crate) async fn external_memory_sharing_enforces_all_four_gates_and_logs_ledger() {
     use opensecond_api::inbound::InboundMemoryConfig;
-    use opensecond_server::services::facts::{FactService, SetFact, SpaceChange};
+    use opensecond_plugin_memory::FactService;
+    use opensecond_plugin_memory::facts::{SetFact, SpaceChange};
 
     let app = TestApp::new().await;
     let session = app.sign_in().await;

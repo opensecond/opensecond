@@ -8,6 +8,9 @@ import { BROWSER_PAGE_ROUTE_ID } from "@/plugins/browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "@/plugins/diary/index.ts";
 import { desktopKernel, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { LAB_PAGE_ROUTE_ID } from "@/plugins/lab/index.ts";
+import { MEMORY_PAGE_ROUTE_ID } from "@/plugins/memory/index.ts";
+import { ONBOARDING_PAGE_ROUTE_ID } from "@/plugins/onboarding/index.ts";
 import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -39,6 +42,9 @@ describe("Desktop router & opensecond:// deep links", () => {
     expect(routeTitle({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID }, null)).toBe("Calendar");
     expect(routeTitle({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID }, null)).toBe("Diary");
     expect(routeTitle({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID }, null)).toBe("Quick Note");
+    expect(routeTitle({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID }, null)).toBe("Lab");
+    expect(routeTitle({ kind: "extension", routeId: MEMORY_PAGE_ROUTE_ID }, null)).toBe("Memory");
+    expect(routeTitle({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID }, null)).toBe("Setup Wizard");
   });
 
   it("parses deep links across Core routes and delegates extension aliases via ClientKernel", () => {
@@ -54,6 +60,18 @@ describe("Desktop router & opensecond:// deep links", () => {
     });
     expect(parseDeepLink("opensecond://note")).toEqual({
       route: { kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID },
+    });
+    expect(parseDeepLink("opensecond://lab")).toEqual({
+      route: { kind: "extension", routeId: LAB_PAGE_ROUTE_ID },
+    });
+    expect(parseDeepLink("opensecond://memory")).toEqual({
+      route: { kind: "extension", routeId: MEMORY_PAGE_ROUTE_ID },
+    });
+    expect(parseDeepLink("opensecond://onboarding")).toEqual({
+      route: { kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID },
+    });
+    expect(parseDeepLink("opensecond://setup")).toEqual({
+      route: { kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID },
     });
     expect(parseDeepLink("opensecond://chat?room=3&text=hello%20world")).toEqual({
       route: { kind: "room", roomId: 3 },

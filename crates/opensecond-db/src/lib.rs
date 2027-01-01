@@ -6,7 +6,7 @@
 //! the server reaches it through stores ([`SessionStore`], [`PairingStore`], [`RoomStore`],
 //! [`MessageStore`], [`SnapshotStore`], [`SettingStore`], [`LogStore`], [`EventStore`],
 //! [`FileStore`], [`PushStore`], [`SecretLinkStore`], [`BuildStore`], [`BackupStore`],
-//! [`CorrectionStore`], [`RecallStore`], [`ConversationStore`], [`AgentStore`],
+//! [`RecallStore`], [`ConversationStore`], [`AgentStore`],
 //! [`ApprovalStore`]) that take
 //! and return `opensecond-core`'s types. Every operation that changes more than one row runs in one
 //! transaction, and the app state is read in one.
@@ -33,7 +33,6 @@ mod compute;
 mod connections;
 mod connectors;
 mod conversation;
-mod corrections;
 mod delegation;
 mod dependencies;
 mod device_keys;
@@ -44,7 +43,6 @@ mod files;
 #[cfg(feature = "legacy-import")]
 pub mod import;
 mod inbound;
-mod lab;
 mod live_activities;
 mod log_lines;
 mod machines;
@@ -110,7 +108,6 @@ pub use connections::{
 };
 pub use connectors::{ConnectorStore, StoredConnector};
 pub use conversation::{ConversationStore, Said};
-pub use corrections::{CorrectionStore, TrialEnd};
 pub use delegation::{
     CancelDelegationDbResult, ClaimSlotOutcome, ClaimedRollupWake, ClaimedThread,
     CreateDelegationBatch, CreatedDelegationBatch, CreatedDelegationChild,
@@ -132,9 +129,8 @@ pub use inbound::{
     ConnectorRequest, ConnectorRequestStore, InboundClient, InboundClientStore,
     NewConnectorRequest, NewInboundClient, REQUEST_STATUSES,
 };
-pub use lab::{LabLabel, LabStore, MAX_LAB_LABELS, WakeCounts};
 pub use live_activities::{LiveActivityDevice, LiveActivityStore};
-pub use log_lines::LogStore;
+pub use log_lines::{LogStore, WakeCounts};
 pub use machines::{MachineStore, StoredSample};
 pub use message_blocks::{MessageBlockStore, NewMessageBlock, StoredMessageBlock};
 pub use message_refs::MessageRefStore;
@@ -675,12 +671,6 @@ impl Database {
         MessageRefStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
-    /// The Lab's reads of the gates' receipts, and its labels (developer mode).
-    #[must_use]
-    pub fn lab(&self) -> LabStore {
-        LabStore::new(self.conn.clone())
-    }
-
     /// The answers' tool traces.
     #[must_use]
     pub fn message_traces(&self) -> MessageTraceStore {
@@ -769,12 +759,6 @@ impl Database {
     #[must_use]
     pub fn room_notifications(&self) -> RoomNotificationStore {
         RoomNotificationStore::new(self.conn.clone(), self.read_conn.clone())
-    }
-
-    /// What the assistant was corrected on.
-    #[must_use]
-    pub fn corrections(&self) -> CorrectionStore {
-        CorrectionStore::new(self.conn.clone())
     }
 
     /// Recall's index.
@@ -870,6 +854,19 @@ impl Database {
         PluginStore::new(self.conn.clone(), plugin_id)
     }
 
+    /// Counts Core chat event turns and quiet-turn activity lines recorded at or after `since`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn wake_counts_since(
+        &self,
+        since: jiff::Timestamp,
+        quiet_line: &str,
+    ) -> Result<WakeCounts, DbError> {
+        self.log().wake_counts_since(since, quiet_line).await
+    }
+
     /// Copies any legacy Core task/work-item/project/area/plan/view/proposal/worker rows into
     /// `plugin_tasks_*` once in an atomic transaction when `opensecond-plugin-tasks` tables are
     /// present. No-op on 0-plugin boots or once `plugin:tasks:legacy_migrated` is recorded.
@@ -884,8 +881,8 @@ impl Database {
     }
 
     /// Copies any legacy Core vertical rows and settings (`notes`, `calendar`, `health`,
-    /// `family`, `routines`, `hands`, `calls`, `voice`, `messaging`) into their plugin-owned
-    /// `plugin_*` tables and namespaced settings.
+    /// `family`, `routines`, `hands`, `calls`, `voice`, `messaging`, `lab`, `memory`, `theme`)
+    /// into their plugin-owned `plugin_*` tables and namespaced settings.
     ///
     /// Each vertical runs once in an atomic `BEGIN IMMEDIATE` transaction guarded by its own
     /// `plugin:<id>:legacy_migrated` marker and target-table existence check. No-op on 0-plugin

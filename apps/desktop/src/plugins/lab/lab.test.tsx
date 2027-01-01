@@ -1,15 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { formatNumber, isUnit, numberLabel, verdictChoices } from "@opensecond/ext-lab/format";
+import { previewReplay, previewScoreboard, previewTrace } from "@opensecond/ext-lab/preview";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ChatMsg, LabReplay, LabReplayRequest, LabTrace, LabTraceQuery } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { TraceDrawer } from "@/features/chat/TraceDrawer.tsx";
 import { SettingsAdvancedPane } from "@/features/settings/SettingsPrivacyUpdatesShortcutsPanes.tsx";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore, readDeveloperMode } from "@/state/workspaceStore.ts";
-import { LabPage } from "./LabPage.tsx";
-import { formatNumber, isUnit, numberLabel, verdictChoices } from "./labFormat.ts";
-import { previewReplay, previewScoreboard, previewTrace } from "./labPreview.ts";
-import { promptOf } from "./MathReceipt.tsx";
+import { DesktopLabPage } from "./DesktopLabPage.tsx";
+import { promptOf } from "./DesktopMathReceipt.tsx";
+import { LAB_PAGE_ROUTE_ID, LAB_PLUGIN_ID } from "./index.ts";
 
 type Store = ReturnType<typeof createWorkspaceStore>;
 
@@ -23,14 +26,20 @@ function renderIn(store: Store, ui: React.ReactNode) {
   );
 }
 
-function liveStore(client: Partial<OpenSecondApiClient>): Store {
+function liveStore(client: Partial<OpenSecondApiClient>, developerMode = true): Store {
   const store = createWorkspaceStore({ demoMode: null });
-  store.setState({ connectionMode: "live", getClient: () => client as unknown as OpenSecondApiClient });
+  store.setState({ connectionMode: "live", developerMode, getClient: () => client as unknown as OpenSecondApiClient });
   return store;
 }
 
-beforeEach(() => localStorage.clear());
-afterEach(() => cleanup());
+beforeEach(() => {
+  localStorage.clear();
+  resetDesktopKernelForTests();
+});
+afterEach(() => {
+  cleanup();
+  resetDesktopKernelForTests();
+});
 
 describe("Developer Mode", () => {
   it("is off by default, and turning it on in Advanced persists and leaves the Lab when turned off", () => {
@@ -42,12 +51,12 @@ describe("Developer Mode", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Show the Lab" }));
     expect(store.getState().developerMode).toBe(true);
     expect(readDeveloperMode()).toBe(true);
-    act(() => store.getState().navigate({ kind: "lab" }));
-    expect(store.getState().route).toEqual({ kind: "lab" });
+    act(() => store.getState().navigate({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID }));
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID });
 
     // Turning it off leaves the Lab and forgets the choice.
     fireEvent.click(screen.getByRole("switch", { name: "Show the Lab" }));
-    expect(store.getState().route.kind).not.toBe("lab");
+    expect(store.getState().route).not.toEqual({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID });
     expect(localStorage.getItem("opensecond:developer-mode")).toBeNull();
   });
 });
@@ -57,7 +66,7 @@ describe("Lab", () => {
     const trace: LabTrace = previewTrace({});
     const getLabTrace = vi.fn().mockResolvedValue(trace);
     const labelLabReceipt = vi.fn().mockResolvedValue({ receiptId: trace.receipts[0]!.id, verdict: "right", at: 1 });
-    renderIn(liveStore({ getLabTrace, labelLabReceipt }), <LabPage />);
+    renderIn(liveStore({ getLabTrace, labelLabReceipt }), <DesktopLabPage />);
 
     const first = await screen.findByTestId(`lab-receipt-${trace.receipts[0]!.id}`);
     expect(getLabTrace).toHaveBeenCalledWith({ days: 7, decisions: true }, expect.any(AbortSignal));
@@ -74,7 +83,7 @@ describe("Lab", () => {
   it("asks the server for anomalies in the Breakage Queue and replays on a slider move", async () => {
     const getLabTrace = vi.fn().mockImplementation((q: { anomalies?: boolean }) => Promise.resolve(previewTrace(q)));
     const replayLab = vi.fn().mockImplementation((req: LabReplayRequest) => Promise.resolve<LabReplay>(previewReplay(req)));
-    renderIn(liveStore({ getLabTrace, replayLab }), <LabPage />);
+    renderIn(liveStore({ getLabTrace, replayLab }), <DesktopLabPage />);
 
     fireEvent.click(screen.getByRole("tab", { name: "Breakage Queue" }));
     await waitFor(() => expect(getLabTrace).toHaveBeenCalledWith({ days: 7, anomalies: true, unlabeled: true }, expect.any(AbortSignal)));
@@ -91,7 +100,7 @@ describe("Lab", () => {
   it("filters Compact receipts, formats compact numbers, and renders the Context compaction scoreboard", async () => {
     const getLabTrace = vi.fn().mockImplementation((q: LabTraceQuery) => Promise.resolve(previewTrace(q)));
     const getLabScoreboard = vi.fn().mockResolvedValue(previewScoreboard(7));
-    renderIn(liveStore({ getLabTrace, getLabScoreboard }), <LabPage />);
+    renderIn(liveStore({ getLabTrace, getLabScoreboard }), <DesktopLabPage />);
 
     await screen.findByTestId(`lab-receipt-${previewTrace({}).receipts[0]!.id}`);
     fireEvent.click(screen.getByRole("radio", { name: "Compact" }));
@@ -108,6 +117,26 @@ describe("Lab", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Scoreboard" }));
     expect(await screen.findByText("Context compaction")).toBeInTheDocument();
     expect(screen.getByText("$0.840")).toBeInTheDocument();
+  });
+
+  it("gates DesktopLabPage when Developer Mode is off and gates TraceDrawer MathReceipt on Lab plugin enablement", async () => {
+    const storeOff = liveStore({}, false);
+    renderIn(storeOff, <DesktopLabPage />);
+    expect(screen.getByTestId("lab-developer-mode-off")).toBeInTheDocument();
+    cleanup();
+
+    const kernel = resetDesktopKernelForTests();
+    const storeOn = liveStore({}, true);
+    storeOn.setState({ traceDrawer: { messageId: 12, loading: false, error: null, trace: null } });
+    renderIn(storeOn, <TraceDrawer />);
+    expect(await screen.findByTestId("math-receipt")).toBeInTheDocument();
+
+    act(() => {
+      kernel.disablePlugin(LAB_PLUGIN_ID);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("math-receipt")).not.toBeInTheDocument();
+    });
   });
 });
 

@@ -1143,21 +1143,77 @@ fn core_db_never_joins_or_queries_plugin_tables() {
         !rooms_src.contains("thread_work"),
         "crates/opensecond-db/src/rooms.rs must not reference `thread_work`"
     );
+}
 
-    let lab_path = root.join("crates/opensecond-db/src/lab.rs");
-    let lab_src = fs::read_to_string(&lab_path).expect("read crates/opensecond-db/src/lab.rs");
-    for forbidden in [
-        "plugin_perceive_",
-        "plugin_focus_",
-        "plugin_beliefs_",
-        "plugin_wake_",
-        "plugin_compact_",
-    ] {
-        assert!(
-            !lab_src.contains(forbidden),
-            "crates/opensecond-db/src/lab.rs must not reference `{forbidden}`"
-        );
+#[test]
+fn empty_core_forbids_legacy_vertical_db_stores_and_services() {
+    const FORBIDDEN_DB_STORES: &[&str] = &[
+        "notes.rs",
+        "calendar.rs",
+        "health_data.rs",
+        "family.rs",
+        "dark.rs",
+        "chrome.rs",
+        "calls.rs",
+        "messaging/mod.rs",
+        "lab.rs",
+        "corrections.rs",
+        "tasks.rs",
+        "work_items.rs",
+        "projects.rs",
+        "goals.rs",
+        "areas.rs",
+    ];
+    const FORBIDDEN_SERVER_SERVICES: &[&str] = &[
+        "notes.rs",
+        "calendar.rs",
+        "health_data.rs",
+        "dark.rs",
+        "family.rs",
+        "routines.rs",
+        "browser.rs",
+        "chrome.rs",
+        "hands.rs",
+        "live_screen.rs",
+        "cloud_vm.rs",
+        "provisioning.rs",
+        "calls.rs",
+        "voice.rs",
+        "messaging.rs",
+        "personal.rs",
+        "lab.rs",
+        "facts.rs",
+        "learning.rs",
+        "theme.rs",
+        "tasks.rs",
+        "work_items.rs",
+    ];
+
+    let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
+
+    let mut violations = Vec::new();
+    for rel in FORBIDDEN_DB_STORES {
+        let path = root.join("crates/opensecond-db/src").join(rel);
+        if path.exists() {
+            violations.push(format!(
+                "extracted vertical DB store must not exist: crates/opensecond-db/src/{rel}"
+            ));
+        }
     }
+    for rel in FORBIDDEN_SERVER_SERVICES {
+        let path = root.join("crates/opensecond-server/src/services").join(rel);
+        if path.exists() {
+            violations.push(format!(
+                "extracted vertical server service must not exist: crates/opensecond-server/src/services/{rel}"
+            ));
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "empty-core boundary violations:\n- {}",
+        violations.join("\n- ")
+    );
 }
 
 #[test]

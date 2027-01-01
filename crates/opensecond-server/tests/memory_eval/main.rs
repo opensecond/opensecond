@@ -31,7 +31,7 @@ use std::sync::Arc;
 use opensecond_core::memory::facts::origin;
 use opensecond_core::memory::profile;
 use opensecond_core::memory::recall::render;
-use opensecond_server::services::facts::SetFact;
+use opensecond_plugin_memory::facts::SetFact;
 use opensecond_server::services::recall::{Embedder, NoEmbedder};
 use serde_json::{Value, json};
 

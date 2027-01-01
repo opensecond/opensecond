@@ -4,12 +4,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::AppState;
 use crate::services::connections::ConnectionService;
-use crate::services::facts::FactService;
-use crate::services::learning::LearningService;
 use crate::services::meeting_prep::MeetingPrep;
 use crate::services::nightly::NightlyService;
 use crate::services::recall::RecallService;
-use crate::services::theme::ThemeService;
 
 impl AppState {
     /// Connections and Spaces (ADR 0046): the composite view, the Space bindings and the gate
@@ -17,19 +14,6 @@ impl AppState {
     #[must_use]
     pub fn connections(&self) -> Option<&ConnectionService> {
         self.inner.plugins.service::<ConnectionService>()
-    }
-
-    /// The facts: the context folder, when the Memory plugin is registered.
-    #[must_use]
-    pub fn facts(&self) -> Option<&FactService> {
-        self.inner.plugins.service::<FactService>()
-    }
-
-    /// The corrections, standing rules, trial rules and the chat log, when the Memory plugin is
-    /// registered.
-    #[must_use]
-    pub fn learning(&self) -> Option<&LearningService> {
-        self.inner.plugins.service::<LearningService>()
     }
 
     /// Recall: the search over everything said, when the Memory plugin is registered.
@@ -42,12 +26,6 @@ impl AppState {
     #[must_use]
     pub fn nightly(&self) -> Option<&NightlyService> {
         self.inner.plugins.service::<NightlyService>()
-    }
-
-    /// The theme choice, when the Theme plugin is registered.
-    #[must_use]
-    pub fn theme(&self) -> Option<&ThemeService> {
-        self.inner.plugins.service::<ThemeService>()
     }
 
     /// Meeting prep: a task to prepare the owner before each meeting, when the Briefings plugin

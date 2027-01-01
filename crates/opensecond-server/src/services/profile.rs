@@ -6,9 +6,9 @@ use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use opensecond_core::Clock;
 use opensecond_core::task::ProjectId;
-pub use opensecond_plugin_memory::{MemoryStorageError, ProfileService, ProjectNameLookup};
-
-use crate::services::facts::FactService;
+pub use opensecond_plugin_memory::{
+    FactService, MemoryStorageError, ProfileService, ProjectNameLookup,
+};
 
 /// Builds a [`ProfileService`] backed by `facts`, `clock`, and `zone`.
 #[must_use]

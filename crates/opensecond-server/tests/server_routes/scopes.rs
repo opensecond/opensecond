@@ -2818,31 +2818,31 @@ pub(crate) async fn cross_space_guest_isolation_and_history_cutoff_e2e() {
     // NEVER leak to cross-Space Guest Theo (both before AND after sharePastMessages: true).
     let facts = app.state.facts().expect("memory plugin facts");
     let _ = facts
-        .set_fact(opensecond_server::services::facts::SetFact {
+        .set_fact(opensecond_plugin_memory::facts::SetFact {
             category: "work".to_owned(),
             title: "Host design secret".to_owned(),
             text: "Helios confidential host valuation 99M".to_owned(),
-            space: opensecond_server::services::facts::SpaceChange::In(host_space.id.get()),
-            ..opensecond_server::services::facts::SetFact::default()
+            space: opensecond_plugin_memory::facts::SpaceChange::In(host_space.id.get()),
+            ..opensecond_plugin_memory::facts::SetFact::default()
         })
         .await
         .unwrap();
     let _ = facts
-        .set_fact(opensecond_server::services::facts::SetFact {
+        .set_fact(opensecond_plugin_memory::facts::SetFact {
             category: "work".to_owned(),
             title: "Global secret".to_owned(),
             text: "Helios owner global master key".to_owned(),
-            space: opensecond_server::services::facts::SpaceChange::Shared,
-            ..opensecond_server::services::facts::SetFact::default()
+            space: opensecond_plugin_memory::facts::SpaceChange::Shared,
+            ..opensecond_plugin_memory::facts::SetFact::default()
         })
         .await
         .unwrap();
     let _ = facts
-        .set_fact(opensecond_server::services::facts::SetFact {
+        .set_fact(opensecond_plugin_memory::facts::SetFact {
             category: theo.id.facts_category(),
             title: "Theo own note".to_owned(),
             text: "Helios theo private checklist".to_owned(),
-            ..opensecond_server::services::facts::SetFact::default()
+            ..opensecond_plugin_memory::facts::SetFact::default()
         })
         .await
         .unwrap();

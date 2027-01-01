@@ -1090,13 +1090,44 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       "apps/desktop/src/features/diary",
       "apps/desktop/src/features/browser",
       "apps/desktop/src/features/quickNote",
+      "apps/desktop/src/features/lab",
+      "apps/desktop/src/features/memory",
       "apps/mobile/src/features/focus",
       "apps/mobile/src/features/cloudVm",
+      "apps/mobile/src/features/diary",
+      "apps/mobile/src/features/browser",
       "packages/api-client",
     ] as const;
     for (const relDir of deletedFeatureDirs) {
       if (existsSync(path.join(REPO_ROOT, relDir))) {
         violations.push(`${relDir} must be deleted (superseded or migrated to opensecond/extensions)`);
+      }
+    }
+
+    const desktopRoutesPath = path.join(REPO_ROOT, "apps", "desktop", "src", "app", "routes.ts");
+    const desktopRoutesStripped = stripComments(readFileSync(desktopRoutesPath, "utf8"));
+    const desktopRouteTypeMatch = /\bexport\s+type\s+DesktopRoute\s*=([\s\S]*?);/.exec(desktopRoutesStripped);
+    expect(desktopRouteTypeMatch).not.toBeNull();
+    const desktopRouteBody = desktopRouteTypeMatch?.[1] ?? "";
+    const forbiddenStaticDesktopRoutes = [
+      "calendar",
+      "diary",
+      "note",
+      "browser",
+      "lab",
+      "memory",
+      "onboarding",
+      "tasks",
+      "task",
+      "projects",
+      "goals",
+      "areas",
+      "plans",
+      "work",
+    ] as const;
+    for (const kind of forbiddenStaticDesktopRoutes) {
+      if (new RegExp(`\\bkind\\s*:\\s*["']${kind}["']`).test(desktopRouteBody)) {
+        violations.push(`apps/desktop/src/app/routes.ts DesktopRoute must not declare static vertical route kind "${kind}"`);
       }
     }
 

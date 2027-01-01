@@ -2,6 +2,7 @@ import { accountConfig } from "@/config/account";
 import { savedLine } from "@/features/ember/credentials";
 import { customEmberName } from "@/features/ember/name";
 import { defaultLine } from "@/features/ember/picker";
+import { usePluginEnabled } from "@/plugins";
 import { usePrefs, useSession } from "@/state/hooks";
 import {
   useAgentProvider,
@@ -29,7 +30,8 @@ export function useSettingsNow(): Now {
   const pools = usePools(signedIn);
   const picker = usePicker(1, signedIn);
   const preferences = useProviderPreferences(signedIn);
-  const facts = useFacts();
+  const memoryEnabled = usePluginEnabled("memory");
+  const facts = useFacts(memoryEnabled);
   const switches = useSwitches();
   const plugins = usePlugins();
   const environments = useEnvironments();

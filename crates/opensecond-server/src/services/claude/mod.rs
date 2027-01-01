@@ -93,7 +93,7 @@ pub struct ClaudeAssistant {
     pub(super) clock: Arc<dyn Clock>,
     state: Mutex<Rooms>,
     /// The owner's standing and trial rules, for each session's prompt, once set.
-    pub(super) rules: Option<crate::services::learning::LearningService>,
+    pub(super) rules: Option<opensecond_plugin_memory::LearningService>,
     /// What the assistant always knows about the owner, for each session's prompt, once set.
     pub(super) profile: Option<crate::services::profile::ProfileService>,
     /// The configured agents, whose rooms' sessions are theirs, once set.
@@ -243,7 +243,7 @@ impl ClaudeAssistant {
     /// Puts the owner's standing rules and the rules on trial (`learning`'s) in each session's
     /// prompt as it starts.
     #[must_use]
-    pub fn with_rules(mut self, learning: crate::services::learning::LearningService) -> Self {
+    pub fn with_rules(mut self, learning: opensecond_plugin_memory::LearningService) -> Self {
         self.rules = Some(learning);
         self
     }

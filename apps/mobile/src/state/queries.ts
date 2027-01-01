@@ -483,12 +483,12 @@ export function useOpenAgentDm() {
 
 export const useHasServer = () => useSession((s) => s.status !== "starting" && s.serverUrl !== null);
 
-export function useFacts() {
+export function useFacts(enabled = true) {
   const hasServer = useHasServer();
   return useQuery({
     queryKey: queryKeys.facts,
     queryFn: () => api.settings.facts(),
-    enabled: hasServer,
+    enabled: hasServer && enabled,
     staleTime: METADATA_STALE_TIME_MS,
     gcTime: METADATA_GC_TIME_MS,
   });

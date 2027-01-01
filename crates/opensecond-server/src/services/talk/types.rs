@@ -19,7 +19,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::activity::ActivityLog;
-use crate::services::learning::LearningService;
 use crate::services::live::LiveHub;
 use crate::services::live_steps::RecordedTrace;
 use crate::services::private::PrivatePaths;
@@ -27,6 +26,7 @@ use crate::services::push::PushService;
 use crate::services::quiet::QuietService;
 use crate::services::turn_timing::TurnTiming;
 use crate::services::uploads::{Attachment, UploadService};
+use opensecond_plugin_memory::LearningService;
 
 /// Turns a room may have at once, the running one included; one more message is refused.
 pub const MAX_WAITING: usize = 8;

@@ -14,16 +14,16 @@ use opensecond_core::messaging::voice::{SeenNote, VoiceSource};
 use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{ManualClock, RoomId};
 use opensecond_db::{Database, NewBoundedThread, PluginMigrationInput};
+use opensecond_plugin_memory::FactService;
+use opensecond_plugin_memory::facts::{ProjectChange, SetFact, SetPerson};
 use opensecond_plugin_messaging::{
     MESSAGING_PLUGIN_ID, MessagingPlugin, PluginVoiceNoteStorage, VoiceNoteOutcome,
     VoiceNoteStorage as _,
 };
 use opensecond_plugin_notes::{MemoryNoteStorage, NoteService, NoteStorage as _, OwnerNoteSave};
 use opensecond_plugin_sdk::{OpenSecondPlugin as _, PluginStoreHandle};
+use opensecond_server::app::build_fact_service;
 use opensecond_server::plugins::DbPluginStorage;
-use opensecond_server::services::facts::{
-    FactService, ProjectChange, SetFact, SetPerson, build_fact_service,
-};
 use opensecond_server::services::recall::{
     Embedder, KernelRecallParts, RecallService, build_recall_service,
 };

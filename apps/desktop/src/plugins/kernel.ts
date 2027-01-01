@@ -18,7 +18,6 @@ import {
   type ClientPlugin,
   type ClientPluginManifest,
   type ClientSlotLoader,
-  type ClientUiSlotDecl,
   type DeclarativeViewProvider,
   type HostHttpClient,
   type HostNavigation,
@@ -36,22 +35,20 @@ import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
 import { BRIEFINGS_PLUGIN_ID, createBriefingsDesktopManifest } from "@opensecond/ext-briefings/manifest";
 import type { BriefingsExtensionSlotRegistration } from "@opensecond/ext-briefings/plugin";
 import { COMPACT_PLUGIN_ID, createCompactManifest } from "@opensecond/ext-compact/manifest";
+import { JISR_PLUGIN_ID, createJisrDesktopManifest } from "@opensecond/ext-connectors/manifest";
+import type { JisrExtensionSlotRegistration } from "@opensecond/ext-connectors/plugin";
 import { DARK_PLUGIN_ID, createDarkDesktopManifest } from "@opensecond/ext-dark/manifest";
-import { FOCUS_PLUGIN_ID, createFocusExtension, type FocusExtensionSlotRegistration } from "@opensecond/ext-focus";
+import { FOCUS_PLUGIN_ID, createFocusDesktopManifest } from "@opensecond/ext-focus/manifest";
+import { createFocusExtension, type FocusExtensionSlotRegistration } from "@opensecond/ext-focus/plugin";
 import { HEALTH_PLUGIN_ID, createHealthDesktopManifest } from "@opensecond/ext-health/manifest";
 import type { HealthExtensionSlotRegistration } from "@opensecond/ext-health/plugin";
-import { JISR_PLUGIN_ID, createJisrExtension, createJisrManifest, type JisrExtensionSlotRegistration } from "@opensecond/ext-connectors";
-import { MEMORY_PLUGIN_ID, createMemoryExtension, type MemoryExtensionSlotRegistration } from "@opensecond/ext-memory";
-import { ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "@opensecond/ext-onboarding/manifest";
-import {
-  PERCEIVE_PLUGIN_ID,
-  createPerceiveExtension,
-  createPerceiveManifest,
-  type PerceiveExtensionSlotRegistration,
-} from "@opensecond/ext-perceive";
+import type { MemoryExtensionSlotRegistration } from "@opensecond/ext-memory/plugin";
+import { PERCEIVE_PLUGIN_ID, createPerceiveDesktopManifest } from "@opensecond/ext-perceive/manifest";
+import type { PerceiveExtensionSlotRegistration } from "@opensecond/ext-perceive/plugin";
 import { ROUTINES_PLUGIN_ID, createRoutinesManifest } from "@opensecond/ext-routines/manifest";
-import { THEME_PLUGIN_ID, createThemeManifest } from "@opensecond/ext-theme/manifest";
-import { WAKE_PLUGIN_ID, createWakeExtension, createWakeManifest, type WakeExtensionSlotRegistration } from "@opensecond/ext-wake";
+import { THEME_PLUGIN_ID, createThemeDesktopManifest } from "@opensecond/ext-theme/manifest";
+import { WAKE_PLUGIN_ID, createWakeDesktopManifest } from "@opensecond/ext-wake/manifest";
+import type { WakeExtensionSlotRegistration } from "@opensecond/ext-wake/plugin";
 import { createWakeSummaryStore, type WakeSummaryStore } from "@opensecond/ext-wake/store";
 import type { StoreApi } from "zustand/vanilla";
 import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
@@ -75,7 +72,10 @@ import {
   setDesktopKernel,
   setDesktopMessageBlockResolver,
 } from "./kernelRef.ts";
+import { registerLabDesktopPlugin } from "./lab/index.ts";
+import { MEMORY_PLUGIN_ID, registerMemoryDesktopPlugin } from "./memory/index.ts";
 import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
+import { registerOnboardingDesktopPlugin } from "./onboarding/index.ts";
 import { desktopPerceiveSummaryStore } from "./perceive/perceiveSummaryCache.ts";
 import type { PluginSlotComponentProps } from "./registry.ts";
 import { bindTasksStateToWorkspace } from "./tasks/bindTasksState.ts";
@@ -122,23 +122,10 @@ const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
 );
 
 const SIMPLE_ROUTE_KINDS: ReadonlySet<DesktopRoute["kind"]> = new Set(
-  "approvals people memory teammates appAccounts machines environment jobs scheduled connections onboarding connect gallery lab".split(
+  "approvals people teammates appAccounts machines environment jobs scheduled connections connect gallery".split(
     " ",
   ) as DesktopRoute["kind"][],
 );
-
-const DESKTOP_MANIFEST_BASE = {
-  platforms: ["desktop"] as const,
-  serverManaged: true,
-  defaultEnabled: true,
-};
-
-const FOCUS_UI_SLOTS: readonly ClientUiSlotDecl[] = [
-  { slot: "right_rail", slotId: "focus-stack-rail", title: "Focus Stack & Plan DAG", priority: 80 },
-  { slot: "task_badge", slotId: "focus-task-badge", title: "Focus Frontier", priority: 80 },
-  { slot: "command_palette", slotId: "focus-commands", title: "Focus Stack Actions", priority: 80 },
-  { slot: "settings_panel", slotId: "focus-settings", title: "Focus Engine", priority: 60 },
-];
 
 const loadBuiltInSlots = () => import("./builtInSlotsLazy.ts");
 
@@ -159,43 +146,22 @@ const BRIEFINGS_SLOT_LOADERS: readonly BriefingsExtensionSlotRegistration<Deskto
   { slotId: "briefings-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.BriefingsSidebarSection })) },
 ];
 
-const MEMORY_UI_SLOTS: readonly ClientUiSlotDecl[] = [
-  { slot: "settings_panel", slotId: "memory-settings", title: "Memory & Retrieval", priority: 60 },
-  { slot: "sidebar_section", slotId: "memory-sidebar", title: "Memory Cues", priority: 45 },
-];
-
 const MEMORY_SLOT_LOADERS: readonly MemoryExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "memory-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.MemorySettingsPanel })) },
   { slotId: "memory-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.MemorySidebarSection })) },
-];
-
-const PERCEIVE_UI_SLOTS: readonly ClientUiSlotDecl[] = [
-  { slot: "settings_panel", slotId: "perceive-settings", title: "Perceive", priority: 50 },
 ];
 
 const PERCEIVE_SLOT_LOADERS: readonly PerceiveExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "perceive-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.PerceiveSettingsPanel })) },
 ];
 
-const WAKE_UI_SLOTS: readonly ClientUiSlotDecl[] = [{ slot: "settings_panel", slotId: "wake-settings", title: "Wake", priority: 45 }];
-
 const WAKE_SLOT_LOADERS: readonly WakeExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "wake-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.WakeSettingsPanel })) },
-];
-
-const JISR_UI_SLOTS: readonly ClientUiSlotDecl[] = [
-  { slot: "settings_panel", slotId: "jisr-settings", title: "Jisr Bridges", priority: 40 },
 ];
 
 const JISR_SLOT_LOADERS: readonly JisrExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "jisr-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.JisrSettingsPanel })) },
 ];
-
-const PERCEIVE_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
-
-const WAKE_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
-
-const JISR_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
 
 const defaultHostHttpByKernel = new WeakMap<ClientKernel, HostHttpClient>();
 const slotOverridesByKernel = new WeakMap<ClientKernel, Map<string, ClientSlotLoader<DesktopSlotComponent>>>();
@@ -499,30 +465,14 @@ function bindDesktopFocusRoomStoreToKernel(kernel: ClientKernel): void {
   });
 }
 
-function registerLazyDesktopPlugin(
-  kernel: ClientKernel,
-  hasPlugin: (id: string) => boolean,
-  pluginId: string,
-  manifest: ClientPluginManifest,
-  createExtension: (manifest: ClientPluginManifest) => ClientPlugin,
-): void {
-  if (hasPlugin(pluginId)) return;
-  kernel.registerLazyPlugin(manifest, () => Promise.resolve(createExtension(manifest)));
-}
-
-/** Registers all 17 built-in Desktop extensions onto `kernel` using shared live state stores and lazy dynamic imports. */
+/** Registers all 18 built-in Desktop extensions onto `kernel` using canonical Desktop manifests and lazy dynamic imports. */
 export function registerDesktopExtensions(kernel: ClientKernel): void {
   const hasPlugin = (id: string): boolean => kernel.listPlugins().some((entry) => entry.manifest.id === id);
-  const lazyManifest = (
-    createManifest: (overrides: Partial<ClientPluginManifest>) => ClientPluginManifest,
-    uiSlots: readonly ClientUiSlotDecl[],
-    activationEvents: readonly ClientActivationEvent[],
-  ): ClientPluginManifest => createManifest({ ...DESKTOP_MANIFEST_BASE, uiSlots, activationEvents });
 
   if (!hasPlugin(FOCUS_PLUGIN_ID)) {
     kernel.registerPlugin(
       createFocusExtension<DesktopSlotComponent>({
-        manifest: { ...DESKTOP_MANIFEST_BASE, uiSlots: FOCUS_UI_SLOTS },
+        manifest: createFocusDesktopManifest(),
         store: desktopFocusRoomStore,
         getHttp: () => resolveKernelHttp(kernel),
         preview: () => resolveKernelPreview(kernel),
@@ -557,58 +507,50 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
     });
   }
 
-  if (!hasPlugin(MEMORY_PLUGIN_ID)) {
-    kernel.registerPlugin(
-      createMemoryExtension<DesktopSlotComponent>({
-        manifest: { ...DESKTOP_MANIFEST_BASE, uiSlots: MEMORY_UI_SLOTS },
-        store: desktopMemorySummaryStore,
-        getHttp: () => resolveKernelHttp(kernel),
-        slots: MEMORY_SLOT_LOADERS,
-      }),
-    );
-  }
-
-  registerLazyDesktopPlugin(
+  registerMemoryDesktopPlugin(
     kernel,
-    hasPlugin,
-    PERCEIVE_PLUGIN_ID,
-    lazyManifest(createPerceiveManifest, PERCEIVE_UI_SLOTS, PERCEIVE_ACTIVATION_EVENTS),
-    (manifest) =>
-      createPerceiveExtension<DesktopSlotComponent>({
+    () => resolveKernelHttp(kernel),
+    () => resolveLazySlotLoaders(kernel, MEMORY_PLUGIN_ID, MEMORY_SLOT_LOADERS),
+  );
+
+  if (!hasPlugin(PERCEIVE_PLUGIN_ID)) {
+    const manifest = createPerceiveDesktopManifest();
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createPerceiveExtension } = await import("@opensecond/ext-perceive/plugin");
+      return createPerceiveExtension<DesktopSlotComponent>({
         manifest,
         store: desktopPerceiveSummaryStore,
         getHttp: () => resolveKernelHttp(kernel),
         slots: resolveLazySlotLoaders(kernel, PERCEIVE_PLUGIN_ID, PERCEIVE_SLOT_LOADERS),
-      }),
-  );
+      });
+    });
+  }
 
-  registerLazyDesktopPlugin(
-    kernel,
-    hasPlugin,
-    WAKE_PLUGIN_ID,
-    lazyManifest(createWakeManifest, WAKE_UI_SLOTS, WAKE_ACTIVATION_EVENTS),
-    (manifest) =>
-      createWakeExtension<DesktopSlotComponent>({
+  if (!hasPlugin(WAKE_PLUGIN_ID)) {
+    const manifest = createWakeDesktopManifest();
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createWakeExtension } = await import("@opensecond/ext-wake/plugin");
+      return createWakeExtension<DesktopSlotComponent>({
         manifest,
         store: desktopWakeSummaryStore,
         getHttp: () => resolveKernelHttp(kernel),
         slots: resolveLazySlotLoaders(kernel, WAKE_PLUGIN_ID, WAKE_SLOT_LOADERS),
-      }),
-  );
+      });
+    });
+  }
 
-  registerLazyDesktopPlugin(
-    kernel,
-    hasPlugin,
-    JISR_PLUGIN_ID,
-    lazyManifest(createJisrManifest, JISR_UI_SLOTS, JISR_ACTIVATION_EVENTS),
-    (manifest) =>
-      createJisrExtension<DesktopSlotComponent>({
+  if (!hasPlugin(JISR_PLUGIN_ID)) {
+    const manifest = createJisrDesktopManifest();
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createJisrExtension } = await import("@opensecond/ext-connectors/plugin");
+      return createJisrExtension<DesktopSlotComponent>({
         manifest,
         store: desktopJisrStatusStore,
         getHttp: () => resolveKernelHttp(kernel),
         slots: resolveLazySlotLoaders(kernel, JISR_PLUGIN_ID, JISR_SLOT_LOADERS),
-      }),
-  );
+      });
+    });
+  }
 
   if (!hasPlugin(DARK_PLUGIN_ID)) {
     const manifest = createDarkDesktopManifest();
@@ -625,6 +567,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   registerCalendarDesktopPlugin(kernel);
   registerCloudVmDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
   registerDiaryDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
+  registerLabDesktopPlugin(kernel);
 
   const lazyExtensionManifest = (
     createManifest: (overrides: Partial<ClientPluginManifest>) => ClientPluginManifest,
@@ -649,20 +592,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
     });
   }
 
-  if (!hasPlugin(ONBOARDING_PLUGIN_ID)) {
-    const manifest = lazyExtensionManifest(createOnboardingManifest, [
-      "onSlot:settings_panel",
-      "onSlot:sidebar_section",
-      "onEvent:onboarding.*",
-    ]);
-    kernel.registerLazyPlugin(manifest, async () => {
-      const { createOnboardingExtension } = await import("@opensecond/ext-onboarding/plugin");
-      return createOnboardingExtension<DesktopSlotComponent>({
-        manifest,
-        getHttp: () => resolveKernelHttp(kernel),
-      });
-    });
-  }
+  registerOnboardingDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
 
   if (!hasPlugin(ROUTINES_PLUGIN_ID)) {
     const manifest = lazyExtensionManifest(createRoutinesManifest, ["onSlot:settings_panel", "onEvent:routines.*"]);
@@ -678,7 +608,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   registerTasksDesktopPlugin(kernel);
 
   if (!hasPlugin(THEME_PLUGIN_ID)) {
-    const manifest = lazyExtensionManifest(createThemeManifest, ["onSlot:settings_panel", "onEvent:theme.*"]);
+    const manifest = createThemeDesktopManifest();
     kernel.registerLazyPlugin(manifest, async () => {
       const { createThemeExtension } = await import("@opensecond/ext-theme/plugin");
       return createThemeExtension<DesktopSlotComponent>({

@@ -1,17 +1,24 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useMemo, useSyncExternalStore } from "react";
 import { Drawer } from "@/design-system/index.ts";
+import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
+import { isLabPluginEnabled } from "@/plugins/lab/labRouteIds.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { openThreadInPane } from "./sidebar/openThread.ts";
 import { TraceStepsList, formatTraceSummary } from "./TraceStepsList.tsx";
 
-// Developer Mode only: the gates' math for the turn, in the Lab's own chunk.
-const LazyMathReceipt = lazy(() => import("@/features/lab/MathReceipt.tsx").then((m) => ({ default: m.MathReceipt })));
+// Developer Mode only: the gates' math for the turn, in the Lab extension's own chunk.
+const LazyMathReceipt = lazy(() => import("@/plugins/lab/DesktopMathReceipt.tsx").then((m) => ({ default: m.DesktopMathReceipt })));
 
 /** Slide-over drawer inspecting a message's tool steps, touched files, commands, and exits. */
 export function TraceDrawer() {
   const store = useWorkspaceStoreApi();
   const drawer = useWorkspace((s) => s.traceDrawer);
   const developerMode = useWorkspace((s) => s.developerMode);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const labEnabled = useMemo(() => {
+    void kernelVersion;
+    return isLabPluginEnabled();
+  }, [kernelVersion]);
 
   return (
     <Drawer
@@ -36,7 +43,7 @@ export function TraceDrawer() {
           }}
         />
       )}
-      {drawer && developerMode && (
+      {drawer && developerMode && labEnabled && (
         <Suspense fallback={null}>
           <LazyMathReceipt messageId={drawer.messageId} />
         </Suspense>
