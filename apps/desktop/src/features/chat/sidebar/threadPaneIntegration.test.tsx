@@ -8,9 +8,6 @@ import { tokensToCssVars } from "@/design-system/theme/cssTokens.ts";
 import { ApprovalDetailPage } from "@/features/approvals/ApprovalDetailPage.tsx";
 import { ApprovalsPage } from "@/features/approvals/ApprovalsPage.tsx";
 import { MessageBubble } from "@/features/chat/MessageBubble.tsx";
-import { NeedsYouPage } from "@/features/needsYou/NeedsYouPage.tsx";
-import { TaskSplitPane } from "@/features/workStrip/TaskSplitPane.tsx";
-import { resetWorkStrip } from "@/features/workStrip/workStripStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { resetRoomSidebar, roomSidebarStore } from "./roomSidebarStore.ts";
@@ -37,7 +34,6 @@ vi.mock("@/features/sessions/sessionStream.ts", async () => {
 beforeEach(() => {
   localStorage.clear();
   resetRoomSidebar();
-  resetWorkStrip();
   sseMock.onEvent = null;
 });
 
@@ -45,7 +41,6 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   resetRoomSidebar();
-  resetWorkStrip();
 });
 
 function renderWithStore(ui: ReactNode, store = createWorkspaceStore({ demoMode: null })) {
@@ -418,92 +413,5 @@ describe("Unified ThreadPane rerouting across Desktop surfaces", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Task #301/ }));
     expect(roomSidebarStore.getState().open).toBe(true);
     expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:301");
-  });
-
-  it("routes NeedsYouPage Request tweak through steerThread when threadRoom exists, falling back to messageTask otherwise", async () => {
-    const store = createWorkspaceStore({ demoMode: null });
-    const steerThread = vi.fn().mockResolvedValue({ ok: true });
-    const messageTask = vi.fn().mockResolvedValue({ ok: true });
-    const baseState = store.getState().state!;
-    const waitingIssue = {
-      ...baseState.issues![0]!,
-      id: 701,
-      key: "E-701",
-      title: "Review release notes",
-      status: "waiting" as const,
-      owner: "assistant",
-      threadRoom: 740,
-      decision: {
-        kind: "approve" as const,
-        question: "Approve notes?",
-        options: ["Approve", "Hold"],
-        context: "Release notes ready to verify",
-      },
-    };
-    store.setState({
-      connectionMode: "live",
-      activeUrl: "http://127.0.0.1:18990",
-      state: { ...baseState, working: [], issues: [waitingIssue], approvals: [] },
-      getClient: () =>
-        ({
-          getBaseUrl: () => "http://127.0.0.1:18990",
-          steerThread,
-          messageTask,
-          postTalk: vi.fn().mockResolvedValue({ ok: true }),
-          sendToSession: vi.fn().mockResolvedValue({ ok: true }),
-          listApprovals: vi.fn().mockResolvedValue([]),
-          listConnections: vi.fn().mockResolvedValue({ connections: [] }),
-          applySettings: vi.fn().mockResolvedValue({ ok: true }),
-          refresh: vi.fn(),
-        }) as unknown as OpenSecondApiClient,
-    });
-
-    renderWithStore(<NeedsYouPage onOpenExternal={vi.fn()} />, store);
-    await screen.findByTestId("needs-you-page");
-    const showQueue1 = screen.queryByTestId("waiting-show-queue");
-    if (showQueue1) fireEvent.click(showQueue1);
-    const tweakBtn = await screen.findByRole("button", { name: /Request tweak/i });
-    fireEvent.click(tweakBtn);
-    const input = await screen.findByLabelText(/Tweak request for/i);
-    fireEvent.change(input, { target: { value: "Tighten intro line" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send tweak" }));
-    await waitFor(() => expect(steerThread).toHaveBeenCalledWith(740, { text: "Tighten intro line", files: [] }));
-    expect(messageTask).not.toHaveBeenCalled();
-
-    // Without threadRoom, falls back to messageTask
-    cleanup();
-    steerThread.mockClear();
-    messageTask.mockClear();
-    store.setState({
-      state: { ...baseState, working: [], issues: [{ ...waitingIssue, threadRoom: null }], approvals: [] },
-    });
-    renderWithStore(<NeedsYouPage onOpenExternal={vi.fn()} />, store);
-    await screen.findByTestId("needs-you-page");
-    const showQueue2 = screen.queryByTestId("waiting-show-queue");
-    if (showQueue2) fireEvent.click(showQueue2);
-    fireEvent.click(await screen.findByRole("button", { name: /Request tweak/i }));
-    const input2 = await screen.findByLabelText(/Tweak request for/i);
-    fireEvent.change(input2, { target: { value: "Add changelog link" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send tweak" }));
-    await waitFor(() => expect(messageTask).toHaveBeenCalledWith(701, { text: "Add changelog link", files: [] }));
-    expect(steerThread).not.toHaveBeenCalled();
-  });
-
-  it("mounts ThreadPane inside TaskSplitPane and expands to full-width ThreadPane", async () => {
-    const store = createWorkspaceStore({ demoMode: null });
-    renderWithStore(
-      <TaskSplitPane roomId={3} taskId={301} isMac={false} onOpenExternal={vi.fn()}>
-        <div>Chat column</div>
-      </TaskSplitPane>,
-      store,
-    );
-
-    expect(await screen.findByTestId("task-split-close")).toBeInTheDocument();
-    expect(screen.getByTestId("thread-detail-view")).toHaveAttribute("data-thread-pane", "true");
-    fireEvent.click(screen.getByTestId("sidebar-expand-toggle"));
-    expect(roomSidebarStore.getState().open).toBe(true);
-    expect(roomSidebarStore.getState().expanded).toBe(true);
-    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:301");
-    expect(store.getState().route).toEqual({ kind: "room", roomId: 3 });
   });
 });

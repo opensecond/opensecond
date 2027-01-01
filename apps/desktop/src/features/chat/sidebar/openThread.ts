@@ -1,6 +1,7 @@
 import { parseDeepLink, type DesktopRoute } from "@/app/routes.ts";
 import type { OpenSecondState, RoomRow } from "@/api/types.ts";
 import { agentTaskRoomId } from "@/features/shell/liveAgentWork.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { openRoomSidebarThread, setRoomSidebarExpanded } from "./roomSidebarStore.ts";
 
 export interface ThreadStoreLike {
@@ -148,19 +149,38 @@ export function openOpensecondHref(
   roomId: number | undefined,
   onNavigate: (route: DesktopRoute) => void,
 ): void {
+  const hostOpt = roomId != null ? { roomId } : {};
+  // Handle inline bounded-thread task/session links directly so Core ThreadPane works even before kernel boot or when tasks plugin is disabled.
+  const directTaskMatch = /^opensecond:\/\/task\/(?:T-)?(\d+)(?:[/?#].*)?$/i.exec(href.trim());
+  if (directTaskMatch?.[1]) {
+    const parsedId = Number.parseInt(directTaskMatch[1], 10);
+    if (Number.isSafeInteger(parsedId) && parsedId > 0) {
+      openThreadInPane(store, { kind: "task", taskId: parsedId, ...hostOpt });
+      return;
+    }
+  }
+  const directSessionMatch = /^opensecond:\/\/session\/([^/?#]+)(?:[/?#].*)?$/i.exec(href.trim());
+  if (directSessionMatch?.[1]) {
+    openThreadInPane(store, { kind: "session", sessionId: decodeURIComponent(directSessionMatch[1]), ...hostOpt });
+    return;
+  }
+
   const parsed = parseDeepLink(href);
   if (!parsed) return;
   if (parsed.importTeammate) {
     store.getState().handleDeepLink?.(href);
     return;
   }
-  const hostOpt = roomId != null ? { roomId } : {};
-  if (parsed.route.kind === "task") {
-    openThreadInPane(store, { kind: "task", taskId: parsed.route.taskId, ...hostOpt });
-    return;
+  if (parsed.route.kind === "extension" && parsed.route.routeId === TASKS_ROUTE_IDS.taskDetail) {
+    const rawId = parsed.route.params?.taskId ?? "";
+    const parsedId = Number.parseInt(rawId.replace(/^T-/i, ""), 10);
+    if (Number.isSafeInteger(parsedId) && parsedId > 0) {
+      openThreadInPane(store, { kind: "task", taskId: parsedId, ...hostOpt });
+      return;
+    }
   }
-  if (parsed.route.kind === "session") {
-    openThreadInPane(store, { kind: "session", sessionId: parsed.route.sessionId, ...hostOpt });
+  if (parsed.route.kind === "extension" && parsed.route.routeId === TASKS_ROUTE_IDS.session && parsed.route.params?.sessionId) {
+    openThreadInPane(store, { kind: "session", sessionId: parsed.route.params.sessionId, ...hostOpt });
     return;
   }
   if (parsed.route.kind === "room") {

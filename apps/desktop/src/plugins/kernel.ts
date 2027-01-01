@@ -57,7 +57,6 @@ import {
   type PerceiveExtensionSlotRegistration,
 } from "@opensecond/ext-perceive";
 import { ROUTINES_PLUGIN_ID, createRoutinesManifest } from "@opensecond/ext-routines/manifest";
-import { TASKS_PLUGIN_ID, createTasksManifest } from "@opensecond/ext-tasks/manifest";
 import { THEME_PLUGIN_ID, createThemeManifest } from "@opensecond/ext-theme/manifest";
 import { WAKE_PLUGIN_ID, createWakeExtension, createWakeManifest, type WakeExtensionSlotRegistration } from "@opensecond/ext-wake";
 import { createWakeSummaryStore, type WakeSummaryStore } from "@opensecond/ext-wake/store";
@@ -84,6 +83,7 @@ import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
 import { desktopPerceiveSummaryStore } from "./perceive/perceiveSummaryCache.ts";
 import type { PluginSlotComponentProps } from "./registry.ts";
 import { bindTasksStateToWorkspace } from "./tasks/bindTasksState.ts";
+import { registerTasksDesktopPlugin } from "./tasks/index.ts";
 import { resetTasksState } from "./tasks/tasksStateStore.ts";
 
 /** Shared singleton backing Wake settings and `@opensecond/ext-wake` live refreshes. */
@@ -126,7 +126,7 @@ const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
 );
 
 const SIMPLE_ROUTE_KINDS: ReadonlySet<DesktopRoute["kind"]> = new Set(
-  "needs tasks approvals projects goals people report memory teammates appAccounts machines environment jobs scheduled connections calendar diary note browser onboarding connect gallery lab".split(
+  "approvals people memory teammates appAccounts machines environment jobs scheduled connections calendar diary note browser onboarding connect gallery lab".split(
     " ",
   ) as DesktopRoute["kind"][],
 );
@@ -420,10 +420,6 @@ export function createDesktopHostNavigation(
       state.navigate({ kind: "room", roomId });
       return;
     }
-    if (routeId === "task" && typeof params?.taskId === "number" && Number.isFinite(params.taskId)) {
-      state.navigate({ kind: "task", taskId: params.taskId });
-      return;
-    }
     if (SIMPLE_ROUTE_KINDS.has(routeId as DesktopRoute["kind"])) {
       state.navigate({ kind: routeId } as DesktopRoute);
       return;
@@ -697,16 +693,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
     });
   }
 
-  if (!hasPlugin(TASKS_PLUGIN_ID)) {
-    const manifest = lazyExtensionManifest(createTasksManifest, ["onSlot:sidebar_section", "onSlot:settings_panel", "onEvent:tasks.*"]);
-    kernel.registerLazyPlugin(manifest, async () => {
-      const { createTasksExtension } = await import("@opensecond/ext-tasks/plugin");
-      return createTasksExtension<DesktopSlotComponent>({
-        manifest,
-        getHttp: () => resolveKernelHttp(kernel),
-      });
-    });
-  }
+  registerTasksDesktopPlugin(kernel);
 
   if (!hasPlugin(THEME_PLUGIN_ID)) {
     const manifest = lazyExtensionManifest(createThemeManifest, ["onSlot:settings_panel", "onEvent:theme.*"]);

@@ -4,6 +4,7 @@ import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { PREVIEW_CALENDAR, PREVIEW_SCHEDULED } from "@/features/phase4PreviewData.ts";
 import { createDesktopHostHttp } from "@/plugins/hostHttp.ts";
 import { createDesktopHostUi } from "@/plugins/hostUi.ts";
+import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -25,7 +26,7 @@ export function DesktopCalendarPage() {
 
   const handleOpenProject = useCallback(
     (projectId: number) => {
-      store.getState().navigate({ kind: "project", projectId });
+      navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.projectDetail, { projectId: String(projectId) });
     },
     [store],
   );

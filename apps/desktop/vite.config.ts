@@ -239,14 +239,10 @@ export default defineConfig({
           if (/[\\/]@opensecond[\\/]ext-diary[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-diary-desktop";
           if (/[\\/]@opensecond[\\/]ext-browser[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-browser-desktop";
           if (
-            /[\\/]src[\\/]features[\\/]issues[\\/](?:TeammateIssuesPopover\.tsx|IssueBlocks\.tsx|decideIssue\.ts|TrackIssueDialog\.tsx|IssueQuickChips\.tsx|localDuplicates\.ts)$/.test(
-              id,
-            )
+            /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]desktop[\\/]/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]tasks[\\/]desktopHostBridge\.tsx$/.test(id)
           ) {
-            return "issues-lazy";
-          }
-          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:ThreadUpdateRow\.tsx|threadUpdates\.ts)$/.test(id)) {
-            return "thread-updates-lazy";
+            return "ext-tasks-desktop";
           }
           if (
             /[\\/]src[\\/]features[\\/]providers[\\/](?:ModelPicker\.tsx|AddModelsDialog\.tsx)$/.test(id) ||
@@ -255,7 +251,7 @@ export default defineConfig({
           ) {
             return "model-picker-lazy";
           }
-          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:BranchTaskDialog\.tsx|ComposerImageLightbox\.tsx)$/.test(id)) {
+          if (/[\\/]src[\\/]features[\\/]chat[\\/]ComposerImageLightbox\.tsx$/.test(id)) {
             return "chat-dialogs-lazy";
           }
           if (
@@ -301,7 +297,7 @@ export default defineConfig({
             /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui|runtimeExtensions|messageBlocks|contributions)\.ts$/.test(
               id,
             ) ||
-            /[\\/]src[\\/]plugins[\\/]tasks[\\/]bindTasksState\.ts$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]tasks[\\/](?:index|bindTasksState)\.ts$/.test(id) ||
             /[\\/]src[\\/]api[\\/]client[\\/]tasksApiRuntime\.ts$/.test(id) ||
             /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]api(?:[\\/][^\\/]+)?\.js$/.test(id) ||
             /[\\/]@opensecond[\\/]ext-(?!tasks[\\/]dist[\\/](?:work-items|needs|model|mirror))[^\\/]+[\\/]dist[\\/][^\\/]+\.js$/.test(id) ||

@@ -4,6 +4,7 @@ import { useRoomSidebarOpenTab } from "@/features/chat/sidebar/roomSidebarStore.
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useShellCounts } from "@/features/shell/useShellCounts.ts";
 import { greetingFor, waitingSentence } from "@/features/shell/waiting.ts";
+import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 // The village art is a large drawing: it loads after the first paint, so the entry bundle stays in budget.
@@ -50,7 +51,11 @@ export function GreetingStrip({ roomId }: { roomId: number }) {
     <div className="shrink-0 px-5 pt-4" data-testid="greeting-strip">
       <button
         type="button"
-        onClick={() => store.getState().navigate({ kind: "needs" })}
+        onClick={() => {
+          if (!navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.needsYou)) {
+            store.getState().navigate({ kind: "approvals" });
+          }
+        }}
         data-scene={mode}
         style={{ backgroundImage: GREETING_WASH[mode], color: ink.ink }}
         className="relative block h-24 w-full overflow-hidden rounded-[18px] text-left transition-[filter] duration-150 hover:brightness-[1.02] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]"

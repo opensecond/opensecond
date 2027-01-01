@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Button, CastTile, Icon, IconButton, Input, Textarea, cn, useToast } from "@/design-system/index.ts";
-import { resolveThreadPhase, type ThreadPhase } from "@/features/tasks/threadState.ts";
+import { resolveThreadPhase, type ThreadPhase } from "./threadHelpers.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { roleForWho } from "./castWho.ts";
 import { patchRoomPreviewEdits, setRoomSidebarFilter, setRoomSidebarSearch, type ThreadFilterMode } from "./roomSidebarStore.ts";

@@ -1,4 +1,5 @@
 import type { TeammateRole } from "@/design-system/index.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 
 /**
  * Search & Recall as the approved frame draws it (W4.4, `?demo=1` only): Alex asks "what did Maya say about the roadmap
@@ -18,7 +19,7 @@ export interface RecallDemoRow {
   meta: string;
   face: { role: TeammateRole } | { initials: string } | { icon: "file-text" | "check" };
   /** Where it opens. */
-  open: { kind: "person"; personId: string } | { kind: "room"; roomId: number } | { kind: "report" } | { kind: "tasks" };
+  open: { kind: "person"; personId: string } | { kind: "room"; roomId: number } | { kind: "extension"; routeId: string };
 }
 
 export interface RecallDemo {
@@ -98,7 +99,7 @@ export const RECALL_DEMO: RecallDemo = {
           detail: "Your note · Review · Today",
           meta: "11:30 AM",
           face: { icon: "file-text" },
-          open: { kind: "report" },
+          open: { kind: "extension", routeId: TASKS_ROUTE_IDS.weekly },
         },
         {
           id: "task-deck",
@@ -107,7 +108,7 @@ export const RECALL_DEMO: RecallDemo = {
           detail: "Task · Northstar · due Thu",
           meta: "Open",
           face: { icon: "check" },
-          open: { kind: "tasks" },
+          open: { kind: "extension", routeId: TASKS_ROUTE_IDS.tasks },
         },
       ],
     },

@@ -7,6 +7,7 @@ import { fireAndForget } from "@/features/phase3Data.ts";
 import { openOrCreateAgentDm } from "@/features/teammates/openAgentDm.ts";
 import { useWorkingAgents } from "@/features/chat/agent/useLiveAgents.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { AddExternalPeopleDialog, CreateChannelDialog, DeleteChannelDialog } from "./ChannelDialogs.tsx";
 import {
   canDeleteChannel,
@@ -184,7 +185,11 @@ export function ChannelsSections({
   const roomsById = useMemo(() => new Map((state?.rooms ?? []).map((r) => [r.id, r])), [state?.rooms]);
 
   const open = (roomId: number) => store.getState().selectRoom(roomId);
-  const reviewWaiting = () => store.getState().navigate({ kind: "needs" });
+  const reviewWaiting = () => {
+    if (!navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.needsYou)) {
+      store.getState().navigate({ kind: "approvals" });
+    }
+  };
   const { needsCount } = useShellCounts();
   const approvalsByAgent = useApprovalsByAgent();
   const menuFor = (room: RoomRow): MenuEntry[] => {

@@ -10,6 +10,7 @@ import { firstChatBrain, firstStepsDone, markFirstStep } from "@/features/onboar
 import { PhoneHandoffArt, delay } from "@/features/onboarding/onboardingArt.tsx";
 import { SettledInBanner } from "@/features/onboarding/SettledInBanner.tsx";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 export interface FirstChatWelcomeProps {
@@ -89,7 +90,7 @@ const STEP_ROUTE: Partial<Record<OnboardingStepId, DesktopRoute>> = {
   memory: { kind: "settings", pane: "aboutYou" },
   hosting_devices: { kind: "settings", pane: "devices" },
   spaces: { kind: "connections" },
-  goals: { kind: "goals" },
+  goals: { kind: "extension", routeId: TASKS_ROUTE_IDS.goals },
 };
 
 const PREVIEW_STEPS: readonly OnboardingStepState[] = [

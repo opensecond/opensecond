@@ -3,7 +3,7 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { TaskLiveEvent } from "@/api/types.ts";
-import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
+import { applyTaskLiveOverlay } from "@/features/chat/sidebar/threadHelpers.ts";
 import { persistWorkspaceSnapshot } from "@/state/offlineCache.ts";
 import type { WorkspaceState } from "@/state/workspaceStore.ts";
 

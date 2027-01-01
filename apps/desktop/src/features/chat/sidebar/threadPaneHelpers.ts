@@ -1,5 +1,5 @@
 import type { CloudVmSnapshot, OpenSecondState, TaskArtifact, TaskLink, TaskPage } from "@/api/types.ts";
-import { splitOutputs } from "@/features/tasks/threadState.ts";
+import { splitOutputs } from "./threadHelpers.ts";
 import type { ChannelThreadItem } from "./threadModel.ts";
 
 export type DesktopLiveScreenTarget =

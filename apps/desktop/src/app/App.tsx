@@ -8,11 +8,11 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
 import { WorkspaceStoreProvider, useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
+import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { parseDeepLink, type DesktopRoute } from "./routes.ts";
 import { startupServerOrder } from "./startupServers.ts";
 import { TitleBar, type AppRoute } from "./TitleBar.tsx";
 import { WorkspaceShell } from "./WorkspaceShell.tsx";
-import { requestCloseTab } from "@/features/workStrip/WorkStrip.tsx";
 
 // Dev-only: production builds drop the gallery chunk entirely.
 const LazyDesignSystemGallery = import.meta.env.DEV
@@ -253,10 +253,10 @@ function AppInner({ startup }: { startup: StartupParams }) {
           st.selectRoom(1);
           break;
         case "needs":
-          st.navigate({ kind: "needs" });
+          navigateToTasksRoute(st.navigate, TASKS_ROUTE_IDS.needsYou);
           break;
         case "tasks":
-          st.navigate({ kind: "tasks" });
+          navigateToTasksRoute(st.navigate, TASKS_ROUTE_IDS.tasks);
           break;
         case "machines":
           st.navigate({ kind: "machines" });
@@ -273,8 +273,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
           window.dispatchEvent(new CustomEvent("opensecond:task-shortcut", { detail: { kind: action.kind } }));
           break;
         case "closeTab":
-          // ⌘W closes the room strip's active tab (never the task); with none, the window, as before.
-          if (!requestCloseTab()) bridge.window.close().catch(() => undefined);
+          bridge.window.close().catch(() => undefined);
           break;
         default:
           break;
@@ -385,7 +384,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
         }
         if (lower === "t") {
           e.preventDefault();
-          store.getState().navigate({ kind: "tasks" });
+          navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.tasks);
           return;
         }
       }

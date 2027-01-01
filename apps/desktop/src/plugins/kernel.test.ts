@@ -16,7 +16,7 @@ import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ApiTransport } from "@/api/client/transport.ts";
 import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import { ToastProvider } from "@/design-system/primitives/Toast.tsx";
-import { useKernelRoomFocusState, useWorkStripItems } from "@/features/workStrip/workStripItems.ts";
+import { useKernelRoomFocusState } from "@/features/chat/focusRailStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
@@ -333,11 +333,13 @@ describe("desktop client kernel lifecycle", () => {
       "memory:memory-settings:60",
       "health:health-settings:55",
       "briefings:briefings-settings:55",
+      "tasks:tasks-settings:55",
       "perceive:perceive-settings:50",
       "wake:wake-settings:45",
       "jisr:jisr-settings:40",
     ]);
     expect(kernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
+      "tasks:tasks-sidebar:65",
       "briefings:briefings-sidebar:50",
       "memory:memory-sidebar:45",
       "health:health-sidebar:40",
@@ -595,6 +597,7 @@ describe("desktop client kernel lifecycle", () => {
       makeDesc("perceive", false),
       makeDesc("wake", true),
       makeDesc("jisr", true),
+      makeDesc("tasks", true),
     ]);
     expect(kernel.isPluginEnabled("perceive")).toBe(false);
 
@@ -746,15 +749,9 @@ describe("desktop client kernel lifecycle", () => {
       expect(kernel.emitEvent({ topic: "probe", pluginId: id })).toBe(0);
     }
 
-    function WorkStripProbe() {
+    function FocusStateProbe() {
       const focusState = useKernelRoomFocusState(1, true);
-      const { items } = useWorkStripItems(1);
-      return createElement(
-        "div",
-        null,
-        createElement("span", { "data-testid": "focus-state" }, focusState === null ? "null" : "present"),
-        createElement("span", { "data-testid": "has-frame" }, String(items.some((item) => item.kind === "frame"))),
-      );
+      return createElement("div", null, createElement("span", { "data-testid": "focus-state" }, focusState === null ? "null" : "present"));
     }
 
     const { container } = render(
@@ -764,14 +761,13 @@ describe("desktop client kernel lifecycle", () => {
         createElement(PluginSlot, { slot: "chat.rightRail", context: { roomId: 1 } }),
         createElement(PluginSlot, { slot: "sidebar.section" }),
         createElement(PluginSlot, { slot: "settings.panel" }),
-        createElement(WorkStripProbe),
+        createElement(FocusStateProbe),
       ),
     );
     expect(screen.queryByTestId("plugin-slot-chat.rightRail")).not.toBeInTheDocument();
     expect(screen.queryByTestId("plugin-slot-sidebar.section")).not.toBeInTheDocument();
     expect(screen.queryByTestId("plugin-slot-settings.panel")).not.toBeInTheDocument();
     expect(screen.getByTestId("focus-state")).toHaveTextContent("null");
-    expect(screen.getByTestId("has-frame")).toHaveTextContent("false");
 
     // Kernel absent (pre-boot): slots and work strip stay safe and mount reactively once kernel is attached.
     act(() => {

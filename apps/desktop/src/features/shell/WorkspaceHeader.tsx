@@ -2,11 +2,10 @@ import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import type { ChatMsg, OpenSecondState } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
 import { OWN_HEADER_ROUTES } from "./ownHeaderRoutes.ts";
-import { Badge, Button, CastTile, DropdownMenu, IconButton, cn, Icon, type MenuEntry, type TeammateRole } from "@/design-system/index.ts";
+import { Badge, CastTile, DropdownMenu, IconButton, cn, Icon, type MenuEntry, type TeammateRole } from "@/design-system/index.ts";
 import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
-import { useWorkStripState } from "@/features/workStrip/workStripStore.ts";
 import type { PlatformInfo } from "@/shared/ipc.ts";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
@@ -32,12 +31,8 @@ import { canDeleteChannel, isStarred } from "./channels.ts";
 import { MAIN_AGENT_ID, agentDmRoomId, isDirectDmRoom, listSidebarRooms } from "./sidebarRooms.ts";
 import { SunMoonToggle } from "./SunMoonToggle.tsx";
 import { castRoleFor } from "./castRole.ts";
-import { useShellCounts } from "./useShellCounts.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 import { useWorkspaceSpaces } from "./spaces.ts";
-import { isIssuesChannel, issuesChannelSummary } from "@/features/issues/issuesChannel.ts";
-import { DesktopGroupAvatar, type DesktopGroupFace } from "@/features/issues/IssueIcons.tsx";
-import { useIssuesBoardStore, useIssuesRoomView } from "@/features/issues/issuesBoardStore.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { RoomOverrideHeaderToggle, useRoomViewOverride, useRoomViewOverrideMode } from "@/plugins/contributionSockets.tsx";
 
@@ -83,11 +78,6 @@ export function openThreadsOf(messages: readonly ChatMsg[]): { count: number; wa
 
 function teammatesLine(n: number): string | null {
   return n > 0 ? `${n} ${n === 1 ? "teammate" : "teammates"}` : null;
-}
-
-function routeSubtitle(kind: string, needsCount: number): string | null {
-  if (kind === "needs") return needsCount > 0 ? `${needsCount} ${needsCount === 1 ? "thing" : "things"}` : null;
-  return null;
 }
 
 function HeaderTab({ on, onClick, testId, children }: { on: boolean; onClick: () => void; testId: string; children: ReactNode }) {
@@ -141,29 +131,19 @@ export function WorkspaceHeader({
   const roomNotifPrefs = isRoom ? (roomNotificationsByRoom[activeRoom] ?? room?.notifications ?? state?.roomNotifications ?? null) : null;
   const effNotifMode = effectiveNotificationMode(roomNotifPrefs);
   const island = useRoomIsland(activeRoom);
-  // The room's work strip, when open above the card, already shows its live work.
-  const stripOpen = useWorkStripState((s) => s.openRoom === activeRoom);
   // An external agent's own room goes by the agent's name, as in its Space.
   const dmAgent = state?.agents?.find((a) => agentDmRoomId(a) === activeRoom);
   const isDirectDm = isDirectDmRoom(room, state?.agents);
   const agentName = dmAgent && dmAgent.id !== MAIN_AGENT_ID ? dmAgent.name : undefined;
   const starred = isStarred(state, activeRoom);
   const scopeActions = useScopeActions();
-  const titleText = isRoom
-    ? (agentName ?? room?.name ?? `Channel #${activeRoom}`)
-    : route.kind === "needs"
-      ? "Waiting for your yes"
-      : routeTitle(route, state);
+  const titleText = isRoom ? (agentName ?? room?.name ?? `Channel #${activeRoom}`) : routeTitle(route, state);
 
-  const { needsCount } = useShellCounts();
-  const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
+  const { activeSpaceId } = useWorkspaceSpaces();
   const openTab = useRoomSidebarOpenTab(activeRoom);
   // With a thread open (W1.2) the thread pane carries the Morning / Evening switch, and the header stays short.
   const threadOpen = useRoomSidebarThreadOpen(activeRoom) && roomSidebarOpen;
   const roomMessages = useWorkspace((s) => s.roomMessages[activeRoom]);
-  const activeUrl = useWorkspace((s) => s.activeUrl);
-  const isIssuesRoom = isIssuesChannel(room);
-  const issuesView = useIssuesRoomView(activeRoom);
   const roomOverrideEntry = useRoomViewOverride(activeRoom, isRoom ? room : undefined);
   const roomOverrideDefaultMode = roomOverrideEntry?.value.defaultMode ?? roomOverrideEntry?.value.modes?.[0]?.id ?? "default";
   const [roomOverrideMode, setRoomOverrideMode] = useRoomViewOverrideMode(
@@ -180,30 +160,7 @@ export function WorkspaceHeader({
         onChangeMode={setRoomOverrideMode}
       />
     ) : null;
-  const boardCounts = useIssuesBoardStore((s) => s.boardCountsBySpace[`${activeUrl}:${activeSpaceId}`]);
-  const issuesBadge = useMemo(() => {
-    if (!isIssuesRoom) return null;
-    if (boardCounts) {
-      return {
-        openCount: boardCounts.openCount,
-        needsCount: boardCounts.needsCount,
-        preview: "",
-      };
-    }
-    return issuesChannelSummary(state?.issues, activeSpaceId, sharedSpaces.length > 0);
-  }, [activeSpaceId, boardCounts, isIssuesRoom, sharedSpaces.length, state?.issues]);
-  const issuesFaces = useMemo<DesktopGroupFace[]>(() => {
-    if (!isIssuesRoom) return [];
-    const enabled = (state?.agents ?? []).filter((a) => a.enabled);
-    const ordered = [...enabled].sort((a, b) => Number(b.id === MAIN_AGENT_ID) - Number(a.id === MAIN_AGENT_ID));
-    return ordered.slice(0, 4).map((a) => ({ id: a.id, name: a.name, role: castRoleFor(a) }));
-  }, [isIssuesRoom, state?.agents]);
-  const threads = useMemo(() => {
-    if (issuesBadge) {
-      return { count: issuesBadge.needsCount > 0 ? issuesBadge.needsCount : issuesBadge.openCount, waiting: issuesBadge.needsCount > 0 };
-    }
-    return openThreadsOf(roomMessages ?? []);
-  }, [issuesBadge, roomMessages]);
+  const threads = useMemo(() => openThreadsOf(roomMessages ?? []), [roomMessages]);
   const teammates = useMemo(() => roomTeammates(state, activeRoom, mainRoomId), [state, activeRoom, mainRoomId]);
   // A channel with only the Lead in it still shows its face, so its roster stays one click away.
   const isChannel = activeRoom !== mainRoomId && !isDirectDm && (state?.rooms ?? []).some((r) => r.id === activeRoom);
@@ -311,9 +268,9 @@ export function WorkspaceHeader({
   // Pages that draw their own header (W3–W8: Work, Tasks, Tools, Settings, Apps) skip this bar; Linux keeps it for its window buttons.
   if (!isLinuxElectron && OWN_HEADER_ROUTES.has(route.kind)) return null;
 
-  const subtitle = isRoom ? (isDirectDm || isIssuesRoom ? null : teammatesLine(teammates.length)) : routeSubtitle(route.kind, needsCount);
+  const subtitle = isRoom ? (isDirectDm ? null : teammatesLine(teammates.length)) : null;
   const deviceLabel = isRoom && room ? room.deviceName?.trim() || (room.deviceIsCloud ? "Cloud" : null) : null;
-  const canMoveDevice = isRoom && Boolean(room) && activeRoom !== mainRoomId && !isIssuesRoom;
+  const canMoveDevice = isRoom && Boolean(room) && activeRoom !== mainRoomId;
   const hasDiff = Boolean(isRoom && room && (room.diffAdded != null || room.diffRemoved != null));
   const hasMeta = Boolean(isRoom && room && (room.projectName || deviceLabel || room.branch || hasDiff || room.prNumber != null));
 
@@ -340,8 +297,6 @@ export function WorkspaceHeader({
           />
         )}
 
-        {isRoom && isIssuesRoom && <DesktopGroupAvatar faces={issuesFaces} size={28} showRing={false} data-testid="issues-header-avatar" />}
-
         {isRoom ? (
           <DropdownMenu
             align="start"
@@ -362,12 +317,6 @@ export function WorkspaceHeader({
           />
         ) : (
           title
-        )}
-
-        {isRoom && isIssuesRoom && issuesBadge && issuesBadge.needsCount > 0 && (
-          <em data-testid="issues-header-needs-count" className="text-row font-medium not-italic text-[var(--eh-ring-needs)]">
-            {issuesBadge.needsCount} need{issuesBadge.needsCount === 1 ? "s" : ""} you
-          </em>
         )}
 
         {subtitle && (
@@ -436,7 +385,7 @@ export function WorkspaceHeader({
           </div>
         )}
 
-        {isRoom && !isIssuesRoom && stackFaces.length > 0 && !threadOpen && (
+        {isRoom && stackFaces.length > 0 && !threadOpen && (
           <AgentRosterPopover
             roomId={activeRoom}
             onShowRoutines={() => openRoomSidebarTab(activeRoom, activeRoom === mainRoomId ? "context" : "team")}
@@ -471,7 +420,7 @@ export function WorkspaceHeader({
         )}
 
         {/* Live work tucked away with Hide: one quiet ring in the header brings the island back. */}
-        {isRoom && !stripOpen && island.tucked && island.threads[0] && (
+        {isRoom && island.tucked && island.threads[0] && (
           <button
             type="button"
             data-testid="room-island-restore"
@@ -497,41 +446,7 @@ export function WorkspaceHeader({
       <div data-testid="workspace-header-actions" className="eh-no-drag flex shrink-0 items-center gap-3.5">
         {roomOverrideToggle}
         {isRoom && <PluginSlot slot="chat_header_action" inline context={{ roomId: activeRoom, room }} />}
-        {isRoom && isIssuesRoom ? (
-          <>
-            <div
-              role="tablist"
-              aria-label="Issues view"
-              className="flex h-9 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] p-[3px]"
-            >
-              <HeaderTab
-                testId="issues-view-board"
-                on={issuesView === "board"}
-                onClick={() => useIssuesBoardStore.getState().setIssuesRoomView(activeRoom, "board")}
-              >
-                Board
-              </HeaderTab>
-              <HeaderTab
-                testId="issues-view-chat"
-                on={issuesView === "chat"}
-                onClick={() => useIssuesBoardStore.getState().setIssuesRoomView(activeRoom, "chat")}
-              >
-                Chat
-              </HeaderTab>
-            </div>
-            {issuesView === "board" && (
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid="issues-report-button"
-                onClick={() => useIssuesBoardStore.getState().setReportDialogOpen(true)}
-                className="h-9 rounded-full px-3.5 text-tab"
-              >
-                Report something
-              </Button>
-            )}
-          </>
-        ) : isRoom ? (
+        {isRoom ? (
           <div
             role="tablist"
             aria-label="Threads and context"

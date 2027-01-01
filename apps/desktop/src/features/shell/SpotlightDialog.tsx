@@ -9,6 +9,7 @@ import { desktopPerf } from "@/state/clientPerf.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { listSidebarRooms } from "./sidebarRooms.ts";
 import type { RecallDemo, RecallDemoRow } from "./spotlightRecallDemo.ts";
@@ -217,28 +218,32 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         icon: <Icon name="square-pen" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
         run: () => go({ kind: "newThread", spaceId: activeSpaceId ?? undefined }),
       },
-      {
-        id: "cmd-new-task",
-        section: "Commands",
-        label: "New Task",
-        subtitle: "Add a task to your own list",
-        icon: <Icon name="plus" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
-        run: () => {
-          close();
-          tasksStateStore.getState().openTaskLauncher({ mode: "create" });
-        },
-      },
-      {
-        id: "cmd-run-task-on-device",
-        section: "Commands",
-        label: "Run on Device",
-        subtitle: "Start agent work on one of your devices, in a channel, folder or worktree",
-        icon: <Icon name="laptop" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
-        run: () => {
-          close();
-          tasksStateStore.getState().openTaskLauncher({ mode: "run" });
-        },
-      },
+      ...(isTasksPluginEnabled()
+        ? [
+            {
+              id: "cmd-new-task",
+              section: "Commands" as const,
+              label: "New Task",
+              subtitle: "Add a task to your own list",
+              icon: <Icon name="plus" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
+              run: () => {
+                close();
+                tasksStateStore.getState().openTaskLauncher({ mode: "create" });
+              },
+            },
+            {
+              id: "cmd-run-task-on-device",
+              section: "Commands" as const,
+              label: "Run on Device",
+              subtitle: "Start agent work on one of your devices, in a channel, folder or worktree",
+              icon: <Icon name="laptop" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
+              run: () => {
+                close();
+                tasksStateStore.getState().openTaskLauncher({ mode: "run" });
+              },
+            },
+          ]
+        : []),
       {
         id: "cmd-sidebar",
         section: "Commands",
@@ -317,62 +322,107 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         : []),
     );
 
-    for (const issue of state?.issues ?? []) {
-      items.push({
-        id: `task-${issue.id}`,
-        section: "Tasks",
-        label: `${issue.key} · ${issue.title}`,
-        subtitle: issue.project ?? issue.status,
-        badge: issue.status,
-        icon: mutedIcon("check-square"),
-        run: () => {
-          openThreadInPane(store, { kind: "task", taskId: issue.id });
-          close();
-        },
-      });
-    }
+    const tasksEnabled = isTasksPluginEnabled();
+    if (tasksEnabled) {
+      for (const issue of state?.issues ?? []) {
+        items.push({
+          id: `task-${issue.id}`,
+          section: "Tasks",
+          label: `${issue.key} · ${issue.title}`,
+          subtitle: issue.project ?? issue.status,
+          badge: issue.status,
+          icon: mutedIcon("check-square"),
+          run: () => {
+            openThreadInPane(store, { kind: "task", taskId: issue.id });
+            close();
+          },
+        });
+      }
 
-    for (const project of state?.projects ?? []) {
-      items.push({
-        id: `project-${project.id}`,
-        section: "Projects & Goals",
-        label: project.name,
-        subtitle: `${project.open} open tasks · ${project.status}`,
-        icon: mutedIcon("folder-kanban"),
-        run: () => go({ kind: "project", projectId: project.id }),
-      });
-    }
+      for (const project of state?.projects ?? []) {
+        items.push({
+          id: `project-${project.id}`,
+          section: "Projects & Goals",
+          label: project.name,
+          subtitle: `${project.open} open tasks · ${project.status}`,
+          icon: mutedIcon("folder-kanban"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.projectDetail, params: { projectId: String(project.id) } }),
+        });
+      }
 
-    for (const goal of state?.goals ?? []) {
-      items.push({
-        id: `goal-${goal.id}`,
-        section: "Projects & Goals",
-        label: goal.title,
-        subtitle: goal.why,
-        icon: mutedIcon("target"),
-        run: () => go({ kind: "goal", goalId: goal.id }),
-      });
+      for (const goal of state?.goals ?? []) {
+        items.push({
+          id: `goal-${goal.id}`,
+          section: "Projects & Goals",
+          label: goal.title,
+          subtitle: goal.why,
+          icon: mutedIcon("target"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.goalDetail, params: { goalId: String(goal.id) } }),
+        });
+      }
     }
 
     const emberName = state?.emberName?.name?.trim() || "OpenSecond";
-    items.push(
-      {
-        id: "view-agent-activity",
-        section: "Views",
-        label: `What ${emberName} is doing`,
-        subtitle: "Running and scheduled agent work, across channels",
-        icon: mutedIcon("activity"),
-        run: () => go({ kind: "settings", pane: "activity" }),
-      },
-      {
-        id: "view-my-tasks",
-        section: "Views",
-        label: "Today",
-        subtitle: "Your tasks pinned, due today or late",
-        icon: mutedIcon("sun"),
-        run: () => go({ kind: "tasks", viewId: "today" }),
-      },
-    );
+    items.push({
+      id: "view-agent-activity",
+      section: "Views",
+      label: `What ${emberName} is doing`,
+      subtitle: "Running and scheduled agent work, across channels",
+      icon: mutedIcon("activity"),
+      run: () => go({ kind: "settings", pane: "activity" }),
+    });
+    if (tasksEnabled) {
+      items.push(
+        {
+          id: "view-my-tasks",
+          section: "Views",
+          label: "Today",
+          subtitle: "Your tasks pinned, due today or late",
+          icon: mutedIcon("sun"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks, params: { viewId: "today" } }),
+        },
+        {
+          id: "view-needs",
+          section: "Views",
+          label: "Needs You",
+          subtitle: "Prioritized decisions, asks, and inline approval cards grouped by urgency.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou }),
+        },
+        {
+          id: "view-tasks",
+          section: "Views",
+          label: "Tasks",
+          subtitle: "Your own tasks: Today, Upcoming, Anytime and Done.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks }),
+        },
+        {
+          id: "view-projects",
+          section: "Views",
+          label: "Projects",
+          subtitle: "Active, paused, and archived projects with areas, priorities, and deadlines.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.projects }),
+        },
+        {
+          id: "view-goals",
+          section: "Views",
+          label: "Goals",
+          subtitle: "Ultimate concern and ranked goals with weekly progress rings.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.goals }),
+        },
+        {
+          id: "view-report",
+          section: "Views",
+          label: "Weekly Report",
+          subtitle: "Eight-week throughput trend, goal rollups, and finished work.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.weekly }),
+        },
+      );
+    }
 
     // Settings panes that used to sit in the sidebar: each opens straight to its pane.
     const settingsPanes: Array<[SettingsPane, string, string, IconName]> = [
@@ -394,14 +444,9 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     }
 
     const simpleViews: RouteKind[] = [
-      "needs",
-      "tasks",
       "approvals",
-      "projects",
-      "goals",
       "people",
       "environment",
-      "report",
       "calendar",
       "diary",
       "note",
@@ -568,7 +613,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     const st = store.getState();
     if (row.open.kind === "person") st.navigate({ kind: "person", personId: row.open.personId });
     else if (row.open.kind === "room") st.selectRoom(row.open.roomId);
-    else st.navigate({ kind: row.open.kind });
+    else st.navigate(row.open);
     close();
   };
 

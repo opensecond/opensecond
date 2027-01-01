@@ -1,0 +1,74 @@
+/* Memory layout styles using semantic design tokens. */
+.w3-mem {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 24px;
+  margin-top: 22px;
+  align-items: start;
+}
+.w3-confirm {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px 12px 16px;
+}
+.w3-mem-t {
+  font-size: var(--wk-text-dense);
+  font-weight: 500;
+}
+.w3-confirm + .w3-confirm {
+  margin-top: 8px;
+}
+.w3-aim {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 42px;
+  border-top: 1px solid var(--wk-line);
+  font-size: var(--text-row);
+}
+.w3-aim:first-child {
+  border-top: 0;
+}
+.w3-aim > span:first-child {
+  font-size: var(--text-tab);
+  color: var(--eh-text-muted);
+}
+.w3-aim > span:last-child {
+  font-size: var(--text-caption);
+  color: var(--eh-text-faint);
+}
+.w3-learn {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--wk-line);
+}
+.w3-learn:first-child {
+  border-top: 0;
+}
+.w3-side-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  font-size: var(--text-tab);
+}
+.w3-data {
+  display: grid;
+  gap: 8px;
+}
+.w3-data button {
+  display: block;
+  font-size: var(--text-tab);
+  color: var(--eh-text-muted);
+  text-align: left;
+}
+.w3-data button:hover {
+  color: var(--eh-text);
+}
+.w3-data button.ink {
+  color: var(--eh-text);
+  font-weight: 500;
+}

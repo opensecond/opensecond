@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OpenSecondState, EnvironmentsPage, Job, Machine, MachineWarning } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
+import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { Button, Icon, Popover, Tooltip, cn } from "@/design-system/index.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -108,7 +109,10 @@ export function collectSystemHealthIssues(input: CollectSystemHealthInput): Heal
       severity: "danger",
       title: work.title || work.id,
       detail: work.line ?? work.progress ?? `State: ${work.state}`,
-      target: work.task ? { kind: "task", taskId: work.task } : { kind: "jobs" },
+      target:
+        work.task && isTasksPluginEnabled()
+          ? { kind: "extension", routeId: TASKS_ROUTE_IDS.taskDetail, params: { taskId: String(work.task) } }
+          : { kind: "jobs" },
     });
   }
 

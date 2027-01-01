@@ -7,17 +7,14 @@ const BrowserPage = lazy(() => import("@/plugins/browser/DesktopBrowserPage.tsx"
 const CalendarPage = lazy(() => import("@/plugins/calendar/DesktopCalendarPage.tsx").then((m) => ({ default: m.DesktopCalendarPage })));
 const ConnectionsPage = lazy(() => import("./connections/ConnectionsPage.tsx").then((m) => ({ default: m.ConnectionsPage })));
 const DiaryPage = lazy(() => import("@/plugins/diary/DesktopDiaryPage.tsx").then((m) => ({ default: m.DesktopDiaryPage })));
-const GoalDetailPage = lazy(() => import("./goals/GoalDetailPage.tsx").then((m) => ({ default: m.GoalDetailPage })));
-const GoalsPage = lazy(() => import("./goals/GoalsPage.tsx").then((m) => ({ default: m.GoalsPage })));
 const PeoplePage = lazy(() => import("./people/PeoplePage.tsx").then((m) => ({ default: m.PeoplePage })));
-const NodeDetailsView = lazy(() => import("./projects/NodeDetailsView.tsx").then((m) => ({ default: m.NodeDetailsView })));
-const ProjectDetailPage = lazy(() => import("./projects/ProjectDetailPage.tsx").then((m) => ({ default: m.ProjectDetailPage })));
-const ProjectsPage = lazy(() => import("./projects/ProjectsPage.tsx").then((m) => ({ default: m.ProjectsPage })));
+const NodeDetailsView = lazy(() => import("./chat/NodeDetailsView.tsx").then((m) => ({ default: m.NodeDetailsView })));
 const QuickNoteView = lazy(() => import("@/plugins/diary/DesktopQuickNote.tsx").then((m) => ({ default: m.DesktopQuickNoteView })));
 const SettingsPage = lazy(() => import("./settings/SettingsPage.tsx").then((m) => ({ default: m.SettingsPage })));
-const WeeklyReportPage = lazy(() => import("./weekly/WeeklyReportPage.tsx").then((m) => ({ default: m.WeeklyReportPage })));
-const EnvironmentDetailPage = lazy(() => import("./working/EnvironmentDetailPage.tsx").then((m) => ({ default: m.EnvironmentDetailPage })));
-const JobDetailPage = lazy(() => import("./working/JobDetailPage.tsx").then((m) => ({ default: m.JobDetailPage })));
+const EnvironmentDetailPage = lazy(() =>
+  import("./activity/EnvironmentDetailPage.tsx").then((m) => ({ default: m.EnvironmentDetailPage })),
+);
+const JobDetailPage = lazy(() => import("./activity/JobDetailPage.tsx").then((m) => ({ default: m.JobDetailPage })));
 const MemoryPage = lazy(() => import("./memory/MemoryPage.tsx").then((m) => ({ default: m.MemoryPage })));
 const TeammatesPage = lazy(() => import("./teammates/TeammatesPage.tsx").then((m) => ({ default: m.TeammatesPage })));
 const AppConnectPage = lazy(() => import("./connections/AppConnectPage.tsx").then((m) => ({ default: m.AppConnectPage })));
@@ -33,23 +30,13 @@ export interface Phase4RouteContext {
   onSyncServerTheme: (page: ThemePage) => void;
 }
 
-/** Renders any Phase 4 desktop route with code splitting so initial chat boot stays minimal. */
+/** Renders any Core Phase 4 desktop route with code splitting so initial chat boot stays minimal. */
 export function renderPhase4Route(route: DesktopRoute, ctx: Phase4RouteContext): ReactNode | null {
   switch (route.kind) {
-    case "projects":
-      return <ProjectsPage />;
-    case "project":
-      return <ProjectDetailPage projectId={route.projectId} />;
-    case "goals":
-      return <GoalsPage />;
-    case "goal":
-      return <GoalDetailPage goalId={route.goalId} />;
     case "people":
       return <PeoplePage />;
     case "person":
       return <PeoplePage initialPersonId={route.personId} />;
-    case "report":
-      return <WeeklyReportPage />;
     case "memory":
       return <MemoryPage />;
     case "teammates":

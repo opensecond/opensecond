@@ -8,6 +8,7 @@ import { castRoleFor } from "@/features/shell/castRole.ts";
 import { useShellCounts } from "@/features/shell/useShellCounts.ts";
 import { greetingFor, waitingThings } from "@/features/shell/waiting.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import type { W6Activity, W6FinishedJob, W6RunningJob, W6ScheduledJob } from "./w6Model.ts";
 
 export type ActivityPill = "running" | "scheduled" | "history";
@@ -275,7 +276,11 @@ export function W6ActivityView({
             type="button"
             className="w6-waiting"
             data-testid="w6-activity-waiting"
-            onClick={() => store.getState().navigate({ kind: "needs" })}
+            onClick={() => {
+              if (!navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.needsYou)) {
+                store.getState().navigate({ kind: "approvals" });
+              }
+            }}
           >
             <WarmDot tone="sun" />
             {waitingThings(needsCount)}

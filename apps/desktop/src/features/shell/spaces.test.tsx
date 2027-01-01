@@ -4,14 +4,13 @@ import type { AgentRow, OpenSecondState } from "@/api/types.ts";
 import { App } from "@/app/App.tsx";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
-import { resetWorkStrip } from "@/features/workStrip/workStripStore.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  resetWorkStrip();
 });
 
 const MAIN: AgentRow = { id: "main", name: "Ember", principal: "owner", room: 1, enabled: true, pendingApprovals: 0 };
@@ -81,7 +80,7 @@ describe("One sidebar for every Space (W1)", () => {
     const rows = within(sidebar()).getAllByTestId(/^sidebar-row-\d+$/);
     expect(rows[0]).toBe(lead);
 
-    act(() => store.getState().navigate({ kind: "tasks" }));
+    act(() => store.getState().navigate({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks }));
     fireEvent.click(lead);
     expect(store.getState().route).toEqual({ kind: "room", roomId: 1 });
   });
@@ -118,7 +117,7 @@ describe("One sidebar for every Space (W1)", () => {
     expect(space()).toBe("proof");
     act(() => store.getState().navigate({ kind: "calendar" }));
     expect(space()).toBe("personal");
-    act(() => store.getState().navigate({ kind: "needs" }));
+    act(() => store.getState().navigate({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou }));
     expect(space()).toBe("personal");
     act(() => store.getState().goBack());
     act(() => store.getState().goBack());
