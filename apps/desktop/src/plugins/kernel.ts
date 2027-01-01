@@ -120,7 +120,7 @@ const DEFAULT_STORAGE_PREFIX = "opensecond:host:";
 const FOCUS_RAIL_OPEN_EVENT = "opensecond:focus-rail-open";
 
 const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
-  "ember appearance devices connections sharing privacy advanced account chrome aboutYou credentials agents activity updates where".split(
+  "ember appearance devices extensions connections sharing privacy advanced account chrome aboutYou credentials agents activity updates where".split(
     " ",
   ) as SettingsPane[],
 );
@@ -650,7 +650,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   ): ClientPluginManifest =>
     createManifest({
       platforms: ["desktop"],
-      serverManaged: false,
+      serverManaged: true,
       defaultEnabled: true,
       capabilities: ["lifecycle", "services", "events"],
       activationEvents,

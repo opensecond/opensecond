@@ -61,6 +61,7 @@ export function createPluginsEndpoints(t: ApiTransport) {
   const devices = createDevicesClient(http);
   return {
     getPlugins: plugins.list,
+    setBuiltinPluginEnabled: plugins.setBuiltinEnabled,
 
     getFocusState(room = 1, signal?: AbortSignal): Promise<FocusRoomStateResponse> {
       return t.get<FocusRoomStateResponse>("plugins/focus/state", { room }, signal);

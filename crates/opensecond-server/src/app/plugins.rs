@@ -143,7 +143,10 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) {
     {
         let registry = ctx.foundation.plugins.state_registry();
         registry.register_state_contributor(plugin.state_contributor());
-        registry.register_needs_you_contributor(plugin.needs_you_contributor());
+        registry.register_plugin_needs_you_contributor(
+            opensecond_plugin_tasks::TASKS_PLUGIN_ID,
+            plugin.needs_you_contributor(),
+        );
         registry.register_message_decorator(plugin.message_block_decorator());
     }
     ctx.foundation.plugins.register_services(services);

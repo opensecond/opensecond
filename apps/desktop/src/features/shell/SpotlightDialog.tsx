@@ -426,6 +426,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
 
     // Settings panes that used to sit in the sidebar: each opens straight to its pane.
     const settingsPanes: Array<[SettingsPane, string, string, IconName]> = [
+      ["extensions", "Extensions", "Enable or disable official extensions like Tasks, Calendar, Diary, Browser, and Focus.", "layers"],
       ["connections", "Connections", "Connected apps, model accounts, plugins, and integrations.", "plug-zap"],
       ["devices", "Devices & servers", "Your home device, paired computers, and pairing codes.", "laptop"],
       ["agents", "Teammates & approvals", "Teammates and agents, approval policies, trusted approvers.", "bot"],
@@ -443,17 +444,22 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
       });
     }
 
+    const loadedPlugins = store.getState().pluginsLoaded ? store.getState().plugins : null;
+    const isServerPluginActive = (pluginId: string): boolean => {
+      if (!loadedPlugins || loadedPlugins.length === 0) return true;
+      const found = loadedPlugins.find((p) => p.id === pluginId);
+      return found ? found.enabled : true;
+    };
     const simpleViews: RouteKind[] = [
       "approvals",
       "people",
       "environment",
-      "calendar",
-      "diary",
-      "note",
-      "browser",
-      "onboarding",
+      ...(isServerPluginActive("calendar") ? (["calendar"] as const) : []),
+      ...(isServerPluginActive("notes") ? (["diary", "note"] as const) : []),
+      ...(isServerPluginActive("hands") ? (["browser"] as const) : []),
+      ...(isServerPluginActive("onboarding") ? (["onboarding"] as const) : []),
       "settings",
-      ...(developerMode ? (["lab"] as const) : []),
+      ...(developerMode && isServerPluginActive("lab") ? (["lab"] as const) : []),
     ];
     for (const kind of simpleViews) {
       const meta = PHASE_ROUTE_META[kind];

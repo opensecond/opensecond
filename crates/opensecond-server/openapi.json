@@ -14280,6 +14280,83 @@
         ]
       }
     },
+    "/api/plugins/builtin/{id}": {
+      "patch": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Enables or disables a built-in official extension live without restarting the server.",
+        "operationId": "update_builtin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Built-in extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBuiltinPluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated extension descriptor and refreshed full plugin list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateBuiltinPluginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in is required to change extensions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Built-in extension not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/plugins/external": {
       "get": {
         "tags": [
@@ -76121,6 +76198,39 @@
               "null"
             ],
             "description": "That device's name for people."
+          }
+        }
+      },
+      "UpdateBuiltinPluginRequest": {
+        "type": "object",
+        "description": "Request body of `PATCH /api/plugins/builtin/{id}`.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Desired active state for the built-in official extension."
+          }
+        }
+      },
+      "UpdateBuiltinPluginResponse": {
+        "type": "object",
+        "description": "Response body of `PATCH /api/plugins/builtin/{id}`.",
+        "required": [
+          "plugin"
+        ],
+        "properties": {
+          "plugin": {
+            "$ref": "#/components/schemas/PluginDescriptor",
+            "description": "Updated descriptor for the toggled plugin."
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginDescriptor"
+            },
+            "description": "Full updated plugin registry snapshot, in registration order."
           }
         }
       },

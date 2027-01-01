@@ -71,6 +71,7 @@ vi.mock("./Devices", () => ({ Devices: () => null, PairAnother: () => null }));
 vi.mock("./EmberHero", () => ({ EmberHero: () => null }));
 vi.mock("./entries", () => ({ calledIn: () => "Ember", groupStatus: () => "" }));
 vi.mock("./Environments", () => ({ Environments: () => null }));
+vi.mock("./ExtensionsSection", () => ({ ExtensionsSection: () => null }));
 vi.mock("./FallbackServer", () => ({ FallbackServer: () => null }));
 vi.mock("./PushRow", () => ({ PushRow: () => null }));
 vi.mock("./Switches", () => ({ Switches: () => null }));

@@ -6,6 +6,7 @@ export type SettingsPane =
   | "ember"
   | "appearance"
   | "devices"
+  | "extensions"
   | "connections"
   | "sharing"
   | "privacy"

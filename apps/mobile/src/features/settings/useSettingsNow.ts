@@ -9,6 +9,7 @@ import {
   useEnvironments,
   useFacts,
   usePicker,
+  usePlugins,
   usePools,
   useProviderPreferences,
   useProviders,
@@ -30,6 +31,7 @@ export function useSettingsNow(): Now {
   const preferences = useProviderPreferences(signedIn);
   const facts = useFacts();
   const switches = useSwitches();
+  const plugins = usePlugins();
   const environments = useEnvironments();
   const { scheme } = useTheme();
   const cache = usePrefs((s) => s.themeCache);
@@ -50,6 +52,9 @@ export function useSettingsNow(): Now {
         : `${poolCount} failover ${poolCount === 1 ? "pool" : "pools"} · ${activePoolCount} active`;
   const providerCount = providers.data?.instances.length;
   const savedProvider = provider.data ? savedLine(provider.data) : undefined;
+  const builtinPlugins = (plugins.data?.plugins ?? []).filter((plugin) => (plugin.source ?? "builtin") === "builtin");
+  const pluginsTotal = plugins.data ? builtinPlugins.length : undefined;
+  const pluginsEnabled = plugins.data ? builtinPlugins.filter((plugin) => plugin.enabled).length : undefined;
   return {
     onDuty: state.data?.on ?? false,
     emberName: customEmberName(state.data),
@@ -70,6 +75,8 @@ export function useSettingsNow(): Now {
     failingTools: (switches.data?.mcp ?? []).filter((m) => m.on && m.state === "failed").map((m) => m.name),
     sourcesToFix: sources.filter((e) => e.state === "warn" || e.state === "down").map((e) => e.name),
     sourcesOn: sources.filter((e) => e.state === "ok").length,
+    pluginsEnabled,
+    pluginsTotal,
     hasAccount: accountConfig !== null,
     showAgents,
     agentsPlace,

@@ -157,14 +157,20 @@ export {
   type OpsReportsQuery,
 } from "./ops";
 export {
+  BUILTIN_PLUGINS_PATH,
+  EXTENSION_CATEGORIES,
   EXTERNAL_PLUGINS_PATH,
   EXTERNAL_PLUGIN_INSTALL_PATH,
   PLUGINS_PATH,
+  builtinPluginPath,
   createPluginsClient,
+  extensionCategoryFor,
   externalPluginApprovePath,
   externalPluginPath,
   externalPluginProbePath,
   externalPluginProxyPath,
+  type ExtensionCategoryId,
+  type ExtensionCategoryMeta,
   type PluginsClient,
   type PluginsHttp,
 } from "./plugins";

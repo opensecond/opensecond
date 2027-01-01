@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { AppState } from "react-native";
+import { mobileKernel } from "@/plugins/kernel";
 import {
   ApiError,
   LIVE_DELIVERY_BUFFERED,
@@ -512,6 +513,33 @@ export function useNotes() {
 export function useSwitches() {
   const hasServer = useHasServer();
   return useQuery({ queryKey: queryKeys.switches, queryFn: () => api.settings.switches(), enabled: hasServer });
+}
+
+/** Registered microkernel extensions (`GET /api/plugins`); syncs server enablement onto `mobileKernel`. */
+export function usePlugins() {
+  const hasServer = useHasServer();
+  return useQuery({
+    queryKey: queryKeys.plugins,
+    queryFn: async ({ signal }) => {
+      const page = await api.plugins.list(signal);
+      mobileKernel.syncServerPlugins(page.plugins ?? []);
+      return page;
+    },
+    enabled: hasServer,
+  });
+}
+
+/** Enables or disables a built-in official extension live (`PATCH /api/plugins/builtin/{id}`). */
+export function useSetBuiltinPluginEnabled() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.plugins.setBuiltinEnabled(id, { enabled }),
+    onSuccess: (res) => {
+      client.setQueryData(queryKeys.plugins, { plugins: res.plugins ?? [] });
+      mobileKernel.syncServerPlugins(res.plugins ?? []);
+      client.invalidateQueries({ queryKey: queryKeys.allStates }).catch(() => undefined);
+    },
+  });
 }
 
 /** The model provider saved for the agent; `enabled` false asks nothing (not signed in). */

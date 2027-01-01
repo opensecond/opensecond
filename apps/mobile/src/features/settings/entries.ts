@@ -15,7 +15,7 @@ export const SETTINGS_SECTIONS = ["General", "Runtime", "Safety & Memory", "Syst
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number];
 
 /** Settings' groups, in the order expected by Settings tests. Account shows only in builds with the opensecond.ai account. */
-export const groups = ["ember", "appearance", "devices", "connections", "sharing", "privacy", "advanced", "account"] as const;
+export const groups = ["ember", "appearance", "devices", "extensions", "connections", "sharing", "privacy", "advanced", "account"] as const;
 
 export type GroupId = (typeof groups)[number];
 
@@ -24,6 +24,7 @@ export const settingsSectionOf: Record<GroupId, SettingsSectionId> = {
   ember: "General",
   appearance: "General",
   devices: "Runtime",
+  extensions: "Runtime",
   connections: "Runtime",
   account: "Runtime",
   privacy: "Safety & Memory",
@@ -36,6 +37,7 @@ export const groupName: Record<GroupId, string> = {
   ember: "Assistant",
   appearance: "Appearance",
   devices: "Devices",
+  extensions: "Extensions",
   connections: "Connections",
   sharing: "Sharing",
   privacy: "Privacy",
@@ -48,6 +50,7 @@ export const groupIcon: Record<GroupId, IconName> = {
   ember: "flame-outline",
   appearance: "sunny-outline",
   devices: "phone-portrait-outline",
+  extensions: "cube-outline",
   connections: "git-network-outline",
   sharing: "people-outline",
   privacy: "shield-outline",
@@ -89,6 +92,10 @@ export interface Now {
   sourcesToFix: string[];
   /** How many data sources are working. */
   sourcesOn: number;
+  /** How many official extensions are currently enabled, when loaded. */
+  pluginsEnabled?: number;
+  /** Total official extensions available on the server, when loaded. */
+  pluginsTotal?: number;
   /** Whether this build has the opensecond.ai account. */
   hasAccount: boolean;
   /** Whether the rooms list shows the agents' rooms (this device's choice). */
@@ -424,6 +431,34 @@ export const entries: readonly Entry[] = [
     icon: "hardware-chip-outline",
   },
   {
+    id: "extensions",
+    title: "Extensions",
+    line: (now) =>
+      now.pluginsEnabled !== undefined && now.pluginsTotal !== undefined
+        ? `${now.pluginsEnabled} of ${now.pluginsTotal} enabled`
+        : "Enable or disable built-in extensions like Tasks, Calendar, Diary, and Focus",
+    group: "extensions",
+    synonyms: [
+      "extensions",
+      "plugins",
+      "modules",
+      "tasks",
+      "calendar",
+      "diary",
+      "notes",
+      "health",
+      "briefings",
+      "routines",
+      "browser",
+      "voice",
+      "calls",
+      "enable",
+      "disable",
+    ],
+    to: { group: "extensions" },
+    icon: "cube-outline",
+  },
+  {
     id: "sources",
     title: "Data sources",
     line: "Gmail, Slack, Chrome… each does only what it says",
@@ -591,6 +626,10 @@ export function groupStatus(group: GroupId, now: Now): string {
       return appearanceWord(now);
     case "devices":
       return now.devices === undefined ? "" : `${now.devices} can reach ${calledIn(now)}`;
+    case "extensions":
+      return now.pluginsEnabled !== undefined && now.pluginsTotal !== undefined
+        ? `${now.pluginsEnabled} of ${now.pluginsTotal} enabled`
+        : "Turn official extensions on or off live";
     case "connections": {
       const look = now.failingTools.length + now.sourcesToFix.length;
       return [now.sourcesOn > 0 ? `${now.sourcesOn} on` : null, look === 0 ? null : look === 1 ? "1 needs a look" : `${look} need a look`]

@@ -19,7 +19,18 @@ describe("Settings' front door", () => {
 
   it("keeps every group and screen it opened, adds Apps, and the account only in builds with one", () => {
     const without = keys(frontDoorSections(now(), { homeDeviceName: null, customRooms: 0 }));
-    for (const key of ["ember", "appearance", "apps", "devices", "agents", "connections", "credentials", "providers", "failover-history"])
+    for (const key of [
+      "ember",
+      "appearance",
+      "apps",
+      "devices",
+      "agents",
+      "extensions",
+      "connections",
+      "credentials",
+      "providers",
+      "failover-history",
+    ])
       expect(without).toContain(key);
     for (const key of ["about-you", "privacy", "sharing", "push", "notifications", "advanced"]) expect(without).toContain(key);
     expect(without).not.toContain("account");

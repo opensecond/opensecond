@@ -10,6 +10,7 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { LookOverview } from "./LookOverview.tsx";
 import { SettingsConnectionsPane, SettingsChromePane } from "./SettingsConnectionsAndChromePanes.tsx";
+import { SettingsExtensionsPane } from "./SettingsExtensionsPane.tsx";
 import { SettingsAgentsPane, SettingsCredentialsPane } from "./SettingsCredentialsAndAgentsPanes.tsx";
 import { SettingsDevicesPane } from "./SettingsDevicesAndHutPanes.tsx";
 import { SettingsAccountPane, SettingsAppearancePane, SettingsEmberPane } from "./SettingsEmberAndAppearancePanes.tsx";
@@ -117,6 +118,15 @@ const SETTINGS_NAV: readonly NavMeta[] = [
     label: "Devices & servers",
     keywords: "device home remote companion worker pairing qr code failover primary fallback sidecar keep running logs mac phone telemetry",
     icon: "monitor",
+  },
+  {
+    key: "extensions",
+    id: "extensions",
+    group: "Runtime",
+    label: "Extensions",
+    keywords:
+      "extensions plugins modules enable disable toggle tasks issues projects goals calendar diary notes briefings routines browser hands screen cloud vm voice calls messaging health focus memory perceive wake beliefs compact ops lab",
+    icon: "layers",
   },
   {
     key: "activity",
@@ -316,7 +326,7 @@ export function SettingsPage({
                     "w-full",
                     active.page || pane === "devices" || pane === "activity"
                       ? "max-w-[1120px]"
-                      : pane === "connections"
+                      : pane === "connections" || pane === "extensions"
                         ? "max-w-[1024px]"
                         : "max-w-column",
                   )}
@@ -328,6 +338,7 @@ export function SettingsPage({
                     <DevicesPane demo={demo} onStartHut={onStartHut} onStopHut={onStopHut} onMintLocalPairCode={onMintLocalPairCode} />
                   )}
                   {pane === "activity" && <ActivityPane demo={demo} initialTab={initialActivityTab ?? "running"} />}
+                  {pane === "extensions" && <SettingsExtensionsPane />}
                   {pane === "connections" && <SettingsConnectionsPane initialPluginId={initialPluginId} />}
                   {pane === "credentials" && <SettingsCredentialsPane />}
                   {pane === "aboutYou" && <SettingsAboutYouPane />}

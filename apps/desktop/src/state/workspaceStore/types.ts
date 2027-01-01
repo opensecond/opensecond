@@ -288,6 +288,7 @@ export interface WorkspaceState {
   updateRoomNotifications: (roomId: number, patch: RoomNotificationPatch) => Promise<RoomNotificationPage>;
   applyRoomNotificationsEvent: (event: RoomNotificationsEvent) => void;
   refreshPlugins: () => Promise<void>;
+  setBuiltinPluginEnabled: (id: string, enabled: boolean) => Promise<PluginDescriptor | null>;
   applyPluginEvent: (event: PluginLiveEvent) => void;
   notifyRoom: (opts: WorkspaceNotifyRoomOptions) => void;
   setOnboardingState: (state: OnboardingStateResponse | null) => void;

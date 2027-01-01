@@ -1,3 +1,4 @@
+import { createPluginsClient, type PluginsClient } from "@opensecond/client-api/endpoints/plugins";
 import { createScheduledClient, type ScheduledClient } from "@opensecond/client-api/endpoints/scheduled";
 import { agentProviderEndpoints } from "./endpoints/agentProvider";
 import { agentEndpoints } from "./endpoints/agents";
@@ -40,6 +41,7 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     state: stateEndpoints(http),
     chat: chatEndpoints(http, options.liteToken),
     files: fileEndpoints(http),
+    plugins: createPluginsClient(http),
     scheduled: createScheduledClient(http),
     threads: threadEndpoints(http),
     settings: settingsEndpoints(http),
@@ -101,7 +103,7 @@ export { ApiError, StorageError, errorCodeOf, failureKindOf, type ApiErrorOption
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, SPACES_CREATE_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
 export { isUnsupportedThreadRoute } from "./endpoints/threads";
-export { type ScheduledClient };
+export { type PluginsClient, type ScheduledClient };
 export {
   CELLULAR_UPLOAD_CHUNK_BYTES,
   CHUNK_UPLOAD_THRESHOLD_BYTES,

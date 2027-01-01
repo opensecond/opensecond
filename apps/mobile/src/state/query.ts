@@ -65,6 +65,7 @@ export const queryKeys = {
   facts: ["facts"] as const,
   /** The diary as the server has it, read after what waits on this phone is sent. */
   notes: ["notes"] as const,
+  plugins: ["plugins"] as const,
   switches: ["switches"] as const,
   environments: ["environments"] as const,
   cloudVms: ["cloudVms"] as const,

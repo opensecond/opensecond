@@ -958,6 +958,30 @@ impl Database {
         migration::legacy_tasks_bridge::migrate_legacy_tasks_to_plugin_tables(&self.conn).await
     }
 
+    /// Returns `true` when this database already contains prior workspace state (at least one
+    /// applied plugin migration, message, or paired device), distinguishing an upgrading database
+    /// from a brand-new install (which already seeds the default room #1 during schema migration).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn has_existing_workspace_state(&self) -> Result<bool, DbError> {
+        use sea_orm::{ConnectionTrait as _, DatabaseBackend, Statement};
+        let row = self
+            .read_conn
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT (EXISTS(SELECT 1 FROM plugin_migrations) \
+                    OR EXISTS(SELECT 1 FROM messages) \
+                    OR EXISTS(SELECT 1 FROM devices)) AS existing",
+            ))
+            .await?;
+        let existing = row
+            .and_then(|r| r.try_get_by_index::<i64>(0).ok())
+            .unwrap_or(0);
+        Ok(existing != 0)
+    }
+
     /// Generic plugin-owned FTS5 document store (`search_docs` / `search_docs_fts`).
     #[must_use]
     pub fn search_docs(&self) -> SearchDocStore {

@@ -128,7 +128,7 @@ export const tasksManifest: ClientPluginManifest = createTasksManifest({
   platforms: ["mobile"],
   dependsOn: ["rooms"],
   capabilities: ["ui_slots", "lifecycle", "services", "events", "routes"],
-  serverManaged: false,
+  serverManaged: true,
   defaultEnabled: true,
   activationEvents: [
     "onRoute:tasks.list",
