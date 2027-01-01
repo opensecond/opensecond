@@ -5,6 +5,8 @@ import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/inde
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { OnboardingFlow } from "@/features/onboarding/OnboardingFlow.tsx";
 import { PREVIEW_SAMPLE_FILES } from "@/features/phase4PreviewData.ts";
+import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
+import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "@/plugins/diary/index.ts";
 import { DESKTOP_STORE_TOKEN, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
@@ -220,9 +222,9 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(parseDeepLink("opensecond://scheduled")?.route).toEqual({ kind: "scheduled" });
     expect(parseDeepLink("opensecond://node/4")?.route).toEqual({ kind: "nodeDetails", roomId: 4 });
     expect(parseDeepLink("opensecond://settings/devices")?.route).toEqual({ kind: "settings", pane: "devices" });
-    expect(parseDeepLink("opensecond://calendar")?.route).toEqual({ kind: "calendar" });
-    expect(parseDeepLink("opensecond://diary")?.route).toEqual({ kind: "diary" });
-    expect(parseDeepLink("opensecond://note")?.route).toEqual({ kind: "note" });
+    expect(parseDeepLink("opensecond://calendar")?.route).toEqual({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID });
+    expect(parseDeepLink("opensecond://diary")?.route).toEqual({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID });
+    expect(parseDeepLink("opensecond://note")?.route).toEqual({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID });
     expect(parseDeepLink("opensecond://dark")?.route).toEqual({ kind: "room", roomId: 1 });
     expect(parseDeepLink("opensecond://browser")?.route).toEqual({ kind: "browser" });
     expect(parseDeepLink("opensecond://onboarding")?.route).toEqual({ kind: "onboarding" });

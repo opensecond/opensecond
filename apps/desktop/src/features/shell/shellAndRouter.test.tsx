@@ -4,6 +4,8 @@ import { App } from "@/app/App.tsx";
 import { parseDeepLink, PHASE_ROUTE_META, routeKey, routeTitle, type DesktopRoute } from "@/app/routes.ts";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
+import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "@/plugins/diary/index.ts";
 import { desktopKernel, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
@@ -32,10 +34,22 @@ describe("Desktop router & opensecond:// deep links", () => {
     expect(routeKey({ kind: "settings", pane: "appearance" })).toBe("settings:appearance");
     expect(routeTitle({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou }, null)).toBe("Needs You");
     expect(routeTitle({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks }, null)).toBe("Tasks");
+    expect(routeTitle({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID }, null)).toBe("Calendar");
+    expect(routeTitle({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID }, null)).toBe("Diary");
+    expect(routeTitle({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID }, null)).toBe("Quick Note");
   });
 
-  it("parses deep links across Core routes and delegates Tasks aliases via ClientKernel", () => {
+  it("parses deep links across Core routes and delegates extension aliases via ClientKernel", () => {
     resetDesktopKernelForTests();
+    expect(parseDeepLink("opensecond://calendar")).toEqual({
+      route: { kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID },
+    });
+    expect(parseDeepLink("opensecond://diary")).toEqual({
+      route: { kind: "extension", routeId: DIARY_PAGE_ROUTE_ID },
+    });
+    expect(parseDeepLink("opensecond://note")).toEqual({
+      route: { kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID },
+    });
     expect(parseDeepLink("opensecond://chat?room=3&text=hello%20world")).toEqual({
       route: { kind: "room", roomId: 3 },
       draftText: "hello world",

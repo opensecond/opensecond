@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { QuickNoteModal, QuickNoteView } from "@opensecond/ext-diary/desktop";
+import { DIARY_PAGE_ROUTE_ID } from "@opensecond/ext-diary/manifest";
 import { createDesktopHostHttp } from "@/plugins/hostHttp.ts";
 import { createDesktopHostUi } from "@/plugins/hostUi.ts";
 import { desktopRawHostStorage } from "@/plugins/rawHostStorage.ts";
@@ -19,7 +20,7 @@ export function DesktopQuickNoteModal() {
   }, [store]);
 
   const handleOpenNotes = useCallback(() => {
-    store.getState().navigate({ kind: "diary" });
+    store.getState().navigate({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID });
   }, [store]);
 
   return (
@@ -44,7 +45,7 @@ export function DesktopQuickNoteView() {
   const ui = useMemo(() => createDesktopHostUi(), []);
 
   const handleOpenNotes = useCallback(() => {
-    store.getState().navigate({ kind: "diary" });
+    store.getState().navigate({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID });
   }, [store]);
 
   return <QuickNoteView onOpenNotes={handleOpenNotes} http={http} storage={desktopRawHostStorage} ui={ui} preview={isPreview} />;

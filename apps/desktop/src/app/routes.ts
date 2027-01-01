@@ -48,9 +48,6 @@ export type DesktopRoute =
   | { kind: "nodeDetails"; roomId: number }
   | { kind: "settings"; pane?: SettingsPane; pluginId?: string; agentId?: string }
   | { kind: "connections" }
-  | { kind: "calendar" }
-  | { kind: "diary" }
-  | { kind: "note" }
   | { kind: "browser" }
   | { kind: "onboarding" }
   | { kind: "connect" }
@@ -137,9 +134,6 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
     phase: 4,
     summary: "Everything your assistant can reach, and what it may do there.",
   },
-  calendar: { kind: "calendar", label: "Calendar", phase: 4, summary: "Day, week, and month view of calendar events and task deadlines." },
-  diary: { kind: "diary", label: "Diary", phase: 4, summary: "Daily notes and assistant journal entries." },
-  note: { kind: "note", label: "Quick Note", phase: 4, summary: "Fast distraction-free note capture saved directly to the diary." },
   browser: {
     kind: "browser",
     label: "Live Browser",
@@ -401,15 +395,9 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
     }
     case "browser":
       return { route: { kind: "browser" } };
-    case "calendar":
-      return { route: { kind: "calendar" } };
     case "dark":
       // The Dark room isn't shown in the app; old links land in Main chat.
       return { route: { kind: "room", roomId: 1 } };
-    case "diary":
-      return { route: { kind: "diary" } };
-    case "note":
-      return { route: { kind: "note" } };
     case "people":
       return { route: { kind: "people" } };
     case "memory":

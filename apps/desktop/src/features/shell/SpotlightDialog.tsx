@@ -1,5 +1,5 @@
 import type { MirrorMessageSearchHit } from "@opensecond/client-sync/mirrorDb";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { PHASE_ROUTE_META, type DesktopRoute, type RouteKind, type SettingsPane } from "@/app/routes.ts";
 import { CastTile, Dialog, Icon, InitialsTile, cn, useTheme, type IconName } from "@/design-system/index.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
@@ -9,6 +9,9 @@ import { desktopPerf } from "@/state/clientPerf.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled } from "@/plugins/calendar/index.ts";
+import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID, isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
+import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { listSidebarRooms } from "./sidebarRooms.ts";
@@ -129,6 +132,9 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
   const busySendMode = useWorkspace((s) => s.busySendMode);
   const showContextIndicator = useWorkspace((s) => s.showContextIndicator);
   const developerMode = useWorkspace((s) => s.developerMode);
+  const plugins = useWorkspace((s) => s.plugins);
+  const pluginsLoaded = useWorkspace((s) => s.pluginsLoaded);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
   const { scheme, setAppearance } = useTheme();
 
   const [query, setQuery] = useState("");
@@ -444,18 +450,47 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
       });
     }
 
-    const loadedPlugins = store.getState().pluginsLoaded ? store.getState().plugins : null;
+    void kernelVersion;
+    const loadedPlugins = pluginsLoaded ? plugins : null;
     const isServerPluginActive = (pluginId: string): boolean => {
       if (!loadedPlugins || loadedPlugins.length === 0) return true;
       const found = loadedPlugins.find((p) => p.id === pluginId);
       return found ? found.enabled : true;
     };
+    if (isCalendarPluginEnabled() && isServerPluginActive("calendar")) {
+      items.push({
+        id: "view-calendar",
+        section: "Views",
+        label: "Calendar",
+        subtitle: "Day, week, and month view of calendar events and task deadlines.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID }),
+      });
+    }
+    if (isDiaryPluginEnabled() && isServerPluginActive("notes") && isServerPluginActive("diary")) {
+      items.push(
+        {
+          id: "view-diary",
+          section: "Views",
+          label: "Diary",
+          subtitle: "Daily notes and assistant journal entries.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID }),
+        },
+        {
+          id: "view-note",
+          section: "Views",
+          label: "Quick Note",
+          subtitle: "Fast distraction-free note capture saved directly to the diary.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID }),
+        },
+      );
+    }
     const simpleViews: RouteKind[] = [
       "approvals",
       "people",
       "environment",
-      ...(isServerPluginActive("calendar") ? (["calendar"] as const) : []),
-      ...(isServerPluginActive("notes") ? (["diary", "note"] as const) : []),
       ...(isServerPluginActive("hands") ? (["browser"] as const) : []),
       ...(isServerPluginActive("onboarding") ? (["onboarding"] as const) : []),
       "settings",
@@ -489,6 +524,9 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     devToolsEnabled,
     developerMode,
     activeSpaceId,
+    plugins,
+    pluginsLoaded,
+    kernelVersion,
   ]);
 
   const trimmedQuery = query.trim();
@@ -653,7 +691,6 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     }
   };
 
-  const pluginsLoaded = useWorkspace((s) => s.pluginsLoaded);
   const tasksEnabled = !pluginsLoaded || isTasksPluginEnabled();
   const filters = demo ? DEMO_FILTERS : tasksEnabled ? LIVE_FILTERS : LIVE_FILTERS.filter((f) => f !== "tasks");
   const scope =

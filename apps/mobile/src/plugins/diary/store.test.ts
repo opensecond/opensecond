@@ -1,12 +1,20 @@
+import { createMemoryHostStorage } from "@opensecond/client-kernel/host";
 import { describe, expect, it } from "vitest";
-import type { StateStorage } from "zustand/middleware";
 import { ApiError, ASSISTANT, OWNER, type Note, type NoteSave } from "@/api";
 import { fakeApi, json, type Sent } from "@/test/fakes";
 import { hasUnsent, isUnsent, MAX_NOTE_LEN, noteOf, refusal, shownDiaryNotes as shown } from "@opensecond/ext-diary/model";
-import { createDiaryStore, isOlderServer, outcomeOf, RETRY_MS } from "./store";
+import {
+  adaptHostStorageToDiaryPersistStorage,
+  createDiaryStore,
+  DIARY_OFFLINE_STORAGE_KEY,
+  isOlderServer,
+  outcomeOf,
+  RETRY_MS,
+  type DiaryPersistStorage,
+} from "@opensecond/ext-diary/store";
 
 /** A storage kept in memory, as the phone's is across launches. */
-function memoryStorage(saved = new Map<string, string>()): StateStorage & { saved: Map<string, string> } {
+function memoryStorage(saved = new Map<string, string>()): DiaryPersistStorage & { saved: Map<string, string> } {
   return {
     saved,
     getItem: (k) => saved.get(k) ?? null,
@@ -243,6 +251,37 @@ describe("the diary store", () => {
     const older = setup(memoryStorage(new Map([["opensecond.diary", JSON.stringify({ state: { book: { draft: "Old" } }, version: 1 })]])));
     await older.store.persist.rehydrate();
     expect(older.store.getState().book).toEqual({ notes: [], outbox: {}, draft: "Old", refused: {} });
+  });
+
+  it("persists under the canonical opensecond.diary key through adaptHostStorageToDiaryPersistStorage", async () => {
+    expect(DIARY_OFFLINE_STORAGE_KEY).toBe("opensecond.diary");
+    const hostStorage = createMemoryHostStorage();
+    const persisted = adaptHostStorageToDiaryPersistStorage(hostStorage);
+    const { api } = fakeApi();
+    const first = createDiaryStore({
+      notes: api.notes,
+      storage: persisted,
+      newId: () => "uid-host-1",
+      now: () => new Date("2026-11-24T10:00:00.000Z"),
+      setTimer: () => 0,
+      clearTimer: () => undefined,
+    });
+    first.getState().save("Stored via HostStorage");
+    first.getState().keepDraft("Draft via HostStorage");
+    expect(hostStorage.get("opensecond.diary")).toContain("Stored via HostStorage");
+
+    const restored = createDiaryStore({
+      notes: api.notes,
+      storage: adaptHostStorageToDiaryPersistStorage(hostStorage),
+      newId: () => "uid-host-2",
+      now: () => new Date("2026-11-24T10:00:00.000Z"),
+      setTimer: () => 0,
+      clearTimer: () => undefined,
+    });
+    await restored.persist.rehydrate();
+    expect(restored.getState().book.draft).toBe("Draft via HostStorage");
+    expect(isUnsent(restored.getState().book, "uid-host-1")).toBe(true);
+    expect(noteOf(restored.getState().book, "uid-host-1")?.text).toBe("Stored via HostStorage");
   });
 
   it("keeps the draft until a note is saved", () => {

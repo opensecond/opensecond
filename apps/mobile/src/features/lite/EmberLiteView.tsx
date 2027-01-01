@@ -16,7 +16,7 @@ export interface EmberLiteViewProps {
   homeName: string;
   topInset: number;
   bottomInset: number;
-  onQuickNote: () => void;
+  onQuickNote?: () => void;
   onOpenDevices: () => void;
   onLinkComputer: () => void;
   onOpenAccount: () => void;
@@ -98,9 +98,11 @@ export function EmberLiteView({
       </View>
 
       <View style={[styles.quickRow, { gap: spacing.sm }]}>
-        <View style={styles.quickBtn}>
-          <Button label="Quick note" icon="create-outline" variant="secondary" onPress={onQuickNote} block />
-        </View>
+        {onQuickNote ? (
+          <View style={styles.quickBtn}>
+            <Button label="Quick note" icon="create-outline" variant="secondary" onPress={onQuickNote} block />
+          </View>
+        ) : null}
         <View style={styles.quickBtn}>
           <Button
             label={addingTask ? "Cancel task" : "Capture task"}

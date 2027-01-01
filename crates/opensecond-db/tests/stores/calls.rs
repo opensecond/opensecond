@@ -1,9 +1,7 @@
-//! The calls store (`calls`, `call_lines`, `call_hints`), the calendar's days (`calendar_days`)
-//! and the health and screen-time days (`health`, `screentime`), against a real SQLite file.
+//! The calls store (`calls`, `call_lines`, `call_hints`) against a real SQLite file.
 
 use opensecond_core::RoomId;
 use opensecond_core::calls::{CallId, CallStatus, HeardLine, LiveLine, NewCall, Track, TrackKind};
-use opensecond_db::DayEvent;
 
 use crate::common::{at, database};
 
@@ -227,112 +225,4 @@ async fn call_lines_and_call_hints_belong_to_their_call() {
         "removed with the call"
     );
     assert_eq!(calls.last_lines(&call, 10).await.unwrap(), []);
-}
-
-fn event(day: &str, id: &str, title: &str) -> DayEvent {
-    DayEvent {
-        day: day.to_owned(),
-        id: id.to_owned(),
-        event: format!(r#"{{"title":"{title}"}}"#),
-    }
-}
-
-#[tokio::test]
-async fn calendar_days_are_replaced_only_where_the_mac_looked() {
-    let (_dir, db) = database().await;
-    let calendar = db.calendar();
-    let both = ["2026-10-19".to_owned(), "2026-10-20".to_owned()];
-    calendar
-        .replace(
-            &both,
-            vec![
-                event("2026-10-19", "a", "Standup"),
-                event("2026-10-20", "b", "Review"),
-                event("2026-10-21", "c", "Outside the days"),
-            ],
-            at(0),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        calendar
-            .between("2026-10-19", "2026-10-21")
-            .await
-            .unwrap()
-            .len(),
-        2
-    );
-
-    calendar
-        .replace(
-            &["2026-10-20".to_owned()],
-            vec![event("2026-10-20", "d", "Moved")],
-            at(1),
-        )
-        .await
-        .unwrap();
-    let seen = calendar.between("2026-10-19", "2026-10-20").await.unwrap();
-    assert_eq!(seen, [r#"{"title":"Standup"}"#, r#"{"title":"Moved"}"#]);
-}
-
-#[tokio::test]
-async fn health_and_screentime_days_are_kept_once_per_day() {
-    let (_dir, db) = database().await;
-    let store = db.health_data();
-    store
-        .put_health(
-            vec![
-                ("2026-10-11".to_owned(), r#"{"steps":1}"#.to_owned()),
-                ("2026-10-12".to_owned(), r#"{"steps":2}"#.to_owned()),
-            ],
-            at(0),
-        )
-        .await
-        .unwrap();
-    store
-        .put_health(
-            vec![("2026-10-12".to_owned(), r#"{"steps":3}"#.to_owned())],
-            at(1),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        store.recent_health(5).await.unwrap(),
-        [r#"{"steps":3}"#, r#"{"steps":1}"#]
-    );
-    assert_eq!(
-        store.health_day("2026-10-11").await.unwrap().as_deref(),
-        Some(r#"{"steps":1}"#)
-    );
-    assert!(store.health_day("2026-10-13").await.unwrap().is_none());
-
-    let day = |date: &str, device: &str, minutes: u32| {
-        (
-            date.to_owned(),
-            device.to_owned(),
-            format!(r#"{{"device":"{device}","minutes":{minutes}}}"#),
-        )
-    };
-    store
-        .put_screentime(
-            vec![
-                day("2026-10-11", "iPhone", 100),
-                day("2026-10-12", "Mac", 50),
-                day("2026-10-12", "iPhone", 60),
-            ],
-            at(0),
-        )
-        .await
-        .unwrap();
-    store
-        .put_screentime(vec![day("2026-10-12", "iPhone", 70)], at(1))
-        .await
-        .unwrap();
-    assert_eq!(
-        store.screentime_since("2026-10-12").await.unwrap(),
-        [
-            r#"{"device":"Mac","minutes":50}"#,
-            r#"{"device":"iPhone","minutes":70}"#
-        ]
-    );
 }

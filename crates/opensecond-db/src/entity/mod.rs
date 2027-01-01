@@ -18,7 +18,6 @@ pub(crate) mod approval_policy;
 pub(crate) mod approval_request;
 pub(crate) mod approval_slack_post;
 pub(crate) mod approver;
-pub(crate) mod calendar_day;
 pub(crate) mod call;
 pub(crate) mod call_hint;
 pub(crate) mod call_line;
@@ -32,7 +31,6 @@ pub(crate) mod connection_state;
 pub(crate) mod connector_request;
 pub(crate) mod connector_routing_rule;
 pub(crate) mod correction;
-pub(crate) mod dark_message;
 pub(crate) mod dependency_link;
 pub(crate) mod device;
 pub(crate) mod doc;
@@ -43,11 +41,10 @@ pub(crate) mod execution_token_lease;
 pub(crate) mod external_connection;
 pub(crate) mod external_plugin;
 pub(crate) mod failover_event;
-pub(crate) mod family_device;
-pub(crate) mod family_room;
 pub(crate) mod fcm_device;
 pub(crate) mod file;
 pub(crate) mod followed_thread;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod health_day;
 #[cfg(feature = "legacy-import")]
 pub(crate) mod import_file;
@@ -78,6 +75,7 @@ pub(crate) mod message_ref;
 pub(crate) mod message_reply_quote;
 pub(crate) mod message_suggested_reply;
 pub(crate) mod message_trace;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod note;
 pub(crate) mod paired_runner;
 pub(crate) mod pairing_code;
@@ -102,6 +100,7 @@ pub(crate) mod runner_code;
 pub(crate) mod scheduled_message;
 pub(crate) mod scope_agent;
 pub(crate) mod scope_star;
+#[cfg(feature = "legacy-import")]
 pub(crate) mod screentime_day;
 pub(crate) mod secret_link;
 pub(crate) mod session;

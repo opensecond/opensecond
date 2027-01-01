@@ -810,12 +810,6 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
         Err(RoomStoreError::AgentRoomProtected)
     ));
 
-    let family = db.family().home_room("sam", at(2)).await.unwrap();
-    assert!(matches!(
-        rooms.delete_channel(family.id).await,
-        Err(RoomStoreError::FamilyRoomProtected)
-    ));
-
     // Create channel, sibling channel, messages, task, bounded thread, and metadata.
     let chan = rooms
         .create_owner("release-plan", None, at(3))

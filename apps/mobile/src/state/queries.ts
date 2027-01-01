@@ -58,7 +58,7 @@ import {
 } from "@/api";
 import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
 import { threadDetailToTaskPage } from "@/features/chat/threadSecondScreen";
-import { isOlderServer } from "@/features/diary/store";
+import { isOlderServer } from "@opensecond/ext-diary/store";
 import { renameEmber, type RenameOutcome } from "@/features/ember/name";
 import { buildBrainWriteForSelection, composePickerPage, roomAgentId } from "@/features/ember/picker";
 import { applyOptimistic, replaceInstance, rollback } from "@/features/providers/list";

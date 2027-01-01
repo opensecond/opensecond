@@ -4,12 +4,9 @@ import type { ThemePage } from "@/design-system/theme/types.ts";
 import type { HutStatusSnapshot } from "@/shared/ipc.ts";
 
 const BrowserPage = lazy(() => import("@/plugins/browser/DesktopBrowserPage.tsx").then((m) => ({ default: m.DesktopBrowserPage })));
-const CalendarPage = lazy(() => import("@/plugins/calendar/DesktopCalendarPage.tsx").then((m) => ({ default: m.DesktopCalendarPage })));
 const ConnectionsPage = lazy(() => import("./connections/ConnectionsPage.tsx").then((m) => ({ default: m.ConnectionsPage })));
-const DiaryPage = lazy(() => import("@/plugins/diary/DesktopDiaryPage.tsx").then((m) => ({ default: m.DesktopDiaryPage })));
 const PeoplePage = lazy(() => import("./people/PeoplePage.tsx").then((m) => ({ default: m.PeoplePage })));
 const NodeDetailsView = lazy(() => import("./chat/NodeDetailsView.tsx").then((m) => ({ default: m.NodeDetailsView })));
-const QuickNoteView = lazy(() => import("@/plugins/diary/DesktopQuickNote.tsx").then((m) => ({ default: m.DesktopQuickNoteView })));
 const SettingsPage = lazy(() => import("./settings/SettingsPage.tsx").then((m) => ({ default: m.SettingsPage })));
 const EnvironmentDetailPage = lazy(() =>
   import("./activity/EnvironmentDetailPage.tsx").then((m) => ({ default: m.EnvironmentDetailPage })),
@@ -103,12 +100,6 @@ export function renderPhase4Route(route: DesktopRoute, ctx: Phase4RouteContext):
       );
     case "connections":
       return <ConnectionsPage />;
-    case "calendar":
-      return <CalendarPage />;
-    case "diary":
-      return <DiaryPage />;
-    case "note":
-      return <QuickNoteView />;
     case "browser":
       return <BrowserPage />;
     default:

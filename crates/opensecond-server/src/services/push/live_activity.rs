@@ -37,10 +37,11 @@ use opensecond_core::room_notifications::{
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, DeviceId, RoomId};
 use opensecond_db::{
-    Database, DbError, FamilyStore, LiveActivityDevice, LiveActivityStore, RoomNotificationStore,
-    RoomStore, SettingStore,
+    Database, DbError, LiveActivityDevice, LiveActivityStore, RoomNotificationStore, RoomStore,
+    SettingStore,
 };
 use opensecond_plugin_sdk::{TurnCompletedEvent, TurnOutcome};
+use opensecond_server_foundation::family_lookup::{FamilyMembership, NoFamilyMembership};
 use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
@@ -82,7 +83,7 @@ struct View {
 struct Inner {
     store: LiveActivityStore,
     rooms: RoomStore,
-    family: FamilyStore,
+    family: Arc<dyn FamilyMembership>,
     settings: SettingStore,
     prefs: RoomNotificationStore,
     live: LiveHub,
@@ -126,11 +127,24 @@ impl LiveActivityService {
         apns: Option<Arc<dyn ApnsSender>>,
         clock: Arc<dyn Clock>,
     ) -> Self {
+        Self::with_family(db, live, events, apns, clock, Arc::new(NoFamilyMembership))
+    }
+
+    /// Like [`Self::new`], with an explicit [`FamilyMembership`] port excluding family rooms.
+    #[must_use]
+    pub fn with_family(
+        db: &Database,
+        live: LiveHub,
+        events: KernelEventBus,
+        apns: Option<Arc<dyn ApnsSender>>,
+        clock: Arc<dyn Clock>,
+        family: Arc<dyn FamilyMembership>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 store: db.live_activities(),
                 rooms: db.rooms(),
-                family: db.family(),
+                family,
                 settings: db.settings(),
                 prefs: db.room_notifications(),
                 live,
@@ -514,8 +528,13 @@ impl LiveActivityService {
         room: RoomId,
         turn: Option<&TurnCompletedEvent>,
     ) -> Result<Option<View>, SyncError> {
-        if self.inner.family.person_of(room).await?.is_some() {
-            return Ok(None);
+        match self.inner.family.person_of(room).await {
+            Ok(Some(_)) => return Ok(None),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%room, %error, "family lookup failed; skipping live activity");
+                return Ok(None);
+            }
         }
         let (_, preview) = self
             .allowed(&[Some(room)], NotificationImportance::Normal)

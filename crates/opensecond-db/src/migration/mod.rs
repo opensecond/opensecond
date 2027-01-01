@@ -9,6 +9,7 @@ use sea_orm_migration::async_trait::async_trait;
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 
 pub(crate) mod legacy_tasks_bridge;
+pub(crate) mod legacy_verticals_bridge;
 
 mod m20261125_000001_create_tables;
 mod m20261126_000001_rooms_seen_through;
@@ -27,6 +28,10 @@ mod m20261126_000013_workers;
 mod m20261126_000014_chrome;
 mod m20261126_000015_parties;
 mod m20261126_000016_family;
+#[expect(
+    dead_code,
+    reason = "dark.db ownership moved to opensecond-plugin-dark; historical migration retained"
+)]
 mod m20261126_000017_dark;
 mod m20261126_000018_import_archive;
 mod m20261126_000019_import_links;
@@ -221,6 +226,10 @@ impl MigratorTrait for Migrator {
 }
 
 /// The off-the-record room's own database: its one table, in a file of its own.
+#[expect(
+    dead_code,
+    reason = "dark.db ownership moved to opensecond-plugin-dark; historical migration retained"
+)]
 #[derive(Debug)]
 pub(crate) struct DarkMigrator;
 

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::Clock;
 use opensecond_db::{DbError, SettingKey, SettingStore};
+use opensecond_plugin_routines::{PluginRoutineStorage, RoutineStorage, RoutinesPlugin};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -45,6 +46,7 @@ pub struct Awareness {
 #[derive(Clone, Debug)]
 pub struct ContextService {
     settings: SettingStore,
+    routines: Option<RoutinesPlugin>,
     clock: Arc<dyn Clock>,
 }
 
@@ -52,7 +54,19 @@ impl ContextService {
     /// A service reading `settings`.
     #[must_use]
     pub fn new(settings: SettingStore, clock: Arc<dyn Clock>) -> Self {
-        Self { settings, clock }
+        Self {
+            settings,
+            routines: None,
+            clock,
+        }
+    }
+
+    /// Attaches an optional [`RoutinesPlugin`] so `context()` reads routines and quiet hours
+    /// from `plugin_routines_kv` when initialized.
+    #[must_use]
+    pub fn with_routines(mut self, routines: Option<RoutinesPlugin>) -> Self {
+        self.routines = routines;
+        self
     }
 
     /// Underlying setting store for Core watch/loop/concern persistence.
@@ -116,12 +130,39 @@ impl ContextService {
                 Value::Object(open)
             })
             .collect();
+        let (routines_val, quiet_val) = if let Some(plugin) = self.routines.as_ref()
+            && let Some(store) = plugin.plugin_store()
+        {
+            let storage = PluginRoutineStorage::new(store);
+            let routines = storage
+                .get_routines()
+                .await
+                .ok()
+                .flatten()
+                .and_then(|list| serde_json::to_value(list).ok())
+                .unwrap_or_else(|| json!([]));
+            let quiet = storage
+                .get_quiet()
+                .await
+                .ok()
+                .flatten()
+                .and_then(|q| serde_json::to_value(q).ok());
+            (routines, quiet)
+        } else {
+            (
+                self.settings
+                    .get(&ROUTINES)
+                    .await?
+                    .unwrap_or_else(|| json!([])),
+                self.settings.get(&QUIET).await?,
+            )
+        };
         Ok(json!({
             "loops": loops,
             "notes": awareness.notes,
             "at": awareness.at,
-            "routines": self.settings.get(&ROUTINES).await?.unwrap_or_else(|| json!([])),
-            "quiet": self.settings.get(&QUIET).await?,
+            "routines": routines_val,
+            "quiet": quiet_val,
         }))
     }
 }

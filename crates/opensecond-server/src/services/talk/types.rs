@@ -22,7 +22,6 @@ use crate::services::activity::ActivityLog;
 use crate::services::learning::LearningService;
 use crate::services::live::LiveHub;
 use crate::services::live_steps::RecordedTrace;
-use crate::services::notes::NoteService;
 use crate::services::private::PrivatePaths;
 use crate::services::push::PushService;
 use crate::services::quiet::QuietService;
@@ -553,8 +552,8 @@ pub struct TalkParts {
     pub blocks: MessageBlockStore,
     /// The settings, where each room's last stopped message is kept.
     pub settings: SettingStore,
-    /// The owner's quick notes.
-    pub notes: NoteService,
+    /// The owner's quick notes plugin handle (when enabled).
+    pub notes: Option<opensecond_plugin_notes::NotesPlugin>,
     /// The rooms' events.
     pub events: EventStore,
     /// The corrections.

@@ -25,21 +25,21 @@ use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginsPage};
 use opensecond_core::{DeviceDetails, ManualClock, MessageId, OsRandom, RoomId};
 use opensecond_db::{Database, DatabaseUrl, SettingKey};
 use opensecond_plugin_dark::DARK_PLUGIN_ID;
+use opensecond_plugin_dark::DarkModels;
+use opensecond_plugin_dark::chat_model::{
+    ChatModel, ChatModelError, ChatPiece, ChatReply, ChatRequest, Pieces,
+};
 use opensecond_plugin_dark::dto::{DarkConfigView, DarkRevisionsResponse, DarkSummaryResponse};
 use opensecond_plugin_health::HEALTH_PLUGIN_ID;
 use opensecond_plugin_health::dto::{
     HealthConfigView, HealthDaysResponse, HealthPluginSummaryResponse, HealthSyncLogResponse,
     ScreenTimeDaysResponse,
 };
+use opensecond_plugin_health::{HealthProject, WalkTaskError, WalkTasks};
 use opensecond_plugin_sdk::TurnContextInput;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
-use opensecond_server::services::dark::DarkModels;
-use opensecond_server::services::dark::chat_model::{
-    ChatModel, ChatModelError, ChatPiece, ChatReply, ChatRequest, Pieces,
-};
-use opensecond_server::services::health_data::{HealthProject, WalkTaskError, WalkTasks};
 use opensecond_server::services::personal::PersonalDependencies;
 use serde_json::{Value, json};
 use tempfile::TempDir;

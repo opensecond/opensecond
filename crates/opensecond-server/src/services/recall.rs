@@ -1,7 +1,9 @@
 //! Kernel adapter bridging `opensecond-plugin-memory`'s [`RecallService`] to `opensecond-db`
-//! stores (`RecallStore`, `ConversationStore`, `NoteStore`, `VoiceNoteStore`, `ScopeStore`).
+//! stores (`RecallStore`, `ConversationStore`, `VoiceNoteStore`, `ScopeStore`) and an optional
+//! [`RecallNotesSource`] backed by `opensecond-plugin-notes`.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,8 +16,7 @@ use opensecond_core::messaging::voice::VoiceNote;
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
 use opensecond_db::{
-    ConversationStore, IndexBatch, NoteStore, RecallStore, ScopeStore, TranscriptOffset,
-    VoiceNoteStore,
+    ConversationStore, IndexBatch, RecallStore, ScopeStore, TranscriptOffset, VoiceNoteStore,
 };
 use opensecond_plugin_memory::MemoryPlugin;
 pub use opensecond_plugin_memory::{
@@ -24,8 +25,77 @@ pub use opensecond_plugin_memory::{
     RecallParts, RecallReranker, RecallService, RecallStorage, RecallTaskLineRecord,
     RecallTaskRecord, RecallTranscriptOffset, RerankedText, SLICE_BYTES, SaidRecord,
 };
+use opensecond_plugin_notes::{NoteService, NotesPlugin};
 
 use crate::services::facts::FactService;
+
+/// Read-only notes source consumed by [`RecallService`] to index quick notes and diary entries
+/// without depending on legacy Core `NoteStore`.
+pub trait RecallNotesSource: fmt::Debug + Send + Sync {
+    /// Returns a compact change watermark (`"<count> @ <max_updated_ms>"`).
+    fn stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>>;
+
+    /// Lists all notes to index.
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>>;
+}
+
+/// Empty [`RecallNotesSource`] used when `opensecond-plugin-notes` is absent or disabled.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoRecallNotes;
+
+impl RecallNotesSource for NoRecallNotes {
+    fn stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>> {
+        Box::pin(async { Ok("0 @ 0".to_owned()) })
+    }
+
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+impl RecallNotesSource for NoteService {
+    fn stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>> {
+        Box::pin(async move {
+            Self::stamp(self)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>> {
+        Box::pin(async move {
+            Self::list(self, None, None)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+}
+
+impl RecallNotesSource for NotesPlugin {
+    fn stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>> {
+        Box::pin(async move {
+            let Some(service) = self.service() else {
+                return Ok("0 @ 0".to_owned());
+            };
+            service
+                .stamp()
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>> {
+        Box::pin(async move {
+            let Some(service) = self.service() else {
+                return Ok(Vec::new());
+            };
+            service
+                .list(None, None)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+}
 
 /// Kernel store bundle used to construct a [`RecallService`].
 #[derive(Clone, Debug)]
@@ -34,8 +104,8 @@ pub struct KernelRecallParts {
     pub store: RecallStore,
     /// Conversation store.
     pub conversation: ConversationStore,
-    /// Quick-notes store.
-    pub notes: NoteStore,
+    /// Optional quick-notes source (backed by `NotesPlugin` when enabled).
+    pub notes: Option<Arc<dyn RecallNotesSource>>,
     /// Facts service.
     pub facts: FactService,
     /// Voice-notes store.
@@ -60,7 +130,7 @@ pub fn build_recall_service(
     let storage = Arc::new(KernelRecallStorage {
         store: parts.store,
         conversation: parts.conversation,
-        notes: parts.notes,
+        notes: parts.notes.unwrap_or_else(|| Arc::new(NoRecallNotes)),
         voice: parts.voice,
         scopes: parts.scopes,
     });
@@ -85,7 +155,7 @@ pub fn build_recall_service(
 struct KernelRecallStorage {
     store: RecallStore,
     conversation: ConversationStore,
-    notes: NoteStore,
+    notes: Arc<dyn RecallNotesSource>,
     voice: VoiceNoteStore,
     scopes: Option<ScopeStore>,
 }
@@ -392,21 +462,11 @@ impl RecallStorage for KernelRecallStorage {
     }
 
     fn notes_stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>> {
-        Box::pin(async move {
-            self.notes
-                .stamp()
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))
-        })
+        self.notes.stamp()
     }
 
     fn list_notes(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>> {
-        Box::pin(async move {
-            self.notes
-                .list(None, None)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))
-        })
+        self.notes.list()
     }
 
     fn tasks_changed_after(

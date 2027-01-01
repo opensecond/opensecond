@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useStore } from "zustand";
 import type { Live } from "@/api";
-import type { DiaryState } from "@/features/diary/store";
+import type { DiaryState } from "@opensecond/ext-diary/store";
 import type { HealthState } from "@/health/sharing";
 import type { PushState } from "@/push/registration";
 import {

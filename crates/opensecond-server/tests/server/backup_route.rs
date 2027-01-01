@@ -189,7 +189,7 @@ pub(crate) async fn the_off_the_record_room_is_never_in_the_backup() {
     assert!(String::from_utf8_lossy(&streamed).contains("Off the record."));
     let data = app.url.path().parent().unwrap().to_path_buf();
     assert!(
-        data.join(opensecond_db::DARK_FILE).exists(),
+        data.join(opensecond_plugin_dark::DARK_FILE).exists(),
         "the room keeps its chat"
     );
 

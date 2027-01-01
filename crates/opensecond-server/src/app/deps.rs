@@ -5,6 +5,10 @@ use std::sync::Arc;
 
 use opensecond_core::{Clock, OsRandom, RandomSource, SystemClock};
 
+use opensecond_plugin_dark::DarkModels;
+use opensecond_plugin_family::{FamilyDirectory, NoFamily, NoReminders, RoomReminders};
+use opensecond_plugin_hands::mac::{MacHelper, NoMacHelper};
+
 use crate::identity::Machine;
 use crate::services::agent_provider::bridge::BridgeAccess;
 use crate::services::agent_provider::{ClaudeCliProbe, NoClaudeProbe, NoProviderApi, ProviderApi};
@@ -14,8 +18,6 @@ use crate::services::browser::desk::{StepGate, TaskDesk};
 use crate::services::browser::engine::{BrowserEngine, NoBrowser};
 use crate::services::chrome::ChromeProfileDiscoverer;
 use crate::services::coding_app::{CodingThreadApp, NoCodingApp};
-use crate::services::dark::DarkModels;
-use crate::services::family::{FamilyDirectory, NoFamily, NoReminders, RoomReminders};
 use crate::services::guard::{GuardConfig, Judge, NoJudge, RepoRemotes};
 use crate::services::messaging::MessagingDeps;
 use crate::services::personal::PersonalDependencies;
@@ -24,7 +26,6 @@ use crate::services::recall::{Embedder, NoEmbedder, RecallReranker};
 use crate::services::runner_api::{NoRunners, RunnerApi};
 use crate::services::scheduled::ScheduleSource;
 use crate::services::talk::{Assistant, Silent};
-use opensecond_plugin_hands::mac::{MacHelper, NoMacHelper};
 
 /// What the services are built from, besides the database: the dependencies a test swaps.
 #[derive(Clone, Debug)]

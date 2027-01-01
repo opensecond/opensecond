@@ -1,4 +1,15 @@
-import { Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { checkCompatibility } from "@/api/compat.ts";
 import { Icon, IconButton, SplitPane, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
@@ -11,6 +22,8 @@ import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
 import { CompatibilityBanner } from "@/features/shell/CompatibilityBanner.tsx";
 import { UpdateBanner } from "@/features/shell/UpdateBanner.tsx";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
+import { isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
+import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import type { HutStatusSnapshot, PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { RouteErrorBoundary } from "./RouteErrorBoundary.tsx";
@@ -130,6 +143,11 @@ export function WorkspaceShell({
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const spotlightOpen = useWorkspace((s) => s.spotlightOpen);
   const quickNoteOpen = useWorkspace((s) => s.quickNoteOpen);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const diaryEnabled = useMemo(() => {
+    void kernelVersion;
+    return isDiaryPluginEnabled();
+  }, [kernelVersion]);
   useLiteTokenForwarding();
 
   useEffect(() => {
@@ -286,7 +304,7 @@ export function WorkspaceShell({
       <MountOnFirstOpen open={spotlightOpen}>
         <LazySpotlightDialog isMac={isMac} devToolsEnabled={devToolsEnabled} />
       </MountOnFirstOpen>
-      <MountOnFirstOpen open={quickNoteOpen}>
+      <MountOnFirstOpen open={quickNoteOpen && diaryEnabled}>
         <LazyQuickNoteModal />
       </MountOnFirstOpen>
       {teammateImportOpen && (

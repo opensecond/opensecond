@@ -2,7 +2,7 @@
 //! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`, `OutageReader`) and
 //! `PluginStorageBackend` bridging `opensecond_db::PluginStore`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock, Weak};
 
 use futures_util::future::BoxFuture;
@@ -11,7 +11,6 @@ use opensecond_api::agent_provider::ClaudeCliState;
 use opensecond_api::chat::{ChatMessage, MessageBlock};
 use opensecond_api::connection_catalog::{CatalogEntry, CatalogQuery};
 use opensecond_api::connections::{ConnectionKind, ConnectionStatus, ConnectionsQuery};
-use opensecond_api::health_today::HealthToday;
 use opensecond_api::onboarding::HostingMode;
 use opensecond_core::memory::facts::Fact;
 use opensecond_core::memory::forget::Tombstone;
@@ -25,23 +24,24 @@ use opensecond_db::{
     Database, DependencyStore, MessageStore, PRIMARY_MACHINE_ID, PluginStore, RoomStore,
     ScopeStore, SqlValue, WORKSPACE_ROLE,
 };
+use opensecond_plugin_calendar::{CalendarPlugin, text_of, truthy};
+use opensecond_plugin_dark::DarkService;
+use opensecond_plugin_family::FamilyPlugin;
 use opensecond_plugin_sdk::{
     AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot,
     EpisodeQuery, EpisodeSearch, FeaturedConnectorReadiness, GuidedTurnRequest, GuidedTurnResult,
-    HealthReader, HealthSyncSnapshot, HostedProviderConfig, HostingReadiness, MemoryReader,
-    MemorySnapshot, MintedPairingLink, OnboardingHost, OutageReader, PluginError, PluginManifest,
+    HealthReader, HostedProviderConfig, HostingReadiness, MemoryReader, MemorySnapshot,
+    MintedPairingLink, OnboardingHost, OutageReader, PluginError, PluginManifest,
     PluginStorageBackend, RecallIndexStats, RoomReader, RoomSummary, SkippedSource, SqlParam,
     SqlRow, TaskPlanStepSummary, TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
     WorkspaceReadinessReader, WorkspaceReadinessSnapshot, timestamp_to_api,
 };
+use opensecond_server_foundation::family_lookup::FamilyMembership;
 use serde_json::Value;
 
 use crate::app::{AppState, Inner};
 use crate::services::agent_provider::ThinksWith;
-use crate::services::calendar::{CalendarService, text_of, truthy};
-use crate::services::dark::DarkService;
 use crate::services::facts::FactService;
-use crate::services::health_data::HealthDataService;
 use crate::services::learning::LearningService;
 use crate::services::pairing::CodeMaker;
 use crate::services::recall::RecallService;
@@ -361,16 +361,20 @@ impl PluginStorageBackend for DbPluginStorage {
     }
 }
 
-/// Read-only adapter exposing [`CalendarService`] via [`CalendarReader`].
+/// Read-only adapter exposing [`CalendarPlugin`] via [`CalendarReader`].
+///
+/// Resolves `CalendarPlugin::service()` dynamically so it works cleanly after
+/// `CalendarPlugin::init` auto-wires `PluginCalendarStorage` and returns empty when the calendar
+/// plugin is absent or disabled.
 #[derive(Clone, Debug)]
 pub struct KernelCalendarReader {
-    calendar: CalendarService,
+    calendar: Option<CalendarPlugin>,
 }
 
 impl KernelCalendarReader {
-    /// Wraps `calendar`.
+    /// Wraps an optional `calendar` plugin handle.
     #[must_use]
-    pub fn new(calendar: CalendarService) -> Self {
+    pub const fn new(calendar: Option<CalendarPlugin>) -> Self {
         Self { calendar }
     }
 }
@@ -382,8 +386,10 @@ impl CalendarReader for KernelCalendarReader {
         to: Timestamp,
     ) -> BoxFuture<'_, Result<Vec<CalendarEventSummary>, PluginError>> {
         Box::pin(async move {
-            let events = self
-                .calendar
+            let Some(service) = self.calendar.as_ref().and_then(CalendarPlugin::service) else {
+                return Ok(Vec::new());
+            };
+            let events = service
                 .starting(from, to)
                 .await
                 .map_err(|err| PluginError::Storage(err.to_string()))?;
@@ -403,6 +409,61 @@ impl CalendarReader for KernelCalendarReader {
                     all_day: truthy(event.get("allDay")),
                 })
                 .collect())
+        })
+    }
+}
+
+/// Read-only [`FamilyMembership`] adapter delegating to [`FamilyPlugin`] when initialized and
+/// returning `None` / empty collections gracefully when the family plugin is absent or disabled.
+#[derive(Clone, Debug, Default)]
+pub struct PluginFamilyMembership {
+    plugin: Option<FamilyPlugin>,
+}
+
+impl PluginFamilyMembership {
+    /// Wraps an optional [`FamilyPlugin`] handle.
+    #[must_use]
+    pub const fn new(plugin: Option<FamilyPlugin>) -> Self {
+        Self { plugin }
+    }
+
+    fn initialized_plugin(&self) -> Option<&FamilyPlugin> {
+        let plugin = self.plugin.as_ref()?;
+        plugin.plugin_store().is_some().then_some(plugin)
+    }
+}
+
+impl FamilyMembership for PluginFamilyMembership {
+    fn person_of(&self, room: RoomId) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(async move {
+            let Some(plugin) = self.initialized_plugin() else {
+                return Ok(None);
+            };
+            plugin.person_of(room).await.map_err(|err| err.to_string())
+        })
+    }
+
+    fn all_room_ids(&self) -> BoxFuture<'_, Result<BTreeSet<RoomId>, String>> {
+        Box::pin(async move {
+            let Some(plugin) = self.initialized_plugin() else {
+                return Ok(BTreeSet::new());
+            };
+            plugin.all_room_ids().await.map_err(|err| err.to_string())
+        })
+    }
+
+    fn devices_for<'a>(
+        &'a self,
+        person: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, String>> {
+        Box::pin(async move {
+            let Some(plugin) = self.initialized_plugin() else {
+                return Ok(Vec::new());
+            };
+            plugin
+                .devices_for(person)
+                .await
+                .map_err(|err| err.to_string())
         })
     }
 }
@@ -610,59 +671,6 @@ pub(crate) struct EmptyMemoryReader;
 impl MemoryReader for EmptyMemoryReader {
     fn snapshot(&self) -> BoxFuture<'_, Result<MemorySnapshot, PluginError>> {
         Box::pin(async { Ok(MemorySnapshot::default()) })
-    }
-}
-
-/// Read-only adapter exposing [`HealthDataService`] via [`HealthReader`].
-#[derive(Clone, Debug)]
-pub struct KernelHealthReader {
-    health: HealthDataService,
-}
-
-impl KernelHealthReader {
-    /// Wraps `health`.
-    #[must_use]
-    pub fn new(health: HealthDataService) -> Self {
-        Self { health }
-    }
-}
-
-impl HealthReader for KernelHealthReader {
-    fn today(&self) -> BoxFuture<'_, Result<Option<HealthToday>, PluginError>> {
-        Box::pin(async move {
-            self.health
-                .now()
-                .await
-                .map(Some)
-                .map_err(|err| PluginError::Storage(err.to_string()))
-        })
-    }
-
-    fn recent_health_days(&self, limit: u64) -> BoxFuture<'_, Result<Vec<Value>, PluginError>> {
-        Box::pin(async move {
-            self.health
-                .raw_recent_health_days(limit)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
-        })
-    }
-
-    fn recent_screentime_days(&self, days: i64) -> BoxFuture<'_, Result<Vec<Value>, PluginError>> {
-        Box::pin(async move {
-            self.health
-                .raw_recent_screentime_days(days)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
-        })
-    }
-
-    fn sync_snapshot(&self) -> BoxFuture<'_, Result<HealthSyncSnapshot, PluginError>> {
-        Box::pin(async move {
-            self.health
-                .sync_snapshot()
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
-        })
     }
 }
 

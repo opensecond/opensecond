@@ -19,9 +19,10 @@ use opensecond_core::room_target::{
 use opensecond_core::tree::RoomTree;
 use opensecond_core::{Clock, RoomId, SpaceId};
 use opensecond_db::{
-    AgentStore, DbError, FamilyStore, MessageStore, RoomStore, SettingStore, SpaceStore, TurnMark,
+    AgentStore, DbError, MessageStore, RoomStore, SettingStore, SpaceStore, TurnMark,
     hut_unattended_key, room_target_key, space_target_key,
 };
+use opensecond_server_foundation::family_lookup::FamilyMembership;
 
 use crate::convert::room_to_api;
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
@@ -58,7 +59,7 @@ pub struct RoomTargetParts {
     /// Configured agents (their own rooms cannot be pinned).
     pub agents: AgentStore,
     /// Family member rooms (cannot be pinned).
-    pub family: FamilyStore,
+    pub family: Arc<dyn FamilyMembership>,
     /// Spaces store (for Space default runner target fallback).
     pub spaces: SpaceStore,
     /// Configured and paired runners, looks, and engine capabilities.
@@ -163,9 +164,32 @@ impl RoomTargetService {
         if room == RoomId::MAIN {
             return Ok(RoomKind::Main);
         }
-        if self.inner.parts.family.person_of(room).await?.is_some()
-            || (ancestor != room && self.inner.parts.family.person_of(ancestor).await?.is_some())
-        {
+        let is_family_room = match self.inner.parts.family.person_of(room).await {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(error) => {
+                tracing::warn!(%room, %error, "family lookup failed; treating room as family");
+                true
+            }
+        };
+        let is_family_ancestor = if ancestor == room {
+            false
+        } else {
+            match self.inner.parts.family.person_of(ancestor).await {
+                Ok(Some(_)) => true,
+                Ok(None) => false,
+                Err(error) => {
+                    tracing::warn!(
+                        %room,
+                        %ancestor,
+                        %error,
+                        "family lookup failed for ancestor; treating room as family"
+                    );
+                    true
+                }
+            }
+        };
+        if is_family_room || is_family_ancestor {
             return Ok(RoomKind::Family);
         }
         if self.inner.parts.agents.list().await?.iter().any(|agent| {
@@ -905,7 +929,7 @@ mod tests {
             rooms: db.rooms(),
             messages: db.messages(),
             agents: db.agents(),
-            family: db.family(),
+            family: Arc::new(opensecond_server_foundation::family_lookup::NoFamilyMembership),
             spaces: db.spaces(),
             runners,
             links: RunnerLinks::new(),

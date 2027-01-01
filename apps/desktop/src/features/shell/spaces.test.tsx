@@ -4,6 +4,7 @@ import type { AgentRow, OpenSecondState } from "@/api/types.ts";
 import { App } from "@/app/App.tsx";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
 import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
@@ -115,7 +116,7 @@ describe("One sidebar for every Space (W1)", () => {
     const store = renderShell();
     act(() => void store.getState().handleDeepLink("opensecond://chat/10"));
     expect(space()).toBe("proof");
-    act(() => store.getState().navigate({ kind: "calendar" }));
+    act(() => store.getState().navigate({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID }));
     expect(space()).toBe("personal");
     act(() => store.getState().navigate({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou }));
     expect(space()).toBe("personal");

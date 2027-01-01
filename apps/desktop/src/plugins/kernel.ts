@@ -28,25 +28,18 @@ import {
   type LifecycleDispatchResult,
   type MessageBlockRegistry,
   type RuntimeExtensionEntry,
+  type ServerPluginDescriptor,
   type SyncRuntimeExtensionsOptions,
   type SyncRuntimeExtensionsResult,
 } from "@opensecond/client-kernel";
 import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
-import {
-  BRIEFINGS_PLUGIN_ID,
-  createBriefingsExtension,
-  createBriefingsManifest,
-  type BriefingsExtensionSlotRegistration,
-} from "@opensecond/ext-briefings";
+import { BRIEFINGS_PLUGIN_ID, createBriefingsDesktopManifest } from "@opensecond/ext-briefings/manifest";
+import type { BriefingsExtensionSlotRegistration } from "@opensecond/ext-briefings/plugin";
 import { COMPACT_PLUGIN_ID, createCompactManifest } from "@opensecond/ext-compact/manifest";
-import { DARK_PLUGIN_ID, createDarkExtension } from "@opensecond/ext-dark";
+import { DARK_PLUGIN_ID, createDarkDesktopManifest } from "@opensecond/ext-dark/manifest";
 import { FOCUS_PLUGIN_ID, createFocusExtension, type FocusExtensionSlotRegistration } from "@opensecond/ext-focus";
-import {
-  HEALTH_PLUGIN_ID,
-  createHealthExtension,
-  createHealthManifest,
-  type HealthExtensionSlotRegistration,
-} from "@opensecond/ext-health";
+import { HEALTH_PLUGIN_ID, createHealthDesktopManifest } from "@opensecond/ext-health/manifest";
+import type { HealthExtensionSlotRegistration } from "@opensecond/ext-health/plugin";
 import { JISR_PLUGIN_ID, createJisrExtension, createJisrManifest, type JisrExtensionSlotRegistration } from "@opensecond/ext-connectors";
 import { MEMORY_PLUGIN_ID, createMemoryExtension, type MemoryExtensionSlotRegistration } from "@opensecond/ext-memory";
 import { ONBOARDING_PLUGIN_ID, createOnboardingManifest } from "@opensecond/ext-onboarding/manifest";
@@ -61,12 +54,13 @@ import { THEME_PLUGIN_ID, createThemeManifest } from "@opensecond/ext-theme/mani
 import { WAKE_PLUGIN_ID, createWakeExtension, createWakeManifest, type WakeExtensionSlotRegistration } from "@opensecond/ext-wake";
 import { createWakeSummaryStore, type WakeSummaryStore } from "@opensecond/ext-wake/store";
 import type { StoreApi } from "zustand/vanilla";
-import type { PluginLiveEvent } from "@/api/types.ts";
+import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import type { DesktopRoute, SettingsPane } from "@/app/routes.ts";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import type { ConnectionMode, WorkspaceState } from "@/state/workspaceStore/types.ts";
 import { desktopBriefingsSummaryStore } from "./briefings/briefingsSummaryCache.ts";
-import { desktopDarkSummaryStore } from "./dark/darkSummaryCache.ts";
+import { registerCalendarDesktopPlugin } from "./calendar/index.ts";
+import { DIARY_PLUGIN_ID, registerDiaryDesktopPlugin } from "./diary/index.ts";
 import { bindDesktopFocusRoomStore, desktopFocusRoomStore } from "./focus/roomFocusState.ts";
 import { desktopHealthSummaryStore } from "./health/healthSummaryCache.ts";
 import { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource } from "./hostHttp.ts";
@@ -126,7 +120,7 @@ const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
 );
 
 const SIMPLE_ROUTE_KINDS: ReadonlySet<DesktopRoute["kind"]> = new Set(
-  "approvals people memory teammates appAccounts machines environment jobs scheduled connections calendar diary note browser onboarding connect gallery lab".split(
+  "approvals people memory teammates appAccounts machines environment jobs scheduled connections browser onboarding connect gallery lab".split(
     " ",
   ) as DesktopRoute["kind"][],
 );
@@ -153,19 +147,9 @@ const FOCUS_SLOT_LOADERS: readonly FocusExtensionSlotRegistration<DesktopSlotCom
   { slotId: "focus-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusSettingsPanel })) },
 ];
 
-const HEALTH_UI_SLOTS: readonly ClientUiSlotDecl[] = [
-  { slot: "settings_panel", slotId: "health-settings", title: "Personal Health & Screen Time", priority: 55 },
-  { slot: "sidebar_section", slotId: "health-sidebar", title: "Health", priority: 40 },
-];
-
 const HEALTH_SLOT_LOADERS: readonly HealthExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "health-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.HealthSettingsPanel })) },
   { slotId: "health-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.HealthSidebarSection })) },
-];
-
-const BRIEFINGS_UI_SLOTS: readonly ClientUiSlotDecl[] = [
-  { slot: "settings_panel", slotId: "briefings-settings", title: "Briefings & Digests", priority: 55 },
-  { slot: "sidebar_section", slotId: "briefings-sidebar", title: "Briefings", priority: 50 },
 ];
 
 const BRIEFINGS_SLOT_LOADERS: readonly BriefingsExtensionSlotRegistration<DesktopSlotComponent>[] = [
@@ -203,14 +187,6 @@ const JISR_UI_SLOTS: readonly ClientUiSlotDecl[] = [
 
 const JISR_SLOT_LOADERS: readonly JisrExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "jisr-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.JisrSettingsPanel })) },
-];
-
-const HEALTH_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel", "onSlot:sidebar_section", "onEvent:health.*"];
-
-const BRIEFINGS_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = [
-  "onSlot:settings_panel",
-  "onSlot:sidebar_section",
-  "onEvent:briefings.*",
 ];
 
 const PERCEIVE_ACTIVATION_EVENTS: readonly ClientActivationEvent[] = ["onSlot:settings_panel"];
@@ -532,7 +508,7 @@ function registerLazyDesktopPlugin(
   kernel.registerLazyPlugin(manifest, () => Promise.resolve(createExtension(manifest)));
 }
 
-/** Registers all 13 built-in Desktop extensions onto `kernel` using shared live state stores and lazy dynamic imports. */
+/** Registers all 15 built-in Desktop extensions onto `kernel` using shared live state stores and lazy dynamic imports. */
 export function registerDesktopExtensions(kernel: ClientKernel): void {
   const hasPlugin = (id: string): boolean => kernel.listPlugins().some((entry) => entry.manifest.id === id);
   const lazyManifest = (
@@ -553,33 +529,31 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
     );
   }
 
-  registerLazyDesktopPlugin(
-    kernel,
-    hasPlugin,
-    HEALTH_PLUGIN_ID,
-    lazyManifest(createHealthManifest, HEALTH_UI_SLOTS, HEALTH_ACTIVATION_EVENTS),
-    (manifest) =>
-      createHealthExtension<DesktopSlotComponent>({
+  if (!hasPlugin(HEALTH_PLUGIN_ID)) {
+    const manifest = createHealthDesktopManifest();
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createHealthExtension } = await import("@opensecond/ext-health/plugin");
+      return createHealthExtension<DesktopSlotComponent>({
         manifest,
         store: desktopHealthSummaryStore,
         getHttp: () => resolveKernelHttp(kernel),
         slots: resolveLazySlotLoaders(kernel, HEALTH_PLUGIN_ID, HEALTH_SLOT_LOADERS),
-      }),
-  );
+      });
+    });
+  }
 
-  registerLazyDesktopPlugin(
-    kernel,
-    hasPlugin,
-    BRIEFINGS_PLUGIN_ID,
-    lazyManifest(createBriefingsManifest, BRIEFINGS_UI_SLOTS, BRIEFINGS_ACTIVATION_EVENTS),
-    (manifest) =>
-      createBriefingsExtension<DesktopSlotComponent>({
+  if (!hasPlugin(BRIEFINGS_PLUGIN_ID)) {
+    const manifest = createBriefingsDesktopManifest();
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createBriefingsExtension } = await import("@opensecond/ext-briefings/plugin");
+      return createBriefingsExtension<DesktopSlotComponent>({
         manifest,
         store: desktopBriefingsSummaryStore,
         getHttp: () => resolveKernelHttp(kernel),
         slots: resolveLazySlotLoaders(kernel, BRIEFINGS_PLUGIN_ID, BRIEFINGS_SLOT_LOADERS),
-      }),
-  );
+      });
+    });
+  }
 
   if (!hasPlugin(MEMORY_PLUGIN_ID)) {
     kernel.registerPlugin(
@@ -635,14 +609,18 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   );
 
   if (!hasPlugin(DARK_PLUGIN_ID)) {
-    kernel.registerPlugin(
-      createDarkExtension<DesktopSlotComponent>({
-        manifest: { ...DESKTOP_MANIFEST_BASE, capabilities: ["lifecycle", "services", "events"] },
-        store: desktopDarkSummaryStore,
+    const manifest = createDarkDesktopManifest();
+    kernel.registerLazyPlugin(manifest, async () => {
+      const { createDarkExtension } = await import("@opensecond/ext-dark/plugin");
+      return createDarkExtension<DesktopSlotComponent>({
+        manifest,
         getHttp: () => resolveKernelHttp(kernel),
-      }),
-    );
+      });
+    });
   }
+
+  registerCalendarDesktopPlugin(kernel);
+  registerDiaryDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
 
   const lazyExtensionManifest = (
     createManifest: (overrides: Partial<ClientPluginManifest>) => ClientPluginManifest,
@@ -799,7 +777,6 @@ export function resetDesktopKernelForTests(options: CreateDesktopKernelOptions =
   desktopPerceiveSummaryStore.reset();
   desktopWakeSummaryStore.reset();
   desktopJisrStatusStore.reset();
-  desktopDarkSummaryStore.reset();
   resetTasksState();
   desktopKernel = createDesktopKernel(options);
   activateDesktopKernelRef(desktopKernel);
@@ -855,6 +832,13 @@ function defaultNavigatorOnline(): boolean {
 function activeServerId(state: WorkspaceState): string | null {
   if (state.connectionMode === "preview" || state.connectionMode === "signed_out") return null;
   return state.activeUrl ?? state.primaryUrl ?? null;
+}
+
+function normalizeServerPluginsForDesktop(descriptors: readonly PluginDescriptor[]): readonly ServerPluginDescriptor[] {
+  if (descriptors.some((d) => d.id === DIARY_PLUGIN_ID)) return descriptors;
+  const notes = descriptors.find((d) => d.id === "notes");
+  if (!notes) return descriptors;
+  return [...descriptors, { id: DIARY_PLUGIN_ID, enabled: notes.enabled }];
 }
 
 /**
@@ -919,7 +903,7 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
 
   const syncPluginsIfReady = (state: WorkspaceState): void => {
     if (state.pluginsLoaded || state.plugins.length > 0) {
-      kernel.syncServerPlugins(state.plugins);
+      kernel.syncServerPlugins(normalizeServerPluginsForDesktop(state.plugins));
     }
     maybeSyncRuntimeExtensions(state);
   };

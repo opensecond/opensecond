@@ -1475,8 +1475,8 @@ impl SyncService {
             spaces_raw.iter().map(|s| (s.id, s.name.clone())).collect();
         let active_agents = app.live().active_agent_ids();
 
-        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
-        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
+        let has_ops_target = app.state().ops_host().has_target_room().await;
+        let family_rooms = app.state().ops_host().family_room_ids().await;
         let live = app.live();
         let mut rooms: Vec<RoomRow> = visible_rooms
             .iter()
@@ -1933,8 +1933,8 @@ impl SyncService {
         };
         let rooms_by_id: BTreeMap<RoomId, Room> =
             rooms_list.into_iter().map(|r| (r.id, r)).collect();
-        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
-        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
+        let has_ops_target = app.state().ops_host().has_target_room().await;
+        let family_rooms = app.state().ops_host().family_room_ids().await;
         let live = app.live();
         let mut rooms = Vec::new();
         let mut projects_of = BTreeMap::new();
@@ -2465,8 +2465,8 @@ impl SyncService {
             .unwrap_or_default()
             .into_iter()
             .any(|(id, _)| id == room_id);
-        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
-        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
+        let has_ops_target = app.state().ops_host().has_target_room().await;
+        let family_rooms = app.state().ops_host().family_room_ids().await;
         let is_family = family_rooms.contains(&room.id)
             || room.parent.is_some_and(|p| family_rooms.contains(&p));
         let mut rows = vec![build_room_row(

@@ -27,10 +27,9 @@ use opensecond_core::room_notifications::{
     NotificationImportance, NotificationPriority, NotificationSound, RoomNotificationPrefs,
 };
 use opensecond_core::{Clock, DeviceId, RoomId};
-use opensecond_db::{
-    DbError, FamilyStore, PushStore, RoomNotificationStore, RoomStore, SettingStore,
-};
+use opensecond_db::{DbError, PushStore, RoomNotificationStore, RoomStore, SettingStore};
 
+use opensecond_server_foundation::family_lookup::FamilyMembership;
 use opensecond_server_foundation::presence::Presence;
 
 /// Whether family members' rooms are enabled for push delivery (matches the plugin gate).
@@ -186,7 +185,7 @@ pub struct PushService {
     senders: PushSenders,
     /// The family members' rooms and phones: a reply in one of their rooms goes to their
     /// phones, never the owner's.
-    family: Option<FamilyStore>,
+    family: Option<Arc<dyn FamilyMembership>>,
     /// Where the owner's name for their ember is kept: their replies' alerts carry it.
     names: Option<SettingStore>,
     /// Per-room notification rules, preview policies, sounds, priorities, and custom icons.
@@ -220,7 +219,7 @@ impl PushService {
     /// The same service, telling a family member's phones (in `family`) about the replies in
     /// their own rooms instead of the owner's.
     #[must_use]
-    pub fn with_family(mut self, family: FamilyStore) -> Self {
+    pub fn with_family(mut self, family: Arc<dyn FamilyMembership>) -> Self {
         self.family = Some(family);
         self
     }
@@ -345,7 +344,7 @@ impl PushService {
                     else {
                         return PushReport::default();
                     };
-                    return self.push_family(family, &person, &alert).await;
+                    return self.push_family(family.as_ref(), &person, &alert).await;
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -440,7 +439,12 @@ impl PushService {
     }
 
     /// Sends `alert` to `person`'s own iPhones (a family member's phones are iPhones).
-    async fn push_family(&self, family: &FamilyStore, person: &str, alert: &Alert) -> PushReport {
+    async fn push_family(
+        &self,
+        family: &dyn FamilyMembership,
+        person: &str,
+        alert: &Alert,
+    ) -> PushReport {
         let mut report = PushReport::default();
         let Some(apns) = self.senders.apns.as_ref() else {
             return report;
@@ -448,7 +452,7 @@ impl PushService {
         if !apns.ready().await {
             return report;
         }
-        let devices = match family.devices_of(person).await {
+        let devices = match family.devices_for(person).await {
             Ok(devices) => devices,
             Err(error) => {
                 tracing::error!(%error, "could not read a family member's phones to push to");

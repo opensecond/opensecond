@@ -6,7 +6,7 @@
 //! the server reaches it through stores ([`SessionStore`], [`PairingStore`], [`RoomStore`],
 //! [`MessageStore`], [`SnapshotStore`], [`SettingStore`], [`LogStore`], [`EventStore`],
 //! [`FileStore`], [`PushStore`], [`SecretLinkStore`], [`BuildStore`], [`BackupStore`],
-//! [`NoteStore`], [`CorrectionStore`], [`RecallStore`], [`ConversationStore`], [`AgentStore`],
+//! [`CorrectionStore`], [`RecallStore`], [`ConversationStore`], [`AgentStore`],
 //! [`ApprovalStore`]) that take
 //! and return `opensecond-core`'s types. Every operation that changes more than one row runs in one
 //! transaction, and the app state is read in one.
@@ -29,7 +29,6 @@ mod archive_imports;
 mod backup;
 mod budget_ledger;
 mod builds;
-mod calendar;
 mod calls;
 mod chrome;
 mod compute;
@@ -37,16 +36,13 @@ mod connections;
 mod connectors;
 mod conversation;
 mod corrections;
-mod dark;
 mod delegation;
 mod dependencies;
 mod device_keys;
 mod entity;
 mod events;
 mod external_plugins;
-mod family;
 mod files;
-mod health_data;
 #[cfg(feature = "legacy-import")]
 pub mod import;
 mod inbound;
@@ -61,7 +57,6 @@ mod message_traces;
 mod messages;
 pub mod messaging;
 mod migration;
-mod notes;
 mod paired_runners;
 mod pairing;
 mod pinned_messages;
@@ -111,7 +106,6 @@ pub use budget_ledger::{
     period_month,
 };
 pub use builds::BuildStore;
-pub use calendar::{CalendarStore, DayEvent};
 pub use calls::{CallStore, LiveCall};
 pub use chrome::{ChromeAbout, ChromeProfileRow, ChromeStore};
 pub use compute::{ComputeStore, StoredComputePolicy};
@@ -122,7 +116,6 @@ pub use connections::{
 pub use connectors::{ConnectorStore, StoredConnector};
 pub use conversation::{ConversationStore, Said};
 pub use corrections::{CorrectionStore, TrialEnd};
-pub use dark::{DARK_FILE, DarkLine, DarkStore};
 pub use delegation::{
     CancelDelegationDbResult, ClaimSlotOutcome, ClaimedRollupWake, ClaimedThread,
     CreateDelegationBatch, CreatedDelegationBatch, CreatedDelegationChild,
@@ -139,9 +132,7 @@ pub use external_plugins::{
     ExternalPluginProbeUpdate, ExternalPluginStore, ExternalPluginStoreError, NewExternalPlugin,
     StoredExternalPlugin,
 };
-pub use family::{FamilyStore, HOME_ROOM};
 pub use files::FileStore;
-pub use health_data::HealthStore;
 pub use inbound::{
     ConnectorRequest, ConnectorRequestStore, InboundClient, InboundClientStore,
     NewConnectorRequest, NewInboundClient, REQUEST_STATUSES,
@@ -157,7 +148,7 @@ pub use message_traces::{MessageTraceStore, StoredTrace};
 pub use messages::{AroundPage, MessageStore, TurnMark};
 pub use messaging::{MailStore, SlackStore, VoiceNoteStore, WhatsAppStore};
 pub use migration::legacy_tasks_bridge::LegacyTasksMigrationReport;
-pub use notes::{NoteStore, OwnerNote};
+pub use migration::legacy_verticals_bridge::LegacyVerticalsMigrationReport;
 pub use paired_runners::{PairedRunner, PairedRunnerStore, RunnerPairing, RunnerRedemption};
 pub use pairing::{PairingStore, Redemption};
 pub use pinned_messages::{PinError, PinnedMessageStore};
@@ -786,12 +777,6 @@ impl Database {
         RoomNotificationStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
-    /// The owner's quick notes and the assistant's diary.
-    #[must_use]
-    pub fn notes(&self) -> NoteStore {
-        NoteStore::new(self.conn.clone())
-    }
-
     /// What the assistant was corrected on.
     #[must_use]
     pub fn corrections(&self) -> CorrectionStore {
@@ -882,18 +867,6 @@ impl Database {
         DelegationStore::new(self.conn.clone())
     }
 
-    /// The store of the calendar's days.
-    #[must_use]
-    pub fn calendar(&self) -> CalendarStore {
-        CalendarStore::new(self.conn.clone())
-    }
-
-    /// The store of health and screen-time days.
-    #[must_use]
-    pub fn health_data(&self) -> HealthStore {
-        HealthStore::new(self.conn.clone())
-    }
-
     /// The owner's Slack messages.
     #[must_use]
     pub fn slack(&self) -> SlackStore {
@@ -930,12 +903,6 @@ impl Database {
         ApprovalStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
-    /// The store of family members' rooms and phones.
-    #[must_use]
-    pub fn family(&self) -> FamilyStore {
-        FamilyStore::new(self.conn.clone())
-    }
-
     /// Namespace-isolated SQL and settings store bound to `plugin_id`'s `plugin_<id>_*` tables.
     ///
     /// # Errors
@@ -956,6 +923,23 @@ impl Database {
         &self,
     ) -> Result<LegacyTasksMigrationReport, DbError> {
         migration::legacy_tasks_bridge::migrate_legacy_tasks_to_plugin_tables(&self.conn).await
+    }
+
+    /// Copies any legacy Core vertical rows and settings (`notes`, `calendar`, `health`,
+    /// `family`, `routines`) into their plugin-owned `plugin_*` tables and namespaced settings.
+    ///
+    /// Each vertical runs once in an atomic `BEGIN IMMEDIATE` transaction guarded by its own
+    /// `plugin:<id>:legacy_migrated` marker and target-table existence check. No-op on 0-plugin
+    /// boots or repeated boots.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn migrate_legacy_verticals_to_plugin_tables(
+        &self,
+    ) -> Result<LegacyVerticalsMigrationReport, DbError> {
+        migration::legacy_verticals_bridge::migrate_legacy_verticals_to_plugin_tables(&self.conn)
+            .await
     }
 
     /// Returns `true` when this database already contains prior workspace state (at least one

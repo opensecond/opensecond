@@ -11,34 +11,29 @@ use jiff::tz::TimeZone;
 use opensecond_core::{Clock, RandomSource};
 use opensecond_db::Database;
 
-use crate::services::activity::ActivityLog;
-use crate::services::calendar::{
-    CalendarItems, CalendarParts, CalendarProvider, CalendarService, NoCalendar, NoItems,
-    build_calendar_service,
+use opensecond_plugin_calendar::{CalendarItems, CalendarProvider, NoCalendar};
+use opensecond_plugin_calls::live_call::{
+    Copilot, LiveCallService, LiveTranscriber, NoCopilot, NoLiveTranscriber,
 };
+use opensecond_plugin_hands::mac::{MacHelper, MacService};
+use opensecond_plugin_health::WalkTasks;
+
 use crate::services::calls::{
     CallService, CallTranscriber, CallsConfig, KernelCallParams, KernelLiveCallParams,
     NoTranscriber, build_call_service, build_live_call_service,
-};
-use crate::services::health_data::{
-    HealthDataService, NoWalkTasks, WalkTasks, build_health_data_service,
 };
 use crate::services::uploads::UploadService;
 use crate::services::voice::{
     NoVoice, RealtimeVoice, SpeechToText, VoiceConfig, VoiceParts, VoiceService,
     build_voice_service,
 };
-use opensecond_plugin_calls::live_call::{
-    Copilot, LiveCallService, LiveTranscriber, NoCopilot, NoLiveTranscriber,
-};
-use opensecond_plugin_hands::mac::{MacHelper, MacService};
 
 /// The providers the personal services are built from; a test swaps any of them.
 #[derive(Clone, Debug)]
 pub struct PersonalDependencies {
     /// Where the owner's calendar and reminders come from.
     pub calendar: Arc<dyn CalendarProvider>,
-    /// What the owner has to work on, for the calendar; none: empty ([`NoItems`]).
+    /// What the owner has to work on, for the calendar; none: empty.
     pub calendar_items: Option<Arc<dyn CalendarItems>>,
     /// What transcribes a recorded call.
     pub call_transcriber: Arc<dyn CallTranscriber>,
@@ -50,7 +45,7 @@ pub struct PersonalDependencies {
     pub speech: Arc<dyn SpeechToText>,
     /// Voice calls' realtime voice.
     pub realtime: Arc<dyn RealtimeVoice>,
-    /// The health project's walk tasks; none: empty ([`NoWalkTasks`]).
+    /// The health project's walk tasks; none: empty.
     pub walk_tasks: Option<Arc<dyn WalkTasks>>,
     /// The server's time zone: whose days the calendar's are.
     pub zone: TimeZone,
@@ -80,50 +75,41 @@ impl Default for PersonalDependencies {
     }
 }
 
-/// The personal services.
+/// The personal services built directly from Core DB stores (calls and voice).
 #[derive(Clone, Debug)]
 pub struct PersonalServices {
-    /// The calendar and reminders.
-    pub calendar: CalendarService,
     /// Recorded and shared calls.
     pub calls: CallService,
     /// Calls being recorded: their live transcript and copilot.
     pub live_calls: LiveCallService,
     /// Voice calls and dictation.
     pub voice: VoiceService,
-    /// Health and screen time.
-    pub health_data: HealthDataService,
 }
 
 impl PersonalServices {
-    /// The services over `db`, from `dependencies`, writing to the server's `activity` log,
-    /// telling the time with `clock`, making ids with `random`, reaching the Mac's recorder
-    /// through `mac`.
+    /// The services over `db`, from `dependencies`, telling the time with `clock`, making ids
+    /// with `random`, reaching the Mac's recorder through `mac`.
     #[must_use]
     pub fn new(
         db: &Database,
-        activity: &ActivityLog,
         clock: &Arc<dyn Clock>,
         random: &Arc<dyn RandomSource>,
         mac: &Arc<dyn MacHelper>,
         dependencies: PersonalDependencies,
-        health_plugin: Option<&opensecond_plugin_health::HealthPlugin>,
     ) -> Self {
         let PersonalDependencies {
-            calendar,
-            calendar_items,
+            calendar: _,
+            calendar_items: _,
             call_transcriber,
             live_transcriber,
             copilot,
             speech,
             realtime,
-            walk_tasks,
+            walk_tasks: _,
             zone,
             calls: config,
             voice: voice_config,
         } = dependencies;
-        let calendar_items = calendar_items.unwrap_or_else(|| Arc::new(NoItems));
-        let walk_tasks = walk_tasks.unwrap_or_else(|| Arc::new(NoWalkTasks));
         let calls = build_call_service(KernelCallParams {
             calls: db.calls(),
             rooms: db.rooms(),
@@ -153,32 +139,13 @@ impl PersonalServices {
             events: db.events(),
             settings: db.settings(),
             clock: Arc::clone(clock),
-            zone: zone.clone(),
+            zone,
             config: voice_config,
         });
-        let health_data = build_health_data_service(
-            db.health_data(),
-            db.settings(),
-            activity.clone(),
-            walk_tasks,
-            Arc::clone(clock),
-            health_plugin,
-        );
-        let calendar = build_calendar_service(CalendarParts {
-            provider: calendar,
-            items: calendar_items,
-            days: db.calendar(),
-            settings: db.settings(),
-            activity: activity.clone(),
-            clock: Arc::clone(clock),
-            zone,
-        });
         Self {
-            calendar,
             calls,
             live_calls,
             voice,
-            health_data,
         }
     }
 }

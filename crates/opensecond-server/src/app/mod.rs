@@ -5,6 +5,7 @@ mod build;
 mod deps;
 mod kernels;
 mod plugin_accessors;
+mod plugin_bridges;
 mod plugins;
 mod router;
 mod wiring;

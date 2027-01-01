@@ -21,11 +21,12 @@ use opensecond_core::tree::{
 };
 use opensecond_core::{Clock, MessageId, RoomId};
 use opensecond_db::{
-    AgentStore, AroundPage, Database, DbError, EventStore, FamilyStore, MessageRefStore,
-    MessageStore, RoomCardStore, RoomLinkStore, RoomStore, StoredRoomCard, StoredRoomLink,
+    AgentStore, AroundPage, Database, DbError, EventStore, MessageRefStore, MessageStore,
+    RoomCardStore, RoomLinkStore, RoomStore, StoredRoomCard, StoredRoomLink,
 };
 
 use opensecond_server_foundation::convert::{room_to_api, task_to_api, timestamp_to_api};
+use opensecond_server_foundation::family_lookup::{FamilyMembership, NoFamilyMembership};
 
 fn filter_read_page_to_cutoff(page: &mut AroundPage, entry: &opensecond_core::scope::RosterEntry) {
     let before_len = page.messages.len();
@@ -110,7 +111,7 @@ struct Inner {
     messages: MessageStore,
     events: EventStore,
     refs: MessageRefStore,
-    family: FamilyStore,
+    family: Arc<dyn FamilyMembership>,
     agents: AgentStore,
     scopes: crate::scopes::ScopeService,
     clock: Arc<dyn Clock>,
@@ -126,9 +127,19 @@ struct LastRollup {
 }
 
 impl NodeService {
-    /// Creates a [`NodeService`] backed by `db` and `clock`.
+    /// Creates a [`NodeService`] backed by `db` and `clock` with no family-room membership.
     #[must_use]
     pub fn new(db: &Database, clock: Arc<dyn Clock>) -> Self {
+        Self::with_family(db, clock, Arc::new(NoFamilyMembership))
+    }
+
+    /// Creates a [`NodeService`] backed by `db`, `clock`, and `family` membership lookup.
+    #[must_use]
+    pub fn with_family(
+        db: &Database,
+        clock: Arc<dyn Clock>,
+        family: Arc<dyn FamilyMembership>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 rooms: db.rooms(),
@@ -137,7 +148,7 @@ impl NodeService {
                 messages: db.messages(),
                 events: db.events(),
                 refs: db.message_refs(),
-                family: db.family(),
+                family,
                 agents: db.agents(),
                 scopes: crate::scopes::ScopeService::new(db, Arc::clone(&clock)),
                 clock,
@@ -158,12 +169,29 @@ impl NodeService {
         if room == RoomId::MAIN {
             return Ok(false);
         }
-        if self.inner.family.person_of(room).await?.is_some() {
-            return Ok(true);
+        match self.inner.family.person_of(room).await {
+            Ok(Some(_)) => return Ok(true),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%room, %error, "family lookup failed; treating room as isolated");
+                return Ok(true);
+            }
         }
         let tree_root = tree.root_room(room);
-        if tree_root != room && self.inner.family.person_of(tree_root).await?.is_some() {
-            return Ok(true);
+        if tree_root != room {
+            match self.inner.family.person_of(tree_root).await {
+                Ok(Some(_)) => return Ok(true),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        %room,
+                        %tree_root,
+                        %error,
+                        "family lookup failed for root; treating room as isolated"
+                    );
+                    return Ok(true);
+                }
+            }
         }
         if self
             .inner

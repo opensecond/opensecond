@@ -66,7 +66,6 @@ use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::activity::ActivityLog;
 use crate::services::learning::LearningService;
 use crate::services::live::LiveHub;
-use crate::services::notes::NoteService;
 use crate::services::private::PrivatePaths;
 use crate::services::push::PushService;
 use crate::services::quiet::QuietService;
@@ -100,7 +99,7 @@ pub(super) struct Inner {
     pub(super) suggested_replies: SuggestedReplyStore,
     pub(super) blocks: MessageBlockStore,
     pub(super) settings: SettingStore,
-    pub(super) notes: NoteService,
+    pub(super) notes: Option<opensecond_plugin_notes::NotesPlugin>,
     pub(super) events: EventStore,
     pub(super) learning: LearningService,
     pub(super) agents: AgentStore,

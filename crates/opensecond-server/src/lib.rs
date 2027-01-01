@@ -54,14 +54,14 @@ use config::{
     VoiceSettings,
 };
 use identity::{KeyFileError, Machine};
+use opensecond_plugin_calendar::{CalendarProvider, HttpMacCalendar, NoCalendar};
 use opensecond_plugin_calls::live_call::{LiveTranscriber, NoLiveTranscriber, ResidentTranscriber};
+use opensecond_plugin_dark::DarkModels;
+use opensecond_plugin_dark::chat_model::{ChatModel, NoChatModel, OpenAiChat};
+use opensecond_plugin_family::{HttpFamilyDirectory, NoFamily};
 use opensecond_plugin_hands::mac::{HttpMacHelper, MacHelper, NoMacHelper};
-use services::calendar::{CalendarProvider, HttpMacCalendar, NoCalendar};
 use services::calls::{CallTranscriber, CallsConfig, CommandTranscriber, NoTranscriber};
 use services::coding_app::McpCodingApp;
-use services::dark::DarkModels;
-use services::dark::chat_model::{ChatModel, NoChatModel, OpenAiChat};
-use services::family::{HttpFamilyDirectory, NoFamily};
 use services::pairing::{CodeMaker, IssuedCode, PairingError, PairingService};
 use services::personal::PersonalDependencies;
 use services::push::PushSenders;

@@ -14,7 +14,8 @@ use opensecond_core::messaging::voice::{SeenNote, VoiceSource};
 use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{ManualClock, RoomId};
 use opensecond_db::messaging::Outcome;
-use opensecond_db::{Database, NewBoundedThread, OwnerNote};
+use opensecond_db::{Database, NewBoundedThread};
+use opensecond_plugin_notes::{MemoryNoteStorage, NoteService, NoteStorage as _, OwnerNoteSave};
 use opensecond_server::services::facts::{
     FactService, ProjectChange, SetFact, SetPerson, build_fact_service,
 };
@@ -77,11 +78,17 @@ impl Hut {
             build_fact_service(dir.path().join("context"), clock.clone(), db.events(), None);
         let transcripts = dir.path().join("transcripts");
         std::fs::create_dir_all(&transcripts).unwrap();
+        let notes_storage = Arc::new(MemoryNoteStorage::new());
+        let notes_service = NoteService::new(
+            notes_storage.clone(),
+            clock.clone(),
+            jiff::tz::TimeZone::UTC,
+        );
         let mut recall = build_recall_service(
             KernelRecallParts {
                 store: db.recall(),
                 conversation: db.conversation(),
-                notes: db.notes(),
+                notes: Some(Arc::new(notes_service)),
                 facts: facts.clone(),
                 voice: db.voice_notes(),
                 scopes: None,
@@ -267,21 +274,21 @@ impl Hut {
             let when = at(&note.at);
             let day = note.at.get(..10).unwrap().to_owned();
             let kept = if note.who == "owner" {
-                db.notes()
+                notes_storage
                     .save_owners(
-                        &OwnerNote {
-                            uid: &note.key,
-                            text: &note.text,
+                        OwnerNoteSave {
+                            uid: note.key.clone(),
+                            text: note.text.clone(),
                             at: when,
-                            day: &day,
+                            day: day.clone(),
                         },
                         when,
                     )
                     .await
                     .unwrap()
             } else {
-                db.notes()
-                    .write_assistants(&day, &note.text, when)
+                notes_storage
+                    .write_assistants(day.clone(), note.text.clone(), when)
                     .await
                     .unwrap()
             };

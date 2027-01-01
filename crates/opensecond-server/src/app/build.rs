@@ -46,7 +46,7 @@ use crate::services::presence::Presence;
 use crate::services::push::PushService;
 use crate::services::push::live_activity::LiveActivityService;
 use crate::services::rooms::RoomsService;
-use crate::services::schedule_sources::AssistantSchedule;
+use crate::services::schedule_sources::{AssistantSchedule, RoutinePeriodicTick};
 use crate::services::scheduled::ScheduledService;
 use crate::services::scheduled_messages::{CompositePeriodicTick, ScheduledMessagesService};
 use crate::services::secret_links::{SecretLinkParts, SecretLinkService};
@@ -91,6 +91,9 @@ pub(super) struct Foundation {
     pub(super) live: LiveHub,
     pub(super) plugins: PluginRegistry,
     pub(super) personal: PersonalServices,
+    pub(super) family_membership:
+        Arc<dyn opensecond_server_foundation::family_lookup::FamilyMembership>,
+    pub(super) health_reader: Arc<dyn opensecond_plugin_sdk::HealthReader>,
     pub(super) kernel_events: opensecond_plugin_sdk::KernelEventPublisher,
     pub(super) budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
     pub(super) delegation: crate::services::delegation::DelegationService,
@@ -119,8 +122,8 @@ pub(super) struct UiServices {
     pub(super) threads: ThreadService,
     pub(super) stopping: CancellationToken,
     pub(super) quiet: crate::services::quiet::QuietService,
-    pub(super) routines: crate::services::routines::RoutineService,
-    pub(super) notes: crate::services::notes::NoteService,
+    pub(super) routines_plugin: Option<opensecond_plugin_routines::RoutinesPlugin>,
+    pub(super) notes_plugin: Option<opensecond_plugin_notes::NotesPlugin>,
     pub(super) memory_plugin: Option<opensecond_plugin_memory::MemoryPlugin>,
     pub(super) learning: crate::services::learning::LearningService,
     pub(super) assistant_weak: Weak<dyn Assistant>,
@@ -434,17 +437,22 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         .with_suggested_replies(db.suggested_replies())
         .with_blocks(db.message_blocks())
         .with_decorators(plugins.state_registry().clone());
-    let personal = PersonalServices::new(
-        db,
-        &core.activity,
-        &clock,
-        &random,
-        &deps.mac,
-        deps.personal.clone(),
-        plugins.plugin_as::<opensecond_plugin_health::HealthPlugin>(
+    let personal = PersonalServices::new(db, &clock, &random, &deps.mac, deps.personal.clone());
+    let family_plugin = plugins
+        .plugin_as::<opensecond_plugin_family::FamilyPlugin>(
+            opensecond_plugin_family::FAMILY_PLUGIN_ID,
+        )
+        .cloned();
+    let family_membership: Arc<dyn opensecond_server_foundation::family_lookup::FamilyMembership> =
+        Arc::new(crate::plugins::PluginFamilyMembership::new(family_plugin));
+    let health_reader: Arc<dyn opensecond_plugin_sdk::HealthReader> = plugins
+        .plugin_as::<opensecond_plugin_health::HealthPlugin>(
             opensecond_plugin_health::HEALTH_PLUGIN_ID,
-        ),
-    );
+        )
+        .map_or_else(
+            || Arc::new(crate::plugins::readers::EmptyHealthReader) as _,
+            opensecond_plugin_health::HealthPlugin::health_reader,
+        );
     let kernel_events = plugins
         .events()
         .publisher_for(opensecond_plugin_sdk::KERNEL_PLUGIN_ID);
@@ -469,6 +477,7 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
     let onboarding_host = Arc::new(KernelOnboardingHost::new(db.clone()));
     let ops_host = Arc::new(
         crate::plugins::KernelOpsHost::new(db.clone())
+            .with_family(Arc::clone(&family_membership))
             .with_owner_name(deps.messaging.owner_name.clone()),
     );
     let work_evidence_sink = Arc::new(crate::plugins::KernelWorkEvidenceSink::new(
@@ -492,6 +501,8 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         live,
         plugins,
         personal,
+        family_membership,
+        health_reader,
         kernel_events,
         budget_ledger,
         delegation,
@@ -558,7 +569,7 @@ fn build_display_and_push(
         presence.clone(),
         std::mem::take(&mut deps.push),
     )
-    .with_family(db.family())
+    .with_family(Arc::clone(&f.family_membership))
     .with_names(db.settings())
     .with_room_notifications(db.room_notifications());
     let room_notifications = crate::services::room_notifications::RoomNotificationService::new(
@@ -597,19 +608,16 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
         Arc::clone(clock),
         deps.zone.clone(),
     );
-    let routines = crate::services::routines::build_routine_service(
-        db.settings(),
-        db.events(),
-        db.dependencies(),
-        Arc::clone(clock),
-        deps.zone.clone(),
-    );
-    let notes = crate::services::notes::build_note_service(
-        db.notes(),
-        db.settings(),
-        Arc::clone(clock),
-        deps.zone.clone(),
-    );
+    let routines_plugin = f
+        .plugins
+        .plugin_as::<opensecond_plugin_routines::RoutinesPlugin>(
+            opensecond_plugin_routines::ROUTINES_PLUGIN_ID,
+        )
+        .cloned();
+    let notes_plugin = f
+        .plugins
+        .plugin_as::<opensecond_plugin_notes::NotesPlugin>(opensecond_plugin_notes::NOTES_PLUGIN_ID)
+        .cloned();
     let memory_plugin = f
         .plugins
         .plugin_as::<opensecond_plugin_memory::MemoryPlugin>(
@@ -623,14 +631,16 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
         Arc::clone(clock),
     );
     let assistant_weak = Arc::downgrade(&deps.assistant);
-    let node_service = NodeService::new(db, Arc::clone(clock));
+    let node_service =
+        NodeService::with_family(db, Arc::clone(clock), Arc::clone(&f.family_membership));
     f.approvals.use_push(dp.push.clone());
-    let live_activities = LiveActivityService::new(
+    let live_activities = LiveActivityService::with_family(
         db,
         f.live.clone(),
         f.plugins.events().clone(),
         dp.push.apns(),
         Arc::clone(clock),
+        Arc::clone(&f.family_membership),
     );
     f.plugins
         .use_ask_resolver(Arc::new(crate::plugins::KernelAskResolver::new()));
@@ -651,8 +661,8 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
         threads,
         stopping,
         quiet,
-        routines,
-        notes,
+        routines_plugin,
+        notes_plugin,
         memory_plugin,
         learning,
         assistant_weak,
@@ -684,7 +694,7 @@ fn build_talk_and_wake(
         suggested_replies: db.suggested_replies(),
         blocks: db.message_blocks(),
         settings: db.settings(),
-        notes: ui.notes.clone(),
+        notes: ui.notes_plugin.clone(),
         events: db.events(),
         learning: ui.learning.clone(),
         agents: db.agents(),
@@ -698,7 +708,7 @@ fn build_talk_and_wake(
         .with_scopes(db.scopes())
         .with_cards(db.room_cards())
         .with_agents(db.agents())
-        .with_family(db.family());
+        .with_family(Arc::clone(&f.family_membership));
     let scheduled_messages = ScheduledMessagesService::new(
         db.scheduled_messages(),
         talk.clone(),
@@ -713,8 +723,8 @@ fn build_talk_and_wake(
         threads: ui.threads.clone(),
         quiet: ui.quiet.clone(),
         periodic: Some(Arc::new(CompositePeriodicTick::new(vec![
-            Arc::new(crate::services::routines::RoutinePeriodicTick::new(
-                ui.routines.clone(),
+            Arc::new(RoutinePeriodicTick::new(
+                ui.routines_plugin.clone(),
                 rooms.clone(),
             )),
             Arc::new(scheduled_messages.clone()),
@@ -738,7 +748,7 @@ fn build_talk_and_wake(
     let mut schedule = std::mem::take(&mut deps.schedule);
     schedule.push(Arc::new(AssistantSchedule::new(
         wake.clone(),
-        ui.routines.clone(),
+        ui.routines_plugin.clone(),
     )));
     let scheduled = ScheduledService::new(schedule);
     TalkAndWake {
@@ -766,26 +776,32 @@ fn build_talk_and_memory(
         ui.memory_plugin.as_ref(),
     );
     f.plugins.use_time_zone(deps.zone.clone());
+    let calendar_plugin = f
+        .plugins
+        .plugin_as::<opensecond_plugin_calendar::CalendarPlugin>(
+            opensecond_plugin_calendar::CALENDAR_PLUGIN_ID,
+        )
+        .cloned();
     f.plugins
         .use_calendar_reader(Arc::new(crate::plugins::KernelCalendarReader::new(
-            f.personal.calendar.clone(),
+            calendar_plugin,
         )));
-    f.plugins
-        .use_health_reader(Arc::new(crate::plugins::KernelHealthReader::new(
-            f.personal.health_data.clone(),
-        )));
-    crate::services::routines::attach_hooks(&ui.routines, f.plugins.hooks().clone());
+    f.plugins.use_health_reader(Arc::clone(&f.health_reader));
     let briefings = f
         .plugins
         .plugin_as::<opensecond_plugin_briefings::BriefingsPlugin>(
             opensecond_plugin_briefings::BRIEFINGS_PLUGIN_ID,
         )
         .cloned();
+    let recall_notes = ui
+        .notes_plugin
+        .clone()
+        .map(|plugin| Arc::new(plugin) as Arc<dyn crate::services::recall::RecallNotesSource>);
     let mut recall = crate::services::recall::build_recall_service(
         crate::services::recall::KernelRecallParts {
             store: db.recall(),
             conversation: db.conversation(),
-            notes: db.notes(),
+            notes: recall_notes,
             facts: facts.clone(),
             voice: db.voice_notes(),
             scopes: Some(db.scopes()),
@@ -809,7 +825,7 @@ fn build_talk_and_memory(
             facts: facts.clone(),
             learning: ui.learning.clone(),
             recall: recall.clone(),
-            export_notes: Arc::new(KernelMemoryExportNotes(ui.notes.clone())),
+            export_notes: Arc::new(KernelMemoryExportNotes(ui.notes_plugin.clone())),
             tool_host: Arc::clone(&memory_tool_host) as _,
         });
     }
@@ -834,7 +850,8 @@ fn build_talk_and_memory(
         },
         briefings.as_ref(),
     ));
-    let context = ContextService::new(db.settings(), Arc::clone(clock));
+    let context = ContextService::new(db.settings(), Arc::clone(clock))
+        .with_routines(ui.routines_plugin.clone());
     TalkAndMemory {
         talk: tw.talk,
         rooms: tw.rooms,

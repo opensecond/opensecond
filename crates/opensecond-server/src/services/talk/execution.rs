@@ -32,8 +32,14 @@ struct BuiltTurn {
 
 impl TalkService {
     pub(super) async fn with_notes(&self, room: RoomId, mut prompt: String) -> String {
-        if room == RoomId::MAIN {
-            match self.inner.notes.take_new().await {
+        if room == RoomId::MAIN
+            && let Some(notes) = self
+                .inner
+                .notes
+                .as_ref()
+                .and_then(opensecond_plugin_notes::NotesPlugin::service)
+        {
+            match notes.take_new().await {
                 Ok(news) => prompt.push_str(&news),
                 Err(error) => tracing::warn!(%error, "the new quick notes weren't read"),
             }

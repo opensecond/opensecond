@@ -34,7 +34,6 @@ use crate::services::jobs::JobService;
 use crate::services::live::LiveHub;
 use crate::services::machines::MachineService;
 use crate::services::nodes::NodeService;
-use crate::services::notes::NoteService;
 use crate::services::pairing::PairingService;
 use crate::services::pools::PoolService;
 use crate::services::presence::Presence;
@@ -181,7 +180,7 @@ pub(crate) struct Inner {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct KernelMemoryExportNotes(pub(super) NoteService);
+pub(super) struct KernelMemoryExportNotes(pub(super) Option<opensecond_plugin_notes::NotesPlugin>);
 
 impl opensecond_plugin_memory::MemoryExportNotesReader for KernelMemoryExportNotes {
     fn list_notes_json(
@@ -191,17 +190,23 @@ impl opensecond_plugin_memory::MemoryExportNotesReader for KernelMemoryExportNot
         Result<Vec<serde_json::Value>, opensecond_plugin_memory::MemoryStorageError>,
     > {
         Box::pin(async move {
-            let notes = self
+            let Some(service) = self
                 .0
+                .as_ref()
+                .and_then(opensecond_plugin_notes::NotesPlugin::service)
+            else {
+                return Ok(Vec::new());
+            };
+            let notes = service
                 .list(None, None)
                 .await
                 .map_err(|err| opensecond_plugin_memory::MemoryStorageError(err.to_string()))?;
             notes
                 .into_iter()
                 .map(|note| {
-                    serde_json::to_value(crate::services::notes::note_to_api(note)).map_err(|err| {
-                        opensecond_plugin_memory::MemoryStorageError(err.to_string())
-                    })
+                    serde_json::to_value(opensecond_plugin_notes::note_to_api(note)).map_err(
+                        |err| opensecond_plugin_memory::MemoryStorageError(err.to_string()),
+                    )
                 })
                 .collect()
         })

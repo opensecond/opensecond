@@ -1,13 +1,11 @@
 import { useMemo } from "react";
-import { createBriefingsDeclarativeViewProvider } from "@opensecond/ext-briefings/view";
+import { createBriefingsDeclarativeViewProvider, mapBriefingsSidebarNodeTestId } from "@opensecond/ext-briefings/view";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { DeclarativeExtensionView } from "@/plugins/DeclarativeExtensionView.tsx";
 import { getDesktopHostHttpForClient } from "@/plugins/hostHttp.ts";
 import type { PluginSlotComponentProps } from "@/plugins/registry.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { desktopBriefingsSummaryStore, useBriefingsSummary } from "./briefingsSummaryCache.ts";
-
-const mapBriefingsSidebarNodeTestId = (nodeId: string): string => (nodeId.startsWith("prep-") ? `briefings-sidebar-${nodeId}` : nodeId);
 
 /** Lazy `sidebar.section` component showing active meeting preps and quick access to Briefings settings. */
 export function BriefingsSidebarSection({ events }: PluginSlotComponentProps) {
