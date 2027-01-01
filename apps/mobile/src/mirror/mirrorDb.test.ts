@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createTasksMirrorStore } from "@opensecond/ext-tasks/mirror";
 import type { AgentInfoResponse, GroupMemberView, RoomRow, SpaceView } from "@/api";
 import { createNodeSqliteAdapter } from "./nodeSqliteAdapter";
 import {
@@ -126,15 +127,7 @@ describe("mirrorDb (real node:sqlite)", () => {
       "idx_outbox_pending",
       "idx_room_members_agent",
       "idx_rooms_space_activity",
-      "idx_threads_board_stage",
       "idx_threads_needs_updated",
-      "idx_wia_agent_role",
-      "idx_wia_single_lead",
-      "idx_wic_thread_status",
-      "idx_wie_commit_sha",
-      "idx_wie_thread_kind",
-      "idx_wiev_thread_time",
-      "idx_wir_thread_kind",
     ]);
 
     // room_members.mode CHECK constraint rejects invalid values.
@@ -227,6 +220,7 @@ describe("mirrorDb (real node:sqlite)", () => {
       removedDirs.push(hash);
     });
     const db = createMirrorDb(adapter, { onRemoveMediaDir });
+    const tasksMirror = createTasksMirrorStore(db);
     const serverA = "machine:alpha";
     const serverB = "machine:beta";
 
@@ -260,7 +254,7 @@ describe("mirrorDb (real node:sqlite)", () => {
           updatedAt: "2026-12-24T10:00:00Z",
         },
       ]);
-      db.saveWorkItemDetail(sid, {
+      tasksMirror.saveWorkItemDetail(sid, {
         threadId: 99,
         key: "OS-99",
         workKind: "issue",
@@ -342,17 +336,21 @@ describe("mirrorDb (real node:sqlite)", () => {
     expect(db.listRooms(serverA).map((r) => r.name)).toEqual(["Alpha Room"]);
     expect(db.listRooms(serverB).map((r) => r.name)).toEqual(["Beta Room"]);
     expect(db.listMessages(serverA, 10)[0]?.isGuestAuthored).toBe(true);
+    expect(tasksMirror.getWorkItemDetail(serverA, 99)?.key).toBe("OS-99");
+    expect(tasksMirror.getWorkItemDetail(serverB, 99)?.key).toBe("OS-99");
 
     // Atomic wipeServer deletes all 11 tables for serverA only + triggers media dir deletion.
     await db.wipeServer(serverA);
     expect(onRemoveMediaDir).toHaveBeenCalledTimes(1);
     expect(removedDirs).toEqual([serverIdHash(serverA)]);
+    expect(tasksMirror.getWorkItemDetail(serverA, 99)).toBeNull();
+    expect(tasksMirror.getWorkItemDetail(serverB, 99)?.key).toBe("OS-99");
 
     for (const table of MIRROR_TABLES) {
       const countA = adapter.getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table} WHERE server_id = ?`, [serverA]);
       const countB = adapter.getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table} WHERE server_id = ?`, [serverB]);
       expect(Number(countA?.c)).toBe(0);
-      expect(Number(countB?.c)).toBe(table === "entities_cache" ? 2 : 1);
+      expect(Number(countB?.c)).toBe(table === "entities_cache" ? 7 : 1);
     }
 
     adapter.closeSync();

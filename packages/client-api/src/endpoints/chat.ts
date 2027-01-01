@@ -18,7 +18,6 @@ import type {
   NodeCardResponse,
   NodeLinksResponse,
   PinMessageReply,
-  ProposalReply,
   Reply,
   RoomUpdateRequest,
   RoomUpdateResponse,
@@ -42,9 +41,6 @@ export type ChatHttp = Pick<OpenSecondHttp, "get" | "post" | "put" | "patch" | "
 /** Pagination cursor accepted by `GET /api/history`. */
 export type ChatHistoryPageParam = { before: number } | { after: number };
 
-/** Action supported when settling an assistant-proposed task in a room. */
-export type ProposalAction = "start" | "dismiss";
-
 /** Normalized attachment shape sent back to server message endpoints. */
 export type SendChatFile = Required<Pick<ChatFile, "name" | "url" | "kind" | "path">> & Pick<ChatFile, "width" | "height" | "thumbhash">;
 
@@ -66,7 +62,7 @@ export const CHAT_SEEN_PATH = "/api/seen";
 /** Route for creating a public or private Channel (`POST /api/channels`). */
 export const CHANNELS_PATH = "/api/channels";
 
-/** Timeout used for chat history, send, branch, proposal, and steering requests. */
+/** Timeout used for chat history, send, branch, and steering requests. */
 export const CHAT_REQUEST_TIMEOUT_MS = 30_000;
 
 /** Normalizes a `ChatFile` for send endpoints, preserving valid image dimensions and ThumbHash metadata. */
@@ -120,11 +116,6 @@ export function roomMemberPath(room: number, agentId: string): string {
 /** Path helper for `GET /api/rooms/{id}/mention-candidates`. */
 export function roomMentionCandidatesPath(room: number): string {
   return `${roomPath(room)}/mention-candidates`;
-}
-
-/** Path helper for `POST /api/rooms/{id}/proposals/{proposal_id}/{action}`. */
-export function roomProposalPath(roomId: number, proposalId: number, action: ProposalAction): string {
-  return `${roomPath(roomId)}/proposals/${encodeURIComponent(String(proposalId))}/${action}`;
 }
 
 /** Path helper for `POST /api/rooms/{id}/steer`. */
@@ -225,13 +216,10 @@ export function createChatClient(http: ChatHttp, options?: ChatClientOptions) {
     /** GET /api/messages/{id}/trace: reads the full tool/step trace of assistant message `id`. */
     messageTrace: (messageId: number, signal?: AbortSignal): Promise<MessageTrace> =>
       http.get<MessageTrace>(messageTracePath(messageId), undefined, signal ? { signal } : undefined),
-    /** POST /api/messages/{id}/branch: branches a room message into a task and its anchored thread. */
+    /** POST /api/messages/{id}/branch: branches a room message into a bounded thread. */
     branchMessage: (messageId: number, request: BranchTaskRequest): Promise<BranchTaskReply> =>
       http.post<BranchTaskReply>(messageBranchPath(messageId), request, { timeoutMs: CHAT_REQUEST_TIMEOUT_MS }),
-    /** POST /api/rooms/{id}/proposals/{proposal_id}/start or /dismiss: answers a task the assistant proposed. */
-    settleProposal: (roomId: number, proposalId: number, action: ProposalAction): Promise<ProposalReply> =>
-      http.post<ProposalReply>(roomProposalPath(roomId, proposalId, action), {}, { timeoutMs: CHAT_REQUEST_TIMEOUT_MS }),
-    /** POST /api/rooms/{id}/steer: sends a steering message from a task thread's composer. */
+    /** POST /api/rooms/{id}/steer: sends a steering message from a thread's composer. */
     steerThread: (roomId: number, request: ThreadSteerRequest): Promise<ThreadSteerReply> =>
       http.post<ThreadSteerReply>(
         roomSteerPath(roomId),

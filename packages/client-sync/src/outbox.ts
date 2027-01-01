@@ -5,7 +5,7 @@ import type { MirrorDb } from "./mirrorDb";
 import { safeMirrorJson } from "./serverId";
 import type { GroupBriefConflict } from "./syncTypes";
 
-export type OutboxKind =
+export type CoreOutboxKind =
   | "send_message"
   | "seen"
   | "patch_room"
@@ -17,10 +17,12 @@ export type OutboxKind =
   | "apply_settings"
   | "report_ops"
   | "create_note"
-  | "create_task"
   | "diary_save"
   | "pin_message"
   | "decide_approval";
+
+/** Built-in Core outbox mutation kinds plus any extension-registered custom kind string. */
+export type OutboxKind = CoreOutboxKind | (string & {});
 
 export type OpsReviewReason =
   "message_changed" | "note_redacted" | "message_redacted" | "details_changed" | "version_mismatch" | "message_deleted";
@@ -73,12 +75,6 @@ export interface SeenOutboxPayload {
 export interface CreateNoteMutationPayload {
   readonly text: string;
   readonly title?: string;
-  readonly createdAt?: string;
-}
-
-export interface CreateTaskMutationPayload {
-  readonly title: string;
-  readonly roomId?: number | null;
   readonly createdAt?: string;
 }
 
@@ -168,7 +164,7 @@ function toDurableMutationEntry(record: MirrorOutboxRecord): DurableMutationEntr
   return {
     clientId: record.clientId,
     serverId: record.serverId,
-    kind: record.kind as OutboxKind,
+    kind: record.kind,
     status: record.status,
     attempts: record.attempts,
     nextRetryAt: parseTimestampMs(record.nextRetryAt),

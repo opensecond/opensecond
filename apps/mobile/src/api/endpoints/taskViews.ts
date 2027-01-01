@@ -1,9 +1,9 @@
-import { createTasksClient } from "@opensecond/client-api/endpoints/tasks";
+import { adaptClientHttpToTasksHttp, createTasksEndpoints } from "@opensecond/ext-tasks/api";
 import type { OpenSecondHttp } from "../http";
 
 /** Filters, smart views and saved views over the Tasks list. */
 export function taskViewEndpoints(http: OpenSecondHttp) {
-  const client = createTasksClient(http);
+  const client = createTasksEndpoints(adaptClientHttpToTasksHttp(http));
   return {
     /** POST /api/tasks/query: the tasks a filter keeps, sorted, how many in all, and each value's count. */
     query: client.query,

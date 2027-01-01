@@ -3,6 +3,7 @@ import type { CompassGoal, DriftNudge, GoalHealth, GoalLinkKind, GoalLinkRef, Se
 import { Badge, Button, Card, CardBody, EmptyState, Select, cn, useToast, Icon } from "@/design-system/index.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { usePhase3Client } from "@/features/phase3Data.ts";
+import { useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { MomentumSparkline, ProgressRing } from "./ProgressRing.tsx";
 import { WarmPage } from "@/design-system/warm/Warm.tsx";
@@ -53,7 +54,7 @@ export function GoalDetailPage({ goalId }: GoalDetailPageProps) {
   const state = useWorkspace((s) => s.state);
   const spaces = useWorkspace((s) => s.spaces);
   const connectionMode = useWorkspace((s) => s.connectionMode);
-  const goalsVersion = useWorkspace((s) => s.goalsVersion);
+  const goalsVersion = useTasksState((s) => s.goalsVersion);
 
   const [hiddenIds, setHiddenIds] = useState<Set<number>>(() => new Set());
   const [compassGoal, setCompassGoal] = useState<CompassGoal | null>(null);

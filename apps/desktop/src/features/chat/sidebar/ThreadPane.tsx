@@ -27,6 +27,7 @@ import {
   useToast,
 } from "@/design-system/index.ts";
 import { copyToClipboard } from "@/features/phase3Data.ts";
+import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import {
   createInitialSessionState,
   followSessionLive,
@@ -630,7 +631,6 @@ function ThreadDetailsPanel({
   fetchedTask: TaskPage | null;
   issue: Issue | undefined;
 }) {
-  const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
 
   const taskId = thread.taskId ?? fetchedTask?.id ?? issue?.id ?? null;
@@ -669,7 +669,7 @@ function ThreadDetailsPanel({
               type="button"
               className={`text-left font-medium ${T_INK} underline decoration-[var(--eh-border-heavy)] underline-offset-2 hover:opacity-80`}
               onClick={() =>
-                store.getState().openTaskLauncher({
+                tasksStateStore.getState().openTaskLauncher({
                   mode: "run",
                   ...(taskId != null ? { taskId } : {}),
                   title: fetchedTask?.title ?? thread.title,

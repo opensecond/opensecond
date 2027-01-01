@@ -65,7 +65,6 @@ export {
   roomMembersPath,
   roomMentionCandidatesPath,
   roomPath,
-  roomProposalPath,
   roomRosterPath,
   roomScopePath,
   roomSessionResetPath,
@@ -75,7 +74,6 @@ export {
   type ChatClientOptions,
   type ChatHistoryPageParam,
   type ChatHttp,
-  type ProposalAction,
   type SendChatFile,
 } from "./chat";
 export {
@@ -136,8 +134,6 @@ export {
   TRANSCRIBE_PATH,
   UPLOADS_CHUNKS_PATH,
   UPLOADS_PATH,
-  artifactPath,
-  artifactThumbPath,
   createFilesClient,
   uploadChunkStatusPath,
   uploadedFilePath,
@@ -149,16 +145,6 @@ export {
   type FilesClient,
   type FilesHttp,
 } from "./files";
-export {
-  ISSUES_CHANNEL_PATH,
-  ISSUES_CHECK_DUPLICATE_PATH,
-  ISSUES_RESOLVE_DUPLICATE_PATH,
-  ISSUES_TRACK_PATH,
-  ISSUES_TRACK_TIMEOUT_MS,
-  createIssuesClient,
-  type IssuesClient,
-  type IssuesHttp,
-} from "./issues";
 export { NOTES_PATH, createNotesClient, type NotesClient, type NotesHttp } from "./notes";
 export {
   OPS_CONFIG_PATH,
@@ -210,17 +196,8 @@ export {
   type RoomNotificationsClient,
   type RoomNotificationsHttp,
 } from "./roomNotifications";
-export {
-  GOALS_COMPASS_PATH,
-  SCOPES_UNSUPPORTED,
-  createScopesClient,
-  goalLinksPath,
-  goalNudgeSnoozePath,
-  goalPath,
-  isUnsupportedScopeError,
-  type ScopesClient,
-  type ScopesHttp,
-} from "./scopes";
+export { SCHEDULED_PATH, createScheduledClient, getScheduled, type ScheduledClient, type ScheduledHttp } from "./scheduled";
+export { SCOPES_UNSUPPORTED, createScopesClient, isUnsupportedScopeError, type ScopesClient, type ScopesHttp } from "./scopes";
 export {
   RUNNER_BRANCHES_PATH,
   RUNNER_FOLDERS_PATH,
@@ -290,20 +267,6 @@ export {
   type SyncRequestOptions,
 } from "./state";
 export {
-  SCHEDULED_PATH,
-  TASKS_PARSE_PATH,
-  TASKS_PATH,
-  TASKS_QUERY_PATH,
-  TASKS_REQUEST_TIMEOUT_MS,
-  TASK_VIEWS_PATH,
-  createTasksClient,
-  taskMessagePath,
-  taskPath,
-  taskViewPath,
-  type TasksClient,
-  type TasksHttp,
-} from "./tasks";
-export {
   THREADS_PATH,
   THREADS_SEND_TIMEOUT_MS,
   createThreadsClient,
@@ -314,7 +277,6 @@ export {
   threadMessagesPath,
   threadPath,
   threadSendNowPath,
-  threadWorkPath,
   type ThreadsClient,
   type ThreadsHttp,
 } from "./threads";

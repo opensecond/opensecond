@@ -1,8 +1,8 @@
-import { createTasksClient } from "@opensecond/client-api/endpoints/tasks";
+import { adaptClientHttpToTasksHttp, createTasksEndpoints } from "@opensecond/ext-tasks/api";
 import type { OpenSecondHttp } from "../http";
 
 export function taskEndpoints(http: OpenSecondHttp) {
-  const client = createTasksClient(http);
+  const client = createTasksEndpoints(adaptClientHttpToTasksHttp(http));
   return {
     /**
      * Tasks from the whole list, done and archived ones too, newest first.

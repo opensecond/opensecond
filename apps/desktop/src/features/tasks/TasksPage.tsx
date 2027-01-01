@@ -9,6 +9,7 @@ import { useWarmDemo } from "@/state/warmDemo.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { canonicalThreadRef, tryThreadRoute } from "@/features/chat/sidebar/sendToThread.ts";
 import { threadDetailToTaskPage } from "@/features/chat/sidebar/threadModel.ts";
+import { tasksStateStore, useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { connectionOutageLabel } from "./connectionBlocking.ts";
 import { HandoffDialog } from "./HandoffDialog.tsx";
@@ -114,8 +115,8 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
   const spaces = useWorkspace((s) => s.spaces);
   const activeSpaceId = useWorkspace((s) => s.activeSpaceId);
   const connectionsCache = useWorkspace((s) => s.connectionsCache);
-  const taskLiveById = useWorkspace((s) => s.taskLiveById);
-  const creating = useWorkspace((s) => s.taskLauncher?.mode === "create");
+  const taskLiveById = useTasksState((s) => s.taskLiveById);
+  const creating = useTasksState((s) => s.taskLauncher?.mode === "create");
   const agents = useWorkspace((s) => s.state?.agents);
   const isPreview = connectionMode === "preview";
   const demo = useWarmDemo();
@@ -168,8 +169,8 @@ export function TasksPage({ initialViewId }: TasksPageProps) {
     setView((v) => (v === "done" ? "today" : v));
     setAdding(true);
     requestAnimationFrame(() => quickAddRef.current?.focus());
-    store.getState().openTaskLauncher(null);
-  }, [creating, store]);
+    tasksStateStore.getState().openTaskLauncher(null);
+  }, [creating]);
 
   useEffect(() => {
     const next = viewFromId(initialViewId);

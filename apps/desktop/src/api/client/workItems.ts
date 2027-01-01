@@ -1,7 +1,7 @@
 // License: PolyForm-Noncommercial-1.0.0
 
-import { createWorkItemsClient, type WorkItemsClient } from "@opensecond/client-api/workItems";
-import { toOpenSecondHttp } from "./httpAdapter.ts";
+import type { WorkItemsClient } from "@opensecond/ext-tasks/api";
+import { loadTasksDomainApi } from "./tasksApiLazy.ts";
 import type { ApiTransport } from "./transport.ts";
 
 export interface WorkItemsEndpoints {
@@ -9,9 +9,31 @@ export interface WorkItemsEndpoints {
   workItems: WorkItemsClient;
 }
 
-/** Attaches the shared `@opensecond/client-api` work-item lifecycle client onto `OpenSecondApiClient`. */
+/** Attaches the lazily loaded `@opensecond/ext-tasks` work-item lifecycle client onto `OpenSecondApiClient`. */
 export function createWorkItemsEndpoints(t: ApiTransport): WorkItemsEndpoints {
+  const call =
+    <K extends keyof WorkItemsClient>(key: K) =>
+    async (...args: Parameters<WorkItemsClient[K]>): Promise<Awaited<ReturnType<WorkItemsClient[K]>>> => {
+      const api = await loadTasksDomainApi(t);
+      return (api.workItems[key] as (...a: unknown[]) => unknown)(...args) as Awaited<ReturnType<WorkItemsClient[K]>>;
+    };
+
   return {
-    workItems: createWorkItemsClient(toOpenSecondHttp(t)),
+    workItems: {
+      getBoard: call("getBoard"),
+      getThread: call("getThread"),
+      transitionStage: call("transitionStage"),
+      accept: call("accept"),
+      addCheck: call("addCheck"),
+      updateCheck: call("updateCheck"),
+      deleteCheck: call("deleteCheck"),
+      upsertAssignment: call("upsertAssignment"),
+      removeAssignment: call("removeAssignment"),
+      addRelation: call("addRelation"),
+      removeRelation: call("removeRelation"),
+      revertBeforeShip: call("revertBeforeShip"),
+      linkPr: call("linkPr"),
+      recordBuildProvenance: call("recordBuildProvenance"),
+    },
   };
 }

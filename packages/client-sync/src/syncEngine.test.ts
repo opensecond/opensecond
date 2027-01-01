@@ -54,7 +54,6 @@ function makeQueryBridge() {
   const agentInfo = new Map<string, AgentInfoResponse>();
   const groupInfo = new Map<number, GroupInfoResponse>();
   const invalidatedRooms: number[] = [];
-  const invalidatedWorkItems: number[] = [];
 
   const bridge: SyncQueryBridge = {
     getRoomState: (roomId) => roomStates.get(roomId),
@@ -86,12 +85,9 @@ function makeQueryBridge() {
     setGroupInfo: (roomId, info) => {
       groupInfo.set(roomId, info);
     },
-    invalidateWorkItem: (threadId) => {
-      invalidatedWorkItems.push(threadId);
-    },
   };
 
-  return { bridge, roomStates, spacesRef, agentsRef, agentInfo, groupInfo, invalidatedRooms, invalidatedWorkItems };
+  return { bridge, roomStates, spacesRef, agentsRef, agentInfo, groupInfo, invalidatedRooms };
 }
 
 function makeApi(http: OpenSecondHttp): SyncEngineApi {
@@ -344,7 +340,7 @@ describe("@opensecond/client-sync syncEngine", () => {
     h.adapter.closeSync();
   });
 
-  it("patches all 7 SSE v5 entity events, calls queryBridge.invalidateWorkItem, and gates multiplexed Home SSE focus", async () => {
+  it("patches all 7 SSE v5 entity events and gates multiplexed Home SSE focus", async () => {
     let focusCalls = 0;
     const h = buildHarness((url, init) => {
       const parsed = new URL(url);
@@ -474,7 +470,7 @@ describe("@opensecond/client-sync syncEngine", () => {
 
     expect(h.mirror.getSyncMeta(sid)?.lastSeq).toBe(7);
     expect(h.mirror.listMessages(sid, 10)[0]?.text).toBe("Guest hello");
-    expect(h.query.invalidatedWorkItems).toEqual([90]);
+    expect(h.mirror.getThread(sid, 90)?.title).toBe("Check metrics");
 
     // Active-turn ephemeral Home SSE event cancels thumbnails only (not text hydration).
     h.engine.setFocusedRoom(10);
@@ -609,21 +605,21 @@ describe("@opensecond/client-sync syncEngine", () => {
     });
 
     // Runtime registerOutboxHandler overrides and stale disposer cannot remove a newer replacement.
-    const disposeFirst = engine.registerOutboxHandler("create_task", (_serverId, item) => {
+    const disposeFirst = engine.registerOutboxHandler("ext:custom:create", (_serverId, item) => {
       received.push(`first:${item.clientId}`);
       return Promise.resolve();
     });
-    const disposeSecond = engine.registerOutboxHandler("create_task", (_serverId, item) => {
+    const disposeSecond = engine.registerOutboxHandler("ext:custom:create", (_serverId, item) => {
       received.push(`second:${item.clientId}`);
       return Promise.resolve();
     });
     disposeFirst();
 
-    engine.outbox.enqueueMutation(sid, "create_task", { title: "Check" }, { clientId: "task-1" });
+    engine.outbox.enqueueMutation(sid, "ext:custom:create", { title: "Check" }, { clientId: "ext-1" });
     await vi.waitFor(() => {
-      expect(received).toContain("second:task-1");
+      expect(received).toContain("second:ext-1");
     });
-    expect(received).not.toContain("first:task-1");
+    expect(received).not.toContain("first:ext-1");
 
     disposeSecond();
     engine.dispose();

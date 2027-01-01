@@ -311,7 +311,6 @@ export function createConnectionSlice(
       const useMirrorOutbox = isElectronMirrorBridge(getDesktopBridge());
       const legacyOpsOutbox = loadDesktopOpsOutbox(normalizedCacheUrl);
       rt.hasBaselineState = false;
-      rt.seenNeedTaskIds.clear();
       rt.seenApprovalIds.clear();
       rt.notifiedMsgIds.clear();
       rt.roomLruOrder = [];
@@ -338,8 +337,7 @@ export function createConnectionSlice(
         opsOutboxByMessage: useMirrorOutbox ? {} : legacyOpsOutbox,
         replyTargets: {},
         liveTurn: null,
-        taskLiveById: {},
-        taskLiveSeq: 0,
+        pluginState: {},
         reportPane: null,
         fileViewer: null,
         runtime: {
@@ -450,7 +448,13 @@ export function createConnectionSlice(
               };
               const pruned = pruneStoreRooms(rt, prev, mergedRoomMessages, mergedRoomHasEarlier, mergedPinnedByRoom, room);
               return {
-                ...(hydratedState ? { state: hydratedState, roomNotificationsByRoom: extractRoomNotificationsMap(hydratedState) } : {}),
+                ...(hydratedState
+                  ? {
+                      state: hydratedState,
+                      pluginState: hydratedState.pluginState ?? {},
+                      roomNotificationsByRoom: extractRoomNotificationsMap(hydratedState),
+                    }
+                  : {}),
                 ...(hydratedContext !== undefined
                   ? { roomContextByRoom: { ...prev.roomContextByRoom, [room]: hydratedContext ?? null } }
                   : {}),

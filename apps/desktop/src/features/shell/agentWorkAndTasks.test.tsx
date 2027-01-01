@@ -5,6 +5,7 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { RoomIsland } from "@/features/chat/RoomIsland.tsx";
 import { islandVisible, resetIslands } from "@/features/chat/roomIslandStore.ts";
 import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
+import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { LiveAgentPill, formatRunningFor } from "./LiveAgentPill.tsx";
@@ -15,6 +16,7 @@ afterEach(() => {
   localStorage.clear();
   resetIslands();
   resetRoomSidebar();
+  resetTasksState();
 });
 
 function renderWith(ui: ReactNode, store = createWorkspaceStore({ demoMode: null })) {
@@ -224,6 +226,6 @@ describe("Room-scoped agent work", () => {
     renderWith(<WorkspaceHeader isMac={false} />, store);
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
     fireEvent.click(screen.getByRole("menuitem", { name: /Run on device/ }));
-    expect(store.getState().taskLauncher).toEqual({ mode: "run" });
+    expect(tasksStateStore.getState().taskLauncher).toEqual({ mode: "run" });
   });
 });

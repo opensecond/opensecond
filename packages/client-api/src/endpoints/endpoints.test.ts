@@ -4,9 +4,7 @@ import type {
   Approval,
   ApprovalReply,
   ApprovalsPage,
-  CheckDuplicateResponse,
   CreateOpsReportResponse,
-  EnsureIssuesChannelResponse,
   OpsConfigResponse,
   OpsReportListResponse,
   OpsReportPreviewResponse,
@@ -14,7 +12,6 @@ import type {
   SpaceComputeView,
   SpaceView,
   SpacesPage,
-  TrackIssueReply,
   UpdateOpsReportStatusResponse,
 } from "@opensecond/api-types";
 import { describe, expect, it, vi } from "vitest";
@@ -24,7 +21,6 @@ import { createOpenSecondHttp, type OpenSecondHttp, type RequestOptions } from "
 import * as rootBarrel from "../index";
 import * as endpointsBarrel from "./index";
 import { createApprovalsClient, type ApprovalsHttp } from "./approvals";
-import { ISSUES_TRACK_TIMEOUT_MS, createIssuesClient, type IssuesHttp } from "./issues";
 import { createOpsClient, type OpsHttp } from "./ops";
 import { createRoomNotificationsClient, type RoomNotificationsHttp } from "./roomNotifications";
 import { createSpacesClient, type SpacesHttp } from "./spaces";
@@ -45,7 +41,7 @@ function makeFakeHttp(responder: (call: FakeCall) => unknown = () => ({ ok: true
     calls.push(call);
     return Promise.resolve(responder(call) as T);
   };
-  const http: FullHttpSurface & OpsHttp & IssuesHttp & ApprovalsHttp & SpacesHttp & RoomNotificationsHttp = {
+  const http: FullHttpSurface & OpsHttp & ApprovalsHttp & SpacesHttp & RoomNotificationsHttp = {
     get: <T>(path: string, query?: Query, options?: Omit<RequestOptions, "query">) => record<T>({ method: "GET", path, query, options }),
     post: <T>(path: string, json?: unknown, options?: Omit<RequestOptions, "json">) =>
       record<T>({ method: "POST", path, body: json, options }),
@@ -219,53 +215,6 @@ describe("shared REST endpoint clients (structural fake http)", () => {
     ]);
   });
 
-  it("issues client uses expected routes, signal handling, and 30 s mutation timeouts", async () => {
-    const channelRes: EnsureIssuesChannelResponse = { created: true, name: "issues", room: 21, spaceId: 2 };
-    const dupRes: CheckDuplicateResponse = { duplicates: [] };
-    const trackRes: TrackIssueReply = { ok: true, key: "T-12", room: 21, task: 12 };
-
-    const { http, calls } = makeFakeHttp((call) => {
-      if (call.path === "/api/issues/channel") return channelRes;
-      if (call.path === "/api/issues/check-duplicate") return dupRes;
-      return trackRes;
-    });
-
-    const issues = createIssuesClient(http);
-    const controller = new AbortController();
-
-    expect(await issues.ensureChannel()).toEqual(channelRes);
-    expect(await issues.ensureChannel({ spaceId: 2 })).toEqual(channelRes);
-    expect(await issues.checkDuplicate({ text: "Login fails", spaceId: 2 })).toEqual(dupRes);
-    expect(await issues.checkDuplicate({ text: "Login fails" }, controller.signal)).toEqual(dupRes);
-    expect(await issues.track({ messageId: 88, text: "Login fails", spaceId: 2, forceNew: false })).toEqual(trackRes);
-    expect(await issues.resolveDuplicate({ messageId: 88, action: "merge" })).toEqual(trackRes);
-
-    expect(ISSUES_TRACK_TIMEOUT_MS).toBe(30_000);
-    expect(calls).toEqual([
-      { method: "POST", path: "/api/issues/channel", body: {}, options: undefined },
-      { method: "POST", path: "/api/issues/channel", body: { spaceId: 2 }, options: undefined },
-      { method: "POST", path: "/api/issues/check-duplicate", body: { text: "Login fails", spaceId: 2 }, options: undefined },
-      {
-        method: "POST",
-        path: "/api/issues/check-duplicate",
-        body: { text: "Login fails" },
-        options: { signal: controller.signal },
-      },
-      {
-        method: "POST",
-        path: "/api/issues/track",
-        body: { messageId: 88, text: "Login fails", spaceId: 2, forceNew: false },
-        options: { timeoutMs: 30_000 },
-      },
-      {
-        method: "POST",
-        path: "/api/issues/resolve-duplicate",
-        body: { messageId: 88, action: "merge" },
-        options: { timeoutMs: 30_000 },
-      },
-    ]);
-  });
-
   it("approvals client supports listPage, list, get, decide, and withdraw with response unwrapping and destructuring safety", async () => {
     const pageRes: ApprovalsPage = { approvals: [sampleApproval] };
     const replyRes: ApprovalReply = { approval: sampleApproval };
@@ -434,23 +383,16 @@ describe("shared REST endpoint clients (OpenSecondHttp end-to-end wire)", () => 
 
   it("re-exports all factories and constants from both endpoints barrel and package root", () => {
     expect(endpointsBarrel.createOpsClient).toBe(createOpsClient);
-    expect(endpointsBarrel.createIssuesClient).toBe(createIssuesClient);
     expect(endpointsBarrel.createApprovalsClient).toBe(createApprovalsClient);
     expect(endpointsBarrel.createSpacesClient).toBe(createSpacesClient);
     expect(endpointsBarrel.createRoomNotificationsClient).toBe(createRoomNotificationsClient);
 
     expect(rootBarrel.createOpsClient).toBe(createOpsClient);
-    expect(rootBarrel.createIssuesClient).toBe(createIssuesClient);
     expect(rootBarrel.createApprovalsClient).toBe(createApprovalsClient);
     expect(rootBarrel.createSpacesClient).toBe(createSpacesClient);
     expect(rootBarrel.createRoomNotificationsClient).toBe(createRoomNotificationsClient);
-    expect(rootBarrel.ISSUES_TRACK_TIMEOUT_MS).toBe(30_000);
     expect(rootBarrel.OPS_CONFIG_PATH).toBe("/api/plugins/ops/config");
     expect(rootBarrel.OPS_REPORTS_PATH).toBe("/api/plugins/ops/reports");
-    expect(rootBarrel.ISSUES_CHANNEL_PATH).toBe("/api/issues/channel");
-    expect(rootBarrel.ISSUES_CHECK_DUPLICATE_PATH).toBe("/api/issues/check-duplicate");
-    expect(rootBarrel.ISSUES_TRACK_PATH).toBe("/api/issues/track");
-    expect(rootBarrel.ISSUES_RESOLVE_DUPLICATE_PATH).toBe("/api/issues/resolve-duplicate");
     expect(rootBarrel.APPROVALS_PATH).toBe("/api/approvals");
     expect(rootBarrel.SPACES_PATH).toBe("/api/spaces");
   });

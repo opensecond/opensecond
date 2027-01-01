@@ -1,12 +1,12 @@
 import type { SqliteAdapter } from "./sqlite";
 
 /** Current local SQLite mirror schema version tracked in `sync_meta.schema_version`. */
-export const MIRROR_SCHEMA_VERSION = 2;
+export const MIRROR_SCHEMA_VERSION = 3;
 
 /** External-content FTS5 virtual table mirroring `messages.body_text` for fast offline search. */
 export const MESSAGES_FTS_TABLE = "messages_fts";
 
-/** All 16 normalized base tables defined by the local-first mirror schema. */
+/** All 11 normalized base tables defined by the local-first mirror schema. */
 export const MIRROR_TABLES = [
   "sync_meta",
   "spaces",
@@ -15,11 +15,6 @@ export const MIRROR_TABLES = [
   "room_members",
   "messages",
   "threads",
-  "work_item_assignments",
-  "work_item_checks",
-  "work_item_evidence",
-  "work_item_relations",
-  "work_item_events",
   "entities_cache",
   "drafts",
   "outbox",
@@ -29,20 +24,7 @@ export const MIRROR_TABLES = [
 export type MirrorTableName = (typeof MIRROR_TABLES)[number];
 
 /** Server-synced tables dropped and rebuilt on incompatible schema upgrades or `reset: true`. */
-export const SERVER_SYNCED_TABLES = [
-  "spaces",
-  "rooms",
-  "agents",
-  "room_members",
-  "messages",
-  "threads",
-  "work_item_assignments",
-  "work_item_checks",
-  "work_item_evidence",
-  "work_item_relations",
-  "work_item_events",
-  "entities_cache",
-] as const;
+export const SERVER_SYNCED_TABLES = ["spaces", "rooms", "agents", "room_members", "messages", "threads", "entities_cache"] as const;
 
 export type ServerSyncedTableName = (typeof SERVER_SYNCED_TABLES)[number];
 
@@ -224,23 +206,12 @@ CREATE TABLE IF NOT EXISTS threads (
   room_id           INTEGER,
   space_id          INTEGER,
   parent_room_id    INTEGER,
-  task_id           INTEGER,
   title             TEXT NOT NULL,
   status            TEXT NOT NULL,
   phase             TEXT,
   urgency_tier      TEXT,
   assignee_agent_id TEXT,
   needs_you         INTEGER NOT NULL DEFAULT 0,
-  work_stage        TEXT,
-  work_kind         TEXT,
-  closure_kind      TEXT,
-  first_done_at     TEXT,
-  needs_decision    INTEGER NOT NULL DEFAULT 0,
-  blocked           INTEGER NOT NULL DEFAULT 0,
-  shipped_label     TEXT,
-  regression_found  INTEGER NOT NULL DEFAULT 0,
-  lead_kind         TEXT,
-  lead_agent_id     TEXT,
   summary_json      TEXT NOT NULL,
   detail_json       TEXT,
   etag              TEXT,
@@ -250,110 +221,16 @@ CREATE TABLE IF NOT EXISTS threads (
   PRIMARY KEY (server_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_threads_needs_updated
-  ON threads (server_id, needs_you DESC, updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_threads_board_stage
-  ON threads (server_id, space_id, work_kind, work_stage, needs_you DESC, updated_at DESC);`;
+  ON threads (server_id, needs_you DESC, updated_at DESC);`;
 
-const WORK_ITEM_ASSIGNMENTS_DDL = `
-CREATE TABLE IF NOT EXISTS work_item_assignments (
-  server_id      TEXT NOT NULL,
-  thread_id      INTEGER NOT NULL,
-  id             INTEGER NOT NULL,
-  principal_kind TEXT NOT NULL CHECK (principal_kind IN ('human', 'agent', 'plugin', 'system')),
-  agent_id       TEXT,
-  display_name   TEXT NOT NULL,
-  role           TEXT NOT NULL CHECK (role IN ('lead', 'contributor', 'reviewer', 'approver')),
-  assigned_at    TEXT NOT NULL,
-  data_json      TEXT NOT NULL,
-  updated_at     TEXT NOT NULL,
-  PRIMARY KEY (server_id, thread_id, id)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_wia_single_lead
-  ON work_item_assignments (server_id, thread_id) WHERE role = 'lead';
-CREATE INDEX IF NOT EXISTS idx_wia_agent_role
-  ON work_item_assignments (server_id, agent_id, role) WHERE agent_id IS NOT NULL;`;
-
-const WORK_ITEM_CHECKS_DDL = `
-CREATE TABLE IF NOT EXISTS work_item_checks (
-  server_id                TEXT NOT NULL,
-  thread_id                INTEGER NOT NULL,
-  id                       INTEGER NOT NULL,
-  kind                     TEXT NOT NULL CHECK (kind IN ('children_done', 'pr_merged', 'ci_green', 'owner_accepted', 'artifact_attached', 'custom')),
-  label                    TEXT NOT NULL,
-  target_ref               TEXT,
-  required                 INTEGER NOT NULL DEFAULT 1 CHECK (required IN (0, 1)),
-  status                   TEXT NOT NULL CHECK (status IN ('pending', 'passed', 'failed', 'waived')),
-  satisfied_by_evidence_id INTEGER,
-  satisfied_at             TEXT,
-  waive_reason             TEXT,
-  data_json                TEXT NOT NULL,
-  updated_at               TEXT NOT NULL,
-  PRIMARY KEY (server_id, thread_id, id)
-);
-CREATE INDEX IF NOT EXISTS idx_wic_thread_status
-  ON work_item_checks (server_id, thread_id, required, status);`;
-
-const WORK_ITEM_EVIDENCE_DDL = `
-CREATE TABLE IF NOT EXISTS work_item_evidence (
-  server_id     TEXT NOT NULL,
-  thread_id     INTEGER NOT NULL,
-  id            INTEGER NOT NULL,
-  kind          TEXT NOT NULL CHECK (kind IN ('pr', 'ci_suite', 'commit', 'in_build', 'deployed', 'approval', 'artifact')),
-  external_uri  TEXT NOT NULL,
-  external_id   TEXT,
-  commit_sha    TEXT,
-  state         TEXT NOT NULL CHECK (state IN ('open', 'pending', 'passed', 'failed', 'merged', 'closed', 'reverted')),
-  trust_level   TEXT NOT NULL CHECK (trust_level IN ('verified_external', 'verified_human', 'kernel_observed', 'unverified_claim')),
-  source_plugin TEXT NOT NULL,
-  observed_at   TEXT NOT NULL,
-  updated_at    TEXT NOT NULL,
-  data_json     TEXT NOT NULL,
-  PRIMARY KEY (server_id, thread_id, id)
-);
-CREATE INDEX IF NOT EXISTS idx_wie_thread_kind
-  ON work_item_evidence (server_id, thread_id, kind, state);
-CREATE INDEX IF NOT EXISTS idx_wie_commit_sha
-  ON work_item_evidence (server_id, commit_sha) WHERE commit_sha IS NOT NULL;`;
-
-const WORK_ITEM_RELATIONS_DDL = `
-CREATE TABLE IF NOT EXISTS work_item_relations (
-  server_id         TEXT NOT NULL,
-  thread_id         INTEGER NOT NULL,
-  id                INTEGER NOT NULL,
-  direction         TEXT NOT NULL CHECK (direction IN ('outgoing', 'incoming')),
-  kind              TEXT NOT NULL CHECK (kind IN ('blocks', 'depends_on', 'regression_of', 'duplicates', 'relates_to')),
-  related_thread_id INTEGER NOT NULL,
-  related_key       TEXT NOT NULL,
-  related_title     TEXT NOT NULL,
-  related_stage     TEXT NOT NULL CHECK (related_stage IN ('backlog', 'todo', 'working', 'in_review', 'done', 'canceled')),
-  note              TEXT,
-  created_at        TEXT NOT NULL,
-  data_json         TEXT NOT NULL,
-  updated_at        TEXT NOT NULL,
-  PRIMARY KEY (server_id, thread_id, id)
-);
-CREATE INDEX IF NOT EXISTS idx_wir_thread_kind
-  ON work_item_relations (server_id, thread_id, kind, direction);`;
-
-const WORK_ITEM_EVENTS_DDL = `
-CREATE TABLE IF NOT EXISTS work_item_events (
-  server_id   TEXT NOT NULL,
-  thread_id   INTEGER NOT NULL,
-  id          INTEGER NOT NULL,
-  kind        TEXT NOT NULL CHECK (kind IN ('created', 'status_changed', 'manual_close', 'reverted_before_ship', 'regression_linked', 'assignee_changed', 'check_updated', 'check_waived', 'owner_accepted', 'evidence_recorded')),
-  from_status TEXT,
-  to_status   TEXT,
-  actor_kind  TEXT NOT NULL CHECK (actor_kind IN ('human', 'agent', 'plugin', 'system')),
-  actor_id    TEXT,
-  reason      TEXT,
-  evidence_id INTEGER,
-  at          TEXT NOT NULL,
-  data_json   TEXT NOT NULL,
-  updated_at  TEXT NOT NULL,
-  PRIMARY KEY (server_id, thread_id, id)
-);
-CREATE INDEX IF NOT EXISTS idx_wiev_thread_time
-  ON work_item_events (server_id, thread_id, at ASC, id ASC);`;
+/** Legacy extension-owned tables removed in schema v3 and dropped on upgrade. */
+const LEGACY_DROPPED_TABLES: readonly string[] = [
+  "work_item_events",
+  "work_item_checks",
+  "work_item_evidence",
+  "work_item_assignments",
+  "work_item_relations",
+];
 
 const ENTITIES_CACHE_DDL = `
 CREATE TABLE IF NOT EXISTS entities_cache (
@@ -453,11 +330,6 @@ const ALL_DDL_STATEMENTS: readonly string[] = [
   ROOM_MEMBERS_DDL,
   MESSAGES_DDL,
   THREADS_DDL,
-  WORK_ITEM_ASSIGNMENTS_DDL,
-  WORK_ITEM_CHECKS_DDL,
-  WORK_ITEM_EVIDENCE_DDL,
-  WORK_ITEM_RELATIONS_DDL,
-  WORK_ITEM_EVENTS_DDL,
   ENTITIES_CACHE_DDL,
   DRAFTS_DDL,
   OUTBOX_DDL,
@@ -471,22 +343,12 @@ const SERVER_SYNCED_DDL_STATEMENTS: readonly string[] = [
   ROOM_MEMBERS_DDL,
   MESSAGES_DDL,
   THREADS_DDL,
-  WORK_ITEM_ASSIGNMENTS_DDL,
-  WORK_ITEM_CHECKS_DDL,
-  WORK_ITEM_EVIDENCE_DDL,
-  WORK_ITEM_RELATIONS_DDL,
-  WORK_ITEM_EVENTS_DDL,
   ENTITIES_CACHE_DDL,
 ];
 
 const SERVER_SYNCED_DDL_NAMES_DROP_ORDER: readonly ServerSyncedTableName[] = [
   "messages",
   "room_members",
-  "work_item_events",
-  "work_item_checks",
-  "work_item_evidence",
-  "work_item_assignments",
-  "work_item_relations",
   "threads",
   "entities_cache",
   "rooms",
@@ -530,11 +392,11 @@ export interface InitializeSchemaOptions {
 }
 
 /**
- * Applies connection and performance tuning pragmas and initializes or migrates all 16 mirror tables
+ * Applies connection and performance tuning pragmas and initializes or migrates all 11 core mirror tables
  * plus the optional `messages_fts` FTS5 index.
- * On an incompatible `sync_meta.schema_version` (or an unseeded legacy `threads` table lacking v2
- * lifecycle columns), drops and recreates only server-synced tables and resets `last_seq = 0`,
- * preserving local `drafts`, pending `outbox`, and `media_cache` intact.
+ * On an incompatible `sync_meta.schema_version` (or legacy pre-v3 tables/columns), drops legacy extension
+ * tables and recreates only server-synced tables with `last_seq = 0`, preserving local `drafts`,
+ * pending `outbox`, and `media_cache` intact.
  */
 export function initializeMirrorSchema(db: SqliteAdapter, options: InitializeSchemaOptions = {}): MigrationResult {
   const targetVersion = options.targetVersion ?? MIRROR_SCHEMA_VERSION;
@@ -551,15 +413,24 @@ export function initializeMirrorSchema(db: SqliteAdapter, options: InitializeSch
     previousVersions = rows.map((row) => Number(row.schema_version));
   }
 
-  const hasLegacyThreadsWithoutV2Cols =
-    db.getFirstSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'threads'") !== null &&
-    !db.getAllSync<{ name: string }>("PRAGMA table_info(threads)").some((col) => col.name === "work_stage");
+  const hasLegacyWorkItemTables =
+    db.getFirstSync<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${LEGACY_DROPPED_TABLES.map(() => "?").join(", ")})`,
+      [...LEGACY_DROPPED_TABLES],
+    ) !== null;
 
-  const incompatible = previousVersions.some((version) => version !== targetVersion) || hasLegacyThreadsWithoutV2Cols;
+  const hasLegacyThreadsSchema =
+    db.getFirstSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'threads'") !== null &&
+    db.getAllSync<{ name: string }>("PRAGMA table_info(threads)").some((col) => col.name === "work_stage" || col.name === "task_id");
+
+  const incompatible = previousVersions.some((version) => version !== targetVersion) || hasLegacyWorkItemTables || hasLegacyThreadsSchema;
 
   const core = db.withTransactionSync<{ upgraded: boolean; rebootstrapRequired: boolean }>(() => {
     if (incompatible) {
       db.execSync(MESSAGES_FTS_DROP_DDL);
+      for (const table of LEGACY_DROPPED_TABLES) {
+        db.execSync(`DROP TABLE IF EXISTS ${table}`);
+      }
       for (const table of SERVER_SYNCED_DDL_NAMES_DROP_ORDER) {
         db.execSync(`DROP TABLE IF EXISTS ${table}`);
       }

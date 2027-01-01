@@ -15,6 +15,7 @@ import { fireAndForget } from "@/features/phase3Data.ts";
 const RoomNotificationModal = lazy(() =>
   import("@/features/notifications/RoomNotificationModal.tsx").then((m) => ({ default: m.RoomNotificationModal })),
 );
+import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import {
   openRoomSidebarAgentInfo,
@@ -275,7 +276,7 @@ export function WorkspaceHeader({
       id: "run-on-device",
       label: "Run on device…",
       icon: <Icon name="laptop" className="h-3.5 w-3.5" />,
-      onSelect: () => store.getState().openTaskLauncher({ mode: "run" }),
+      onSelect: () => tasksStateStore.getState().openTaskLauncher({ mode: "run" }),
     },
     ...(isDirectDm && dmAgent
       ? [

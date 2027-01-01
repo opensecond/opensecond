@@ -9,9 +9,9 @@ import {
   PR5_BOARD_STAGES,
   PR5_EMPTY_STAGE_COPY,
   PR5_STAGE_LABELS,
+  projectIssuesBoard,
   projectPr5BoardCard,
-} from "@opensecond/client-sync/workItemPresentation";
-import { projectIssuesBoard } from "@opensecond/client-sync/workItemSelectors";
+} from "@opensecond/ext-tasks/work-items";
 import { Icon } from "@/design-system/index.ts";
 import { useWorkspaceSpaces } from "@/features/shell/spaces.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";

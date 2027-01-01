@@ -1,7 +1,7 @@
-import { createIssuesClient } from "@opensecond/client-api/endpoints/issues";
+import { adaptClientHttpToTasksHttp, createIssuesEndpoints } from "@opensecond/ext-tasks/api";
 import type { OpenSecondHttp } from "../http";
 
 /** Space `# issues` tracker endpoints: idempotent channel creation, duplicate check, tracking, and resolution. */
 export function issueEndpoints(http: OpenSecondHttp) {
-  return createIssuesClient(http);
+  return createIssuesEndpoints(adaptClientHttpToTasksHttp(http));
 }

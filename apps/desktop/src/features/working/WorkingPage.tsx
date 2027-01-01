@@ -21,6 +21,7 @@ import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { PREVIEW_SESSIONS } from "@/features/phase3Data.ts";
 import { PREVIEW_JOBS } from "@/features/phase4PreviewData.ts";
 import { ScheduledPage } from "@/features/scheduled/ScheduledPage.tsx";
+import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 export type ActivityTab = "running" | "sessions" | "services" | "scheduled";
@@ -473,7 +474,7 @@ export function WorkingPage({ initialTab, embedded = false }: WorkingPageProps =
                 size="sm"
                 variant="secondary"
                 iconLeft={<Icon name="laptop" className="h-3.5 w-3.5" />}
-                onClick={() => store.getState().openTaskLauncher({ mode: "run" })}
+                onClick={() => tasksStateStore.getState().openTaskLauncher({ mode: "run" })}
               >
                 Run Task on Device
               </Button>

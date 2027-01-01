@@ -18,7 +18,6 @@
     "./http": "./src/http.ts",
     "./chunkedUpload": "./src/chunkedUpload.ts",
     "./liveFocus": "./src/liveFocus.ts",
-    "./workItems": "./src/workItems.ts",
     "./endpoints": "./src/endpoints/index.ts",
     "./endpoints/agents": "./src/endpoints/agents.ts",
     "./endpoints/approvals": "./src/endpoints/approvals.ts",
@@ -27,18 +26,17 @@
     "./endpoints/connections": "./src/endpoints/connections.ts",
     "./endpoints/devices": "./src/endpoints/devices.ts",
     "./endpoints/files": "./src/endpoints/files.ts",
-    "./endpoints/issues": "./src/endpoints/issues.ts",
     "./endpoints/notes": "./src/endpoints/notes.ts",
     "./endpoints/ops": "./src/endpoints/ops.ts",
     "./endpoints/plugins": "./src/endpoints/plugins.ts",
     "./endpoints/providers": "./src/endpoints/providers.ts",
     "./endpoints/roomNotifications": "./src/endpoints/roomNotifications.ts",
+    "./endpoints/scheduled": "./src/endpoints/scheduled.ts",
     "./endpoints/scopes": "./src/endpoints/scopes.ts",
     "./endpoints/sessions": "./src/endpoints/sessions.ts",
     "./endpoints/settings": "./src/endpoints/settings.ts",
     "./endpoints/spaces": "./src/endpoints/spaces.ts",
     "./endpoints/state": "./src/endpoints/state.ts",
-    "./endpoints/tasks": "./src/endpoints/tasks.ts",
     "./endpoints/threads": "./src/endpoints/threads.ts",
     "./endpoints/workspace": "./src/endpoints/workspace.ts"
   },
@@ -86,10 +84,6 @@
         "types": "./dist/liveFocus.d.ts",
         "import": "./dist/liveFocus.js"
       },
-      "./workItems": {
-        "types": "./dist/workItems.d.ts",
-        "import": "./dist/workItems.js"
-      },
       "./endpoints": {
         "types": "./dist/endpoints/index.d.ts",
         "import": "./dist/endpoints/index.js"
@@ -122,10 +116,6 @@
         "types": "./dist/endpoints/files.d.ts",
         "import": "./dist/endpoints/files.js"
       },
-      "./endpoints/issues": {
-        "types": "./dist/endpoints/issues.d.ts",
-        "import": "./dist/endpoints/issues.js"
-      },
       "./endpoints/notes": {
         "types": "./dist/endpoints/notes.d.ts",
         "import": "./dist/endpoints/notes.js"
@@ -146,6 +136,10 @@
         "types": "./dist/endpoints/roomNotifications.d.ts",
         "import": "./dist/endpoints/roomNotifications.js"
       },
+      "./endpoints/scheduled": {
+        "types": "./dist/endpoints/scheduled.d.ts",
+        "import": "./dist/endpoints/scheduled.js"
+      },
       "./endpoints/scopes": {
         "types": "./dist/endpoints/scopes.d.ts",
         "import": "./dist/endpoints/scopes.js"
@@ -165,10 +159,6 @@
       "./endpoints/state": {
         "types": "./dist/endpoints/state.d.ts",
         "import": "./dist/endpoints/state.js"
-      },
-      "./endpoints/tasks": {
-        "types": "./dist/endpoints/tasks.d.ts",
-        "import": "./dist/endpoints/tasks.js"
       },
       "./endpoints/threads": {
         "types": "./dist/endpoints/threads.d.ts",

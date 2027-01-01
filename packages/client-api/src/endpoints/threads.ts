@@ -17,15 +17,12 @@ import type {
   ThreadSteerReply,
   ThreadSteerRequest,
   UpdateThreadRequest,
-  UpdateThreadWorkRequest,
 } from "@opensecond/api-types";
 import { ApiError } from "../errors";
 import type { Query } from "../fetch";
 import type { OpenSecondHttp } from "../http";
-import { threadPath } from "../workItems";
 import { fileForSend, roomSteerPath } from "./chat";
 
-export { threadPath } from "../workItems";
 export { roomSteerPath } from "./chat";
 
 /** Structural HTTP surface required by the canonical `/api/threads/*` client helpers. */
@@ -36,6 +33,29 @@ export const THREADS_PATH = "/api/threads";
 
 /** Timeout used for thread creation, message, send-now, and steering mutations. */
 export const THREADS_SEND_TIMEOUT_MS = 30_000;
+
+function assertPositiveId(id: number, label: string): number {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new RangeError(`${label} must be a positive safe integer, got ${String(id)}`);
+  }
+  return id;
+}
+
+function encodeThreadRef(threadRef: string | number): string {
+  if (typeof threadRef === "number") {
+    return String(assertPositiveId(threadRef, "threadRef"));
+  }
+  const trimmed = threadRef.trim();
+  if (trimmed === "") {
+    throw new RangeError("threadRef must be a non-empty string or positive safe integer");
+  }
+  return encodeURIComponent(trimmed);
+}
+
+/** Path helper for `GET` / `PATCH /api/threads/{id}`. */
+export function threadPath(threadRef: string | number): string {
+  return `${THREADS_PATH}/${encodeThreadRef(threadRef)}`;
+}
 
 /** Returns `true` when an error indicates an older server lacking canonical `/api/threads/*` routes. */
 export function isUnsupportedThreadRoute(error: unknown): boolean {
@@ -50,11 +70,6 @@ export function threadMessagesPath(id: string | number): string {
 /** Path helper for `POST /api/threads/{id}/send-now`. */
 export function threadSendNowPath(id: string | number): string {
   return `${threadPath(id)}/send-now`;
-}
-
-/** Path helper for `PATCH /api/threads/{id}/work`. */
-export function threadWorkPath(id: string | number): string {
-  return `${threadPath(id)}/work`;
 }
 
 /** Path helper for `POST /api/threads/{id}/assign`. */
@@ -110,9 +125,6 @@ export function createThreadsClient(http: ThreadsHttp) {
     /** POST /api/threads/{id}/send-now: interrupts the running turn and delivers queued messages immediately. */
     sendNow: (id: string | number, request: SendNowThreadRequest = {}): Promise<SendNowThreadReply> =>
       http.post<SendNowThreadReply>(threadSendNowPath(id), request, { timeoutMs: THREADS_SEND_TIMEOUT_MS }),
-    /** PATCH /api/threads/{id}/work: updates a Thread's attached work facet. */
-    updateWork: (id: string | number, patch: UpdateThreadWorkRequest): Promise<ThreadDetail> =>
-      http.patch<ThreadDetail>(threadWorkPath(id), patch),
     /** POST /api/threads/{id}/assign: transfers accountable Thread ownership and bumps its fence token. */
     assign: (id: string | number, request: AssignThreadRequest): Promise<AssignThreadResponse> =>
       http.post<AssignThreadResponse>(threadAssignPath(id), request),

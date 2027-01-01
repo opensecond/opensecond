@@ -25,7 +25,6 @@ type NavigationSlice = Pick<
   | "setQuickNoteOpen"
   | "openTeammateImport"
   | "closeTeammateImport"
-  | "openTaskLauncher"
   | "setHutStatus"
   | "setSidebarOpen"
   | "toggleSidebar"
@@ -56,7 +55,6 @@ export function createNavigationSlice(
     setQuickNoteOpen: (quickNoteOpen) => set({ quickNoteOpen }),
     openTeammateImport: (code = "") => set({ teammateImport: { code } }),
     closeTeammateImport: () => set({ teammateImport: null }),
-    openTaskLauncher: (taskLauncher) => set({ taskLauncher }),
 
     setHutStatus: (hutStatus) => set({ hutStatus }),
     setSidebarOpen: (sidebarOpen) => {
@@ -303,10 +301,9 @@ export function createNavigationSlice(
         roomNotificationsByRoom: extractRoomNotificationsMap(preview),
         roomNotificationsLoading: {},
         liveTurn: demoMode === "live" || demoMode === "queue" ? PREVIEW_LIVE_TURN : null,
-        taskLiveById: {},
-        taskLiveSeq: 0,
         plugins: [],
         pluginsLoaded: false,
+        pluginState: preview.pluginState ?? {},
         pluginEvents: [],
         onboardingState: null,
         onboardingVersion: 0,

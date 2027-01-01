@@ -11,6 +11,7 @@ import {
   MIRROR_TABLES,
   planStage2RoomBatches,
   resolveNetworkPrefetchBudget,
+  SERVER_SYNCED_TABLES,
   STAGE1_ROOMS_LIMIT,
   STAGE1_ROOMS_LIMIT_CELLULAR,
   STAGE1_ROOMS_LIMIT_SLOW,
@@ -102,7 +103,11 @@ describe("@opensecond/client-sync", () => {
       )
       .map((r) => r.name)
       .sort();
+    expect(MIRROR_SCHEMA_VERSION).toBe(3);
+    expect(MIRROR_TABLES).toHaveLength(11);
+    expect(SERVER_SYNCED_TABLES).toHaveLength(7);
     expect(baseTables).toEqual([...MIRROR_TABLES].sort());
+    expect(baseTables.some((name) => name.startsWith("work_item_"))).toBe(false);
     expect(
       adapter.getFirstSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", [MESSAGES_FTS_TABLE]),
     ).not.toBeNull();
@@ -262,23 +267,12 @@ describe("@opensecond/client-sync", () => {
         roomId: 7,
         spaceId: 1,
         parentRoomId: 1,
-        taskId: 9,
         title: "Active thread",
         status: "working",
         phase: null,
         urgencyTier: null,
         assigneeAgentId: null,
         needsYou: true,
-        workStage: null,
-        workKind: null,
-        closureKind: null,
-        firstDoneAt: null,
-        needsDecision: false,
-        blocked: false,
-        shippedLabel: null,
-        regressionFound: false,
-        leadKind: null,
-        leadAgentId: null,
         summary: {
           id: 7,
           handle: "thread-7",
@@ -541,6 +535,144 @@ describe("@opensecond/client-sync", () => {
     adapter.runSync("UPDATE rooms SET unread_count = 0 WHERE server_id = ? AND id = ?", [sid, 7]);
     expect(db.getRoom(sid, 7)?.unreadCount).toBe(0);
     expect(db.getRoom(sid, 7)?.data.unread).toBe(0);
+
+    adapter.closeSync();
+  });
+
+  it("upgrades v2 mirror databases to v3 by dropping legacy work_item_* tables while preserving local drafts, outbox, and media_cache", () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+
+    // Seed a simulated v2 database with legacy work_item_* tables, v2 threads columns, and local user state.
+    adapter.execSync(`
+      CREATE TABLE sync_meta (
+        server_id TEXT PRIMARY KEY,
+        last_seq INTEGER NOT NULL DEFAULT 0,
+        bootstrap_at TEXT,
+        schema_version INTEGER NOT NULL,
+        server_schema_epoch TEXT,
+        etag TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE threads (
+        server_id TEXT NOT NULL,
+        id INTEGER NOT NULL,
+        task_id INTEGER,
+        work_stage TEXT,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (server_id, id)
+      );
+      CREATE TABLE work_item_assignments (server_id TEXT, thread_id INTEGER, id INTEGER);
+      CREATE TABLE work_item_checks (server_id TEXT, thread_id INTEGER, id INTEGER);
+      CREATE TABLE work_item_evidence (server_id TEXT, thread_id INTEGER, id INTEGER);
+      CREATE TABLE work_item_relations (server_id TEXT, thread_id INTEGER, id INTEGER);
+      CREATE TABLE work_item_events (server_id TEXT, thread_id INTEGER, id INTEGER);
+      CREATE TABLE drafts (
+        server_id TEXT NOT NULL,
+        room_id INTEGER NOT NULL,
+        text TEXT NOT NULL DEFAULT '',
+        quotes_json TEXT NOT NULL DEFAULT '[]',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (server_id, room_id)
+      );
+      CREATE TABLE outbox (
+        server_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        room_id INTEGER,
+        target_id TEXT,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'failed', 'review')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_retry_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (server_id, client_id)
+      );
+      CREATE TABLE media_cache (
+        server_id TEXT NOT NULL,
+        media_key TEXT NOT NULL,
+        local_path TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        width INTEGER,
+        height INTEGER,
+        byte_size INTEGER NOT NULL,
+        etag TEXT,
+        last_accessed_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (server_id, media_key)
+      );
+      INSERT INTO sync_meta (server_id, last_seq, bootstrap_at, schema_version, etag, updated_at)
+      VALUES ('s-v2', 42, '2026-12-20T00:00:00Z', 2, 'W/"v2"', '2026-12-20T00:00:00Z');
+      INSERT INTO drafts (server_id, room_id, text, updated_at)
+      VALUES ('s-v2', 3, 'Unsent draft survives upgrade', '2026-12-20T00:00:00Z');
+      INSERT INTO outbox (server_id, client_id, kind, room_id, payload_json, status, created_at, updated_at)
+      VALUES ('s-v2', 'cid-1', 'send_message', 3, '{"text":"queued"}', 'pending', '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z');
+      INSERT INTO media_cache (server_id, media_key, local_path, mime_type, byte_size, last_accessed_at, created_at)
+      VALUES ('s-v2', '/uploads/a.png', 'media/a.png', 'image/png', 512, '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z');
+    `);
+
+    const db = createMirrorDb(adapter, { now: () => "2026-12-26T00:00:00.000Z" });
+    expect(db.migration.upgraded).toBe(true);
+    expect(db.migration.rebootstrapRequired).toBe(true);
+    expect(db.migration.previousVersions).toEqual([2]);
+    expect(db.migration.schemaVersion).toBe(3);
+
+    const tables = adapter
+      .getAllSync<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'messages_fts%'",
+      )
+      .map((r) => r.name)
+      .sort();
+    expect(tables).toEqual([...MIRROR_TABLES].sort());
+    expect(tables).toHaveLength(11);
+
+    const threadCols = adapter.getAllSync<{ name: string }>("PRAGMA table_info(threads)").map((c) => c.name);
+    expect(threadCols).not.toContain("task_id");
+    expect(threadCols).not.toContain("work_stage");
+
+    // Local user tables survive upgrade losslessly while sync cursor resets for clean rebootstrap.
+    expect(db.getSyncMeta("s-v2")).toMatchObject({ lastSeq: 0, bootstrapAt: null, schemaVersion: 3, etag: null });
+    expect(db.getDraft("s-v2", 3)?.text).toBe("Unsent draft survives upgrade");
+    expect(db.listOutbox("s-v2").map((o) => o.clientId)).toEqual(["cid-1"]);
+    expect(db.getMediaEntry("s-v2", "/uploads/a.png")?.localPath).toBe("media/a.png");
+
+    // Pure Core threads CRUD and generic extension entities_cache both work on v3.
+    db.upsertThreads("s-v2", [
+      {
+        id: 101,
+        handle: "thread-101",
+        title: "Bounded thread",
+        status: "active",
+        statusLabel: "Active",
+        statusSummary: "",
+        surface: "default",
+        threadGroup: "working",
+        threadState: "running",
+        activity: "running",
+        channelId: 3,
+        spaceId: 1,
+        createdAt: "2026-12-26T00:00:00.000Z",
+        updatedAt: "2026-12-26T00:00:00.000Z",
+      },
+    ]);
+    expect(db.getThread("s-v2", 101)?.title).toBe("Bounded thread");
+    expect(db.listThreads("s-v2")).toHaveLength(1);
+    db.deleteThread("s-v2", 101);
+    expect(db.getThread("s-v2", 101)).toBeNull();
+
+    db.upsertEntity("s-v2", { kind: "tasks:item", entityKey: "T-1", roomId: 3, payload: { id: 1, title: "Ext record" } });
+    expect(db.getEntity<{ id: number; title: string }>("s-v2", "tasks:item", "T-1")?.payload).toEqual({
+      id: 1,
+      title: "Ext record",
+    });
+    expect(db.listEntitiesByKind("s-v2", "tasks:item")).toHaveLength(1);
+    db.deleteEntity("s-v2", "tasks:item", "T-1");
+    expect(db.getEntity("s-v2", "tasks:item", "T-1")).toBeNull();
 
     adapter.closeSync();
   });

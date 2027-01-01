@@ -2,11 +2,6 @@
 
 import type {
   AddGroupMembersRequest,
-  Goal,
-  GoalCompass,
-  GoalLinkWrite,
-  GoalLinks,
-  GoalPatch,
   GroupInfoResponse,
   GroupMemberMutationResponse,
   MentionCandidatesResponse,
@@ -18,7 +13,6 @@ import type {
   RoomUpdateResponse,
   RosterChange,
   ScopeView,
-  SnoozeNudge,
   UpdateGroupMemberRequest,
 } from "@opensecond/api-types";
 import { ApiError } from "../errors";
@@ -55,29 +49,11 @@ export {
   roomStarPath,
 };
 
-/** Structural HTTP surface required by Scope/Channel, Group Info, and Goals Compass client helpers. */
+/** Structural HTTP surface required by Scope/Channel and Group Info client helpers. */
 export type ScopesHttp = Pick<OpenSecondHttp, "get" | "post" | "put" | "patch" | "delete">;
 
 /** User-facing message returned when an older server lacks Channels/Scopes routes. */
 export const SCOPES_UNSUPPORTED = "This server doesn't have Channels yet. Update OpenSecond on your computer to use them.";
-
-/** Route for reading the Goals Compass (`GET /api/goals/compass`). */
-export const GOALS_COMPASS_PATH = "/api/goals/compass";
-
-/** Path helper for `PATCH /api/goals/{id}`. */
-export function goalPath(id: number): string {
-  return `/api/goals/${encodeURIComponent(String(id))}`;
-}
-
-/** Path helper for `GET` / `PUT` / `POST` / `DELETE /api/goals/{id}/links`. */
-export function goalLinksPath(id: number): string {
-  return `${goalPath(id)}/links`;
-}
-
-/** Path helper for `POST /api/goals/{id}/nudge/snooze`. */
-export function goalNudgeSnoozePath(id: number): string {
-  return `${goalPath(id)}/nudge/snooze`;
-}
 
 /** Returns `true` when an error indicates an older server lacking a Channels/Scopes route (405 or generic 404). */
 export function isUnsupportedScopeError(error: unknown): boolean {
@@ -95,7 +71,7 @@ async function scoped<T>(request: Promise<T>): Promise<T> {
   }
 }
 
-/** Creates a typed client facade bound to `http` covering Scopes/Channels, Group Info, and Goals Compass endpoints. */
+/** Creates a typed client facade bound to `http` covering Scopes/Channels and Group Info endpoints. */
 export function createScopesClient(http: ScopesHttp) {
   return {
     /** POST /api/channels: creates a public or private Channel with its first Agents. */
@@ -146,23 +122,6 @@ export function createScopesClient(http: ScopesHttp) {
         ),
       );
     },
-    /** GET /api/goals/compass: reads the ranked Goals Compass with links, momentum, and drift nudges. */
-    getGoalsCompass: (signal?: AbortSignal): Promise<GoalCompass> =>
-      http.get<GoalCompass>(GOALS_COMPASS_PATH, undefined, signal ? { signal } : undefined),
-    /** PATCH /api/goals/{id}: updates a goal's title, rank, deadline, or snooze. */
-    patchGoal: (id: number, patch: GoalPatch): Promise<Goal> => http.patch<Goal>(goalPath(id), patch),
-    /** GET /api/goals/{id}/links: reads a goal's linked Spaces, Channels, and task subtrees. */
-    getGoalLinks: (id: number, signal?: AbortSignal): Promise<GoalLinks> =>
-      http.get<GoalLinks>(goalLinksPath(id), undefined, signal ? { signal } : undefined),
-    /** PUT /api/goals/{id}/links: replaces all links for a goal. */
-    putGoalLinks: (id: number, links: GoalLinkWrite[]): Promise<GoalLinks> => http.put<GoalLinks>(goalLinksPath(id), { links }),
-    /** POST /api/goals/{id}/links: adds a link to a goal. */
-    addGoalLink: (id: number, link: GoalLinkWrite): Promise<GoalLinks> => http.post<GoalLinks>(goalLinksPath(id), link),
-    /** DELETE /api/goals/{id}/links: removes a goal link identified via query parameters. */
-    deleteGoalLink: (id: number, link: GoalLinkWrite): Promise<GoalLinks> =>
-      http.delete<GoalLinks>(goalLinksPath(id), { query: { targetKind: link.targetKind, targetId: link.targetId } }),
-    /** POST /api/goals/{id}/nudge/snooze: snoozes a goal's drift nudges. */
-    snoozeGoalNudge: (id: number, body?: SnoozeNudge): Promise<Goal> => http.post<Goal>(goalNudgeSnoozePath(id), body ?? {}),
   };
 }
 

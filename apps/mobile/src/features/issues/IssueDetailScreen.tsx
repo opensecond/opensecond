@@ -1,11 +1,6 @@
 // License: PolyForm-Noncommercial-1.0.0
 
-import {
-  PR5_BOARD_STAGES,
-  PR5_STAGE_LABELS,
-  type Pr5AmberBoxButton,
-  type Pr5FinishLinePartView,
-} from "@opensecond/client-sync/workItemPresentation";
+import { PR5_BOARD_STAGES, PR5_STAGE_LABELS, type Pr5AmberBoxButton, type Pr5FinishLinePartView } from "@opensecond/ext-tasks/work-items";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";

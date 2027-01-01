@@ -75,7 +75,6 @@ import {
   type LocalOpsReportEntry,
   type OpsReportOutboxPayload,
   type OutboxExecutionResult,
-  type OutboxKind,
   type PatchRoomOutboxPayload,
   type SeenOutboxPayload,
   type SendMessageOutboxPayload,
@@ -101,7 +100,7 @@ export interface SyncPendingMessage {
   note: string | null;
   /** Not sent: a tap sends it again. */
   failed: boolean;
-  /** Sent from a Task's or Thread's Scope (kept with a retry). */
+  /** Sent from a Thread's Scope (kept with a retry). */
   isThread?: boolean;
 }
 
@@ -164,7 +163,6 @@ export interface SyncQueryBridge {
   setAgents?(agents: AgentRow[]): void;
   setAgentInfo?(agentId: string, info: AgentInfoResponse): void;
   setGroupInfo?(roomId: number, info: GroupInfoResponse): void;
-  invalidateWorkItem?(threadId: number): void;
 }
 
 export interface SyncPushPreHydrationResult {
@@ -1103,7 +1101,6 @@ export function createSyncEngine<TPushResult extends SyncPushPreHydrationResult 
             mirror.saveThreadDetail(serverId, event.threadId, event.thread, null, ts);
           }
         }
-        queryBridge?.invalidateWorkItem?.(event.threadId);
         break;
       }
       case "approval_updated": {
@@ -1213,7 +1210,7 @@ export function createSyncEngine<TPushResult extends SyncPushPreHydrationResult 
       if (customHandler) {
         return customHandler(serverId, item);
       }
-      const kind = item.kind as OutboxKind;
+      const kind = item.kind;
       switch (kind) {
         case "send_message": {
           const payload = JSON.parse(item.payloadJson) as SendMessageOutboxPayload & { clientId?: string };
@@ -1371,10 +1368,10 @@ export function createSyncEngine<TPushResult extends SyncPushPreHydrationResult 
           return { opsReportResponse: res };
         }
         case "create_note":
-        case "create_task":
         case "diary_save":
         case "pin_message":
-        case "decide_approval": {
+        case "decide_approval":
+        default: {
           throw new ApiError(501, `Outbox mutation kind '${kind}' executor is unavailable`);
         }
       }

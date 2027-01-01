@@ -7,7 +7,7 @@ import {
   type DecisionWeightFilter,
   type NeedsHorizon,
   type RiskTier,
-} from "@opensecond/client-sync/needsViewModel";
+} from "@opensecond/ext-tasks/needs";
 import type { Approval, ConnectionAlert, ConnectionView, Decision, Issue, NeedKind, Project, WorkRow } from "@/api/types.ts";
 import { formatCurrency, todayIsoDay } from "@/features/phase3Data.ts";
 import { dayDiffFromToday } from "./needsGrouping.ts";

@@ -1,4 +1,11 @@
-import { createWorkItemsClient, isWorkItemRefusalError, WORK_ITEM_ERROR_CODES, type WorkItemsClient } from "@opensecond/client-api";
+import { createScheduledClient, type ScheduledClient } from "@opensecond/client-api/endpoints/scheduled";
+import {
+  adaptClientHttpToTasksHttp,
+  createWorkItemsEndpoints,
+  isWorkItemRefusalError,
+  WORK_ITEM_ERROR_CODES,
+  type WorkItemsClient,
+} from "@opensecond/ext-tasks/api";
 import { agentProviderEndpoints } from "./endpoints/agentProvider";
 import { agentEndpoints } from "./endpoints/agents";
 import { approvalEndpoints } from "./endpoints/approvals";
@@ -45,7 +52,8 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     files: fileEndpoints(http),
     tasks: taskEndpoints(http),
     issues: issueEndpoints(http),
-    workItems: createWorkItemsClient(http),
+    workItems: createWorkItemsEndpoints(adaptClientHttpToTasksHttp(http)),
+    scheduled: createScheduledClient(http),
     threads: threadEndpoints(http),
     taskViews: taskViewEndpoints(http),
     settings: settingsEndpoints(http),
@@ -107,7 +115,7 @@ export { ApiError, StorageError, errorCodeOf, failureKindOf, type ApiErrorOption
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, SPACES_CREATE_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
 export { isUnsupportedThreadRoute } from "./endpoints/threads";
-export { isWorkItemRefusalError, WORK_ITEM_ERROR_CODES, type WorkItemsClient };
+export { isWorkItemRefusalError, WORK_ITEM_ERROR_CODES, type ScheduledClient, type WorkItemsClient };
 export {
   CELLULAR_UPLOAD_CHUNK_BYTES,
   CHUNK_UPLOAD_THRESHOLD_BYTES,

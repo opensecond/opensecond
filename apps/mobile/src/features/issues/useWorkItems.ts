@@ -4,6 +4,8 @@ import {
   buildWorkItemMetaIndex,
   computePr5BoardCounts,
   DEFAULT_DONE_WINDOW_DAYS,
+  findWorkItems,
+  projectIssuesBoard,
   projectLegacyOlderIssuesFallback,
   projectPr5BoardCard,
   projectPr5IssueDetail,
@@ -13,8 +15,8 @@ import {
   type Pr5IssueDetailView,
   type Pr5NeedsBannerItem,
   type Pr5OlderIssueRowView,
-} from "@opensecond/client-sync/workItemPresentation";
-import { findWorkItems, projectIssuesBoard, type ProjectedIssuesBoard } from "@opensecond/client-sync/workItemSelectors";
+  type ProjectedIssuesBoard,
+} from "@opensecond/ext-tasks/work-items";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
@@ -32,10 +34,17 @@ import {
   type WorkItemDetail,
   type WorkStatus,
 } from "@/api";
-import { api, mirrorDb, syncEngine } from "@/services";
+import type { MirrorThreadRecord } from "@/mirror";
+import { api, syncEngine, tasksMirror } from "@/services";
 import { useMirror } from "@/state/hooks";
 import { useOpenSecondState } from "@/state/queries";
 import { queryKeys } from "@/state/query";
+
+function toThreadSummaries(records: readonly (MirrorThreadRecord | ThreadSummary)[]): ThreadSummary[] {
+  return records.map((entry) =>
+    "summary" in entry && typeof entry.summary === "object" && entry.summary !== null ? entry.summary : (entry as ThreadSummary),
+  );
+}
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error && err.message.trim()) return err.message;
@@ -66,7 +75,8 @@ export interface UseIssuesBoardResult {
  * then refreshes via `GET /api/issues/board?doneWindowDays=14` + `GET /api/threads`.
  */
 export function useIssuesBoard(spaceId: number | null | undefined, hostRoomId: number): UseIssuesBoardResult {
-  const mirrorThreads = useMirror((s) => s.threads);
+  const mirrorThreadRecords = useMirror((s) => s.threads);
+  const mirrorThreads = useMemo(() => toThreadSummaries(mirrorThreadRecords), [mirrorThreadRecords]);
   const stateQuery = useOpenSecondState(hostRoomId);
 
   const query = useQuery({
@@ -167,7 +177,7 @@ export interface UseWorkItemDetailResult {
   refetch: () => void;
 }
 
-/** Offline-first PR 5 finish-line detail hook hydrated from `mirrorDb.getWorkItemDetail` + `GET /api/threads/{id}`. */
+/** Offline-first PR 5 finish-line detail hook hydrated from `tasksMirror.getWorkItemDetail` + `GET /api/threads/{id}`. */
 export function useWorkItemDetail(threadId: number): UseWorkItemDetailResult {
   const activeServerId = useMirror((s) => s.serverId);
   const stateQuery = useOpenSecondState(threadId);
@@ -175,8 +185,8 @@ export function useWorkItemDetail(threadId: number): UseWorkItemDetailResult {
 
   const cachedDetail = useMemo<WorkItemDetail | null>(() => {
     const sid = activeServerId ?? syncEngine?.getActiveServerId?.();
-    if (!sid || !mirrorDb?.getWorkItemDetail) return null;
-    return mirrorDb.getWorkItemDetail(sid, threadId) ?? null;
+    if (!sid || !tasksMirror?.getWorkItemDetail) return null;
+    return tasksMirror.getWorkItemDetail(sid, threadId) ?? null;
   }, [activeServerId, threadId]);
 
   const query = useQuery({
@@ -186,6 +196,9 @@ export function useWorkItemDetail(threadId: number): UseWorkItemDetailResult {
       const sid = syncEngine?.getActiveServerId?.();
       if (sid && syncEngine.ingestThreadDetail) {
         syncEngine.ingestThreadDetail(sid, res, null);
+      }
+      if (sid && res.workItemDetail && tasksMirror?.saveWorkItemDetail) {
+        tasksMirror.saveWorkItemDetail(sid, res.workItemDetail, null);
       }
       return res;
     },
@@ -229,7 +242,8 @@ export function useOlderIssuesSearch(
   rows: Pr5OlderIssueRowView[];
   isLoading: boolean;
 } {
-  const mirrorThreads = useMirror((s) => s.threads);
+  const mirrorThreadRecords = useMirror((s) => s.threads);
+  const mirrorThreads = useMemo(() => toThreadSummaries(mirrorThreadRecords), [mirrorThreadRecords]);
   const stateQuery = useOpenSecondState(1);
   const trimmed = queryText.trim();
   const [debouncedQuery, setDebouncedQuery] = useState(trimmed);

@@ -180,8 +180,9 @@ vi.mock("@/services", () => ({
       list: vi.fn(),
     },
   },
-  mirrorDb: {
+  tasksMirror: {
     getWorkItemDetail: () => null,
+    saveWorkItemDetail: vi.fn(),
   },
   syncEngine: {
     getActiveServerId: () => null,

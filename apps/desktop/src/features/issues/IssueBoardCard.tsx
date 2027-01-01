@@ -1,6 +1,6 @@
 // License: PolyForm-Noncommercial-1.0.0
 
-import type { Pr5BoardCardView } from "@opensecond/client-sync/workItemPresentation";
+import type { Pr5BoardCardView } from "@opensecond/ext-tasks/work-items";
 import { CastTile, cn } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { WorkItemGlyph } from "./WorkItemGlyph.tsx";
