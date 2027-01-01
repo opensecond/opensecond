@@ -69,7 +69,7 @@ export const FILES_CHUNK_STATUS_TIMEOUT_MS = 15_000;
 /** Timeout used for audio transcription requests. */
 export const FILES_TRANSCRIBE_TIMEOUT_MS = 60_000;
 
-/** Timeout used for downloading stored uploads or artifacts. */
+/** Timeout used for downloading stored uploads. */
 export const FILES_DOWNLOAD_TIMEOUT_MS = 60_000;
 
 /** Path helper for `GET /api/uploads/chunks/{upload_id}`. */
@@ -80,16 +80,6 @@ export function uploadChunkStatusPath(uploadId: string): string {
 /** Path helper for `GET /uploads/{path}`. */
 export function uploadedFilePath(storedName: string): string {
   return `${FILES_PATH_PREFIX}${encodeURIComponent(storedName)}`;
-}
-
-/** Path helper for `GET /api/artifacts/{id}`. */
-export function artifactPath(id: number): string {
-  return `/api/artifacts/${encodeURIComponent(String(id))}`;
-}
-
-/** Path helper for `GET /api/artifacts/{id}/thumb`. */
-export function artifactThumbPath(id: number): string {
-  return `${artifactPath(id)}/thumb`;
 }
 
 function toBodyInit(data: Uint8Array | ArrayBuffer | Blob): BodyInit {
@@ -125,7 +115,7 @@ async function ensureOk(response: Response): Promise<Response> {
   throw new ApiError(response.status, reasonOf(body) ?? `HTTP ${response.status}`, body);
 }
 
-/** Creates a typed client facade bound to `http` covering uploads, resumable chunks, transcription, artifacts, and stored files. */
+/** Creates a typed client facade bound to `http` covering uploads, resumable chunks, transcription, and stored files. */
 export function createFilesClient(http: FilesHttp) {
   const unsupportedChunkOrigins = new Set<string>();
 
@@ -234,7 +224,7 @@ export function createFilesClient(http: FilesHttp) {
       });
       return reply?.text ?? "";
     },
-    /** Fetches raw bytes for a server file or artifact path, optionally passing resize query parameters. */
+    /** Fetches raw bytes for a server file path, optionally passing resize query parameters. */
     fetchBytes: async (path: string, options?: FileDownloadOptions): Promise<ArrayBuffer> => {
       const response = await http.send(path, {
         method: "GET",
@@ -245,7 +235,7 @@ export function createFilesClient(http: FilesHttp) {
       await ensureOk(response);
       return response.arrayBuffer();
     },
-    /** Fetches UTF-8 text content for a server file or artifact path. */
+    /** Fetches UTF-8 text content for a server file path. */
     fetchText: async (path: string, signal?: AbortSignal): Promise<string> => {
       const response = await http.send(path, {
         method: "GET",

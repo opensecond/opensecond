@@ -6,7 +6,7 @@ import {
   PR5_STAGE_LABELS,
   type Pr5BoardCardView,
   type Pr5BoardStage,
-} from "@opensecond/client-sync/workItemPresentation";
+} from "@opensecond/ext-tasks/work-items";
 import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useTheme } from "@/theme";

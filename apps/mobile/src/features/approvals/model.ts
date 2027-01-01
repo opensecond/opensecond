@@ -1,4 +1,4 @@
-import { formatDecisionFailureReason, isPendingApprovalState } from "@opensecond/client-sync/needsViewModel";
+import { formatDecisionFailureReason, isPendingApprovalState } from "@opensecond/ext-tasks/needs";
 import type { ActionKind, AgentRow, Approval, ApprovalFile, ApprovalState, OpenSecondState } from "@/api";
 import { fileSize } from "@/format/size";
 

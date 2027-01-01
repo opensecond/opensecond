@@ -13,6 +13,7 @@ import type {
 import type { DesktopRoute } from "@/app/routes.ts";
 import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
 import { hasActiveRun, hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
+import { useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 
 const EMPTY_ISSUES: readonly Issue[] = [];
@@ -349,7 +350,7 @@ export function useLiveWorkInput(): LiveWorkInput {
   const executions = useWorkspace((s) => s.state?.executions ?? null);
   const rooms = useWorkspace((s) => s.state?.rooms ?? EMPTY_ROOMS);
   const taskThreads = useWorkspace((s) => s.state?.taskThreads ?? EMPTY_THREADS);
-  const taskLiveById = useWorkspace((s) => s.taskLiveById);
+  const taskLiveById = useTasksState((s) => s.taskLiveById);
   const mainName = useWorkspace((s) => s.state?.emberName?.name?.trim() || "Main");
   return useMemo(
     () => ({ issues, sessions: [...sessions, ...mySessions], executions, rooms, taskThreads, taskLiveById, mainName }),

@@ -9,6 +9,7 @@ import { desktopPerf } from "@/state/clientPerf.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { listSidebarRooms } from "./sidebarRooms.ts";
 import type { RecallDemo, RecallDemoRow } from "./spotlightRecallDemo.ts";
 import "./spotlight.css";
@@ -224,7 +225,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         icon: <Icon name="plus" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
         run: () => {
           close();
-          store.getState().openTaskLauncher({ mode: "create" });
+          tasksStateStore.getState().openTaskLauncher({ mode: "create" });
         },
       },
       {
@@ -235,7 +236,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         icon: <Icon name="laptop" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
         run: () => {
           close();
-          store.getState().openTaskLauncher({ mode: "run" });
+          tasksStateStore.getState().openTaskLauncher({ mode: "run" });
         },
       },
       {

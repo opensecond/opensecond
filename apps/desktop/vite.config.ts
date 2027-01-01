@@ -207,7 +207,7 @@ export default defineConfig({
       output: {
         // Fold tiny chunks for gzip efficiency without folding lazy dialogs and secondary views back into the entry
         // chunk, and skip hoisting a lazy chunk's transitive imports into the entry.
-        experimentalMinChunkSize: 16_000,
+        experimentalMinChunkSize: 22_000,
         hoistTransitiveImports: false,
         onlyExplicitManualChunks: true,
         manualChunks(id) {
@@ -301,7 +301,10 @@ export default defineConfig({
             /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui|runtimeExtensions|messageBlocks|contributions)\.ts$/.test(
               id,
             ) ||
-            /[\\/]@opensecond[\\/]ext-[^\\/]+[\\/]dist[\\/][^\\/]+\.js$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]tasks[\\/]bindTasksState\.ts$/.test(id) ||
+            /[\\/]src[\\/]api[\\/]client[\\/]tasksApiRuntime\.ts$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]api(?:[\\/][^\\/]+)?\.js$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-(?!tasks[\\/]dist[\\/](?:work-items|needs|model|mirror))[^\\/]+[\\/]dist[\\/][^\\/]+\.js$/.test(id) ||
             /[\\/]packages[\\/]ext-[^\\/]+[\\/]src[\\/][^\\/]+\.ts$/.test(id)
           ) {
             return "desktop-kernel-lazy";

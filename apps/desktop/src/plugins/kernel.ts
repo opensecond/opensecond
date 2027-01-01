@@ -83,6 +83,8 @@ import {
 import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
 import { desktopPerceiveSummaryStore } from "./perceive/perceiveSummaryCache.ts";
 import type { PluginSlotComponentProps } from "./registry.ts";
+import { bindTasksStateToWorkspace } from "./tasks/bindTasksState.ts";
+import { resetTasksState } from "./tasks/tasksStateStore.ts";
 
 /** Shared singleton backing Wake settings and `@opensecond/ext-wake` live refreshes. */
 export const desktopWakeSummaryStore: WakeSummaryStore = createWakeSummaryStore();
@@ -661,7 +663,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   if (!hasPlugin(COMPACT_PLUGIN_ID)) {
     const manifest = lazyExtensionManifest(createCompactManifest, ["onSlot:settings_panel", "onEvent:compact.*"]);
     kernel.registerLazyPlugin(manifest, async () => {
-      const { createCompactExtension } = await import("@opensecond/ext-compact");
+      const { createCompactExtension } = await import("@opensecond/ext-compact/plugin");
       return createCompactExtension<DesktopSlotComponent>({
         manifest,
         getHttp: () => resolveKernelHttp(kernel),
@@ -676,7 +678,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
       "onEvent:onboarding.*",
     ]);
     kernel.registerLazyPlugin(manifest, async () => {
-      const { createOnboardingExtension } = await import("@opensecond/ext-onboarding");
+      const { createOnboardingExtension } = await import("@opensecond/ext-onboarding/plugin");
       return createOnboardingExtension<DesktopSlotComponent>({
         manifest,
         getHttp: () => resolveKernelHttp(kernel),
@@ -687,7 +689,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   if (!hasPlugin(ROUTINES_PLUGIN_ID)) {
     const manifest = lazyExtensionManifest(createRoutinesManifest, ["onSlot:settings_panel", "onEvent:routines.*"]);
     kernel.registerLazyPlugin(manifest, async () => {
-      const { createRoutinesExtension } = await import("@opensecond/ext-routines");
+      const { createRoutinesExtension } = await import("@opensecond/ext-routines/plugin");
       return createRoutinesExtension<DesktopSlotComponent>({
         manifest,
         getHttp: () => resolveKernelHttp(kernel),
@@ -698,7 +700,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   if (!hasPlugin(TASKS_PLUGIN_ID)) {
     const manifest = lazyExtensionManifest(createTasksManifest, ["onSlot:sidebar_section", "onSlot:settings_panel", "onEvent:tasks.*"]);
     kernel.registerLazyPlugin(manifest, async () => {
-      const { createTasksExtension } = await import("@opensecond/ext-tasks");
+      const { createTasksExtension } = await import("@opensecond/ext-tasks/plugin");
       return createTasksExtension<DesktopSlotComponent>({
         manifest,
         getHttp: () => resolveKernelHttp(kernel),
@@ -709,7 +711,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   if (!hasPlugin(THEME_PLUGIN_ID)) {
     const manifest = lazyExtensionManifest(createThemeManifest, ["onSlot:settings_panel", "onEvent:theme.*"]);
     kernel.registerLazyPlugin(manifest, async () => {
-      const { createThemeExtension } = await import("@opensecond/ext-theme");
+      const { createThemeExtension } = await import("@opensecond/ext-theme/plugin");
       return createThemeExtension<DesktopSlotComponent>({
         manifest,
         getHttp: () => resolveKernelHttp(kernel),
@@ -811,6 +813,7 @@ export function resetDesktopKernelForTests(options: CreateDesktopKernelOptions =
   desktopWakeSummaryStore.reset();
   desktopJisrStatusStore.reset();
   desktopDarkSummaryStore.reset();
+  resetTasksState();
   desktopKernel = createDesktopKernel(options);
   activateDesktopKernelRef(desktopKernel);
   return desktopKernel;
@@ -886,6 +889,7 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
   }
 
   const unmarkBound = markDesktopKernelBoundStore(store);
+  const unbindTasksState = bindTasksStateToWorkspace(store);
 
   const emit = (event: ClientLifecycleEvent): void => {
     dispatch(event).catch((cause: unknown) => {
@@ -1037,6 +1041,7 @@ export function bindDesktopKernelLifecycle(store: StoreApi<WorkspaceState>, opti
   return () => {
     disposed = true;
     abortRuntimeSync();
+    unbindTasksState();
     unmarkBound();
     unsubStore();
     win?.removeEventListener("online", onOnline);

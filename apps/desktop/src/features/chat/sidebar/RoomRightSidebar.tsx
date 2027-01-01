@@ -16,6 +16,7 @@ import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts
 import { isDirectDmRoom, roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspaceSpaces } from "@/features/shell/spaces.ts";
 import { isIssuesChannel } from "@/features/issues/issuesChannel.ts";
+import { useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ContextTabView } from "./ContextTabView.tsx";
 import { demoThreadsForRoom } from "./demoData.ts";
@@ -64,7 +65,7 @@ function useRoomCollectedThreads(
   edits?: ReturnType<typeof useRoomPreviewEdits>,
 ) {
   const state = useWorkspace((s) => s.state);
-  const taskLiveById = useWorkspace((s) => s.taskLiveById);
+  const taskLiveById = useTasksState((s) => s.taskLiveById);
   const roomMessages = useWorkspace((s) => s.roomMessages[roomId]);
   const threads = useMemo(
     () =>
@@ -136,7 +137,7 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const [canonicalThreads, setCanonicalThreads] = useState<ThreadSummary[] | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [scopeOverride, setScopeOverride] = useState<"room" | "issues" | null>(null);
-  const taskLiveById = useWorkspace((s) => s.taskLiveById);
+  const taskLiveById = useTasksState((s) => s.taskLiveById);
   const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
 
   const isPreview = connectionMode === "preview";

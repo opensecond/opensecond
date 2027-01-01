@@ -1,15 +1,13 @@
 import { ApiError } from "@/api/client.ts";
 import type { SpaceView } from "@/api/types.ts";
-import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
-import { persistWorkspaceSnapshot } from "../offlineCache.ts";
 import { MAX_PLUGIN_EVENTS } from "./helpers.ts";
 import type { WorkspaceGet, WorkspaceRuntime, WorkspaceSet, WorkspaceState, WorkspaceSyncController } from "./types.ts";
 
 type DomainsSlice = Pick<
   WorkspaceState,
-  | "applyTaskLiveEvent"
   | "refreshPlugins"
   | "applyPluginEvent"
+  | "notifyRoom"
   | "setOnboardingState"
   | "setSpaces"
   | "setActiveSpaceId"
@@ -18,7 +16,6 @@ type DomainsSlice = Pick<
   | "updateSpace"
   | "deleteSpace"
   | "refreshConnections"
-  | "bumpGoalsVersion"
   | "applyOnboardingChanged"
 >;
 
@@ -29,31 +26,6 @@ export function createDomainsSlice(
   sync: WorkspaceSyncController,
 ): DomainsSlice {
   return {
-    applyTaskLiveEvent: (event) => {
-      set((s) => {
-        const nextById = { ...s.taskLiveById, [event.taskId]: event };
-        const issues = s.state?.issues;
-        if (!issues || !s.state) {
-          return { taskLiveById: nextById, taskLiveSeq: s.taskLiveSeq + 1 };
-        }
-        const idx = issues.findIndex((iss) => iss.id === event.taskId);
-        if (idx === -1) {
-          return { taskLiveById: nextById, taskLiveSeq: s.taskLiveSeq + 1 };
-        }
-        const nextIssues = [...issues];
-        nextIssues[idx] = applyTaskLiveOverlay(issues[idx]!, event);
-        return {
-          taskLiveById: nextById,
-          taskLiveSeq: s.taskLiveSeq + 1,
-          state: { ...s.state, issues: nextIssues },
-        };
-      });
-      const next = get();
-      if (next.connectionMode !== "preview" && next.primaryUrl && next.state) {
-        persistWorkspaceSnapshot(next.primaryUrl, next.state.room, next.state);
-      }
-    },
-
     refreshPlugins: async () => {
       if (!rt.client || get().connectionMode === "preview") return;
       const page = await rt.client.getPlugins();
@@ -67,6 +39,10 @@ export function createDomainsSlice(
           pluginEvents: next.length > MAX_PLUGIN_EVENTS ? next.slice(next.length - MAX_PLUGIN_EVENTS) : next,
         };
       });
+    },
+
+    notifyRoom: (opts) => {
+      sync.notifyRoomOs(opts);
     },
 
     setOnboardingState: (onboardingState) => set({ onboardingState }),
@@ -184,8 +160,6 @@ export function createDomainsSlice(
         return get().connectionsCache;
       }
     },
-
-    bumpGoalsVersion: () => set((s) => ({ goalsVersion: s.goalsVersion + 1 })),
 
     applyOnboardingChanged: (event) => {
       set((s) => ({

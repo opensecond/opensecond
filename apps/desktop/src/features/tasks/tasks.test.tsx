@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CircularProgressRing, ThemeProvider, ToastProvider, ringFraction } from "@/design-system/index.ts";
 import { PREVIEW_AREAS, PREVIEW_ISSUES, PREVIEW_TASK_PAGES, PREVIEW_TASK_VIEWS } from "@/features/phase3Data.ts";
+import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { buildPreviewState } from "@/state/previewFixtures.ts";
@@ -24,6 +25,7 @@ import { isTraceMoment, threadState } from "./threadState.ts";
 
 afterEach(() => {
   cleanup();
+  resetTasksState();
   vi.unstubAllGlobals();
 });
 
@@ -249,10 +251,10 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
       </>,
       store,
     );
-    store.getState().openTaskLauncher({ mode: "create" });
+    tasksStateStore.getState().openTaskLauncher({ mode: "create" });
     await waitFor(() => expect(store.getState().route).toEqual({ kind: "tasks" }));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Add a personal task")));
-    expect(store.getState().taskLauncher).toBeNull();
+    expect(tasksStateStore.getState().taskLauncher).toBeNull();
   });
 
   it("keeps the assistant's tasks out of Tasks even as they start, while the live pill picks them up", async () => {
@@ -286,14 +288,17 @@ describe("Task creation assignment, immediate kickoff, live Working SSE & idle d
     expect(screen.queryByTestId("personal-task-960")).not.toBeInTheDocument();
     expect(screen.queryByTestId("live-agent-pill")).not.toBeInTheDocument();
 
-    store.getState().applyTaskLiveEvent({
-      taskId: 960,
-      status: "working",
-      state: "running",
-      doing: "Running cargo test",
-      planStep: "Verify SSE badge",
-      updatedAt: "2026-12-06T00:02:00Z",
-    });
+    tasksStateStore.getState().applyTaskLiveEvent(
+      {
+        taskId: 960,
+        status: "working",
+        state: "running",
+        doing: "Running cargo test",
+        planStep: "Verify SSE badge",
+        updatedAt: "2026-12-06T00:02:00Z",
+      },
+      store,
+    );
     const pill = await screen.findByTestId("live-agent-pill");
     expect(pill).toHaveTextContent("1 working · Verify SSE badge");
     // The pill stays inside the sidebar: a full-width wrapper, a clipped button, a label that shrinks and ends in "…".

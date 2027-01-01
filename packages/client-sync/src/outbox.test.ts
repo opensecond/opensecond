@@ -9,7 +9,6 @@ import {
   createOutboxProcessor,
   generateClientId,
   type CreateNoteMutationPayload,
-  type CreateTaskMutationPayload,
   type DecideApprovalMutationPayload,
   type DiarySaveMutationPayload,
   type PinMessageMutationPayload,
@@ -242,8 +241,8 @@ describe("outbox processor", () => {
     const notePayload: CreateNoteMutationPayload = { text: "Draft note", title: "Idea", createdAt: "2026-12-28T00:00:00Z" };
     const noteId = outbox.enqueueMutation(sid, "create_note", notePayload, { clientId: "note-1" });
     clock += 10;
-    const taskPayload: CreateTaskMutationPayload = { title: "Ship Wave 1D", roomId: 12, createdAt: "2026-12-28T00:01:00Z" };
-    const taskId = outbox.enqueueMutation(sid, "create_task", taskPayload, { clientId: "task-1", roomId: 12 });
+    const customPayload = { title: "Ship extension mutation", roomId: 12, createdAt: "2026-12-28T00:01:00Z" };
+    const customId = outbox.enqueueMutation(sid, "ext:custom:create", customPayload, { clientId: "ext-1", roomId: 12 });
     clock += 10;
     const diaryPayload: DiarySaveMutationPayload = {
       uid: "diary-entry-1",
@@ -272,7 +271,7 @@ describe("outbox processor", () => {
     expect(all.map((entry) => `${entry.kind}:${entry.clientId}`)).toEqual([
       `send_message:${msg.clientId}`,
       `create_note:${noteId}`,
-      `create_task:${taskId}`,
+      `ext:custom:create:${customId}`,
       `diary_save:${diaryId}`,
       `pin_message:${pinId}`,
       `decide_approval:${approvalId}`,
@@ -288,14 +287,17 @@ describe("outbox processor", () => {
       payload: updatedNotePayload,
     });
     expect(all[1]!.createdAt).toBe(1_735_034_400_010);
-    expect(all[2]!.payload).toEqual(taskPayload);
+    expect(all[2]!.payload).toEqual(customPayload);
     expect(all[3]!.payload).toEqual(diaryPayload);
     expect(all[4]!.payload).toEqual(pinPayload);
     expect(all[5]!.payload).toEqual(approvalPayload);
 
     // Kind filtering (single, multi, empty).
     expect(outbox.listPendingMutations(sid, ["pin_message"]).map((e) => e.clientId)).toEqual(["pin-1"]);
-    expect(outbox.listPendingMutations(sid, ["create_task", "decide_approval"]).map((e) => e.clientId)).toEqual(["task-1", "approval-1"]);
+    expect(outbox.listPendingMutations(sid, ["ext:custom:create", "decide_approval"]).map((e) => e.clientId)).toEqual([
+      "ext-1",
+      "approval-1",
+    ]);
     expect(outbox.listPendingMutations(sid, [])).toEqual([]);
 
     // Malformed payload_json safely parses to null without throwing.
@@ -309,7 +311,7 @@ describe("outbox processor", () => {
     expect(executed).toEqual([
       `send_message:${msg.clientId}`,
       "create_note:note-1",
-      "create_task:task-1",
+      "ext:custom:create:ext-1",
       "diary_save:diary-1",
       "pin_message:pin-1",
       "decide_approval:approval-1",
@@ -365,7 +367,7 @@ describe("outbox processor", () => {
     await outbox.drain(sid);
 
     online = false;
-    outbox.enqueueMutation(sid, "create_task", { title: "Pending task" }, { clientId: "pending-task" });
+    outbox.enqueueMutation(sid, "ext:custom:create", { title: "Pending item" }, { clientId: "pending-ext" });
     outbox.enqueueMutation(sid, "diary_save", { uid: "d1", text: "In flight" }, { clientId: "sending-diary" });
     mirror.markOutboxSending(sid, "sending-diary");
     const sent = outbox.enqueueSendMessage(sid, { roomId: 3, text: "Optimistic", files: [], quotes: [] });
@@ -373,7 +375,7 @@ describe("outbox processor", () => {
     // countPendingMutations matches Mobile syncQueue.ts semantics: counts pending + sending, excludes failed & review.
     expect(outbox.countPendingMutations(sid)).toBe(3);
     expect(outbox.countPendingMutations(sid, ["create_note"])).toBe(0);
-    expect(outbox.countPendingMutations(sid, ["create_task", "diary_save"])).toBe(2);
+    expect(outbox.countPendingMutations(sid, ["ext:custom:create", "diary_save"])).toBe(2);
     expect(outbox.countPendingMutations(sid, ["report_ops"])).toBe(0);
     expect(outbox.countPendingMutations(sid, [])).toBe(0);
 
@@ -381,7 +383,7 @@ describe("outbox processor", () => {
     expect(outbox.listPendingMutations(sid).map((e) => `${e.clientId}:${e.status}`)).toEqual([
       "fail-note:failed",
       "review-ops:review",
-      "pending-task:pending",
+      "pending-ext:pending",
       "sending-diary:sending",
       `${sent.clientId}:pending`,
     ]);
@@ -390,7 +392,7 @@ describe("outbox processor", () => {
     expect(outbox.removeMutation(sid, "does-not-exist")).toBe(false);
     expect(changedCalls).toBe(callsBeforeRemove);
 
-    expect(outbox.removeMutation(sid, "pending-task")).toBe(true);
+    expect(outbox.removeMutation(sid, "pending-ext")).toBe(true);
     expect(changedCalls).toBe(callsBeforeRemove + 1);
     expect(outbox.countPendingMutations(sid)).toBe(2);
 
@@ -433,7 +435,7 @@ describe("outbox processor", () => {
 
     outbox.enqueueMutation(sid, "create_note", { text: "Note 1" }, { clientId: "n1" });
     clock += 10;
-    outbox.enqueueMutation(sid, "create_task", { title: "Task 1" }, { clientId: "t1" });
+    outbox.enqueueMutation(sid, "ext:custom:create", { title: "Ext 1" }, { clientId: "e1" });
     clock += 10;
     outbox.enqueueMutation(sid, "decide_approval", { approvalId: "ap-1", decision: "deny" }, { clientId: "a1" });
 
@@ -443,7 +445,7 @@ describe("outbox processor", () => {
     expect(outbox.countPendingMutations(sid)).toBe(0);
     expect(outbox.listPendingMutations(sid).map((e) => `${e.clientId}:${e.status}:${e.attempts}`)).toEqual([
       "n1:failed:1",
-      "t1:failed:1",
+      "e1:failed:1",
       "a1:failed:1",
     ]);
     expect(outbox.listPendingMutations(sid)[0]?.lastError).toBe("rejected n1");
@@ -460,14 +462,14 @@ describe("outbox processor", () => {
     expect(changedCalls).toBe(callsBeforeNoop + 1);
     expect(outbox.listPendingMutations(sid)).toMatchObject([
       { clientId: "n1", status: "pending", attempts: 0, nextRetryAt: 0, lastError: null },
-      { clientId: "t1", status: "failed", attempts: 1, lastError: "rejected t1" },
+      { clientId: "e1", status: "failed", attempts: 1, lastError: "rejected e1" },
       { clientId: "a1", status: "pending", attempts: 0, nextRetryAt: 0, lastError: null },
     ]);
 
-    // Online retryAll resets the remaining failed task and flushes everything FIFO.
+    // Online retryAll resets the remaining failed item and flushes everything FIFO.
     online = true;
     await outbox.retryFailedMutations(sid);
-    expect(flushed).toEqual(["create_note:n1", "create_task:t1", "decide_approval:a1"]);
+    expect(flushed).toEqual(["create_note:n1", "ext:custom:create:e1", "decide_approval:a1"]);
     expect(outbox.listPendingMutations(sid)).toEqual([]);
     expect(outbox.countPendingMutations(sid)).toBe(0);
 
@@ -542,7 +544,7 @@ describe("outbox processor", () => {
       clock += 10;
       outbox1.enqueueMutation(sid, "create_note", { text: "Persisted note" }, { clientId: "note-r" });
       clock += 10;
-      outbox1.enqueueMutation(sid, "create_task", { title: "Persisted task", roomId: 21 }, { clientId: "task-r", roomId: 21 });
+      outbox1.enqueueMutation(sid, "ext:custom:create", { title: "Persisted ext", roomId: 21 }, { clientId: "ext-r", roomId: 21 });
       clock += 10;
       outbox1.enqueueMutation(sid, "diary_save", { uid: "u1", text: "Persisted diary" }, { clientId: "diary-r" });
       clock += 10;
@@ -573,7 +575,7 @@ describe("outbox processor", () => {
       expect(outbox2.listPendingMutations(sid).map((e) => `${e.kind}:${e.clientId}:${e.status}`)).toEqual([
         `send_message:${msg.clientId}:pending`,
         "create_note:note-r:sending",
-        "create_task:task-r:pending",
+        "ext:custom:create:ext-r:pending",
         "diary_save:diary-r:pending",
         "pin_message:pin-r:pending",
         "decide_approval:approval-r:pending",
@@ -583,7 +585,7 @@ describe("outbox processor", () => {
       expect(drained).toEqual([
         `send_message:${msg.clientId}`,
         "create_note:note-r",
-        "create_task:task-r",
+        "ext:custom:create:ext-r",
         "diary_save:diary-r",
         "pin_message:pin-r",
         "decide_approval:approval-r",

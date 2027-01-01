@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect } from "react";
+import { tasksStateStore, useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 const RunOnDeviceDialog = lazy(() => import("./RunOnDeviceDialog.tsx").then((m) => ({ default: m.RunOnDeviceDialog })));
@@ -9,7 +10,7 @@ const RunOnDeviceDialog = lazy(() => import("./RunOnDeviceDialog.tsx").then((m) 
  */
 export function TaskLauncherHost() {
   const store = useWorkspaceStoreApi();
-  const launcher = useWorkspace((s) => s.taskLauncher);
+  const launcher = useTasksState((s) => s.taskLauncher);
   const routeKind = useWorkspace((s) => s.route.kind);
   const creating = launcher?.mode === "create";
   useEffect(() => {
@@ -21,7 +22,7 @@ export function TaskLauncherHost() {
       <RunOnDeviceDialog
         open
         onOpenChange={(open) => {
-          if (!open) store.getState().openTaskLauncher(null);
+          if (!open) tasksStateStore.getState().openTaskLauncher(null);
         }}
         taskId={launcher.taskId}
         taskTitle={launcher.title}

@@ -1,76 +1,24 @@
-import { createScopesClient } from "@opensecond/client-api/endpoints/scopes";
-import { createTasksClient } from "@opensecond/client-api/endpoints/tasks";
 import { createThreadsClient } from "@opensecond/client-api/endpoints/threads";
-import type { Issue, TaskPatch, TasksQuery, ThreadDetail } from "../types.ts";
-import { ASSISTANT } from "../wire.ts";
-import { ApiError } from "./errors.ts";
+import type { Issue, TaskPatch, TasksQuery } from "../types.ts";
 import { toOpenSecondHttp } from "./httpAdapter.ts";
+import { loadTasksDomainApi } from "./tasksApiLazy.ts";
+import type { DesktopTasksApi } from "./tasksApiRuntime.ts";
 import type { ApiTransport } from "./transport.ts";
 
-function isUnsupportedThreadRoute(err: unknown): boolean {
-  return err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 501);
-}
-
-function threadDetailToIssue(detail: ThreadDetail, fallbackTaskId: number): Issue {
-  const work = detail.work;
-  return {
-    id: work?.taskId ?? fallbackTaskId,
-    key: work?.key ?? detail.handle,
-    title: detail.title,
-    body: work?.brief ?? null,
-    owner: work?.owner ?? ASSISTANT,
-    status:
-      work?.taskStatus ??
-      (detail.status === "done"
-        ? "done"
-        : detail.status === "needs_you"
-          ? "waiting"
-          : detail.status === "archived"
-            ? "canceled"
-            : "working"),
-    priority: work?.priority ?? 0,
-    size: work?.size ?? null,
-    due: work?.due ?? null,
-    hard: work?.hard ?? false,
-    deadline: work?.deadline ?? null,
-    goal: work?.goal ?? null,
-    pid: work?.project ?? null,
-    today: work?.today ?? false,
-    parkedUntil: work?.parkedUntil ?? null,
-    eta: work?.eta ?? null,
-    model: work?.model ?? null,
-    tracked: work?.tracked ?? false,
-    ultra: work?.ultra ?? false,
-    progress: work?.progress ?? null,
-    total: work?.total ?? null,
-    unit: work?.unit ?? null,
-    action: work?.action ?? null,
-    decision: work?.decision ?? null,
-    plan: work?.plan ?? detail.plan?.summary ?? null,
-    updated: detail.updatedAt,
-    spaceId: detail.spaceId,
-    channelId: detail.channelId,
-    threadRoom: detail.id,
-    artifacts: detail.artifacts ?? [],
-  };
-}
-
 export function createThreadsEndpoints(t: ApiTransport) {
-  const http = toOpenSecondHttp(t);
-  const threads = createThreadsClient(http);
-  const tasks = createTasksClient(http);
-  const scopes = createScopesClient(http);
-
-  async function renameViaThread(id: number, title: string, roomId?: number | null): Promise<Issue> {
-    const ref = roomId != null ? String(roomId) : `task:${id}`;
-    try {
-      const detail = await threads.update(ref, { title });
-      return threadDetailToIssue(detail, id);
-    } catch (err) {
-      if (!isUnsupportedThreadRoute(err)) throw err;
-      return tasks.patch(id, { title });
-    }
-  }
+  const threads = createThreadsClient(toOpenSecondHttp(t));
+  const callTask =
+    <K extends keyof DesktopTasksApi["tasks"]>(key: K) =>
+    async (...args: Parameters<DesktopTasksApi["tasks"][K]>): Promise<Awaited<ReturnType<DesktopTasksApi["tasks"][K]>>> => {
+      const api = await loadTasksDomainApi(t);
+      return (api.tasks[key] as (...a: unknown[]) => unknown)(...args) as Awaited<ReturnType<DesktopTasksApi["tasks"][K]>>;
+    };
+  const callGoal =
+    <K extends keyof DesktopTasksApi["goals"]>(key: K) =>
+    async (...args: Parameters<DesktopTasksApi["goals"][K]>): Promise<Awaited<ReturnType<DesktopTasksApi["goals"][K]>>> => {
+      const api = await loadTasksDomainApi(t);
+      return (api.goals[key] as (...a: unknown[]) => unknown)(...args) as Awaited<ReturnType<DesktopTasksApi["goals"][K]>>;
+    };
 
   return {
     listThreads: threads.list,
@@ -79,38 +27,32 @@ export function createThreadsEndpoints(t: ApiTransport) {
     updateThread: threads.update,
     sendThreadMessage: threads.sendMessage,
     sendNowThread: threads.sendNow,
-    updateThreadWork: threads.updateWork,
+    updateThreadWork: callTask("updateThreadWork"),
     assignThread: threads.assign,
     listThreadDelegations: threads.listDelegations,
     cancelThreadDelegation: threads.cancelDelegation,
 
     listTasks(query: TasksQuery = {}, signal?: AbortSignal): Promise<Issue[]> {
-      return tasks.list({ ...query, q: query.q ?? "" }, signal);
+      return loadTasksDomainApi(t).then((api) => api.tasks.list({ ...query, q: query.q ?? "" }, signal));
     },
-
-    createTask: tasks.create,
-
+    createTask: callTask("create"),
     patchTask(id: number, patch: TaskPatch): Promise<Issue> {
-      if (typeof patch.title === "string" && patch.spaceId === undefined && patch.channelId === undefined) {
-        return renameViaThread(id, patch.title);
-      }
-      return tasks.patch(id, patch);
+      return loadTasksDomainApi(t).then((api) =>
+        typeof patch.title === "string" && patch.spaceId === undefined && patch.channelId === undefined
+          ? api.tasks.rename(id, patch.title)
+          : api.tasks.patch(id, patch),
+      );
     },
-
-    getTask: tasks.get,
-
-    renameTask(id: number, title: string, roomId?: number | null): Promise<Issue> {
-      return renameViaThread(id, title, roomId);
-    },
-
-    messageTask: tasks.sendMessage,
-    getGoalsCompass: scopes.getGoalsCompass,
-    patchGoal: scopes.patchGoal,
-    getGoalLinks: scopes.getGoalLinks,
-    putGoalLinks: scopes.putGoalLinks,
-    addGoalLink: scopes.addGoalLink,
-    deleteGoalLink: scopes.deleteGoalLink,
-    snoozeGoalNudge: scopes.snoozeGoalNudge,
+    getTask: callTask("get"),
+    renameTask: callTask("rename"),
+    messageTask: callTask("sendMessage"),
+    getGoalsCompass: callGoal("getGoalsCompass"),
+    patchGoal: callGoal("patchGoal"),
+    getGoalLinks: callGoal("getGoalLinks"),
+    putGoalLinks: callGoal("putGoalLinks"),
+    addGoalLink: callGoal("addGoalLink"),
+    deleteGoalLink: callGoal("deleteGoalLink"),
+    snoozeGoalNudge: callGoal("snoozeGoalNudge"),
   };
 }
 

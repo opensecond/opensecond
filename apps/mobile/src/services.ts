@@ -28,6 +28,7 @@ import { createDirectory, preferredRelayUrl, type Directory } from "@/account/di
 import { accountConfig } from "@/config/account";
 import { resolveLiteUrl } from "@/config/lite";
 import { hasUnsent } from "@opensecond/ext-diary/model";
+import { createTasksMirrorStore } from "@opensecond/ext-tasks/mirror";
 import { createDiaryStore } from "@/features/diary/store";
 import { createExpoMediaFs } from "@/features/files/expoMediaFs";
 import { createMediaCache } from "@/features/files/mediaCache";
@@ -198,6 +199,7 @@ const expoMediaFs = createExpoMediaFs();
 export const mirrorDb = createMirrorDb(createExpoSqliteAdapter(), {
   onRemoveMediaDir: (hash) => expoMediaFs.deleteDir(expoMediaFs.mediaDirFor(hash)),
 });
+export const tasksMirror = createTasksMirrorStore(mirrorDb);
 export const mediaCache = createMediaCache({ mirror: mirrorDb, fs: expoMediaFs });
 
 export const serverImageLoader = createServerImageLoader({

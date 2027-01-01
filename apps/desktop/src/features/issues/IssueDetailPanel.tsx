@@ -2,17 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { AssignmentRole, CheckKind, ThreadDetail, WorkItemDetail } from "@opensecond/api-types";
-import { isWorkItemRefusalError, WORK_ITEM_ERROR_CODES } from "@opensecond/client-api/workItems";
-import { apiErrorCode } from "@/api/client/errors.ts";
 import {
   buildWorkItemMetaIndex,
+  isWorkItemRefusalError,
   PR5_BOARD_STAGES,
   PR5_STAGE_LABELS,
   projectPr5IssueDetail,
+  WORK_ITEM_ERROR_CODES,
   type Pr5AmberBoxButton,
   type Pr5FinishLinePartView,
   type Pr5ProofRowView,
-} from "@opensecond/client-sync/workItemPresentation";
+} from "@opensecond/ext-tasks/work-items";
+import { apiErrorCode } from "@/api/client/errors.ts";
 import { Button, CastTile, DropdownMenu, Icon, IconButton, Input, cn, useToast, type MenuEntry } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";

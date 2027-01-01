@@ -4,6 +4,7 @@ import { App } from "@/app/App.tsx";
 import { parseDeepLink, PHASE_ROUTE_META, routeKey, routeTitle, type DesktopRoute } from "@/app/routes.ts";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore, readSidebarOpen } from "@/state/workspaceStore.ts";
 import { CANVAS_SHARE_DEFAULT, CANVAS_SHARE_MAX, CANVAS_SHARE_MIN, clampCanvasShare } from "@/features/chat/ReportSplitPane.tsx";
@@ -15,6 +16,7 @@ import type { AgentRow, RoomRow } from "@/api/types.ts";
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetTasksState();
 });
 
 describe("Desktop router & opensecond:// deep links", () => {
@@ -187,7 +189,7 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
     expect(screen.queryByText(/Dark Room/i)).not.toBeInTheDocument();
     fireEvent.change(search, { target: { value: "" } });
     fireEvent.click(screen.getByText("Run on Device"));
-    expect(storeHidden.getState().taskLauncher).toEqual({ mode: "run" });
+    expect(tasksStateStore.getState().taskLauncher).toEqual({ mode: "run" });
     expect(screen.queryByText(/New Session/i)).not.toBeInTheDocument();
     cleanup();
 

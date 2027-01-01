@@ -1,6 +1,6 @@
 // License: PolyForm-Noncommercial-1.0.0
 
-import type { ChatFile, Machine, ThreadDetail } from "@opensecond/api-types";
+import type { ChatFile, Machine } from "@opensecond/api-types";
 import { describe, expect, it, vi } from "vitest";
 import { CHUNK_UPLOAD_THRESHOLD_BYTES, memoryFileSliceSource, type FileSliceSource } from "../chunkedUpload";
 import { ApiError } from "../errors";
@@ -53,8 +53,6 @@ import {
   TRANSCRIBE_PATH,
   UPLOADS_CHUNKS_PATH,
   UPLOADS_PATH,
-  artifactPath,
-  artifactThumbPath,
   createFilesClient,
   uploadChunkStatusPath,
   uploadedFilePath,
@@ -73,16 +71,8 @@ import {
   externalPluginProxyPath,
   type PluginsHttp,
 } from "./plugins";
-import {
-  GOALS_COMPASS_PATH,
-  SCOPES_UNSUPPORTED,
-  createScopesClient,
-  goalLinksPath,
-  goalNudgeSnoozePath,
-  goalPath,
-  isUnsupportedScopeError,
-  type ScopesHttp,
-} from "./scopes";
+import { SCHEDULED_PATH, createScheduledClient, getScheduled, type ScheduledHttp } from "./scheduled";
+import { SCOPES_UNSUPPORTED, createScopesClient, isUnsupportedScopeError, type ScopesHttp } from "./scopes";
 import {
   BUILTIN_AI_PATH,
   BUILTIN_AI_TEST_PATH,
@@ -122,19 +112,6 @@ import {
   createStateClient,
   type StateHttp,
 } from "./state";
-import {
-  SCHEDULED_PATH,
-  TASKS_PARSE_PATH,
-  TASKS_PATH,
-  TASKS_QUERY_PATH,
-  TASKS_REQUEST_TIMEOUT_MS,
-  TASK_VIEWS_PATH,
-  createTasksClient,
-  taskMessagePath,
-  taskPath,
-  taskViewPath,
-  type TasksHttp,
-} from "./tasks";
 
 interface FakeCall {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "SEND" | "JSON" | "GET_ETAG";
@@ -149,7 +126,7 @@ type CombinedFakeHttp = AuthHttp &
   StateHttp &
   DevicesHttp &
   NotesHttp &
-  TasksHttp &
+  ScheduledHttp &
   ScopesHttp &
   PluginsHttp &
   FilesHttp &
@@ -259,16 +236,6 @@ const sampleFile: ChatFile = {
   thumbhash: "hash-abc",
 };
 
-const sampleNormalizedFile = {
-  name: "photo.png",
-  url: "/uploads/photo-1.png",
-  kind: "image",
-  path: "/uploads/photo-1.png",
-  width: 640,
-  height: 480,
-  thumbhash: "hash-abc",
-};
-
 const sampleMachine: Machine = {
   id: "mac-1",
   name: "Studio Mac",
@@ -276,35 +243,6 @@ const sampleMachine: Machine = {
   status: "ok",
   warnings: [],
   sessions: [],
-};
-
-const sampleThreadDetail: ThreadDetail = {
-  id: 42,
-  handle: "thread-42",
-  spaceId: 2,
-  channelId: 5,
-  title: "Updated title",
-  status: "active",
-  statusLabel: "Working",
-  statusSummary: "In progress",
-  activity: "idle",
-  surface: "channel",
-  threadGroup: "working",
-  threadState: "ready",
-  pinned: false,
-  createdAt: "2026-12-28T00:00:00.000Z",
-  updatedAt: "2026-12-28T01:00:00.000Z",
-  work: {
-    taskId: 7,
-    key: "T-7",
-    owner: "owner",
-    taskStatus: "working",
-    priority: 1,
-    hard: false,
-    today: true,
-    tracked: true,
-    ultra: false,
-  },
 };
 
 describe("remaining REST endpoint clients (structural fake http)", () => {
@@ -620,117 +558,28 @@ describe("remaining REST endpoint clients (structural fake http)", () => {
     ]);
   });
 
-  it("tasks client covers task CRUD, thread-first rename/message fallback, query/parse, views, and scheduled items", async () => {
+  it("scheduled client lists scheduled items via facade methods and standalone helper", async () => {
     const controller = new AbortController();
-    let threadStatus: number | null = null;
-    const { http, calls } = makeFakeHttp((call) => {
-      if (call.path === TASKS_PATH && call.method === "GET") return { tasks: [{ id: 7, key: "T-7", title: "Ship" }] };
-      if (call.path === TASK_VIEWS_PATH && call.method === "GET") return { views: [{ id: 1, name: "Inbox" }] };
-      if (call.path.startsWith("/api/threads/")) {
-        if (threadStatus !== null) throw new ApiError(threadStatus, `HTTP ${threadStatus}`);
-        if (call.method === "PATCH") return sampleThreadDetail;
-        if (call.method === "POST") return { ok: true, delivery: "worker", sessionId: "s-1", queued: true };
-      }
-      return { ok: true };
-    });
-    const tasks = createTasksClient(http);
+    const page = { items: [] };
+    const { http, calls } = makeFakeHttp(() => page);
+    const scheduled = createScheduledClient(http);
 
-    expect(
-      await tasks.list(
-        {
-          q: "ship",
-          limit: 25,
-          project: "none",
-          closed: true,
-          archived: true,
-          area: 4,
-          status: ["working", "waiting"],
-          owner: "owner",
-          spaceId: 2,
-          channelId: 5,
-        },
-        controller.signal,
-      ),
-    ).toEqual([{ id: 7, key: "T-7", title: "Ship" }]);
-    await tasks.create({ title: "New", body: "Details", spaceId: 2, channelId: 5 });
-    await tasks.get(7, controller.signal);
-    await tasks.patch(7, { spaceId: 3 });
+    expect(await getScheduled(http)).toEqual(page);
+    expect(await getScheduled(http, controller.signal)).toEqual(page);
+    expect(await scheduled.list()).toEqual(page);
+    expect(await scheduled.list(controller.signal)).toEqual(page);
+    expect(await scheduled.listScheduled(controller.signal)).toEqual(page);
 
-    const renamedViaThread = await tasks.rename(7, "Updated title", 42);
-    expect(renamedViaThread.id).toBe(7);
-    expect(renamedViaThread.threadRoom).toBe(42);
-    expect(renamedViaThread.title).toBe("Updated title");
-
-    const msgViaThread = await tasks.message(7, { text: "Ping", files: [sampleFile] });
-    expect(msgViaThread).toEqual({ ok: true, to: "worker", session: "s-1", queued: true });
-
-    threadStatus = 404;
-    await tasks.rename(7, "Fallback title");
-    await tasks.message(7, { text: "Fallback msg" });
-
-    threadStatus = 400;
-    await expect(tasks.rename(7, "Bad")).rejects.toMatchObject({ status: 400 });
-    await expect(tasks.message(7, { text: "Bad" })).rejects.toMatchObject({ status: 400 });
-
-    await tasks.query({ limit: 10 }, controller.signal);
-    await tasks.parse("urgent today", true, controller.signal);
-    await tasks.parse("urgent today", false, controller.signal);
-    expect(await tasks.listViews(controller.signal)).toEqual([{ id: 1, name: "Inbox" }]);
-    await tasks.createView({ name: "Focus", filter: {} });
-    await tasks.updateView("view/1", { name: "Renamed" });
-    await tasks.deleteView(9);
-    await tasks.listScheduled(controller.signal);
-
-    expect(calls[0]).toEqual({
-      method: "GET",
-      path: TASKS_PATH,
-      query: {
-        q: "ship",
-        limit: 25,
-        project: "none",
-        closed: 1,
-        archived: 1,
-        area: 4,
-        status: "working,waiting",
-        owner: "owner",
-        spaceId: 2,
-        channelId: 5,
-      },
-      options: { signal: controller.signal },
-    });
-    expect(calls[4]).toEqual({ method: "PATCH", path: "/api/threads/42", body: { title: "Updated title" }, options: undefined });
-    expect(calls[5]).toEqual({
-      method: "POST",
-      path: "/api/threads/task%3A7/messages",
-      body: { text: "Ping", files: [sampleNormalizedFile] },
-      options: { timeoutMs: TASKS_REQUEST_TIMEOUT_MS },
-    });
-    expect(calls[7]).toEqual({ method: "PATCH", path: "/api/tasks/7", body: { title: "Fallback title" }, options: undefined });
-    expect(calls[9]).toEqual({
-      method: "POST",
-      path: "/api/tasks/7/message",
-      body: { text: "Fallback msg", files: [] },
-      options: { timeoutMs: TASKS_REQUEST_TIMEOUT_MS },
-    });
-    expect(calls[12]).toEqual({ method: "POST", path: TASKS_QUERY_PATH, body: { limit: 10 }, options: { signal: controller.signal } });
-    expect(calls[13]).toEqual({
-      method: "POST",
-      path: TASKS_PARSE_PATH,
-      body: { text: "urgent today", quick: true },
-      options: { signal: controller.signal },
-    });
-    expect(calls[14]).toEqual({
-      method: "POST",
-      path: TASKS_PARSE_PATH,
-      body: { text: "urgent today", quick: false },
-      options: { signal: controller.signal, timeoutMs: TASKS_REQUEST_TIMEOUT_MS },
-    });
-    expect(calls[17]).toEqual({ method: "PATCH", path: "/api/task-views/view%2F1", body: { name: "Renamed" }, options: undefined });
-    expect(calls[18]).toEqual({ method: "DELETE", path: "/api/task-views/9", options: undefined });
-    expect(calls[19]).toEqual({ method: "GET", path: SCHEDULED_PATH, query: undefined, options: { signal: controller.signal } });
+    expect(calls).toEqual([
+      { method: "GET", path: SCHEDULED_PATH, query: undefined, options: undefined },
+      { method: "GET", path: SCHEDULED_PATH, query: undefined, options: { signal: controller.signal } },
+      { method: "GET", path: SCHEDULED_PATH, query: undefined, options: undefined },
+      { method: "GET", path: SCHEDULED_PATH, query: undefined, options: { signal: controller.signal } },
+      { method: "GET", path: SCHEDULED_PATH, query: undefined, options: { signal: controller.signal } },
+    ]);
   });
 
-  it("scopes client covers channels, roster, group info, goals, and unsupported-route translation", async () => {
+  it("scopes client covers channels, roster, group info, and unsupported-route translation", async () => {
     const controller = new AbortController();
     let failWith: ApiError | null = null;
     const { http, calls } = makeFakeHttp(() => {
@@ -757,16 +606,7 @@ describe("remaining REST endpoint clients (structural fake http)", () => {
     await scopes.getMentionCandidates(5, "  ops  ", controller.signal);
     await scopes.getMentionCandidates(5, "   ");
 
-    await scopes.getGoalsCompass(controller.signal);
-    await scopes.patchGoal(3, { title: "Ship v1" });
-    await scopes.getGoalLinks(3, controller.signal);
-    await scopes.putGoalLinks(3, [{ targetKind: "space", targetId: "2" }]);
-    await scopes.addGoalLink(3, { targetKind: "channel", targetId: "5" });
-    await scopes.deleteGoalLink(3, { targetKind: "task", targetId: "7" });
-    await scopes.snoozeGoalNudge(3);
-    await scopes.snoozeGoalNudge(3, { until: "2027-01-04" });
-
-    expect(calls.slice(0, 17).map((c) => `${c.method} ${c.path}`)).toEqual([
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
       "POST /api/channels",
       "GET /api/rooms/5/scope",
       "PUT /api/rooms/5/agents",
@@ -787,16 +627,6 @@ describe("remaining REST endpoint clients (structural fake http)", () => {
     ]);
     expect(calls[15]?.query).toEqual({ q: "ops" });
     expect(calls[16]?.query).toBeUndefined();
-    expect(calls.slice(17)).toEqual([
-      { method: "GET", path: GOALS_COMPASS_PATH, query: undefined, options: { signal: controller.signal } },
-      { method: "PATCH", path: "/api/goals/3", body: { title: "Ship v1" }, options: undefined },
-      { method: "GET", path: "/api/goals/3/links", query: undefined, options: { signal: controller.signal } },
-      { method: "PUT", path: "/api/goals/3/links", body: { links: [{ targetKind: "space", targetId: "2" }] }, options: undefined },
-      { method: "POST", path: "/api/goals/3/links", body: { targetKind: "channel", targetId: "5" }, options: undefined },
-      { method: "DELETE", path: "/api/goals/3/links", options: { query: { targetKind: "task", targetId: "7" } } },
-      { method: "POST", path: "/api/goals/3/nudge/snooze", body: {}, options: undefined },
-      { method: "POST", path: "/api/goals/3/nudge/snooze", body: { until: "2027-01-04" }, options: undefined },
-    ]);
 
     failWith = new ApiError(405, "Method Not Allowed");
     await expect(scopes.getScope(5)).rejects.toMatchObject({ status: 405, message: SCOPES_UNSUPPORTED });
@@ -1015,7 +845,7 @@ describe("remaining REST endpoint clients (OpenSecondHttp end-to-end wire)", () 
 
     const state = createStateClient(http);
     const devices = createDevicesClient(http);
-    const tasks = createTasksClient(http);
+    const scheduled = createScheduledClient(http);
     const plugins = createPluginsClient(http);
     const files = createFilesClient(http);
 
@@ -1024,7 +854,7 @@ describe("remaining REST endpoint clients (OpenSecondHttp end-to-end wire)", () 
     const notModSync = await state.sync({ since: 5, rooms: [1, 3], etag: 'W/"sync-9"' });
     expect(notModSync).toEqual({ status: 304, etag: 'W/"sync-9"' });
 
-    expect(await tasks.deleteView("saved view")).toBeUndefined();
+    await scheduled.list();
     expect(await devices.forgetRunner("Studio Mac")).toBeUndefined();
     expect(await plugins.deleteExternal("ext plugin")).toBeUndefined();
     expect(await files.uploadFileUri("file://big.bin", "big.bin", undefined, { chunkBytes: CHUNK_UPLOAD_THRESHOLD_BYTES })).toEqual(
@@ -1036,7 +866,7 @@ describe("remaining REST endpoint clients (OpenSecondHttp end-to-end wire)", () 
     expect(calls[0]?.headers.get(LOOKING_HEADER)).toBe("3");
     expect(calls[0]?.url).toBe("https://server.example.com/api/state?room=3&slim=1");
     expect(calls[1]?.url).toBe("https://server.example.com/api/sync?since=5&rooms=1%2C3");
-    expect(calls[2]?.url).toBe("https://server.example.com/api/task-views/saved%20view");
+    expect(calls[2]?.url).toBe("https://server.example.com/api/scheduled");
     expect(calls[3]?.url).toBe("https://server.example.com/api/runners/Studio%20Mac");
     expect(calls[4]?.url).toBe("https://server.example.com/api/plugins/external/ext%20plugin");
     expect(receivedChunks).toEqual([
@@ -1093,7 +923,8 @@ describe("remaining REST endpoint clients (OpenSecondHttp end-to-end wire)", () 
     expect(endpointsBarrel.createStateClient).toBe(createStateClient);
     expect(endpointsBarrel.createDevicesClient).toBe(createDevicesClient);
     expect(endpointsBarrel.createNotesClient).toBe(createNotesClient);
-    expect(endpointsBarrel.createTasksClient).toBe(createTasksClient);
+    expect(endpointsBarrel.createScheduledClient).toBe(createScheduledClient);
+    expect(endpointsBarrel.getScheduled).toBe(getScheduled);
     expect(endpointsBarrel.createScopesClient).toBe(createScopesClient);
     expect(endpointsBarrel.createPluginsClient).toBe(createPluginsClient);
     expect(endpointsBarrel.createFilesClient).toBe(createFilesClient);
@@ -1103,7 +934,8 @@ describe("remaining REST endpoint clients (OpenSecondHttp end-to-end wire)", () 
     expect(rootBarrel.createStateClient).toBe(createStateClient);
     expect(rootBarrel.createDevicesClient).toBe(createDevicesClient);
     expect(rootBarrel.createNotesClient).toBe(createNotesClient);
-    expect(rootBarrel.createTasksClient).toBe(createTasksClient);
+    expect(rootBarrel.createScheduledClient).toBe(createScheduledClient);
+    expect(rootBarrel.getScheduled).toBe(getScheduled);
     expect(rootBarrel.createScopesClient).toBe(createScopesClient);
     expect(rootBarrel.createPluginsClient).toBe(createPluginsClient);
     expect(rootBarrel.createFilesClient).toBe(createFilesClient);
@@ -1116,9 +948,7 @@ describe("remaining REST endpoint clients (OpenSecondHttp end-to-end wire)", () 
     expect(rootBarrel.DEVICES_PATH).toBe("/api/devices");
     expect(rootBarrel.MACHINES_PATH).toBe("/api/machines");
     expect(rootBarrel.NOTES_PATH).toBe("/api/notes");
-    expect(rootBarrel.TASKS_PATH).toBe("/api/tasks");
-    expect(rootBarrel.TASK_VIEWS_PATH).toBe("/api/task-views");
-    expect(rootBarrel.GOALS_COMPASS_PATH).toBe("/api/goals/compass");
+    expect(rootBarrel.SCHEDULED_PATH).toBe("/api/scheduled");
     expect(rootBarrel.PLUGINS_PATH).toBe("/api/plugins");
     expect(rootBarrel.EXTERNAL_PLUGINS_PATH).toBe("/api/plugins/external");
     expect(rootBarrel.UPLOADS_PATH).toBe("/api/uploads");
@@ -1133,20 +963,12 @@ describe("remaining REST endpoint clients (OpenSecondHttp end-to-end wire)", () 
     expect(rootBarrel.runnerPath("r1")).toBe(runnerPath("r1"));
     expect(rootBarrel.runnerSetupEnginePath("m1")).toBe(runnerSetupEnginePath("m1"));
     expect(rootBarrel.runnerSetupEngineJobPath("m1", "j1")).toBe(runnerSetupEngineJobPath("m1", "j1"));
-    expect(rootBarrel.taskPath(7)).toBe(taskPath(7));
-    expect(rootBarrel.taskMessagePath(7)).toBe(taskMessagePath(7));
-    expect(rootBarrel.taskViewPath(7)).toBe(taskViewPath(7));
-    expect(rootBarrel.goalPath(3)).toBe(goalPath(3));
-    expect(rootBarrel.goalLinksPath(3)).toBe(goalLinksPath(3));
-    expect(rootBarrel.goalNudgeSnoozePath(3)).toBe(goalNudgeSnoozePath(3));
     expect(rootBarrel.externalPluginPath("p1")).toBe(externalPluginPath("p1"));
     expect(rootBarrel.externalPluginApprovePath("p1")).toBe(externalPluginApprovePath("p1"));
     expect(rootBarrel.externalPluginProbePath("p1")).toBe(externalPluginProbePath("p1"));
     expect(rootBarrel.externalPluginProxyPath("p1")).toBe(externalPluginProxyPath("p1"));
     expect(rootBarrel.uploadChunkStatusPath("u1")).toBe(uploadChunkStatusPath("u1"));
     expect(rootBarrel.uploadedFilePath("f.png")).toBe(uploadedFilePath("f.png"));
-    expect(rootBarrel.artifactPath(9)).toBe(artifactPath(9));
-    expect(rootBarrel.artifactThumbPath(9)).toBe(artifactThumbPath(9));
     expect(rootBarrel.FILES_CHUNK_TIMEOUT_MS).toBe(FILES_CHUNK_TIMEOUT_MS);
     expect(rootBarrel.FILES_TRANSCRIBE_TIMEOUT_MS).toBe(FILES_TRANSCRIBE_TIMEOUT_MS);
     expect(rootBarrel.FILES_UPLOAD_TIMEOUT_MS).toBe(FILES_UPLOAD_TIMEOUT_MS);

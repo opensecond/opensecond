@@ -1,6 +1,6 @@
 // License: PolyForm-Noncommercial-1.0.0
 
-import type { Pr5GlyphKind } from "@opensecond/client-sync/workItemPresentation";
+import type { Pr5GlyphKind } from "@opensecond/ext-tasks/work-items";
 import { cn } from "@/design-system/index.ts";
 
 /**

@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Issue, ThreadSummary } from "@opensecond/api-types";
-import { DEFAULT_DONE_WINDOW_DAYS, findWorkItems } from "@opensecond/client-sync/workItemSelectors";
 import {
+  DEFAULT_DONE_WINDOW_DAYS,
+  findWorkItems,
   projectLegacyOlderIssuesFallback,
   projectPr5OlderIssues,
   type Pr5OlderIssueRowView,
-} from "@opensecond/client-sync/workItemPresentation";
+} from "@opensecond/ext-tasks/work-items";
 import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { WorkItemGlyph } from "./WorkItemGlyph.tsx";

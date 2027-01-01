@@ -55,7 +55,6 @@ import {
   roomMembersPath,
   roomMentionCandidatesPath,
   roomPath,
-  roomProposalPath,
   roomRosterPath,
   roomScopePath,
   roomSessionResetPath,
@@ -110,7 +109,6 @@ import {
   threadMessagesPath,
   threadPath,
   threadSendNowPath,
-  threadWorkPath,
   type ThreadsHttp,
 } from "./threads";
 
@@ -253,8 +251,6 @@ describe("core chat endpoint client", () => {
     expect(roomMembersPath(12)).toBe("/api/rooms/12/members");
     expect(roomMemberPath(12, "eli/guest")).toBe("/api/rooms/12/members/eli%2Fguest");
     expect(roomMentionCandidatesPath(12)).toBe("/api/rooms/12/mention-candidates");
-    expect(roomProposalPath(12, 9, "start")).toBe("/api/rooms/12/proposals/9/start");
-    expect(roomProposalPath(12, 9, "dismiss")).toBe("/api/rooms/12/proposals/9/dismiss");
     expect(roomSteerPath(12)).toBe("/api/rooms/12/steer");
     expect(roomCardPath(12)).toBe("/api/rooms/12/card");
     expect(roomLinksPath(12)).toBe("/api/rooms/12/links");
@@ -302,7 +298,7 @@ describe("core chat endpoint client", () => {
     });
   });
 
-  it("sends chat history, talk, seen, message, proposal, and steer requests with expected options", async () => {
+  it("sends chat history, talk, seen, message, and steer requests with expected options", async () => {
     const controller = new AbortController();
     const { http, calls } = makeFakeHttp();
     let token: string | null = "lite-secret";
@@ -319,8 +315,6 @@ describe("core chat endpoint client", () => {
     await chat.messageTrace(55);
     await chat.messageTrace(55, controller.signal);
     await chat.branchMessage(55, { title: "Follow up" });
-    await chat.settleProposal(12, 9, "start");
-    await chat.settleProposal(12, 9, "dismiss");
     await chat.steerThread(12, { text: "Switch approach", files: [rawImageFile] });
 
     expect(calls).toEqual([
@@ -349,8 +343,6 @@ describe("core chat endpoint client", () => {
       { method: "GET", path: "/api/messages/55/trace", query: undefined, options: undefined },
       { method: "GET", path: "/api/messages/55/trace", query: undefined, options: { signal: controller.signal } },
       { method: "POST", path: "/api/messages/55/branch", body: { title: "Follow up" }, options: { timeoutMs: CHAT_REQUEST_TIMEOUT_MS } },
-      { method: "POST", path: "/api/rooms/12/proposals/9/start", body: {}, options: { timeoutMs: CHAT_REQUEST_TIMEOUT_MS } },
-      { method: "POST", path: "/api/rooms/12/proposals/9/dismiss", body: {}, options: { timeoutMs: CHAT_REQUEST_TIMEOUT_MS } },
       {
         method: "POST",
         path: "/api/rooms/12/steer",
@@ -468,7 +460,6 @@ describe("core threads endpoint client", () => {
     expect(threadPath("task:15")).toBe("/api/threads/task%3A15");
     expect(threadMessagesPath("task:15")).toBe("/api/threads/task%3A15/messages");
     expect(threadSendNowPath(42)).toBe("/api/threads/42/send-now");
-    expect(threadWorkPath(42)).toBe("/api/threads/42/work");
     expect(threadAssignPath(42)).toBe("/api/threads/42/assign");
     expect(threadDelegationsPath(42)).toBe("/api/threads/42/delegations");
     expect(threadCancelDelegationPath(42)).toBe("/api/threads/42/delegation/cancel");
@@ -503,7 +494,6 @@ describe("core threads endpoint client", () => {
     await threads.sendMessage("task:15", { text: "See shot", files: [rawImageFile], sendNow: true });
     await threads.sendNow(15);
     await threads.sendNow(15, { messageId: 99 });
-    await threads.updateWork(15, { priority: 2 });
     await threads.assign(15, { assigneeKind: "agent", assigneeAgentId: "theo" });
     await threads.listDelegations(15);
     await threads.listDelegations(15, controller.signal);
@@ -544,7 +534,6 @@ describe("core threads endpoint client", () => {
       },
       { method: "POST", path: "/api/threads/15/send-now", body: {}, options: { timeoutMs: THREADS_SEND_TIMEOUT_MS } },
       { method: "POST", path: "/api/threads/15/send-now", body: { messageId: 99 }, options: { timeoutMs: THREADS_SEND_TIMEOUT_MS } },
-      { method: "PATCH", path: "/api/threads/15/work", body: { priority: 2 }, options: undefined },
       { method: "POST", path: "/api/threads/15/assign", body: { assigneeKind: "agent", assigneeAgentId: "theo" }, options: undefined },
       { method: "GET", path: "/api/threads/15/delegations", query: undefined, options: undefined },
       { method: "GET", path: "/api/threads/15/delegations", query: undefined, options: { signal: controller.signal } },

@@ -3,7 +3,7 @@ import { createNotesClient } from "@opensecond/client-api/endpoints/notes";
 import { createRoomNotificationsClient } from "@opensecond/client-api/endpoints/roomNotifications";
 import { createSettingsClient } from "@opensecond/client-api/endpoints/settings";
 import { createStateClient } from "@opensecond/client-api/endpoints/state";
-import { createTasksClient } from "@opensecond/client-api/endpoints/tasks";
+import { createScheduledClient } from "@opensecond/client-api/endpoints/scheduled";
 import { parseSse } from "../sse.ts";
 import type {
   BrowserInfo,
@@ -32,7 +32,7 @@ export function createSettingsEndpoints(t: ApiTransport) {
   const state = createStateClient(http);
   const devices = createDevicesClient(http);
   const notes = createNotesClient(http);
-  const tasks = createTasksClient(http);
+  const scheduled = createScheduledClient(http);
   return {
     applySettings: settings.apply,
     getEmberName: settings.getEmberName,
@@ -68,7 +68,7 @@ export function createSettingsEndpoints(t: ApiTransport) {
 
     joinWaitlist: settings.joinWaitlist,
     getLoopReport: state.loopReport,
-    listScheduled: tasks.listScheduled,
+    listScheduled: scheduled.listScheduled,
 
     getCalendar(from: string, to: string, signal?: AbortSignal): Promise<CalendarPage> {
       return t.get<CalendarPage>("calendar", { from, to }, { signal, ...T30 });

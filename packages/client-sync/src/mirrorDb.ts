@@ -1,23 +1,5 @@
-import type {
-  Agent,
-  AgentInfoResponse,
-  AgentRow,
-  AssignmentRole,
-  GroupMemberView,
-  RoomRow,
-  SpaceView,
-  ThreadSummary,
-  WorkItemDetail,
-} from "@opensecond/api-types";
-import {
-  ENTITY_KINDS,
-  extractWorkItemSummaryFromDetail,
-  isWorkItemDetail,
-  type HydratedMirrorState,
-  type MirrorChatMsg,
-  type MirrorSyncMeta,
-  type OutboxStatus,
-} from "./mappers";
+import type { Agent, AgentInfoResponse, AgentRow, GroupMemberView, RoomRow, SpaceView, ThreadSummary } from "@opensecond/api-types";
+import { ENTITY_KINDS, type HydratedMirrorState, type MirrorChatMsg, type MirrorSyncMeta, type OutboxStatus } from "./mappers";
 import { initializeMirrorSchema, MIRROR_SCHEMA_VERSION, MIRROR_TABLES, SERVER_SYNCED_TABLES, type MigrationResult } from "./schema";
 import { assertServerId, serverIdHash } from "./serverId";
 import type { SqliteAdapter, SqliteAsyncTransaction } from "./sqlite";
@@ -31,19 +13,11 @@ import { createMetaStore, rowToSyncMeta } from "./stores/meta";
 import { createRoomsStore } from "./stores/rooms";
 import { createSearchStore, type MirrorMessageSearchHit } from "./stores/search";
 import { createSpacesStore } from "./stores/spaces";
-import { createTasksStore } from "./stores/tasks";
-import { createWorkItemsStore, type WorkItemListFilter } from "./stores/workItems";
+import { createThreadsStore } from "./stores/threads";
 import { createOutboxStore } from "./stores/outbox";
 import type { SyncEnvelopeEntityInput, SyncEnvelopeInput, SyncEnvelopeRoomMemberInput, SyncEnvelopeTombstone } from "./syncTypes";
 
-export type {
-  MirrorMessageSearchHit,
-  SyncEnvelopeEntityInput,
-  SyncEnvelopeInput,
-  SyncEnvelopeRoomMemberInput,
-  SyncEnvelopeTombstone,
-  WorkItemListFilter,
-};
+export type { MirrorMessageSearchHit, SyncEnvelopeEntityInput, SyncEnvelopeInput, SyncEnvelopeRoomMemberInput, SyncEnvelopeTombstone };
 
 export interface ApplySyncEnvelopeOptions {
   isBootstrap?: boolean;
@@ -148,7 +122,7 @@ function collectSummaryEntities(envelope: SyncEnvelopeInput): EntityCacheInput[]
 }
 
 /**
- * Normalized 16-table local-first SQLite mirror (plus optional `messages_fts` FTS5 index)
+ * Normalized 11-table local-first SQLite mirror (plus optional `messages_fts` FTS5 index)
  * strictly partitioned by `server_id`. Every public method enforces `assertServerId(serverId)`
  * so cross-server queries are disallowed.
  */
@@ -220,8 +194,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
   const roomsStore = createRoomsStore(ctx);
   const agentsStore = createAgentsStore(ctx);
   const messagesStore = createMessagesStore(ctx);
-  const workItemsStore = createWorkItemsStore(ctx);
-  const tasksStore = createTasksStore(ctx, workItemsStore);
+  const threadsStore = createThreadsStore(ctx);
   const entitiesStore = createEntitiesStore(ctx);
   const draftsStore = createDraftsStore(ctx);
   const outboxStore = createOutboxStore(ctx, {
@@ -264,10 +237,9 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
         }
         break;
       }
-      case "thread":
-      case "work_item": {
+      case "thread": {
         const id = Number(tombstone.entityId);
-        if (Number.isFinite(id)) tasksStore.deleteThreadInTx(sid, id);
+        if (Number.isFinite(id)) threadsStore.deleteThreadInTx(sid, id);
         break;
       }
       case "approval":
@@ -333,10 +305,9 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
         }
         return false;
       }
-      case "thread":
-      case "work_item": {
+      case "thread": {
         const id = Number(tombstone.entityId);
-        if (Number.isFinite(id)) await tasksStore.deleteThreadAsync(tx, sid, id);
+        if (Number.isFinite(id)) await threadsStore.deleteThreadAsync(tx, sid, id);
         return false;
       }
       case "approval":
@@ -409,7 +380,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
           }
         }
         if (envelope.threads && envelope.threads.length > 0) {
-          tasksStore.upsertThreadsInTx(sid, envelope.threads, ts);
+          threadsStore.upsertThreadsInTx(sid, envelope.threads, ts);
         }
         if (isFullBootstrap && !opts?.preserveCursor && envelope.rooms && envelope.rooms.length > 0) {
           const threadsWithActivity = collectThreadsWithActivity(envelope.threads);
@@ -438,10 +409,6 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
         if (envelope.entities && envelope.entities.length > 0) {
           for (const entity of envelope.entities) {
             entitiesStore.upsertEntity(sid, { ...entity, syncSeq: entity.syncSeq ?? envelope.seq });
-            if (entity.kind === ENTITY_KINDS.WORK_ITEM_DETAIL && isWorkItemDetail(entity.payload)) {
-              workItemsStore.syncFromDetailInTx(sid, entity.payload, ts);
-              workItemsStore.updateThreadProjectionFromSummaryInTx(sid, extractWorkItemSummaryFromDetail(entity.payload), ts);
-            }
           }
         }
         if (envelope.tombstones && envelope.tombstones.length > 0) {
@@ -526,7 +493,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
         }
       }
       if (envelope.threads && envelope.threads.length > 0) {
-        await tasksStore.upsertThreadsAsync(tx, sid, envelope.threads);
+        await threadsStore.upsertThreadsAsync(tx, sid, envelope.threads);
       }
       if (envelope.approvals && envelope.approvals.length > 0) {
         for (const approval of envelope.approvals) {
@@ -546,10 +513,6 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
       if (envelope.entities && envelope.entities.length > 0) {
         for (const entity of envelope.entities) {
           await entitiesStore.upsertEntityAsync(tx, sid, { ...entity, syncSeq: entity.syncSeq ?? envelope.seq });
-          if (entity.kind === ENTITY_KINDS.WORK_ITEM_DETAIL && isWorkItemDetail(entity.payload)) {
-            await workItemsStore.syncFromDetailAsync(tx, sid, entity.payload, ts);
-            await workItemsStore.updateThreadProjectionFromSummaryAsync(tx, sid, extractWorkItemSummaryFromDetail(entity.payload), ts);
-          }
         }
       }
       if (envelope.tombstones && envelope.tombstones.length > 0) {
@@ -654,7 +617,7 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
       agents: agentsStore.listAgents(sid),
       roomMembersByRoom: roomsStore.listAllRoomMembers(sid),
       activeMessages: messagesStore.listMessages(sid, activeRoomId, messageLimit),
-      threads: tasksStore.listThreads(sid),
+      threads: threadsStore.listThreads(sid),
       drafts: draftsStore.listDrafts(sid),
       pendingOutbox: outboxStore.listOutbox(sid, ["pending", "sending", "failed"]),
       entities: entitiesStore.listEntitiesByKind(sid),
@@ -723,23 +686,12 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
       discardOptimisticSend: (roomId: number, clientId: string) => messagesStore.discardOptimisticSend(sid, roomId, clientId),
       deleteMessage: (roomId: number, messageId: number) => messagesStore.deleteMessage(sid, roomId, messageId),
       searchMessages: (query: string, roomIds?: readonly number[]) => searchStore.searchMessages(sid, query, roomIds),
-      listThreads: () => tasksStore.listThreads(sid),
-      getThread: (id: number) => tasksStore.getThread(sid, id),
-      upsertThreads: (threads: readonly ThreadSummary[]) => tasksStore.upsertThreads(sid, threads),
+      listThreads: () => threadsStore.listThreads(sid),
+      getThread: (id: number) => threadsStore.getThread(sid, id),
+      upsertThreads: (threads: readonly ThreadSummary[]) => threadsStore.upsertThreads(sid, threads),
       saveThreadDetail: (id: number, detail: unknown, etag?: string | null, fetchedAt?: string) =>
-        tasksStore.saveThreadDetail(sid, id, detail, etag, fetchedAt),
-      deleteThread: (id: number) => tasksStore.deleteThread(sid, id),
-      saveWorkItemDetail: (detail: WorkItemDetail, etag?: string | null, fetchedAt?: string) =>
-        workItemsStore.saveWorkItemDetail(sid, detail, etag, fetchedAt),
-      getWorkItemDetail: (threadId: number) => workItemsStore.getWorkItemDetail(sid, threadId),
-      deleteWorkItem: (threadId: number) => workItemsStore.deleteWorkItem(sid, threadId),
-      listWorkItems: (filter?: WorkItemListFilter) => workItemsStore.listWorkItems(sid, filter),
-      listWorkItemAssignments: (threadId: number) => workItemsStore.listWorkItemAssignments(sid, threadId),
-      listWorkItemsForAgent: (agentId: string, role?: AssignmentRole) => workItemsStore.listWorkItemsForAgent(sid, agentId, role),
-      listWorkItemChecks: (threadId: number) => workItemsStore.listWorkItemChecks(sid, threadId),
-      listWorkItemEvidence: (threadId: number) => workItemsStore.listWorkItemEvidence(sid, threadId),
-      listWorkItemRelations: (threadId: number) => workItemsStore.listWorkItemRelations(sid, threadId),
-      listWorkItemEvents: (threadId: number) => workItemsStore.listWorkItemEvents(sid, threadId),
+        threadsStore.saveThreadDetail(sid, id, detail, etag, fetchedAt),
+      deleteThread: (id: number) => threadsStore.deleteThread(sid, id),
       getEntity: <T = unknown>(kind: string, entityKey: string) => entitiesStore.getEntity<T>(sid, kind, entityKey),
       listEntitiesByKind: <T = unknown>(kind?: string, roomId?: number) => entitiesStore.listEntitiesByKind<T>(sid, kind, roomId),
       upsertEntity: (entry: Parameters<typeof entitiesStore.upsertEntity>[1]) => entitiesStore.upsertEntity(sid, entry),
@@ -816,21 +768,11 @@ export function createMirrorDb(adapter: SqliteAdapter, options: MirrorDbOptions 
     deleteMessage: messagesStore.deleteMessage,
     searchMessages: searchStore.searchMessages,
     subscribeMessages,
-    listThreads: tasksStore.listThreads,
-    getThread: tasksStore.getThread,
-    upsertThreads: tasksStore.upsertThreads,
-    saveThreadDetail: tasksStore.saveThreadDetail,
-    deleteThread: tasksStore.deleteThread,
-    saveWorkItemDetail: workItemsStore.saveWorkItemDetail,
-    getWorkItemDetail: workItemsStore.getWorkItemDetail,
-    deleteWorkItem: workItemsStore.deleteWorkItem,
-    listWorkItems: workItemsStore.listWorkItems,
-    listWorkItemAssignments: workItemsStore.listWorkItemAssignments,
-    listWorkItemsForAgent: workItemsStore.listWorkItemsForAgent,
-    listWorkItemChecks: workItemsStore.listWorkItemChecks,
-    listWorkItemEvidence: workItemsStore.listWorkItemEvidence,
-    listWorkItemRelations: workItemsStore.listWorkItemRelations,
-    listWorkItemEvents: workItemsStore.listWorkItemEvents,
+    listThreads: threadsStore.listThreads,
+    getThread: threadsStore.getThread,
+    upsertThreads: threadsStore.upsertThreads,
+    saveThreadDetail: threadsStore.saveThreadDetail,
+    deleteThread: threadsStore.deleteThread,
     getEntity: entitiesStore.getEntity,
     listEntitiesByKind: entitiesStore.listEntitiesByKind,
     upsertEntity: entitiesStore.upsertEntity,

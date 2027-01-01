@@ -5,6 +5,7 @@ import { WarmButton, WarmPage } from "@/design-system/warm/Warm.tsx";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { usePhase3Client } from "@/features/phase3Data.ts";
 import { formatShortDay } from "@/features/projects/DeadlinePopover.tsx";
+import { useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { GoalCard, GoalTool, trendBars, type GoalFeed } from "./GoalCard.tsx";
@@ -25,7 +26,7 @@ export function GoalsPage() {
   const { pushToast } = useToast();
   const state = useWorkspace((s) => s.state);
   const connectionMode = useWorkspace((s) => s.connectionMode);
-  const goalsVersion = useWorkspace((s) => s.goalsVersion);
+  const goalsVersion = useTasksState((s) => s.goalsVersion);
 
   const [compass, setCompass] = useState<GoalCompass | null>(null);
   const [snoozingId, setSnoozingId] = useState<number | null>(null);

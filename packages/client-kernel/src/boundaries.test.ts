@@ -122,18 +122,17 @@ const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints/connections", expectedTarget: "./src/endpoints/connections.ts" },
   { subpath: "./endpoints/devices", expectedTarget: "./src/endpoints/devices.ts" },
   { subpath: "./endpoints/files", expectedTarget: "./src/endpoints/files.ts" },
-  { subpath: "./endpoints/issues", expectedTarget: "./src/endpoints/issues.ts" },
   { subpath: "./endpoints/notes", expectedTarget: "./src/endpoints/notes.ts" },
   { subpath: "./endpoints/ops", expectedTarget: "./src/endpoints/ops.ts" },
   { subpath: "./endpoints/plugins", expectedTarget: "./src/endpoints/plugins.ts" },
   { subpath: "./endpoints/providers", expectedTarget: "./src/endpoints/providers.ts" },
   { subpath: "./endpoints/roomNotifications", expectedTarget: "./src/endpoints/roomNotifications.ts" },
+  { subpath: "./endpoints/scheduled", expectedTarget: "./src/endpoints/scheduled.ts" },
   { subpath: "./endpoints/scopes", expectedTarget: "./src/endpoints/scopes.ts" },
   { subpath: "./endpoints/sessions", expectedTarget: "./src/endpoints/sessions.ts" },
   { subpath: "./endpoints/settings", expectedTarget: "./src/endpoints/settings.ts" },
   { subpath: "./endpoints/spaces", expectedTarget: "./src/endpoints/spaces.ts" },
   { subpath: "./endpoints/state", expectedTarget: "./src/endpoints/state.ts" },
-  { subpath: "./endpoints/tasks", expectedTarget: "./src/endpoints/tasks.ts" },
   { subpath: "./endpoints/threads", expectedTarget: "./src/endpoints/threads.ts" },
   { subpath: "./endpoints/workspace", expectedTarget: "./src/endpoints/workspace.ts" },
 ] as const;
@@ -141,8 +140,21 @@ const CLIENT_API_ENDPOINT_SUBPATHS = [
 const CLIENT_SYNC_VIEW_MODEL_SUBPATHS = [
   { subpath: "./deltaCoordinator", expectedTarget: "./src/deltaCoordinator.ts" },
   { subpath: "./draftsStore", expectedTarget: "./src/draftsStore.ts" },
-  { subpath: "./needsViewModel", expectedTarget: "./src/needsViewModel.ts" },
   { subpath: "./threadViewModel", expectedTarget: "./src/threadViewModel.ts" },
+] as const;
+
+const CORE_MIRROR_TABLES = [
+  "sync_meta",
+  "spaces",
+  "rooms",
+  "agents",
+  "room_members",
+  "messages",
+  "threads",
+  "entities_cache",
+  "drafts",
+  "outbox",
+  "media_cache",
 ] as const;
 
 const ALL_WORKSPACE_PREBUILT_PACKAGES = [...PURE_PACKAGES, ...ADAPTER_PACKAGES] as const;
@@ -654,9 +666,9 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("exposes all 22 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
+  it("exposes all 21 @opensecond/client-api/endpoints* subpaths in package.json exports and enforces Layer 1 purity", () => {
     expect((LAYER1_PACKAGES as readonly string[]).includes("client-api")).toBe(true);
-    expect(CLIENT_API_ENDPOINT_SUBPATHS).toHaveLength(22);
+    expect(CLIENT_API_ENDPOINT_SUBPATHS).toHaveLength(21);
 
     const pkgDir = path.join(REPO_ROOT, "packages", "client-api");
     const srcRoot = path.join(pkgDir, "src");
@@ -1360,5 +1372,116 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       }
     }
     expect(hardDepViolations).toEqual([]);
+  });
+
+  it("keeps @opensecond/client-api free of removed work-item, task, issue, and goal routes (Empty Core Phase 4)", () => {
+    const pkgDir = path.join(REPO_ROOT, "packages", "client-api");
+    const forbiddenFiles = ["src/workItems.ts", "src/workItems.test.ts", "src/endpoints/tasks.ts", "src/endpoints/issues.ts"] as const;
+    const violations: string[] = [];
+
+    for (const relFile of forbiddenFiles) {
+      if (existsSync(path.join(pkgDir, relFile))) {
+        violations.push(`packages/client-api/${relFile} must not exist`);
+      }
+    }
+
+    const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as {
+      exports?: Record<string, unknown>;
+      publishConfig?: { exports?: Record<string, unknown> };
+    };
+    const forbiddenSubpaths = ["./workItems", "./endpoints/tasks", "./endpoints/issues"] as const;
+    for (const subpath of forbiddenSubpaths) {
+      if (pkgJson.exports && subpath in pkgJson.exports) {
+        violations.push(`packages/client-api/package.json exports must not expose "${subpath}"`);
+      }
+      if (pkgJson.publishConfig?.exports && subpath in pkgJson.publishConfig.exports) {
+        violations.push(`packages/client-api/package.json publishConfig.exports must not expose "${subpath}"`);
+      }
+    }
+
+    const indexSpecs = extractImportSpecifiers(readFileSync(path.join(pkgDir, "src", "index.ts"), "utf8"));
+    for (const forbidden of ["./workItems", "./endpoints/tasks", "./endpoints/issues"] as const) {
+      if (indexSpecs.includes(forbidden)) {
+        violations.push(`packages/client-api/src/index.ts must not reference "${forbidden}"`);
+      }
+    }
+
+    const endpointsIndexSpecs = extractImportSpecifiers(readFileSync(path.join(pkgDir, "src", "endpoints", "index.ts"), "utf8"));
+    for (const forbidden of ["./tasks", "./issues", "../workItems"] as const) {
+      if (endpointsIndexSpecs.includes(forbidden)) {
+        violations.push(`packages/client-api/src/endpoints/index.ts must not reference "${forbidden}"`);
+      }
+    }
+
+    const scopesContent = readFileSync(path.join(pkgDir, "src", "endpoints", "scopes.ts"), "utf8");
+    if (/\/api\/goals(?:\/|["'`]|$)/.test(scopesContent)) {
+      violations.push("packages/client-api/src/endpoints/scopes.ts must not contain /api/goals/ paths");
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("keeps @opensecond/client-sync free of extension-owned work-item stores/selectors/view-models and limits MIRROR_TABLES to the 11 Core tables (Empty Core Phase 4)", () => {
+    const pkgDir = path.join(REPO_ROOT, "packages", "client-sync");
+    const forbiddenFiles = [
+      "src/stores/tasks.ts",
+      "src/stores/workItems.ts",
+      "src/workItemPresentation.ts",
+      "src/workItemPresentation.test.ts",
+      "src/workItemSelectors.ts",
+      "src/workItemSelectors.test.ts",
+      "src/workItemsMirror.test.ts",
+      "src/needsViewModel.ts",
+      "src/needsViewModel.test.ts",
+    ] as const;
+    const violations: string[] = [];
+
+    for (const relFile of forbiddenFiles) {
+      if (existsSync(path.join(pkgDir, relFile))) {
+        violations.push(`packages/client-sync/${relFile} must not exist`);
+      }
+    }
+
+    const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as {
+      exports?: Record<string, unknown>;
+      publishConfig?: { exports?: Record<string, unknown> };
+    };
+    const forbiddenSubpaths = [
+      "./stores/tasks",
+      "./stores/workItems",
+      "./workItemPresentation",
+      "./workItemSelectors",
+      "./needsViewModel",
+    ] as const;
+    for (const subpath of forbiddenSubpaths) {
+      if (pkgJson.exports && subpath in pkgJson.exports) {
+        violations.push(`packages/client-sync/package.json exports must not expose "${subpath}"`);
+      }
+      if (pkgJson.publishConfig?.exports && subpath in pkgJson.publishConfig.exports) {
+        violations.push(`packages/client-sync/package.json publishConfig.exports must not expose "${subpath}"`);
+      }
+    }
+
+    const indexSpecs = extractImportSpecifiers(readFileSync(path.join(pkgDir, "src", "index.ts"), "utf8"));
+    for (const forbidden of forbiddenSubpaths) {
+      if (indexSpecs.includes(forbidden)) {
+        violations.push(`packages/client-sync/src/index.ts must not reference "${forbidden}"`);
+      }
+    }
+
+    const schemaStripped = stripComments(readFileSync(path.join(pkgDir, "src", "schema.ts"), "utf8"));
+    const mirrorTablesMatch = /\bexport\s+const\s+MIRROR_TABLES\s*=\s*\[([\s\S]*?)\]\s*as\s+const\s*;/.exec(schemaStripped);
+    expect(mirrorTablesMatch).not.toBeNull();
+    const mirrorTables = [...(mirrorTablesMatch?.[1] ?? "").matchAll(/["']([^"']+)["']/g)].map((m) => m[1] ?? "");
+    expect(mirrorTables).toHaveLength(11);
+    expect(mirrorTables).toEqual([...CORE_MIRROR_TABLES]);
+    expect(mirrorTables.filter((t) => t.startsWith("work_item_"))).toEqual([]);
+
+    const createdWorkItemTables = [...schemaStripped.matchAll(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(work_item_\w+)/gi)].map(
+      (m) => m[1] ?? "",
+    );
+    expect(createdWorkItemTables).toEqual([]);
+
+    expect(violations).toEqual([]);
   });
 });

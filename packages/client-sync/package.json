@@ -25,9 +25,6 @@
     "./outbox": "./src/outbox.ts",
     "./idlePrefetch": "./src/idlePrefetch.ts",
     "./syncEngine": "./src/syncEngine.ts",
-    "./workItemSelectors": "./src/workItemSelectors.ts",
-    "./workItemPresentation": "./src/workItemPresentation.ts",
-    "./needsViewModel": "./src/needsViewModel.ts",
     "./threadViewModel": "./src/threadViewModel.ts",
     "./unifiedList": "./src/unifiedList.ts",
     "./modelPicker": "./src/modelPicker.ts",
@@ -106,18 +103,6 @@
       "./syncEngine": {
         "types": "./dist/syncEngine.d.ts",
         "import": "./dist/syncEngine.js"
-      },
-      "./workItemSelectors": {
-        "types": "./dist/workItemSelectors.d.ts",
-        "import": "./dist/workItemSelectors.js"
-      },
-      "./workItemPresentation": {
-        "types": "./dist/workItemPresentation.d.ts",
-        "import": "./dist/workItemPresentation.js"
-      },
-      "./needsViewModel": {
-        "types": "./dist/needsViewModel.d.ts",
-        "import": "./dist/needsViewModel.js"
       },
       "./threadViewModel": {
         "types": "./dist/threadViewModel.d.ts",
