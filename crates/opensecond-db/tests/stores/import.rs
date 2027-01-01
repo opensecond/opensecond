@@ -268,16 +268,21 @@ async fn devices_sessions_and_browser_profiles_are_kept_into_an_unused_database_
         )
         .await
         .unwrap();
-    let work = old
-        .chrome()
-        .insert("Work", "Work profile", "hash-work", at(2))
-        .await
-        .unwrap();
-    old.chrome()
-        .insert("Home", "Home profile", "hash-home", at(3))
-        .await
-        .unwrap();
     old.close().await.unwrap();
+    let old_conn = sea_orm::Database::connect(url(&old_dir).to_string())
+        .await
+        .unwrap();
+    old_conn
+        .execute_unprepared(&format!(
+            "INSERT INTO chrome_devices (id, name, label, token, created_at) VALUES \
+             (1, 'Work', 'Work profile', 'hash-work', {}), \
+             (2, 'Home', 'Home profile', 'hash-home', {})",
+            at(2).as_millisecond(),
+            at(3).as_millisecond()
+        ))
+        .await
+        .unwrap();
+    old_conn.close().await.unwrap();
     Database::connect(&url(&new_dir))
         .await
         .unwrap()
@@ -296,11 +301,22 @@ async fn devices_sessions_and_browser_profiles_are_kept_into_an_unused_database_
     );
     let new = Database::open_existing(&url(&new_dir)).await.unwrap();
     assert_eq!(new.sessions().signed_in(at(2)).await.unwrap().len(), 2);
-    // A profile keeps its id and its token, so the extension stays paired.
-    let kept_work = new.chrome().by_token("hash-work").await.unwrap().unwrap();
-    assert_eq!(kept_work.id, work.id);
-    assert_eq!(new.chrome().profiles().await.unwrap().len(), 2);
     new.close().await.unwrap();
+    // A profile keeps its id and its token, so the extension stays paired.
+    let new_conn = sea_orm::Database::connect(url(&new_dir).to_string())
+        .await
+        .unwrap();
+    let rows = new_conn
+        .query_all_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT id, token FROM chrome_devices WHERE revoked_at IS NULL ORDER BY id ASC",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].try_get_by_index::<i64>(0).unwrap(), 1);
+    assert_eq!(rows[0].try_get_by_index::<String>(1).unwrap(), "hash-work");
+    new_conn.close().await.unwrap();
 
     assert!(matches!(
         keep_devices(&url(&old_dir), &url(&new_dir)).await,
