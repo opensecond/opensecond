@@ -186,8 +186,8 @@ export function SettingsExtensionsPane() {
                     onClick={() => setFilter(tab.id)}
                     className={
                       active
-                        ? "rounded-full border border-[var(--eh-border-heavy)] bg-[var(--eh-text)] px-3 py-1 text-caption font-semibold text-[var(--eh-card-bg)] transition-colors"
-                        : "rounded-full border border-[var(--eh-border)] bg-[var(--eh-surface-2)] px-3 py-1 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text)]"
+                        ? "rounded-full border border-[var(--eh-border-heavy)] bg-[var(--eh-pressed)] px-3 py-1 text-caption font-semibold text-[var(--eh-text)] shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors"
+                        : "rounded-full border border-[var(--eh-border)] bg-[var(--eh-card-bg)] px-3 py-1 text-caption font-medium text-[var(--eh-text-muted)] transition-colors hover:border-[var(--eh-border-heavy)] hover:text-[var(--eh-text)]"
                     }
                   >
                     {tab.label}
