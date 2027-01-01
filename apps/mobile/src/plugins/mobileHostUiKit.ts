@@ -379,3 +379,68 @@ export function useBrowserMobileUiKit(): BrowserMobileUiKit {
     };
   }, [scheme, colors, spacing, radius, type.callout.fontSize, warm, insets]);
 }
+
+/** Shared generic native Mobile UI primitives injected into extensions so they need zero `apps/mobile/src/` imports. */
+export interface MobileHostUiPrimitives {
+  readonly HoldToConfirmButton: typeof UI.HoldToConfirmButton;
+  readonly MintUndoStrip: typeof UI.MintUndoStrip;
+  readonly NeedsYouHeader: typeof UI.NeedsYouHeader;
+  readonly ActionSheet: typeof UI.ActionSheet;
+  readonly Sheet: typeof UI.Sheet;
+  readonly Chip: typeof UI.Chip;
+  readonly StageTag: typeof UI.StageTag;
+  readonly Button: typeof UI.Button;
+  readonly Card: typeof UI.Card;
+  readonly Text: typeof UI.Text;
+  readonly Icon: typeof UI.Icon;
+  readonly Segmented: typeof UI.Segmented;
+}
+
+/** Returns the shared generic Mobile UI primitives exposed to extension views (lazy to keep partial `@/ui` test mocks clean). */
+export function getMobileHostUiPrimitives(): MobileHostUiPrimitives {
+  return {
+    HoldToConfirmButton: UI.HoldToConfirmButton,
+    MintUndoStrip: UI.MintUndoStrip,
+    NeedsYouHeader: UI.NeedsYouHeader,
+    ActionSheet: UI.ActionSheet,
+    Sheet: UI.Sheet,
+    Chip: UI.Chip,
+    StageTag: UI.StageTag,
+    Button: UI.Button,
+    Card: UI.Card,
+    Text: UI.Text,
+    Icon: UI.Icon,
+    Segmented: UI.Segmented,
+  };
+}
+
+/** Full theme-aware Mobile host UI kit combining shared generic primitives with core React Native building blocks. */
+export interface MobileHostUiKit extends MobileHostUiPrimitives {
+  readonly theme: ReturnType<typeof useTheme>;
+  readonly hairlineWidth: number;
+  readonly announce: (text: string) => void;
+  readonly View: typeof RN.View;
+  readonly Pressable: typeof RN.Pressable;
+  readonly ScrollView: typeof RN.ScrollView;
+  readonly TextInput: typeof RN.TextInput;
+  readonly ActivityIndicator: typeof RN.ActivityIndicator;
+}
+
+/** Builds the shared theme-aware Mobile host UI kit for client extensions. */
+export function useMobileHostUiKit(): MobileHostUiKit {
+  const theme = useTheme();
+  return useMemo<MobileHostUiKit>(
+    () => ({
+      ...getMobileHostUiPrimitives(),
+      theme,
+      hairlineWidth: RN.StyleSheet.hairlineWidth,
+      announce: announceAccessibility,
+      View: RN.View,
+      Pressable: RN.Pressable,
+      ScrollView: RN.ScrollView,
+      TextInput: RN.TextInput,
+      ActivityIndicator: RN.ActivityIndicator,
+    }),
+    [theme],
+  );
+}

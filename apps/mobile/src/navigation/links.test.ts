@@ -1,3 +1,4 @@
+import { createClientKernel } from "@opensecond/client-kernel";
 import { describe, expect, it, vi } from "vitest";
 import type { OpenSecondState } from "@/api";
 
@@ -65,5 +66,36 @@ describe("openAppLink unified thread routing", () => {
     openAppLink("opensecond://thread/77", nav, { state, currentRoom: 1, setRoom });
     expect(setRoom).toHaveBeenCalledWith(77);
     expect(nav.push).toHaveBeenCalledWith("Chat", { room: 77 });
+  });
+
+  it("delegates unmatched app links to ExtensionRoute when an extension registers a matching route alias", () => {
+    const kernel = createClientKernel({ platform: "mobile" });
+    kernel.registerPlugin({
+      manifest: {
+        id: "tracker",
+        name: "Tracker",
+        version: "0.1.0",
+        description: "Test route alias plugin",
+        platforms: ["mobile"],
+        capabilities: ["routes"],
+        routes: [{ routeId: "TrackerItem", title: "Tracker Item", aliases: ["tracker/:id"] }],
+      },
+    });
+    const nav = makeNav();
+    const setRoom = vi.fn();
+    const openExternal = vi.fn();
+
+    openAppLink("opensecond://tracker/42", nav, { state, currentRoom: 1, setRoom, openExternal, kernel });
+    expect(nav.navigate).toHaveBeenCalledWith("ExtensionRoute", {
+      routeId: "TrackerItem",
+      title: "Tracker Item",
+      params: { id: "42" },
+    });
+    expect(openExternal).not.toHaveBeenCalled();
+
+    nav.navigate.mockClear();
+    openAppLink("opensecond://unknown/42", nav, { state, currentRoom: 1, setRoom, openExternal, kernel });
+    expect(nav.navigate).not.toHaveBeenCalled();
+    expect(openExternal).toHaveBeenCalledWith("opensecond://unknown/42");
   });
 });

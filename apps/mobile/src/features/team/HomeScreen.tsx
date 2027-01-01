@@ -38,6 +38,7 @@ import { useOpenSecondState, usePrioritizeVisibleRooms } from "@/state/queries";
 import { queryClient } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { useCreateSpace, useSpaces } from "@/state/spaces";
+import { renderIsolatedContribution, useAvatarDecorators, type ActiveAvatarDecoratorPopover } from "@/plugins/contributions";
 import { minTap, useTheme } from "@/theme";
 import { Button, EmptyState, GlassCircle, Icon, ListRow, Sheet, TeammateAvatar, Text, TextField, WarmGlow, usePullRefresh } from "@/ui";
 import { ChatsSearchBar, FinishedFold, HomeRowView, QuietBotsFold, SpaceChipsRow } from "./HomeParts";
@@ -121,8 +122,10 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState("");
   const [storySession, setStorySession] = useState<StorySession | null>(null);
+  const [activeAvatarPopover, setActiveAvatarPopover] = useState<ActiveAvatarDecoratorPopover | null>(null);
   const [quietBotsOpen, setQuietBotsOpen] = useState(false);
   const [finishedOpen, setFinishedOpen] = useState(false);
+  const avatarDecorators = useAvatarDecorators();
 
   const searching = searchFocused || query !== "";
   const trimmedQuery = query.trim();
@@ -374,6 +377,8 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           matchedSnippet={matchedSnippet}
           muted={mutedRooms.has(row.room)}
           draftPreview={formatDraftPreview(serverDrafts[row.room]?.text ?? "")}
+          avatarDecorators={avatarDecorators}
+          onOpenAvatarPopover={setActiveAvatarPopover}
           onPress={() => openRoomChat(row.room, row.unread, matchedMessageId)}
           onRingPress={
             row.agentId
@@ -393,7 +398,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
         />
       );
     },
-    [rings, groupRings, space, dupNames, spaceNameById, trimmedQuery, mutedRooms, serverDrafts, openRoomChat],
+    [rings, groupRings, space, dupNames, spaceNameById, trimmedQuery, mutedRooms, serverDrafts, avatarDecorators, openRoomChat],
   );
 
   const showFolds = trimmedQuery === "" && (spacePartition.quietBots.length > 0 || spacePartition.finished.length > 0);
@@ -458,7 +463,18 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           data={listResult.entries}
           keyExtractor={(entry) => entry.row.key}
           getItemType={getHomeListItemType}
-          extraData={{ rings, groupRings, mutedRooms, serverDrafts, trimmedQuery, space, dupNames, quietBotsOpen, finishedOpen }}
+          extraData={{
+            rings,
+            groupRings,
+            mutedRooms,
+            serverDrafts,
+            trimmedQuery,
+            space,
+            dupNames,
+            quietBotsOpen,
+            finishedOpen,
+            avatarDecorators,
+          }}
           renderItem={({ item }) => renderHomeRow(item.row, item.matchedSnippet, item.matchedMessageId)}
           ListHeaderComponent={listHeader ?? undefined}
           ListFooterComponent={listFooter}
@@ -652,6 +668,15 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
         onOpenChat={handleStoryOpenChat}
         onAutoAdvance={handleStoryAutoAdvance}
       />
+      {activeAvatarPopover && activeAvatarPopover.entry.value.renderPopover
+        ? renderIsolatedContribution(activeAvatarPopover.entry.pluginId, `avatar-popover:${activeAvatarPopover.entry.id}`, () =>
+            activeAvatarPopover.entry.value.renderPopover!({
+              ...activeAvatarPopover.context,
+              isOpen: true,
+              onClose: () => setActiveAvatarPopover(null),
+            }),
+          )
+        : null}
     </View>
   );
 }

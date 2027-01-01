@@ -1,8 +1,18 @@
+import type { AvatarDecoratorTone, ClientKernel } from "@opensecond/client-kernel";
 import { formatLocationLine } from "@opensecond/client-sync/unifiedList";
-import type { ComponentRef, RefObject, ReactNode } from "react";
+import { useMemo, useState, type ComponentRef, type RefObject, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import type { SpaceView } from "@/api";
 import { shortAgo } from "@/features/chat/rooms";
+import {
+  matchAvatarDecorators,
+  renderIsolatedContribution,
+  resolveAvatarDecoratorBadge,
+  useAvatarDecorators,
+  type ActiveAvatarDecoratorPopover,
+  type MobileAvatarDecoratorContext,
+  type MobileAvatarDecoratorEntry,
+} from "@/plugins/contributions";
 import { minTap, useTheme } from "@/theme";
 import { Icon, TeammateAvatar, Text } from "@/ui";
 import { FaceRing } from "./FaceRing";
@@ -198,6 +208,9 @@ export function HomeRowView({
   muted = false,
   onPress,
   onRingPress,
+  avatarDecorators,
+  kernel,
+  onOpenAvatarPopover,
 }: {
   row: HomeRow;
   draftPreview?: string | null;
@@ -209,8 +222,58 @@ export function HomeRowView({
   muted?: boolean;
   onPress: () => void;
   onRingPress?: () => void;
+  avatarDecorators?: readonly MobileAvatarDecoratorEntry[];
+  kernel?: ClientKernel;
+  onOpenAvatarPopover?: (popover: ActiveAvatarDecoratorPopover) => void;
 }) {
   const { colors, warm } = useTheme();
+  const [localPopoverOpen, setLocalPopoverOpen] = useState(false);
+  const subscribedDecorators = useAvatarDecorators(kernel);
+  const decorators = avatarDecorators ?? subscribedDecorators;
+  const decoratorContext = useMemo<MobileAvatarDecoratorContext>(
+    () => ({
+      row,
+      roomId: row.room,
+      agentId: row.agentId ?? null,
+      kind: row.kind,
+      onPress: onRingPress ?? onPress,
+    }),
+    [row, onRingPress, onPress],
+  );
+  const matchedDecorators = useMemo(
+    () => (decorators.length > 0 ? matchAvatarDecorators(decorators, decoratorContext) : []),
+    [decorators, decoratorContext],
+  );
+  const popoverEntry = useMemo(
+    () => matchedDecorators.find((entry) => typeof entry.value.renderPopover === "function") ?? null,
+    [matchedDecorators],
+  );
+  const resolvedBadge = useMemo(
+    () => (matchedDecorators.length > 0 ? resolveAvatarDecoratorBadge(matchedDecorators, decoratorContext) : null),
+    [matchedDecorators, decoratorContext],
+  );
+  const customRing = useMemo(() => {
+    for (const entry of matchedDecorators) {
+      if (!entry.value.renderRing) continue;
+      const node = renderIsolatedContribution(
+        entry.pluginId,
+        `avatar-ring:${entry.id}`,
+        () => entry.value.renderRing!(decoratorContext),
+        true,
+      );
+      if (node !== null) return node;
+    }
+    return null;
+  }, [matchedDecorators, decoratorContext]);
+  const effectiveRingPress = popoverEntry
+    ? () => {
+        if (onOpenAvatarPopover) {
+          onOpenAvatarPopover({ entry: popoverEntry, context: decoratorContext });
+        } else {
+          setLocalPopoverOpen((cur) => !cur);
+        }
+      }
+    : (onRingPress ?? onPress);
   const ago = shortAgo(row.lastAt);
   const attn = rowAttention(row, muted);
   const isNeedsYou = !row.isIssues && (row.unifiedStatus === "needs_you" || attn?.kind === "waiting");
@@ -345,31 +408,103 @@ export function HomeRowView({
     </View>
   );
 
+  const badgeToneColors = (tone: AvatarDecoratorTone | undefined) => {
+    switch (tone) {
+      case "danger":
+        return { bg: colors.danger ?? "#D93838", fg: "#FFFFFF" };
+      case "warn":
+        return { bg: warm.sun, fg: warm.sunInk };
+      case "success":
+        return { bg: warm.okDot, fg: "#FFFFFF" };
+      case "accent":
+        return { bg: colors.accent ?? warm.sun, fg: colors.onAccent ?? warm.sunInk };
+      default:
+        return { bg: colors.surfaceL3, fg: colors.text };
+    }
+  };
+
+  const baseAvatar = isModelCircle ? (
+    <ProviderCircle provider={row.circleProvider} title={row.name} room={row.room} onPress={popoverEntry ? effectiveRingPress : onPress} />
+  ) : isBotCircle ? (
+    <FaceRing
+      role={row.role ?? "coder"}
+      name={row.name}
+      room={row.room}
+      ring={ring}
+      lead={row.role === "lead"}
+      asleep={row.state === "sleep"}
+      onPress={effectiveRingPress}
+    />
+  ) : (
+    <GroupRing
+      room={row.room}
+      name={row.name}
+      faces={row.groupFaces ?? []}
+      memberNames={row.groupMemberNames}
+      spaceTag={spaceTag}
+      ring={groupRing}
+      onPress={effectiveRingPress}
+    />
+  );
+
+  const avatarNode =
+    customRing !== null ? (
+      <Pressable
+        testID={`home-row-decorator-ring-${row.room}`}
+        onPress={effectiveRingPress}
+        accessibilityRole="button"
+        accessibilityLabel={resolvedBadge?.badge.label ?? row.name}
+      >
+        {customRing}
+      </Pressable>
+    ) : (
+      baseAvatar
+    );
+
+  const decoratedAvatar = resolvedBadge ? (
+    <View style={styles.avatarDecoratedWrap}>
+      {avatarNode}
+      <View
+        testID={`home-row-decorator-badge-${row.room}`}
+        pointerEvents="none"
+        accessible
+        accessibilityLabel={
+          resolvedBadge.badge.label ?? (resolvedBadge.badge.count != null ? String(resolvedBadge.badge.count) : undefined)
+        }
+        style={[
+          resolvedBadge.badge.count != null || resolvedBadge.badge.label ? styles.decoratorBadgePill : styles.decoratorBadgeDot,
+          { backgroundColor: badgeToneColors(resolvedBadge.badge.tone).bg, borderColor: warm.paper ?? colors.surfaceL3 },
+        ]}
+      >
+        {resolvedBadge.badge.count != null || resolvedBadge.badge.label ? (
+          <Text style={[styles.decoratorBadgeText, { color: badgeToneColors(resolvedBadge.badge.tone).fg }]}>
+            {resolvedBadge.badge.count != null
+              ? resolvedBadge.badge.count > 99
+                ? "99+"
+                : String(resolvedBadge.badge.count)
+              : resolvedBadge.badge.label}
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  ) : (
+    avatarNode
+  );
+
+  const localPopoverNode =
+    !onOpenAvatarPopover && popoverEntry && localPopoverOpen
+      ? renderIsolatedContribution(popoverEntry.pluginId, `avatar-popover:${popoverEntry.id}`, () =>
+          popoverEntry.value.renderPopover!({
+            ...decoratorContext,
+            isOpen: true,
+            onClose: () => setLocalPopoverOpen(false),
+          }),
+        )
+      : null;
+
   return (
     <View testID={`home-row-container-${row.room}`} style={styles.row}>
-      {isModelCircle ? (
-        <ProviderCircle provider={row.circleProvider} title={row.name} room={row.room} onPress={onPress} />
-      ) : isBotCircle ? (
-        <FaceRing
-          role={row.role ?? "coder"}
-          name={row.name}
-          room={row.room}
-          ring={ring}
-          lead={row.role === "lead"}
-          asleep={row.state === "sleep"}
-          onPress={onRingPress ?? onPress}
-        />
-      ) : (
-        <GroupRing
-          room={row.room}
-          name={row.name}
-          faces={row.groupFaces ?? []}
-          memberNames={row.groupMemberNames}
-          spaceTag={spaceTag}
-          ring={groupRing}
-          onPress={onRingPress ?? onPress}
-        />
-      )}
+      {decoratedAvatar}
       <Pressable
         testID={`home-row-${row.room}`}
         onPress={onPress}
@@ -379,6 +514,7 @@ export function HomeRowView({
       >
         {textContent}
       </Pressable>
+      {localPopoverNode}
     </View>
   );
 }
@@ -667,4 +803,32 @@ const styles = StyleSheet.create({
   foldLabel: { flex: 1, fontSize: 14.5, lineHeight: 19, fontWeight: "500" },
   foldList: { paddingTop: 2 },
   chip: { flexDirection: "row", alignItems: "center", minHeight: 34 },
+  avatarDecoratedWrap: { position: "relative" },
+  decoratorBadgePill: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    borderRadius: 99,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  decoratorBadgeDot: {
+    position: "absolute",
+    right: 0,
+    bottom: 0,
+    width: 11,
+    height: 11,
+    borderRadius: 99,
+    borderWidth: 1.5,
+  },
+  decoratorBadgeText: {
+    fontSize: 10.5,
+    lineHeight: 13,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
 });

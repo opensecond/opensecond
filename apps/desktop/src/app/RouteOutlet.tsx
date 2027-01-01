@@ -18,6 +18,7 @@ const LazyNewTabPage = lazy(() => import("@/features/workStrip/NewTabPage.tsx").
 // New thread screen: lazy-loaded so entry JS stays lean.
 const LazyNewThreadView = lazy(() => import("@/features/chat/NewThreadView.tsx").then((m) => ({ default: m.NewThreadView })));
 const LazyLabPage = lazy(() => import("@/features/lab/LabPage.tsx").then((m) => ({ default: m.LabPage })));
+const LazyPluginRouteView = lazy(() => import("@/plugins/PluginRouteView.tsx").then((m) => ({ default: m.PluginRouteView })));
 
 function RouteLoadingFallback() {
   return (
@@ -102,6 +103,10 @@ export function RouteOutlet({
 
     case "lab":
       view = developerMode ? <LazyLabPage /> : <PhasePlaceholderView route={route} />;
+      break;
+
+    case "extension":
+      view = <LazyPluginRouteView routeId={route.routeId} params={route.params} />;
       break;
 
     case "needs":

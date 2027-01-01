@@ -4,6 +4,7 @@ import { IssueEmblem, TeammateFaceRing } from "@/features/issues/IssueIcons.tsx"
 import { buildTeammateRings, type RingIssue } from "@/features/issues/ringsModel.ts";
 import { openRoomSidebarThread } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { ProviderGlyph } from "@/features/providers/ProviderGlyph.tsx";
+import { DecoratedAvatarHost, useAvatarDecorators, type DesktopAvatarDecoratorContext } from "@/plugins/contributionSockets.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { useWorkspaceSpaces } from "./spaces.ts";
 import { useUnifiedRows, type UnifiedRow } from "./UnifiedSidebar.tsx";
@@ -54,7 +55,9 @@ export function CollapsedSidebarRail({ isMac }: { isMac: boolean }) {
     [state, activeSpaceId, sharedSpaces.length],
   );
   const orderedAgentIds = useMemo(() => rows.map((r) => r.agentId).filter((id): id is string => Boolean(id)), [rows]);
+  const avatarDecorators = useAvatarDecorators();
   const [peek, setPeek] = useState(false);
+  const [openDecoratorRowKey, setOpenDecoratorRowKey] = useState<string | null>(null);
   const [openRing, setOpenRing] = useState<{
     agentId: string;
     anchorRect: { top: number; left: number; right: number; bottom: number };
@@ -157,37 +160,58 @@ export function CollapsedSidebarRail({ isMac }: { isMac: boolean }) {
             {rows.slice(0, 4).map((row) => {
               const ring = row.agentId ? rings.get(row.agentId) : undefined;
               const hasTeammateRing = row.face.kind === "teammate" && Boolean(row.agentId);
+              const decoratorCtx: DesktopAvatarDecoratorContext | null =
+                avatarDecorators.length > 0
+                  ? { roomId: row.room.id, room: row.room, agentId: row.agentId, label: row.label, surface: "collapsed_rail" }
+                  : null;
+              const baseFace =
+                hasTeammateRing && row.face.kind === "teammate" && row.agentId ? (
+                  <TeammateFaceRing
+                    role={row.face.role}
+                    name={row.label}
+                    ring={ring}
+                    size="sm"
+                    interactive
+                    expanded={Boolean(openRing && openRing.agentId === row.agentId)}
+                    data-testid={`peek-row-ring-${row.room.id}`}
+                    onClick={() => {
+                      const btn = document.querySelector<HTMLElement>(`[data-testid="peek-row-ring-${row.room.id}"]`);
+                      if (ring && ring.issues.length > 0 && btn) {
+                        handleOpenRing(row.agentId!, btn.getBoundingClientRect());
+                      } else {
+                        setOpenRing(null);
+                        setOpenDecoratorRowKey(null);
+                        setPeek(false);
+                        store.getState().selectRoom(row.room.id);
+                      }
+                    }}
+                  />
+                ) : (
+                  <PeekFace face={row.face} />
+                );
               return (
                 <div key={row.key} className="peek-row relative">
-                  {hasTeammateRing && row.face.kind === "teammate" && row.agentId ? (
-                    <TeammateFaceRing
-                      role={row.face.role}
-                      name={row.label}
-                      ring={ring}
-                      size="sm"
-                      interactive
-                      expanded={Boolean(openRing && openRing.agentId === row.agentId)}
-                      data-testid={`peek-row-ring-${row.room.id}`}
-                      onClick={() => {
-                        const btn = document.querySelector<HTMLElement>(`[data-testid="peek-row-ring-${row.room.id}"]`);
-                        if (ring && ring.issues.length > 0 && btn) {
-                          handleOpenRing(row.agentId!, btn.getBoundingClientRect());
-                        } else {
-                          setOpenRing(null);
-                          setPeek(false);
-                          store.getState().selectRoom(row.room.id);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <PeekFace face={row.face} />
-                  )}
+                  <DecoratedAvatarHost
+                    decorators={avatarDecorators}
+                    context={decoratorCtx}
+                    popoverOpen={openDecoratorRowKey === row.key}
+                    onTogglePopover={() => setOpenDecoratorRowKey((cur) => (cur === row.key ? null : row.key))}
+                    onFallbackClick={() => {
+                      setOpenRing(null);
+                      setPeek(false);
+                      store.getState().selectRoom(row.room.id);
+                    }}
+                    testIdPrefix="peek-"
+                  >
+                    {baseFace}
+                  </DecoratedAvatarHost>
                   <button
                     type="button"
                     data-testid={`peek-row-chat-${row.room.id}`}
                     aria-label={row.subtitle ? `${row.label}: ${row.subtitle}` : row.label}
                     onClick={() => {
                       setOpenRing(null);
+                      setOpenDecoratorRowKey(null);
                       setPeek(false);
                       store.getState().selectRoom(row.room.id);
                     }}

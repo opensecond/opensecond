@@ -1,3 +1,4 @@
+import type { ClientKernel } from "@opensecond/client-kernel";
 import { isValidElement, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
@@ -26,6 +27,14 @@ import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { CHAT_THUMB_WIDTH_SINGLE } from "@/features/files/serverImageLoader";
 import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary";
+import { PluginSlot } from "@/plugins/PluginSlot";
+import {
+  matchMessageDecorators,
+  renderIsolatedContribution,
+  useMessageDecorators,
+  type MobileMessageDecoratorContext,
+  type MobileMessageDecoratorEntry,
+} from "@/plugins/contributions";
 import { resolveMobileKernelMessageBlockRenderer } from "@/plugins/kernel";
 import { useTheme, type CastRole } from "@/theme";
 import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
@@ -179,6 +188,41 @@ export interface BubbleProps {
   allMessages?: readonly PullBackCheckMessage[];
   /** Recalls an own message before the assistant replies, restoring its text to the composer. */
   onPullBack?: (messageId: number) => void | Promise<void>;
+  /** Current room id forwarded to `messageDecorators` and `chat_message_action` slot plugins. */
+  roomId?: number;
+  /** Pre-resolved `messageDecorators` passed from `MessageList` to avoid per-bubble kernel subscriptions. */
+  messageDecorators?: readonly MobileMessageDecoratorEntry[];
+  /** Optional client kernel override for testing. */
+  kernel?: ClientKernel;
+}
+
+function MessageDecoratorFooters({
+  context,
+  messageDecorators,
+  kernel,
+}: {
+  context: MobileMessageDecoratorContext;
+  messageDecorators?: readonly MobileMessageDecoratorEntry[];
+  kernel?: ClientKernel;
+}) {
+  const subscribed = useMessageDecorators(kernel);
+  const decorators = messageDecorators ?? subscribed;
+  if (decorators.length === 0) return null;
+  const matched = matchMessageDecorators(decorators, context);
+  if (matched.length === 0) return null;
+  const rendered: ReactNode[] = [];
+  for (const entry of matched) {
+    if (!entry.value.renderFooter) continue;
+    const node = renderIsolatedContribution(
+      entry.pluginId,
+      `message-decorator-footer:${entry.id}`,
+      () => entry.value.renderFooter!(context),
+      true,
+    );
+    if (node !== null) rendered.push(node);
+  }
+  if (rendered.length === 0) return null;
+  return <>{rendered}</>;
 }
 
 function PinBadge() {
@@ -319,6 +363,9 @@ export const UserBubble = memo(function UserBubble({
   onReportAgainFromCard,
   allMessages,
   onPullBack,
+  roomId,
+  messageDecorators,
+  kernel,
 }: BubbleProps) {
   const { colors, radius, spacing, warm } = useTheme();
   const warmLook = useWarmChat();
@@ -333,6 +380,11 @@ export const UserBubble = memo(function UserBubble({
   const parsedBlocks = useMemo(() => (words ? getCachedBlocks(text, cacheKey, { breaks: true }) : EMPTY_BLOCKS), [words, text, cacheKey]);
   const rich = useMemo(() => parsedBlocks.some((block) => block.kind !== "para"), [parsedBlocks]);
   const attachmentOnly = !words && !hasQuotes && !incidentBlock && files && files.length > 0;
+  const decoratorContext = useMemo<MobileMessageDecoratorContext>(
+    () => ({ roomId, messageId, text, mine: true, at, blocks, onLink, onOpenThread }),
+    [roomId, messageId, text, at, blocks, onLink, onOpenThread],
+  );
+  const messageActionContext = useMemo(() => ({ roomId, messageId, text, mine: true, at, blocks }), [roomId, messageId, text, at, blocks]);
   return (
     <View
       style={[
@@ -402,6 +454,8 @@ export const UserBubble = memo(function UserBubble({
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="right" onOpen={onOpenThread} />)
         : null}
+      <MessageDecoratorFooters context={decoratorContext} messageDecorators={messageDecorators} kernel={kernel} />
+      <PluginSlot slot="chat_message_action" kernel={kernel} context={messageActionContext} inline bare />
       {onPullBack ? <PullBackAction messageId={messageId} allMessages={allMessages} onPullBack={onPullBack} /> : null}
     </View>
   );
@@ -498,6 +552,9 @@ export const AssistantBubble = memo(function AssistantBubble({
   onDismissHatchedBot,
   replyingTo,
   justArrived = false,
+  roomId,
+  messageDecorators,
+  kernel,
 }: AssistantBubbleProps) {
   const theme = useTheme();
   const { colors, radius, spacing, scheme } = theme;
@@ -557,6 +614,11 @@ export const AssistantBubble = memo(function AssistantBubble({
   const surface = warmLook ? warmAssistantSurface(chatInk(theme), rich || hasTrace) : assistantSurfaceStyle(theme, rich || hasTrace);
   const { outer } = bubbleRadii(radius);
   const showHead = Boolean(author) && (showAuthorHeader ?? (!warmLook || Boolean(replyingTo)));
+  const decoratorContext = useMemo<MobileMessageDecoratorContext>(
+    () => ({ roomId, messageId, text, mine: false, at, blocks, onLink, onOpenThread }),
+    [roomId, messageId, text, at, blocks, onLink, onOpenThread],
+  );
+  const messageActionContext = useMemo(() => ({ roomId, messageId, text, mine: false, at, blocks }), [roomId, messageId, text, at, blocks]);
   if (rollup) {
     return (
       <ThreadUpdateRow
@@ -785,6 +847,8 @@ export const AssistantBubble = memo(function AssistantBubble({
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="left" onOpen={onOpenThread} />)
         : null}
+      <MessageDecoratorFooters context={decoratorContext} messageDecorators={messageDecorators} kernel={kernel} />
+      <PluginSlot slot="chat_message_action" kernel={kernel} context={messageActionContext} inline bare />
     </View>
   );
 });

@@ -34,6 +34,16 @@ const DESKTOP_TO_KERNEL_SLOT_KIND: Record<string, ClientSlotKind> = {
   "composer.action": "composer_action",
 };
 
+const KERNEL_SLOT_KINDS = new Set<string>(Object.values(DESKTOP_TO_KERNEL_SLOT_KIND));
+
+function toKernelSlotKind(slot: string): ClientSlotKind | undefined {
+  return DESKTOP_TO_KERNEL_SLOT_KIND[slot] ?? (KERNEL_SLOT_KINDS.has(slot) ? (slot as ClientSlotKind) : undefined);
+}
+
+function matchesSlotKind(candidate: string, target: string, targetKernelKind: ClientSlotKind | undefined): boolean {
+  return candidate === target || (Boolean(targetKernelKind) && toKernelSlotKind(candidate) === targetKernelKind);
+}
+
 function getOrCreateLazyKernelSlot(loader: KernelSlotLoader): LazyPluginSlotComponent {
   const cached = lazyKernelSlotCache.get(loader);
   if (cached) return cached;
@@ -57,7 +67,7 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
   const pluginEvents = useWorkspace((s) => s.pluginEvents ?? EMPTY_EVENTS);
   const registryVersion = useSyncExternalStore(subscribePluginRegistry, getPluginRegistryVersion, getPluginRegistryVersion);
   const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
-  const kernelKind = DESKTOP_TO_KERNEL_SLOT_KIND[slot];
+  const kernelKind = toKernelSlotKind(slot);
   const kernel = useMemo(() => {
     void kernelVersion;
     return getDesktopKernel();
@@ -95,7 +105,7 @@ export function PluginSlot({ slot, context, inline = false, className }: PluginS
       serverPluginIds.add(plugin.id);
       if (!plugin.enabled) continue;
       for (const uiSlot of plugin.uiSlots ?? []) {
-        if (uiSlot.slot !== slot) continue;
+        if (!matchesSlotKind(uiSlot.slot, slot, kernelKind)) continue;
         const key = `${plugin.id}:${uiSlot.slotId}`;
         const kernelEntry = kernelSlotByKey.get(key);
         const Component = kernelEntry

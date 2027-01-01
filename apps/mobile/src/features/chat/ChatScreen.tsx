@@ -115,10 +115,17 @@ import { queryKeys } from "@/state/query";
 import { useSpaces } from "@/state/spaces";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { delivered } from "@/state/talk";
+import {
+  matchRoomViewOverride,
+  renderIsolatedContribution,
+  useRoomViewOverrides,
+  type MobileRoomViewOverrideContext,
+} from "@/plugins/contributions";
 import { useTheme } from "@/theme";
 import {
   Button,
   ErrorState,
+  GlassCircle,
   Icon,
   Loading,
   MentionAvatar,
@@ -1813,6 +1820,84 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   );
   const quickChips = useMemo(() => (issuesRoom ? issueQuickChips(data?.agents) : []), [issuesRoom, data?.agents]);
 
+  const roomViewOverrides = useRoomViewOverrides();
+  const roomViewOverrideContext = useMemo<MobileRoomViewOverrideContext>(
+    () => ({
+      roomId: room,
+      room: current,
+      spaceId: current?.space ?? null,
+      topInset,
+      bottomInset,
+      isThread: thread !== null,
+      isNewThread,
+      emberLiteActive,
+      navigation,
+      routeParams: route.params,
+    }),
+    [room, current, topInset, bottomInset, thread, isNewThread, emberLiteActive, navigation, route.params],
+  );
+  const activeRoomOverride = useMemo(
+    () => (!emberLiteActive && !isNewThread ? matchRoomViewOverride(roomViewOverrides, roomViewOverrideContext) : null),
+    [emberLiteActive, isNewThread, roomViewOverrides, roomViewOverrideContext],
+  );
+  const [roomOverrideModeState, setRoomOverrideModeState] = useState<{
+    room: number;
+    overrideId: string;
+    mode: string;
+  } | null>(null);
+  const defaultOverrideMode = activeRoomOverride?.value.defaultMode ?? activeRoomOverride?.value.modes?.[0]?.id ?? "default";
+  const activeOverrideMode =
+    activeRoomOverride &&
+    roomOverrideModeState &&
+    roomOverrideModeState.room === room &&
+    roomOverrideModeState.overrideId === activeRoomOverride.id
+      ? roomOverrideModeState.mode
+      : defaultOverrideMode;
+  const handleChangeOverrideMode = useCallback(
+    (nextMode: string) => {
+      if (!activeRoomOverride) return;
+      setRoomOverrideModeState({ room, overrideId: activeRoomOverride.id, mode: nextMode });
+    },
+    [activeRoomOverride, room],
+  );
+  const overrideBody = useMemo(() => {
+    if (!activeRoomOverride) return null;
+    return renderIsolatedContribution(activeRoomOverride.pluginId, `room-view-override:${activeRoomOverride.id}`, () =>
+      activeRoomOverride.value.renderBody(roomViewOverrideContext, activeOverrideMode),
+    );
+  }, [activeRoomOverride, roomViewOverrideContext, activeOverrideMode]);
+  const overrideHeaderToggle = useMemo(() => {
+    if (!activeRoomOverride) return null;
+    if (activeRoomOverride.value.renderHeaderToggle) {
+      return renderIsolatedContribution(
+        activeRoomOverride.pluginId,
+        `room-view-toggle:${activeRoomOverride.id}`,
+        () => activeRoomOverride.value.renderHeaderToggle!(roomViewOverrideContext, activeOverrideMode, handleChangeOverrideMode),
+        true,
+      );
+    }
+    const modes = activeRoomOverride.value.modes;
+    if (!modes || modes.length < 2) return null;
+    const currentIdx = Math.max(
+      0,
+      modes.findIndex((m) => m.id === activeOverrideMode),
+    );
+    const nextOption = modes[(currentIdx + 1) % modes.length]!;
+    return (
+      <GlassCircle
+        testID={`room-override-toggle-${activeRoomOverride.id}`}
+        label={`Switch to ${nextOption.label}`}
+        onPress={() => handleChangeOverrideMode(nextOption.id)}
+      >
+        <Icon name={(nextOption.icon as Parameters<typeof Icon>[0]["name"]) ?? "swap-horizontal-outline"} size={20} color={colors.text} />
+      </GlassCircle>
+    );
+  }, [activeRoomOverride, roomViewOverrideContext, activeOverrideMode, handleChangeOverrideMode, colors.text]);
+  const chatSlotContext = useMemo(
+    () => ({ roomId: room, room: current, isThread: thread !== null, isNewThread }),
+    [room, current, thread, isNewThread],
+  );
+
   const onBack = useCallback(() => {
     const navState = typeof navigation.getState === "function" ? navigation.getState() : undefined;
     const previousRoute = navState && navState.index > 0 ? navState.routes[navState.index - 1] : undefined;
@@ -1846,6 +1931,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onOpenAccount={() => navigation.navigate("Account")}
             onStarter={setText}
           />
+        ) : overrideBody !== null ? (
+          overrideBody
         ) : issuesBoardActive ? (
           <IssuesBoardView
             roomId={room}
@@ -2011,17 +2098,20 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             )
           }
           right={
-            isNewThread || thread
-              ? { kind: "none" }
-              : issuesRoom
-                ? { kind: "issuesToggle", mode: issuesView, onPress: () => setIssuesView((v) => (v === "board" ? "chat" : "board")) }
-                : { kind: "threads", tone, onPress: () => openThreads() }
+            overrideHeaderToggle !== null
+              ? { kind: "custom", element: overrideHeaderToggle }
+              : isNewThread || thread
+                ? { kind: "none" }
+                : issuesRoom
+                  ? { kind: "issuesToggle", mode: issuesView, onPress: () => setIssuesView((v) => (v === "board" ? "chat" : "board")) }
+                  : { kind: "threads", tone, onPress: () => openThreads() }
           }
           menu={menu}
           menuOpen={settingsOpen}
           onMenuOpen={setSettingsOpen}
           onMenu={onMenu}
           below={barsBottom - barBottom}
+          headerSlotContext={chatSlotContext}
         />
         {activeTeammateContext ? (
           <View pointerEvents="box-none" style={[styles.contextStrip, { top: teammateContextTop }]}>
@@ -2192,6 +2282,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onOpenGallery={IS_IOS_PLATFORM ? handleOpenGallery : undefined}
             pendingPhotoUris={pendingPhotoUris}
             onConsumedPendingPhotoUris={handleConsumePendingPhotoUris}
+            slotContext={chatSlotContext}
           />
           {IS_IOS_PLATFORM && galleryOpen ? (
             <Suspense fallback={null}>

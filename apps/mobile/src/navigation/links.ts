@@ -1,3 +1,4 @@
+import type { ClientKernel } from "@opensecond/client-kernel";
 import { useNavigation } from "@react-navigation/native";
 import { useCallback } from "react";
 import { Linking } from "react-native";
@@ -11,6 +12,7 @@ type LinkNavigator = ThreadNavigator & {
   navigate(screen: "Browser" | "Approvals" | "Diary" | "QuickNote" | "Waiting" | "Apps"): void;
   navigate(screen: "ImportTeammate", params: { slug: string }): void;
   navigate(screen: "Project" | "Approval" | "Task", params: { id: number }): void;
+  navigate(screen: "ExtensionRoute", params: { routeId: string; title?: string; params?: Record<string, unknown> }): void;
 };
 
 export interface OpenLinkDeps {
@@ -18,11 +20,12 @@ export interface OpenLinkDeps {
   currentRoom: number;
   setRoom: (room: number) => void;
   openExternal?: (url: string) => void;
+  kernel?: Pick<ClientKernel, "resolveRouteByAlias">;
 }
 
 /** Routes a parsed link through unified Thread resolution when possible, preserving graceful fallbacks. */
 export function openAppLink(url: string, navigation: LinkNavigator, deps: OpenLinkDeps): void {
-  const link = opensecondLink(url);
+  const link = opensecondLink(url, deps.kernel);
   if (link === null) {
     if (deps.openExternal) deps.openExternal(url);
     else void Linking.openURL(url).catch(() => undefined);
@@ -55,6 +58,14 @@ export function openAppLink(url: string, navigation: LinkNavigator, deps: OpenLi
   }
   if (link.screen === "ImportTeammate") {
     navigation.navigate("ImportTeammate", { slug: link.slug });
+    return;
+  }
+  if (link.screen === "ExtensionRoute") {
+    navigation.navigate("ExtensionRoute", {
+      routeId: link.routeId,
+      ...(link.title ? { title: link.title } : {}),
+      ...(link.params ? { params: link.params } : {}),
+    });
     return;
   }
   navigation.navigate(link.screen, { id: link.id });

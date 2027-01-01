@@ -1,5 +1,6 @@
+import { createClientKernel } from "@opensecond/client-kernel";
 import { describe, expect, it } from "vitest";
-import { opensecondLink, isSsoCallbackUrl, SSO_REDIRECT_URL } from "./opensecondLink";
+import { opensecondLink, isSsoCallbackUrl, resolveExtensionAliasRoute, SSO_REDIRECT_URL } from "./opensecondLink";
 
 describe("opensecondLink", () => {
   it("reads the app's own links", () => {
@@ -43,5 +44,48 @@ describe("opensecondLink", () => {
     expect(isSsoCallbackUrl("opensecond://pair?code=1234")).toBe(false);
     expect(isSsoCallbackUrl("opensecond://task/1")).toBe(false);
     expect(isSsoCallbackUrl("https://opensecond.ai/pair#id=a&code=b")).toBe(false);
+  });
+
+  it("delegates unmatched app links to registered extension route aliases via ExtensionRoute", () => {
+    const kernel = createClientKernel({ platform: "mobile" });
+    kernel.registerPlugin({
+      manifest: {
+        id: "tracker",
+        name: "Tracker",
+        version: "0.1.0",
+        description: "Test route alias plugin",
+        platforms: ["mobile"],
+        capabilities: ["routes"],
+        routes: [
+          { routeId: "TrackerOverview", title: "Tracker", aliases: ["tracker"] },
+          { routeId: "TrackerItem", title: "Tracker Item", aliases: ["tracker/:itemId"] },
+        ],
+      },
+    });
+
+    expect(opensecondLink("opensecond://tracker", kernel)).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "TrackerOverview",
+      title: "Tracker",
+    });
+    expect(opensecondLink("opensecond://tracker/item-42?ref=push", kernel)).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "TrackerItem",
+      title: "Tracker Item",
+      params: { itemId: "item-42" },
+    });
+    expect(resolveExtensionAliasRoute("/tracker/abc%20123", kernel)).toEqual({
+      routeId: "TrackerItem",
+      title: "Tracker Item",
+      params: { itemId: "abc 123" },
+    });
+    // Built-in routes, SSO callbacks, and pairing links stay unaffected.
+    expect(opensecondLink("opensecond://thread/77", kernel)).toEqual({ screen: "Thread", room: 77 });
+    expect(opensecondLink("opensecond://sso-callback?code=1", kernel)).toBeNull();
+    expect(opensecondLink("opensecond://pair?code=1234", kernel)).toBeNull();
+
+    // Disabling the plugin stops alias resolution cleanly.
+    kernel.disablePlugin("tracker");
+    expect(opensecondLink("opensecond://tracker/item-42", kernel)).toBeNull();
   });
 });

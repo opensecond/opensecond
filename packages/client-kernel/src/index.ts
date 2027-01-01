@@ -33,6 +33,7 @@ export {
   type ClientContributionEntry,
   type ClientEventFilter,
   type ClientLiveEvent,
+  type ClientRouteAliasMatch,
   type ClientRouteDecl,
   type ClientRouteEntry,
   type ClientRoutePresentation,
@@ -59,6 +60,18 @@ export {
   type ClientSlotLoader,
   type LifecycleDispatchResult,
 } from "./registry";
+export {
+  CONTRIBUTION_POINT_AVATAR_DECORATORS,
+  CONTRIBUTION_POINT_MESSAGE_DECORATORS,
+  CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES,
+  matchRouteAliasPattern,
+  type AvatarDecoratorBadge,
+  type AvatarDecoratorContribution,
+  type AvatarDecoratorTone,
+  type MessageDecoratorContribution,
+  type RoomViewModeOption,
+  type RoomViewOverrideContribution,
+} from "./contributions";
 export {
   HOST_MESSAGE_BLOCKS_TOKEN,
   createMessageBlockRegistry,

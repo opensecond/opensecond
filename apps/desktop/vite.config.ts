@@ -293,11 +293,12 @@ export default defineConfig({
           }
           if (
             /[\\/]src[\\/]plugins[\\/](?:kernel|hostHttp|hostUi|useExtensionSummaryStore)\.ts$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]PluginRouteView\.tsx$/.test(id) ||
             /[\\/]src[\\/]plugins[\\/]focus[\\/]roomFocusState\.ts$/.test(id) ||
             /[\\/]src[\\/]plugins[\\/](?:health|briefings|memory|perceive|jisr|dark)[\\/](?:healthSummaryCache|briefingsSummaryCache|memorySummaryCache|perceiveSummaryCache|jisrSummaryCache|darkSummaryCache)\.ts$/.test(
               id,
             ) ||
-            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui|runtimeExtensions|messageBlocks)\.ts$/.test(
+            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui|runtimeExtensions|messageBlocks|contributions)\.ts$/.test(
               id,
             ) ||
             /[\\/]@opensecond[\\/]ext-[^\\/]+[\\/]dist[\\/][^\\/]+\.js$/.test(id) ||

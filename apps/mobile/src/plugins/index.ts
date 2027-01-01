@@ -46,6 +46,31 @@ export {
 export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary";
 export { PluginRouteScreen, type PluginRouteScreenProps } from "./PluginRouteScreen";
 export { PluginSlot, type PluginSlotProps } from "./PluginSlot";
+export {
+  getMobileHostUiPrimitives,
+  toMobileHostNavigation,
+  useMobileHostUiKit,
+  type MobileHostUiKit,
+  type MobileHostUiPrimitives,
+} from "./mobileHostUiKit";
+export {
+  isRenderableNode,
+  matchAvatarDecorators,
+  matchMessageDecorators,
+  matchRoomViewOverride,
+  renderIsolatedContribution,
+  resolveAvatarDecoratorBadge,
+  useAvatarDecorators,
+  useMessageDecorators,
+  useRoomViewOverrides,
+  type ActiveAvatarDecoratorPopover,
+  type MobileAvatarDecoratorContext,
+  type MobileAvatarDecoratorEntry,
+  type MobileMessageDecoratorContext,
+  type MobileMessageDecoratorEntry,
+  type MobileRoomViewOverrideContext,
+  type MobileRoomViewOverrideEntry,
+} from "./contributions";
 export { agentsManifest, agentsPlugin } from "./agents";
 export { browserManifest, browserPlugin } from "./browser";
 export { chatManifest, chatPlugin } from "./chat";

@@ -1,4 +1,5 @@
-import type { LinkingOptions } from "@react-navigation/native";
+import type { ClientKernel } from "@opensecond/client-kernel";
+import type { LinkingOptions, getStateFromPath as DefaultGetStateFromPathFn } from "@react-navigation/native";
 import { createNativeStackNavigator, type NativeStackHeaderProps, type NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { Platform } from "react-native";
 import { linkSchemes } from "@/config";
@@ -53,6 +54,7 @@ import { useLite, useSession } from "@/state/hooks";
 import { handleNotificationOpen } from "@/state/roomSync";
 import { useTheme } from "@/theme";
 import { SessionRedirectScreen, TaskRedirectScreen } from "./LegacyThreadRedirect";
+import { resolveExtensionAliasRoute } from "./opensecondLink";
 import { Tabs } from "./Tabs";
 import { TEAMMATE_IMPORT_PATH } from "./teammateLink";
 import { TopBar } from "./TopBar";
@@ -195,6 +197,32 @@ const AccountScreen = process.env.EXPO_PUBLIC_OPENSECOND_CLERK_PUBLISHABLE_KEY
     (require("../features/account/AccountScreen") as typeof import("../features/account/AccountScreen")).AccountScreen
   : null;
 
+function loadDefaultGetStateFromPath(): typeof DefaultGetStateFromPathFn {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require keeps Node RootStack tests free of native navigation globals
+  return (require("@react-navigation/native") as { getStateFromPath: typeof DefaultGetStateFromPathFn }).getStateFromPath;
+}
+
+/**
+ * Resolves an incoming deep-link path against the built-in linking config first, then delegates
+ * unmatched paths to registered extension route aliases via `ExtensionRoute` with `Tabs` beneath it.
+ */
+export function resolveLinkingStateFromPath(
+  path: string,
+  options?: Parameters<typeof DefaultGetStateFromPathFn>[1],
+  kernel: Pick<ClientKernel, "resolveRouteByAlias"> = mobileKernel,
+  getStateFromPathFn: typeof DefaultGetStateFromPathFn = loadDefaultGetStateFromPath(),
+): ReturnType<typeof DefaultGetStateFromPathFn> {
+  const resolved = getStateFromPathFn(path, options);
+  if (resolved) return resolved;
+  const aliasRoute = resolveExtensionAliasRoute(path, kernel);
+  if (aliasRoute) {
+    return {
+      routes: [{ name: "Tabs" }, { name: "ExtensionRoute", params: aliasRoute }],
+    };
+  }
+  return undefined;
+}
+
 /**
  * opensecond://chat?room=4 is what a push opens; tasks, sessions, and approvals
  * (opensecond://approvals, opensecond://approval/7) have links of their own, as do the diary (opensecond://diary), a quick
@@ -208,6 +236,7 @@ export const linking: LinkingOptions<RootStackParamList> = {
       refreshRoom: (room, options) => forceRefreshRoom(room, options),
     });
   }),
+  getStateFromPath: (path, options) => resolveLinkingStateFromPath(path, options),
   config: {
     initialRouteName: "Tabs",
     screens: {
