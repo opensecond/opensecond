@@ -6,8 +6,10 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 [profile.ci]
 failure-output = "immediate-final"
 
-# The document's coverage check runs every route test once more in its own process (several at
-# a time) to see that each documented status is got, so it takes longer than any one test.
+# The document's coverage checks spawn route-test subprocesses (several at a time), so give them
+# exclusive runner slots and generous timeout headroom so they neither starve latency-sensitive
+# hook tests nor time out under CI load.
 [[profile.default.overrides]]
-filter = "test(=openapi::every_documented_status_is_exercised)"
+filter = "test(=openapi::every_documented_status_is_exercised) | test(=openapi::the_router_serves_exactly_the_documented_routes)"
 slow-timeout = { period = "60s", terminate-after = 8 }
+threads-required = "num-cpus"
