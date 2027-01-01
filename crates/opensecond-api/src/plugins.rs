@@ -65,6 +65,26 @@ open_enum! {
     }
 }
 
+/// Generic room badge contributed by a plugin via `RoomBadgePort`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PluginRoomBadge {
+    /// Owning plugin identifier.
+    pub plugin_id: String,
+    /// Plugin-defined badge kind (unique per `(plugin_id, room_id)`).
+    pub kind: String,
+    /// Short display label.
+    pub label: String,
+    /// Optional numeric count (`0` when non-numeric).
+    #[serde(default)]
+    pub count: i64,
+    /// Visual tone hint (`"neutral"`, `"info"`, `"warning"`, `"danger"`).
+    pub tone: String,
+    /// Timestamp when the badge was last updated.
+    pub updated_at: Timestamp,
+}
+
 /// Health snapshot reported for a registered plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

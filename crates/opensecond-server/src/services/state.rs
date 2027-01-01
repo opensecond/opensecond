@@ -194,80 +194,9 @@ pub trait PluginStateContributor: std::fmt::Debug + Send + Sync {
     ) -> futures_util::future::BoxFuture<'a, Result<(), StateError>>;
 }
 
-/// Ordered registry of [`PluginStateContributor`]s attached to [`StateService`].
-#[derive(Clone, Default)]
-pub struct PluginStateRegistry {
-    contributors: Vec<Arc<dyn PluginStateContributor>>,
-}
-
-impl std::fmt::Debug for PluginStateRegistry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let ids: Vec<&str> = self.contributors.iter().map(|c| c.id()).collect();
-        f.debug_struct("PluginStateRegistry")
-            .field("contributors", &ids)
-            .finish()
-    }
-}
-
-impl PluginStateRegistry {
-    /// Creates an empty registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Registers a plugin state contributor to run after core state assembly.
-    pub fn register(&mut self, contributor: Arc<dyn PluginStateContributor>) {
-        self.contributors.push(contributor);
-    }
-
-    /// Whether no plugin state contributors are registered.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.contributors.is_empty()
-    }
-
-    /// Number of registered plugin state contributors.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.contributors.len()
-    }
-
-    /// Identifiers of registered contributors in execution order.
-    #[must_use]
-    pub fn ids(&self) -> Vec<&str> {
-        self.contributors.iter().map(|c| c.id()).collect()
-    }
-
-    /// Combined runtime fingerprint across all registered contributors.
-    #[must_use]
-    pub fn runtime_fingerprint(&self, now: jiff::Timestamp) -> u64 {
-        use std::hash::{Hash as _, Hasher as _};
-
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        for contributor in &self.contributors {
-            contributor.id().hash(&mut hasher);
-            contributor.runtime_fingerprint(now).hash(&mut hasher);
-        }
-        hasher.finish()
-    }
-
-    /// Applies every registered contributor to `state` in registration order.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first [`StateError`] reported by a contributor.
-    pub async fn apply_all(
-        &self,
-        ctx: PluginStateContext,
-        state: &mut State,
-    ) -> Result<(), StateError> {
-        for contributor in &self.contributors {
-            contributor.apply(ctx, state).await?;
-        }
-        Ok(())
-    }
-}
+/// Unified registry of plugin state contributors, needs-you contributors, and message block
+/// decorators shared with [`crate::plugins::PluginRegistry`].
+pub use crate::plugins::PluginStateRegistry;
 
 /// Builds the state.
 #[derive(Clone, Debug)]
@@ -280,6 +209,7 @@ pub struct StateService {
     clock: Arc<dyn Clock>,
     sections: Sections,
     push: Option<PushService>,
+    room_badges: Option<opensecond_db::RoomBadgeStore>,
     plugin_states: PluginStateRegistry,
     versioner: crate::services::state_version::StateVersioner,
     compute: Arc<std::sync::OnceLock<crate::services::compute::ComputeService>>,
@@ -308,6 +238,7 @@ impl StateService {
             clock,
             sections,
             push: None,
+            room_badges: None,
             plugin_states: PluginStateRegistry::default(),
             versioner: crate::services::state_version::StateVersioner::new(),
             compute: Arc::default(),
@@ -346,6 +277,14 @@ impl StateService {
     #[must_use]
     pub fn with_plugin_state_registry(mut self, plugin_states: PluginStateRegistry) -> Self {
         self.plugin_states = plugin_states;
+        self
+    }
+
+    /// Attaches [`opensecond_db::RoomBadgeStore`] so plugin-contributed room badges populate
+    /// `State.room_badges`.
+    #[must_use]
+    pub fn with_room_badges(mut self, room_badges: opensecond_db::RoomBadgeStore) -> Self {
+        self.room_badges = Some(room_badges);
         self
     }
 
@@ -759,7 +698,7 @@ impl StateService {
         let (approvals, needs, task_views) = needs_res?;
         let (mut rows, starred, external_connections) = scopes_res?;
         self.enrich_rooms(&mut rows, now).await;
-        let executions = crate::services::executions::executions_with_tree(
+        let mut executions = crate::services::executions::executions_with_tree(
             &plan.issues,
             sessions.iter().chain(&my_sessions),
             &all_rooms,
@@ -767,6 +706,57 @@ impl StateService {
             &name_to_id,
             now,
         );
+        if let Ok(thread_metas) = self.rooms.all_thread_metas().await {
+            let existing_threads: BTreeSet<i64> = executions
+                .iter()
+                .filter_map(|e| e.thread_id.map(api::ids::RoomId::get))
+                .collect();
+            for room_row in &all_rooms {
+                if room_row.task.is_some()
+                    || room_row.is_archived()
+                    || existing_threads.contains(&room_row.id.get())
+                {
+                    continue;
+                }
+                let Some(meta) = thread_metas.get(&room_row.id) else {
+                    continue;
+                };
+                if meta.delegation_state
+                    != Some(opensecond_core::delegation::DelegationState::WaitingApproval)
+                {
+                    continue;
+                }
+                let host_room = room_row.parent.unwrap_or(RoomId::MAIN);
+                executions.push(api::execution::Execution {
+                    id: format!("thread-{}", room_row.id.get()),
+                    policy: api::execution::ExecutionPolicy::Direct,
+                    state: api::execution::ExecutionState::Waiting,
+                    task: None,
+                    key: None,
+                    session: None,
+                    room: room_to_api(host_room),
+                    title: room_row.name.clone(),
+                    step: Some("Needs your reply".to_owned()),
+                    machine: None,
+                    place: None,
+                    plan_done: None,
+                    plan_total: None,
+                    since: Some(timestamp_to_api(meta.updated_at)),
+                    updated: timestamp_to_api(meta.updated_at),
+                    work_state: Some(api::execution::SuperviseWorkState::Escalated),
+                    thread_group: Some(api::execution::ThreadGroup::Waiting),
+                    thread_state: Some(api::execution::ThreadState::Waiting),
+                    surface: Some(api::execution::AttentionSurface::NeedsYou),
+                    drawer_lead: None,
+                    status_label: Some("Needs you".to_owned()),
+                    status_summary: Some("Needs your reply".to_owned()),
+                    thread_id: Some(room_to_api(room_row.id)),
+                    thread_status: Some(api::execution::ThreadStatus::NeedsYou),
+                    execution_activity: Some(api::execution::ExecutionActivity::WaitingInput),
+                    phase: None,
+                });
+            }
+        }
         let budgets = opensecond_core::supervise::compute_budget_summaries(
             &supervision_tree,
             agents
@@ -978,6 +968,34 @@ impl StateService {
             cloud_vms_res,
             live_screen_summary,
         ) = meta_res;
+        let room_badges = match &self.room_badges {
+            Some(store) => {
+                let ids: Vec<RoomId> = rows
+                    .iter()
+                    .map(|r| crate::convert::room_from_api(r.id))
+                    .chain(std::iter::once(room))
+                    .collect();
+                let mut grouped: BTreeMap<String, Vec<api::plugins::PluginRoomBadge>> =
+                    BTreeMap::new();
+                if let Ok(badges) = store.badges_for_rooms(&ids).await {
+                    for b in badges {
+                        grouped
+                            .entry(b.room_id.get().to_string())
+                            .or_default()
+                            .push(api::plugins::PluginRoomBadge {
+                                plugin_id: b.plugin_id,
+                                kind: b.kind,
+                                label: b.label,
+                                count: b.count,
+                                tone: b.tone,
+                                updated_at: api::time::Timestamp::new(b.updated_at),
+                            });
+                    }
+                }
+                grouped
+            }
+            None => BTreeMap::new(),
+        };
         let mut state = State {
             room: room_to_api(room),
             rooms: rows,
@@ -1057,6 +1075,8 @@ impl StateService {
             show_context_indicator: Some(show_context_indicator),
             cloud_vms: cloud_vms_res.map_err(StateError::section)?,
             live_screen: live_screen_summary,
+            plugin_state: BTreeMap::new(),
+            room_badges,
             api_version: api::compat::API_VERSION,
             min_api_version: api::compat::MIN_CLIENT_API_VERSION,
             features: api::compat::features(),
@@ -1106,20 +1126,27 @@ impl StateService {
         )?;
         crate::services::refs::apply(&refs_map, &mut chat);
         crate::services::traces::apply(&traces_map, &mut chat);
-        crate::services::message_blocks::apply_proposals(proposals_map, &mut chat);
         crate::services::suggested_replies::apply(replies_map, &mut chat);
         crate::services::message_blocks::apply(blocks_map, &mut chat);
-        crate::services::message_blocks::hydrate_decisions(self.sections.tasks.store(), &mut chat)
+        if self.plugin_states.has_message_decorators() {
+            self.plugin_states.decorate_messages(&mut chat).await;
+        } else {
+            crate::services::message_blocks::apply_proposals(proposals_map, &mut chat);
+            crate::services::message_blocks::hydrate_decisions(
+                self.sections.tasks.store(),
+                &mut chat,
+            )
             .await?;
-        crate::services::message_blocks::hydrate_issue_blocks(
-            self.sections.tasks.store(),
-            &self.rooms,
-            self.sections.agents.store(),
-            Some(&self.sections.tasks),
-            Some(&self.live),
-            &mut chat,
-        )
-        .await?;
+            crate::services::message_blocks::hydrate_issue_blocks(
+                self.sections.tasks.store(),
+                &self.rooms,
+                self.sections.agents.store(),
+                Some(&self.sections.tasks),
+                Some(&self.live),
+                &mut chat,
+            )
+            .await?;
+        }
         Ok((snapshot, chat))
     }
 
@@ -1847,7 +1874,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_state_registry_orders_fingerprints_and_applies() {
-        let mut registry = PluginStateRegistry::new();
+        let registry = PluginStateRegistry::new();
         assert!(registry.is_empty());
         registry.register(Arc::new(TestStateContributor {
             id: "alpha",

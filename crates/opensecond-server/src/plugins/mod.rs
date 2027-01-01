@@ -34,7 +34,7 @@ use opensecond_plugin_sdk::{
     AskResolver, CalendarReader, Capability, CoreRunService, DarkStatusReader, HealthReader,
     HookRegistrar, MemoryReader, OnboardingHost, OpenSecondPlugin, OpsReportHost, PluginContext,
     PluginError, PluginHealth, PluginHealthStatus, PluginManifest, PluginRouter, PluginSlotKind,
-    PluginStoreHandle, PluginToolRegistrar, RoomBadgePort, SearchIndexPort,
+    PluginStoreHandle, PluginToolRegistrar, RoomBadgePort, RoomWriter, SearchIndexPort,
     WorkspaceReadinessReader, is_valid_plugin_id, table_prefix,
 };
 use utoipa_axum::router::OpenApiRouter;
@@ -63,8 +63,8 @@ pub use runtime_mcp::{
     RUNTIME_SERVER_PREFIX, RuntimeMcpTool, call_runtime_mcp_tool, list_runtime_mcp_tools,
 };
 pub use sockets::{
-    KernelCoreRunService, KernelRoomBadges, KernelSearchIndex, NoopCoreRunService,
-    PluginStateRegistry,
+    KernelCoreRunService, KernelRoomBadges, KernelRoomWriter, KernelSearchIndex,
+    NoopCoreRunService, PluginStateRegistry, TalkCoreRunService,
 };
 pub use tool_registry::ToolRegistry;
 pub use work_evidence::{EmptyWorkEvidenceSink, KernelWorkEvidenceSink};
@@ -468,6 +468,7 @@ pub struct PluginRegistry {
     work_evidence_sink: Arc<OnceLock<Arc<KernelWorkEvidenceSink>>>,
     ask_resolver: Arc<OnceLock<Arc<dyn AskResolver>>>,
     core_runs: Arc<OnceLock<Arc<dyn CoreRunService>>>,
+    room_writer: Arc<OnceLock<Arc<dyn RoomWriter>>>,
     search_index: Arc<OnceLock<Arc<dyn SearchIndexPort>>>,
     room_badges: Arc<OnceLock<Arc<dyn RoomBadgePort>>>,
     state_registry: PluginStateRegistry,
@@ -552,6 +553,7 @@ impl PluginRegistry {
             work_evidence_sink: Arc::new(OnceLock::new()),
             ask_resolver: Arc::new(OnceLock::new()),
             core_runs: Arc::new(OnceLock::new()),
+            room_writer: Arc::new(OnceLock::new()),
             search_index: Arc::new(OnceLock::new()),
             room_badges: Arc::new(OnceLock::new()),
             state_registry: PluginStateRegistry::new(),
@@ -623,6 +625,11 @@ impl PluginRegistry {
     /// Binds the optional [`CoreRunService`] socket exposed to built-in plugins.
     pub fn use_core_runs(&self, service: Arc<dyn CoreRunService>) {
         drop(self.core_runs.set(service));
+    }
+
+    /// Binds the optional narrow [`RoomWriter`] socket exposed to built-in plugins.
+    pub fn use_room_writer(&self, writer: Arc<dyn RoomWriter>) {
+        drop(self.room_writer.set(writer));
     }
 
     /// Overrides the shared [`SearchIndexPort`] socket exposed to built-in plugins.
@@ -1160,6 +1167,9 @@ impl PluginRegistry {
         if is_builtin {
             if let Some(core_runs) = self.core_runs.get() {
                 builder = builder.with_core_runs(Arc::clone(core_runs));
+            }
+            if let Some(room_writer) = self.room_writer.get() {
+                builder = builder.with_room_writer(Arc::clone(room_writer));
             }
             let search_index = self
                 .search_index

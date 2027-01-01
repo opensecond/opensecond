@@ -77,10 +77,10 @@ pub use secrets::Secrets;
 pub use send_oks::{CardOnly, ChatOk, SendOks, TextOk};
 pub use sockets::{
     CoreRunError, CoreRunHandle, CoreRunRequest, CoreRunService, CoreRunStatus,
-    NeedsYouContributor, NeedsYouItem, PluginStateChangedEvent, RoomBadge, RoomBadgePort,
-    RoomDeletedEvent, RoomDeletedHook, RunEventHook, RunLifecycleEvent, RunLifecycleKind,
-    SearchDoc, SearchHit, SearchIndexPort, SearchQuery, SpaceDeletedEvent, SpaceDeletedHook,
-    StateContributor,
+    MessageBlockDecorator, NeedsYouContributor, NeedsYouItem, NewPluginBoundedRoom,
+    PluginStateChangedEvent, RoomBadge, RoomBadgePort, RoomDeletedEvent, RoomDeletedHook,
+    RoomWriter, RunEventHook, RunLifecycleEvent, RunLifecycleKind, SearchDoc, SearchHit,
+    SearchIndexPort, SearchQuery, SpaceDeletedEvent, SpaceDeletedHook, StateContributor,
 };
 pub use storage::{PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow};
 pub use tools::{

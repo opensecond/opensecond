@@ -32,6 +32,7 @@ pub struct HistoryService {
     agents: Option<AgentStore>,
     task_service: Option<TaskService>,
     live: Option<LiveHub>,
+    decorators: Option<crate::plugins::PluginStateRegistry>,
     task_threads: Arc<OnceLock<TaskThreadService>>,
 }
 
@@ -52,8 +53,17 @@ impl HistoryService {
             agents: None,
             task_service: None,
             live: None,
+            decorators: None,
             task_threads: Arc::default(),
         }
+    }
+
+    /// Attaches the unified [`crate::plugins::PluginStateRegistry`] so message block decorators
+    /// run generically on paginated chat messages.
+    #[must_use]
+    pub fn with_decorators(mut self, decorators: crate::plugins::PluginStateRegistry) -> Self {
+        self.decorators = Some(decorators);
+        self
     }
 
     /// Binds [`TaskService`] so issue blocks hydrate live running state on history pages.
@@ -196,21 +206,27 @@ impl HistoryService {
         )?;
         crate::services::refs::apply(&refs_map, &mut chat);
         crate::services::traces::apply(&traces_map, &mut chat);
-        crate::services::message_blocks::apply_proposals(proposals_map, &mut chat);
         crate::services::suggested_replies::apply(replies_map, &mut chat);
         crate::services::message_blocks::apply(blocks_map, &mut chat);
-        if let Some(tasks) = &self.tasks {
-            crate::services::message_blocks::hydrate_decisions(tasks, &mut chat).await?;
-            if let (Some(rooms), Some(agents)) = (&self.rooms, &self.agents) {
-                crate::services::message_blocks::hydrate_issue_blocks(
-                    tasks,
-                    rooms,
-                    agents,
-                    self.task_service.as_ref(),
-                    self.live.as_ref(),
-                    &mut chat,
-                )
-                .await?;
+        if let Some(decorators) = &self.decorators
+            && decorators.has_message_decorators()
+        {
+            decorators.decorate_messages(&mut chat).await;
+        } else {
+            crate::services::message_blocks::apply_proposals(proposals_map, &mut chat);
+            if let Some(tasks) = &self.tasks {
+                crate::services::message_blocks::hydrate_decisions(tasks, &mut chat).await?;
+                if let (Some(rooms), Some(agents)) = (&self.rooms, &self.agents) {
+                    crate::services::message_blocks::hydrate_issue_blocks(
+                        tasks,
+                        rooms,
+                        agents,
+                        self.task_service.as_ref(),
+                        self.live.as_ref(),
+                        &mut chat,
+                    )
+                    .await?;
+                }
             }
         }
         if let Some(tt) = self.task_threads.get() {

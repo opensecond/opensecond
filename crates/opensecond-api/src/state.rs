@@ -280,6 +280,12 @@ pub struct State {
     /// Summary of open live-screen sessions; omitted when none are open or on older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_screen: Option<crate::live_screen::LiveScreenStateSummary>,
+    /// Generic plugin-owned state slices keyed by `plugin_id`; omitted when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_state: BTreeMap<String, serde_json::Value>,
+    /// Generic plugin-contributed room badges keyed by room id string; omitted when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub room_badges: BTreeMap<String, Vec<crate::plugins::PluginRoomBadge>>,
     /// The contract version the server speaks ([`crate::compat`]); 1 from an older server.
     #[serde(default = "crate::compat::unstated")]
     pub api_version: u32,

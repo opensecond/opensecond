@@ -65,6 +65,7 @@ pub struct NeedsYouDigestService {
     blocks: MessageBlockStore,
     rooms: RoomStore,
     settings: SettingStore,
+    plugin_states: crate::plugins::PluginStateRegistry,
     clock: Arc<dyn Clock>,
 }
 
@@ -88,6 +89,7 @@ impl NeedsYouDigestService {
             blocks: state.tasks().message_blocks().clone(),
             rooms: state.rooms().store().clone(),
             settings: state.tasks().settings().clone(),
+            plugin_states: state.plugins().state_registry().clone(),
             clock: state.tasks().clock_arc(),
         }
     }
@@ -439,6 +441,29 @@ impl NeedsYouDigestService {
                     hard_deadline,
                     decide_by_days,
                 ),
+            });
+        }
+        // Append plugin-contributed NeedsYou items via the generic NeedsYouContributor socket.
+        for plugin_item in self.plugin_states.collect_needs_you(None).await {
+            let waiting_since = plugin_item.updated_at.parse::<Timestamp>().unwrap_or(now);
+            let urgency = match plugin_item.urgency.as_str() {
+                "critical" | "high" | "now" => UrgencyTier::Now,
+                "normal" | "soon" => UrgencyTier::Soon,
+                _ => UrgencyTier::Quiet,
+            };
+            items.push(DigestItem {
+                key: format!("plugin:{}:{}", plugin_item.plugin_id, plugin_item.item_id),
+                urgency,
+                agent_name: plugin_item.plugin_id,
+                title: plugin_item.title,
+                waiting_since,
+                task_id: None,
+                approval_id: None,
+                room_id: plugin_item.room_id.or(Some(RoomId::MAIN)),
+                action_label: "Open".to_owned(),
+                ask_kind: None,
+                deadline: None,
+                has_live_imminent_hard_deadline: false,
             });
         }
         items

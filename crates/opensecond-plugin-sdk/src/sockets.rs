@@ -15,7 +15,8 @@ use std::fmt;
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
-use opensecond_core::{RoomId, SpaceId};
+use opensecond_api::chat::{ChatMessage, MessageBlock};
+use opensecond_core::{MessageId, RoomId, SpaceId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -344,6 +345,69 @@ pub trait StateContributor: Send + Sync + fmt::Debug + 'static {
 
     /// Returns the plugin's current serialized state slice.
     fn state_slice(&self) -> BoxFuture<'_, Value>;
+}
+
+/// Parameters for creating a bounded room on behalf of a plugin via [`RoomWriter`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewPluginBoundedRoom {
+    /// Parent ongoing channel or parent bounded thread.
+    pub parent_room_id: RoomId,
+    /// Optional anchor message inside `parent_room_id`.
+    pub anchor_message_id: Option<MessageId>,
+    /// Display title for the new bounded room.
+    pub title: String,
+    /// Optional assigned agent id (defaults to `"main"` when omitted).
+    pub assignee_agent_id: Option<String>,
+    /// When `true`, assigns the thread to the human owner instead of an agent.
+    pub assign_human: bool,
+}
+
+/// Narrow kernel write port allowing plugins to create bounded rooms, post messages or event
+/// lines, and update room titles without importing server internals or DB stores.
+pub trait RoomWriter: Send + Sync + fmt::Debug + 'static {
+    /// Creates a task-free Core bounded room under `req.parent_room_id`.
+    fn create_bounded_room(
+        &self,
+        req: NewPluginBoundedRoom,
+    ) -> BoxFuture<'_, Result<RoomId, PluginError>>;
+
+    /// Posts a persisted chat message (`author`: `"user"` or `"assistant"`) with optional blocks
+    /// into `room_id`, publishing live & sync updates.
+    fn post_message(
+        &self,
+        room_id: RoomId,
+        author: &str,
+        text: String,
+        blocks: Vec<MessageBlock>,
+    ) -> BoxFuture<'_, Result<MessageId, PluginError>>;
+
+    /// Posts a persisted event line (`author = "event"`) into `room_id`, publishing live updates.
+    fn post_event_line(
+        &self,
+        room_id: RoomId,
+        text: String,
+    ) -> BoxFuture<'_, Result<MessageId, PluginError>>;
+
+    /// Updates the display title of `room_id`.
+    fn update_room_title(
+        &self,
+        room_id: RoomId,
+        title: String,
+    ) -> BoxFuture<'_, Result<(), PluginError>>;
+}
+
+/// Generic post-load decorator hook allowing plugins to hydrate domain-specific message blocks
+/// or inline metadata (for example, live decision cards, issue cards, or task proposals) without
+/// Core chat services importing plugin stores.
+pub trait MessageBlockDecorator: Send + Sync + fmt::Debug + 'static {
+    /// Owning plugin identifier.
+    fn plugin_id(&self) -> &'static str;
+
+    /// Decorates or hydrates `lines` in place before returning history, state, or live messages.
+    fn decorate<'a>(
+        &'a self,
+        lines: &'a mut [ChatMessage],
+    ) -> BoxFuture<'a, Result<(), PluginError>>;
 }
 
 /// Event emitted when a plugin's aggregated state slice changes.

@@ -27,13 +27,15 @@ use opensecond_api::tasks::Issue;
 use opensecond_api::work::RunnerSession;
 use opensecond_core::agents::AgentId;
 use opensecond_core::message::{HistoryQuery, preview};
-use opensecond_core::room::Room;
+use opensecond_core::room::{Room, RoomThreadMeta};
 use opensecond_core::scope::{Audience, ScopeRole, check_agent_roster_membership, owner_subject};
 use opensecond_core::space::SpaceKind;
 use opensecond_core::supervise::{ExecutionActivity, SupervisionTree, ThreadStatus};
 use opensecond_core::task::{GoalId, Owner, Size, Status, TaskChange, TaskId, Who};
 use opensecond_core::{RoomId, SpaceId};
-use opensecond_db::{DbError, NewTask, NewTaskThread, RoomStoreError, TaskStoreError, ThreadStats};
+use opensecond_db::{
+    DbError, NewBoundedThread, NewTask, NewTaskThread, RoomStoreError, TaskStoreError, ThreadStats,
+};
 
 use crate::app::AppState;
 use crate::convert::{
@@ -159,7 +161,7 @@ struct ProjectionContext {
     sessions_by_task: BTreeMap<TaskId, RunnerSession>,
     pending_approval_tasks: BTreeSet<TaskId>,
     pending_approval_rooms: BTreeSet<RoomId>,
-    task_assignees: BTreeMap<TaskId, (opensecond_core::task::ThreadAssignee, u64)>,
+    thread_metas: BTreeMap<RoomId, RoomThreadMeta>,
     live_screen_label: Option<String>,
     now: Timestamp,
 }
@@ -196,17 +198,7 @@ impl CanonicalThreadService {
             .iter()
             .filter_map(|a| a.dm_room_id.map(|r| (a.id.as_str().to_owned(), r)))
             .collect();
-        let mut task_assignees = BTreeMap::new();
-        for task_row in self
-            .app
-            .tasks()
-            .store()
-            .listed(Timestamp::UNIX_EPOCH, self.now())
-            .await
-            .unwrap_or_default()
-        {
-            task_assignees.insert(task_row.id, (task_row.assignee(), task_row.fence_token));
-        }
+        let thread_metas = self.app.rooms().store().all_thread_metas().await?;
         let stars: BTreeSet<RoomId> = scopes
             .store()
             .stars(crate::services::state::STAR_USER)
@@ -270,10 +262,16 @@ impl CanonicalThreadService {
             sessions_by_task,
             pending_approval_tasks,
             pending_approval_rooms,
-            task_assignees,
+            thread_metas,
             live_screen_label,
             now: self.now(),
         })
+    }
+
+    fn has_tasks_plugin(&self) -> bool {
+        self.app
+            .plugins()
+            .has_plugin(opensecond_plugin_tasks::TASKS_PLUGIN_ID)
     }
 
     fn check_view_access(
@@ -327,13 +325,22 @@ impl CanonicalThreadService {
         Self::check_view_access(ctx, target_room, caller_scope).is_ok()
     }
 
-    fn host_channel_of(room: &Room, rooms_by_id: &BTreeMap<RoomId, &Room>) -> RoomId {
+    fn host_channel_of(
+        room: &Room,
+        rooms_by_id: &BTreeMap<RoomId, &Room>,
+        snapshot: &ScopeSnapshot,
+    ) -> RoomId {
         let mut current = room.parent.unwrap_or(RoomId::MAIN);
         for _ in 0..=opensecond_core::tree::MAX_TREE_DEPTH {
             let Some(node) = rooms_by_id.get(&current) else {
                 return RoomId::MAIN;
             };
-            if node.task.is_none() {
+            let is_bounded = node.task.is_some()
+                || snapshot
+                    .metas
+                    .get(&node.id)
+                    .is_some_and(|m| m.lifetime == opensecond_core::scope::ScopeLifetime::Bounded);
+            if !is_bounded {
                 return node.id;
             }
             match node.parent {
@@ -541,6 +548,10 @@ impl CanonicalThreadService {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "projects Core bounded thread room, room_threads metadata, live run, and optional work facet"
+    )]
     fn build_summary(
         &self,
         ctx: &ProjectionContext,
@@ -550,10 +561,15 @@ impl CanonicalThreadService {
         stats: ThreadStats,
         anchor_preview: Option<String>,
     ) -> ThreadSummary {
-        let host_channel = Self::host_channel_of(room, rooms_by_id);
-        let parent_thread_id = room
-            .parent
-            .filter(|pid| rooms_by_id.get(pid).is_some_and(|p| p.task.is_some()));
+        let host_channel = Self::host_channel_of(room, rooms_by_id, &ctx.snapshot);
+        let parent_thread_id = room.parent.filter(|pid| {
+            rooms_by_id.get(pid).is_some_and(|p| {
+                p.task.is_some()
+                    || ctx.snapshot.metas.get(pid).is_some_and(|m| {
+                        m.lifetime == opensecond_core::scope::ScopeLifetime::Bounded
+                    })
+            })
+        });
         let space_id = ctx
             .snapshot
             .metas
@@ -603,9 +619,25 @@ impl CanonicalThreadService {
             room_doing,
             ctx.live_screen_label.as_deref(),
         );
+        let mut thread_status = ApiThreadStatus::from(projection.thread_status.as_str());
+        let mut activity = ApiExecutionActivity::from(projection.execution_activity.as_str());
+        if issue.is_none()
+            && room.archived_at.is_none()
+            && let Some(meta) = ctx.thread_metas.get(&room.id)
+        {
+            if meta.delegation_state
+                == Some(opensecond_core::delegation::DelegationState::WaitingApproval)
+            {
+                thread_status = ApiThreadStatus::NeedsYou;
+                activity = ApiExecutionActivity::WaitingInput;
+            } else if meta.settled_at.is_some() {
+                thread_status = ApiThreadStatus::Done;
+            }
+        }
         let updated_at = issue
             .and_then(|i| i.updated.as_str().parse::<Timestamp>().ok())
             .into_iter()
+            .chain(ctx.thread_metas.get(&room.id).map(|m| m.updated_at))
             .chain(stats.last_at)
             .chain(linked_session.and_then(|s| s.updated_at.as_str().parse::<Timestamp>().ok()))
             .chain(std::iter::once(room.created_at))
@@ -621,8 +653,8 @@ impl CanonicalThreadService {
             parent_thread_id: parent_thread_id.map(room_to_api),
             anchor_message_id: room.anchor.map(message_to_api),
             anchor_preview,
-            status: ApiThreadStatus::from(projection.thread_status.as_str()),
-            activity: ApiExecutionActivity::from(projection.execution_activity.as_str()),
+            status: thread_status,
+            activity,
             work_state: Some(ApiWorkState::from(projection.work_state.name())),
             thread_group: ApiThreadGroup::from(projection.thread_group.as_str()),
             thread_state: ApiThreadState::from(projection.thread_state.as_str()),
@@ -654,6 +686,10 @@ impl CanonicalThreadService {
     ///
     /// [`CanonicalThreadError::Refused`] for invalid filters,
     /// [`CanonicalThreadError::Forbidden`] on Space/Channel mismatch, or database errors.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "filters unified Core bounded threads and standalone runner sessions across scopes"
+    )]
     pub async fn list(
         &self,
         query: &ThreadListQuery,
@@ -666,7 +702,10 @@ impl CanonicalThreadService {
                 .as_ref()
                 .is_some_and(|set| set.contains("archived"));
 
-        self.app.tasks().ensure_all_scopes().await?;
+        let tasks_enabled = self.has_tasks_plugin();
+        if tasks_enabled {
+            self.app.tasks().ensure_all_scopes().await?;
+        }
         let ctx = self.load_context().await?;
 
         if let (Some(space_id), Some(channel_id)) = (query.space_id, query.channel_id)
@@ -696,7 +735,11 @@ impl CanonicalThreadService {
         let room_ids: Vec<RoomId> = bounded_rooms.iter().map(|r| r.id).collect();
         let stats_map = self.app.rooms().store().thread_stats(&room_ids).await?;
         let task_ids: Vec<TaskId> = bounded_rooms.iter().filter_map(|r| r.task).collect();
-        let issues = self.app.tasks().issues_for(&task_ids).await?;
+        let issues = if tasks_enabled && !task_ids.is_empty() {
+            self.app.tasks().issues_for(&task_ids).await?
+        } else {
+            Vec::new()
+        };
         let issues_by_task: BTreeMap<i64, &Issue> =
             issues.iter().map(|i| (i.id.get(), i)).collect();
 
@@ -745,11 +788,14 @@ impl CanonicalThreadService {
             .filter(|row| row.work.is_some())
             .map(|row| room_from_api(row.id))
             .collect();
-        let mut work_summaries = self
-            .app
-            .work_items()
-            .summaries_for_threads(&work_thread_ids)
-            .await;
+        let mut work_summaries = if tasks_enabled && !work_thread_ids.is_empty() {
+            self.app
+                .work_items()
+                .summaries_for_threads(&work_thread_ids)
+                .await
+        } else {
+            std::collections::HashMap::new()
+        };
         for row in &mut rows {
             if row.work.is_some() {
                 row.work_item = work_summaries.remove(&room_from_api(row.id));
@@ -832,26 +878,63 @@ impl CanonicalThreadService {
         let override_mode = parse_runtime_mode_opt(req.mode.as_deref())?;
         let has_brief = req.brief.as_deref().is_some_and(|b| !b.trim().is_empty());
         let has_anchor = req.anchor_message_id.is_some();
-        let (thread_room, task_id) = self
-            .create_thread_record(&CreateRecordInput {
-                req: &req,
-                title,
-                channel_row: &channel_row,
-                channel_space,
-                parent_task,
-                owner,
-                due,
-                size,
-            })
-            .await?;
-        let patch = build_create_patch(&req, owner, due, size, parent_task);
-        if !patch.is_empty() {
-            self.app
-                .tasks()
-                .update(task_id, patch, Who::Person, None)
+        let wants_work_facet = self.has_tasks_plugin() && has_work_facet_fields(&req);
+        let (thread_room, task_id) = if wants_work_facet {
+            let (room, tid) = self
+                .create_thread_record(&CreateRecordInput {
+                    req: &req,
+                    title,
+                    channel_row: &channel_row,
+                    channel_space,
+                    parent_task,
+                    owner,
+                    due,
+                    size,
+                })
                 .await?;
-        }
-        if !has_anchor
+            let patch = build_create_patch(&req, owner, due, size, parent_task);
+            if !patch.is_empty() {
+                self.app
+                    .tasks()
+                    .update(tid, patch, Who::Person, None)
+                    .await?;
+            }
+            (room, Some(tid))
+        } else {
+            let parent_room_for_thread = req.parent_thread_id.map_or(channel_row.id, room_from_api);
+            let assignee = if let Some(raw_agent) = req
+                .agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let agent_id = AgentId::parse(raw_agent).map_err(|_| {
+                    CanonicalThreadError::Refused(format!("invalid agent id '{raw_agent}'"))
+                })?;
+                opensecond_core::task::ThreadAssignee::Agent(agent_id)
+            } else if owner == Owner::Person {
+                opensecond_core::task::ThreadAssignee::Human
+            } else {
+                opensecond_core::task::ThreadAssignee::Agent(AgentId::MAIN)
+            };
+            let room = self
+                .app
+                .rooms()
+                .store()
+                .create_bounded_thread(
+                    NewBoundedThread {
+                        parent: parent_room_for_thread,
+                        anchor: req.anchor_message_id.map(message_from_api),
+                        name: title.to_owned(),
+                        assignee,
+                        root_thread_id: None,
+                    },
+                    self.now(),
+                )
+                .await?;
+            (room, None)
+        };
+        if !(has_anchor && task_id.is_some())
             && let Some(ref target) = req.target
             && let Err(error) = self
                 .app
@@ -878,6 +961,7 @@ impl CanonicalThreadService {
             caller_scope,
         )
         .await?;
+        self.app.rooms().notify_created(thread_room.id).await;
         self.app
             .sync()
             .publish_room(thread_room.id, Some(channel_space), false)
@@ -1121,7 +1205,7 @@ impl CanonicalThreadService {
     async fn dispatch_initial_thread_action(
         &self,
         thread_room_id: RoomId,
-        task_id: TaskId,
+        task_id: Option<TaskId>,
         initial_message: Option<String>,
         files: Vec<opensecond_api::chat::ChatFile>,
         start_worker: bool,
@@ -1145,8 +1229,11 @@ impl CanonicalThreadService {
                 caller_scope,
             ))
             .await?;
-        } else if start_worker && let Err(error) = self.app.tasks().start_worker(task_id).await {
-            tracing::debug!(%error, task = task_id.get(), "deferred thread worker start");
+        } else if start_worker
+            && let Some(tid) = task_id
+            && let Err(error) = self.app.tasks().start_worker(tid).await
+        {
+            tracing::debug!(%error, task = tid.get(), "deferred thread worker start");
         }
         Ok(())
     }
@@ -1233,7 +1320,8 @@ impl CanonicalThreadService {
         }
 
         let room_anchor = room.anchor;
-        let room_task = room.task;
+        let tasks_enabled = self.has_tasks_plugin();
+        let room_task = if tasks_enabled { room.task } else { None };
         let (
             children_res,
             ancestors_res,
@@ -1364,23 +1452,26 @@ impl CanonicalThreadService {
         let mut stats_room_ids = Vec::with_capacity(1 + child_rooms.len());
         stats_room_ids.push(room.id);
         stats_room_ids.extend(child_rooms.iter().map(|r| r.id));
-        let child_task_ids: Vec<TaskId> = child_rooms.iter().filter_map(|r| r.task).collect();
-        let mut needed_task_ids = child_task_ids.clone();
-        if let Some(tid) = room.task {
-            needed_task_ids.push(tid);
-        }
+        let child_task_ids: Vec<TaskId> = if tasks_enabled {
+            child_rooms.iter().filter_map(|r| r.task).collect()
+        } else {
+            Vec::new()
+        };
 
-        let (all_stats_res, child_issues_res, task_rows_res) = tokio::join!(
+        let (all_stats_res, child_issues_res, thread_metas_res) = tokio::join!(
             self.app.rooms().store().thread_stats(&stats_room_ids),
-            self.app.tasks().issues_for(&child_task_ids),
-            self.app.tasks().store().many(&needed_task_ids),
+            async {
+                if child_task_ids.is_empty() {
+                    Ok(Vec::new())
+                } else {
+                    self.app.tasks().issues_for(&child_task_ids).await
+                }
+            },
+            self.app.rooms().store().thread_metas(&stats_room_ids),
         );
         let mut all_stats = all_stats_res?;
         let child_issues = child_issues_res?;
-        let task_assignees = task_rows_res?
-            .into_iter()
-            .map(|task_row| (task_row.id, (task_row.assignee(), task_row.fence_token)))
-            .collect();
+        let thread_metas = thread_metas_res?;
 
         let ctx = ProjectionContext {
             snapshot,
@@ -1392,7 +1483,7 @@ impl CanonicalThreadService {
             sessions_by_task,
             pending_approval_tasks,
             pending_approval_rooms,
-            task_assignees,
+            thread_metas,
             live_screen_label,
             now: self.now(),
         };
@@ -1436,7 +1527,13 @@ impl CanonicalThreadService {
             .collect();
 
         let work_items_svc = self.app.work_items();
-        let work_item_fut = work_items_svc.detail_for_thread(room.id);
+        let work_item_fut = async {
+            if tasks_enabled && room.task.is_some() {
+                work_items_svc.detail_for_thread(room.id).await
+            } else {
+                None
+            }
+        };
         let can_report_fut = self.app.state().ops_host().can_report_room(&room);
         let (work_item_detail, can_report) = tokio::join!(work_item_fut, can_report_fut);
         summary.work_item = work_item_detail.as_ref().map(|d| d.summary.clone());
@@ -1564,12 +1661,21 @@ impl CanonicalThreadService {
         {
             return Err(CanonicalThreadError::Refused(error.to_string()));
         }
-        Box::pin(
+        if room.task.is_some() && self.has_tasks_plugin() {
+            Box::pin(
+                self.app
+                    .work_items()
+                    .cascade_publish_after_task(room.id, "status"),
+            )
+            .await;
+        } else {
+            let space_hint = ctx.snapshot.metas.get(&room.id).map(|m| m.space);
             self.app
-                .work_items()
-                .cascade_publish_after_task(room.id, "status"),
-        )
-        .await;
+                .sync()
+                .publish_room(room.id, space_hint, false)
+                .await;
+            Box::pin(self.app.sync().publish_thread(room.id, false)).await;
+        }
         Box::pin(self.detail(&room.id.get().to_string(), caller_scope)).await
     }
 
@@ -1689,6 +1795,10 @@ impl CanonicalThreadService {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "updates archive, Core room_threads settlement/state, and optional task-backed status"
+    )]
     async fn apply_thread_status_update(
         &self,
         room: &Room,
@@ -1733,18 +1843,42 @@ impl CanonicalThreadService {
             .map_err(map_room_manage_error)?;
         match status {
             "archived" => {
-                if let Err(error) = self.app.task_threads().interrupt_thread(room.id).await {
-                    tracing::warn!(room = %room.id, %error, "could not interrupt thread on archive");
-                }
-                if room.task.is_some() && !is_done {
-                    task_change.status = Some(Status::Canceled);
+                if room.task.is_some() {
+                    if let Err(error) = self.app.task_threads().interrupt_thread(room.id).await {
+                        tracing::warn!(room = %room.id, %error, "could not interrupt thread on archive");
+                    }
+                    if !is_done {
+                        task_change.status = Some(Status::Canceled);
+                    }
+                } else if let Err(error) = self.app.talk().interrupt(room.id).await {
+                    tracing::warn!(room = %room.id, %error, "could not interrupt bounded thread on archive");
                 }
             }
             "done" => {
+                self.app
+                    .rooms()
+                    .store()
+                    .set_thread_state(
+                        room.id,
+                        Some(now),
+                        Some(opensecond_core::delegation::DelegationState::Completed),
+                        now,
+                    )
+                    .await?;
                 task_change.status = Some(Status::Done);
                 task_change.parked_until = Some(None);
             }
             "needs_you" => {
+                self.app
+                    .rooms()
+                    .store()
+                    .set_thread_state(
+                        room.id,
+                        None,
+                        Some(opensecond_core::delegation::DelegationState::WaitingApproval),
+                        now,
+                    )
+                    .await?;
                 task_change.status = Some(Status::Waiting);
                 let has_action = match room.task {
                     Some(tid) => self
@@ -1761,11 +1895,21 @@ impl CanonicalThreadService {
                 }
             }
             "parked" => {
+                self.app
+                    .rooms()
+                    .store()
+                    .set_settled_at(room.id, None, now)
+                    .await?;
                 if task_change.parked_until.is_none() {
                     task_change.parked_until = Some(Some(default_park_day(now)));
                 }
             }
             "active" => {
+                self.app
+                    .rooms()
+                    .store()
+                    .set_settled_at(room.id, None, now)
+                    .await?;
                 task_change.parked_until = Some(None);
                 if !is_done
                     && let Some(tid) = room.task
@@ -1944,7 +2088,11 @@ impl CanonicalThreadService {
             }
             ResolvedRef::Room(room) => {
                 Self::check_view_access(&ctx, room.id, caller_scope)?;
-                let route = self.app.task_threads().route_for(room.id).await?;
+                let route = if room.task.is_some() {
+                    self.app.task_threads().route_for(room.id).await?
+                } else {
+                    None
+                };
                 let (message_id, session_id, delivery, queued, started) = if matches!(
                     route,
                     Some(ThreadRoute::Steer)
@@ -2049,7 +2197,11 @@ impl CanonicalThreadService {
     ) -> Result<SendNowThreadReply, CanonicalThreadError> {
         let ctx = self.load_context().await?;
         let room = self.resolve_room_only(id_ref, &ctx, caller_scope).await?;
-        let route = self.app.task_threads().route_for(room.id).await?;
+        let route = if room.task.is_some() {
+            self.app.task_threads().route_for(room.id).await?
+        } else {
+            None
+        };
         let (interrupted, delivered) = if matches!(route, Some(ThreadRoute::Steer)) {
             let res = self
                 .app
@@ -2168,15 +2320,20 @@ impl CanonicalThreadService {
         let target_assignee = self.resolve_target_assignee(room.id, meta, &req).await?;
         let (previous_agent_id, old_fence, new_fence, withdrawn_approvals) = self
             .app
-            .tasks()
+            .rooms()
             .store()
-            .assign_thread(room.id, &target_assignee, self.now())
+            .assign_bounded_thread(room.id, &target_assignee, self.now())
             .await?
             .ok_or_else(|| {
-                CanonicalThreadError::Refused(
-                    "thread has no attached work facet to assign".to_owned(),
-                )
+                CanonicalThreadError::Refused("only bounded Threads can be assigned".to_owned())
             })?;
+        if room.task.is_some() {
+            self.app
+                .tasks()
+                .store()
+                .mirror_thread_assignment(room.id, &target_assignee, new_fence, self.now())
+                .await?;
+        }
         self.app
             .execution_gate()
             .on_fence_bumped(room.id, old_fence)
@@ -2202,12 +2359,16 @@ impl CanonicalThreadService {
             previous_agent_id.as_ref(),
             new_fence,
         );
-        Box::pin(
-            self.app
-                .work_items()
-                .cascade_publish_after_task(room.id, "assignment"),
-        )
-        .await;
+        if room.task.is_some() && self.has_tasks_plugin() {
+            Box::pin(
+                self.app
+                    .work_items()
+                    .cascade_publish_after_task(room.id, "assignment"),
+            )
+            .await;
+        } else {
+            Box::pin(self.app.sync().publish_thread(room.id, false)).await;
+        }
         Ok(AssignThreadResponse {
             thread_id: room_to_api(room.id),
             assignee_kind,
@@ -2510,6 +2671,21 @@ struct CreateRecordInput<'a> {
     size: Option<Size>,
 }
 
+fn has_work_facet_fields(req: &CreateThreadRequest) -> bool {
+    req.brief.as_deref().is_some_and(|b| !b.trim().is_empty())
+        || req.priority.is_some()
+        || req.deadline.is_some()
+        || req.hard.is_some()
+        || req.goal.is_some()
+        || req.size.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || req.today.is_some()
+        || req
+            .parked_until
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty())
+        || req.start.unwrap_or(false)
+}
+
 fn summary_assignee(
     ctx: &ProjectionContext,
     room: &Room,
@@ -2520,23 +2696,24 @@ fn summary_assignee(
     Option<u64>,
     Option<String>,
 ) {
-    let (assignee_kind, assignee_agent_id, fence_token) = room
-        .task
-        .and_then(|tid| ctx.task_assignees.get(&tid))
-        .map_or((None, None, None), |(assignee, fence)| {
-            let kind = match assignee {
-                opensecond_core::task::ThreadAssignee::Human => {
-                    opensecond_api::canonical_threads::ThreadAssigneeKind::Human
-                }
-                opensecond_core::task::ThreadAssignee::Agent(_) => {
-                    opensecond_api::canonical_threads::ThreadAssigneeKind::Agent
-                }
-            };
-            let aid = assignee
-                .agent_id()
-                .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str()));
-            (Some(kind), aid, Some(*fence))
-        });
+    let (assignee_kind, assignee_agent_id, fence_token) =
+        ctx.thread_metas
+            .get(&room.id)
+            .map_or((None, None, None), |meta| {
+                let kind = match &meta.assignee {
+                    opensecond_core::task::ThreadAssignee::Human => {
+                        opensecond_api::canonical_threads::ThreadAssigneeKind::Human
+                    }
+                    opensecond_core::task::ThreadAssignee::Agent(_) => {
+                        opensecond_api::canonical_threads::ThreadAssigneeKind::Agent
+                    }
+                };
+                let aid = meta
+                    .assignee
+                    .agent_id()
+                    .map(|id| opensecond_api::ids::ConfiguredAgentId::new(id.as_str()));
+                (Some(kind), aid, Some(meta.fence_token))
+            });
     let agent_id = assignee_agent_id
         .as_ref()
         .map(|id| id.as_str().to_owned())

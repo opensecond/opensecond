@@ -497,13 +497,17 @@ impl TalkService {
     ) -> (opensecond_core::SpaceId, Option<RoomId>, u64) {
         let space_id = self
             .inner
-            .tasks
-            .space_of_room(room)
+            .rooms
+            .space_of(room)
             .await
             .ok()
             .flatten()
             .unwrap_or(opensecond_core::SpaceId::PERSONAL);
-        let fence_opt = self.inner.tasks.fence_token_of(room).await.ok().flatten();
+        let core_fence = self.inner.rooms.fence_token_of(room).await.ok().flatten();
+        let fence_opt = match core_fence {
+            Some(fence) => Some(fence),
+            None => self.inner.tasks.fence_token_of(room).await.ok().flatten(),
+        };
         let thread_id = fence_opt.map(|_| room);
         let fence_token = fence_opt.unwrap_or(1);
         (space_id, thread_id, fence_token)

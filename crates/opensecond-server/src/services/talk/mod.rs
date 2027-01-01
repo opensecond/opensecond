@@ -120,6 +120,7 @@ pub(super) struct Inner {
     pub(super) browser: OnceLock<crate::services::browser::BrowserService>,
     pub(super) sync: OnceLock<crate::services::sync::SyncService>,
     pub(super) issues: OnceLock<crate::services::issues::IssuesService>,
+    pub(super) decorators: OnceLock<crate::plugins::PluginStateRegistry>,
     pub(super) redelivered: Mutex<std::collections::HashSet<MessageId>>,
     pub(super) tracker: TaskTracker,
     pub(super) turns: Mutex<HashMap<(RoomId, TurnQueueKind), RoomTurns>>,
@@ -439,6 +440,7 @@ impl TalkService {
                 browser: OnceLock::new(),
                 sync: OnceLock::new(),
                 issues: OnceLock::new(),
+                decorators: OnceLock::new(),
                 redelivered: Mutex::default(),
                 tracker: TaskTracker::new(),
                 turns: Mutex::default(),
@@ -492,6 +494,12 @@ impl TalkService {
             }
         }
         self.inner.assistant.reset_agent_lane_session(room, agent);
+    }
+
+    /// Attaches the unified [`crate::plugins::PluginStateRegistry`] so message block decorators
+    /// run generically on pushed chat messages.
+    pub fn use_decorators(&self, registry: crate::plugins::PluginStateRegistry) {
+        drop(self.inner.decorators.set(registry));
     }
 
     /// Whether `room` has a turn running or waiting on either the interactive or background queue.

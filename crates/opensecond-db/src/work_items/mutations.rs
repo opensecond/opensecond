@@ -775,6 +775,15 @@ impl WorkItemStore {
             active.fence_token = Set(new_fence);
             active.updated = Set(ts);
             active.update(&txn).await?;
+            crate::rooms::ensure_room_thread_in_tx(
+                &txn,
+                input.thread_id,
+                &assignee,
+                new_fence,
+                None,
+                now,
+            )
+            .await?;
 
             withdraw_open_approvals_in_tx(&txn, input.thread_id, old_fence, now).await?;
             if let Some(ref aid) = input.agent_id {

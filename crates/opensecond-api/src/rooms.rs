@@ -347,10 +347,10 @@ impl RoomRow {
         self.id.is_main()
     }
 
-    /// Whether this room is a task thread (`task` is set).
+    /// Whether this room is a bounded thread (`kind == "bounded"` or legacy `task` is set).
     #[must_use]
     pub fn is_thread(&self) -> bool {
-        self.task.is_some()
+        self.kind.as_deref() == Some("bounded") || self.task.is_some()
     }
 
     /// Whether its project is paused: folded away, no badges, back on `paused_until`.

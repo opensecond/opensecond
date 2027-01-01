@@ -19,7 +19,10 @@ use super::wiring::{
 };
 use crate::config::AuthMode;
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
-use crate::plugins::{KernelOnboardingHost, KernelWorkspaceReadinessReader, PluginRegistry};
+use crate::plugins::{
+    KernelOnboardingHost, KernelRoomWriter, KernelWorkspaceReadinessReader, PluginRegistry,
+    TalkCoreRunService,
+};
 use crate::services::activity::ActivityLog;
 use crate::services::agent_permissions::AgentPermissionsService;
 use crate::services::agent_provider::ProviderStore;
@@ -101,6 +104,8 @@ pub(super) struct Foundation {
     pub(super) onboarding_host: Arc<KernelOnboardingHost>,
     pub(super) ops_host: Arc<crate::plugins::KernelOpsHost>,
     pub(super) work_evidence_sink: Arc<crate::plugins::KernelWorkEvidenceSink>,
+    pub(super) core_runs: Arc<TalkCoreRunService>,
+    pub(super) room_writer: Arc<KernelRoomWriter>,
 }
 
 pub(super) struct UiServices {
@@ -227,6 +232,8 @@ impl AppState {
         let onboarding_host = Arc::clone(&foundation.onboarding_host);
         let ops_host = Arc::clone(&foundation.ops_host);
         let work_evidence_sink = Arc::clone(&foundation.work_evidence_sink);
+        let core_runs = Arc::clone(&foundation.core_runs);
+        let room_writer = Arc::clone(&foundation.room_writer);
         let connections_host = Arc::clone(&msg_compute.connections_host);
         let workspace_transfer_hooks = Arc::clone(&state_backups.workspace_transfer_hooks);
         let memory_tool_host = Arc::clone(&talk_mem.memory_tool_host);
@@ -250,6 +257,8 @@ impl AppState {
         onboarding_host.bind(Arc::downgrade(&inner));
         ops_host.bind(Arc::downgrade(&inner));
         work_evidence_sink.bind(Arc::downgrade(&inner));
+        core_runs.bind(Arc::downgrade(&inner));
+        room_writer.bind(Arc::downgrade(&inner));
         connections_host.bind(Arc::downgrade(&inner));
         workspace_transfer_hooks.bind(Arc::downgrade(&inner));
         memory_tool_host.bind(Arc::downgrade(&inner));
@@ -286,6 +295,7 @@ fn build_exec_and_urls(db: &Database, deps: &mut Dependencies) -> ExecAndUrls {
         ExecutionTokenRegistry::new(random, clock, db.token_leases(), db.rooms());
     let execution_gate =
         ExecutionGateService::new(db.agents(), db.tasks(), execution_tokens.clone())
+            .with_rooms(db.rooms())
             .with_budget_ledger(db.budget_ledger())
             .with_agent_base_tools(crate::plugins::ToolRegistry::core_agent_base_names);
     let (secrets_dir_for_messaging, public_url_for_messaging) =
@@ -384,7 +394,7 @@ fn build_core_primitives(db: &Database, deps: &mut Dependencies) -> CorePrimitiv
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let work_dir = data_dir.join(crate::services::agents::scope::WORK_FOLDER);
-    let agent_roots = AgentRoots::new(data_dir, work_dir, db.tasks());
+    let agent_roots = AgentRoots::new(data_dir, work_dir, db.tasks()).with_rooms(db.rooms());
     CorePrimitives {
         state_public_url: exec.state_public_url,
         has_relay: exec.has_relay,
@@ -451,6 +461,12 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         Arc::clone(&random),
     );
     let live = LiveHub::default();
+    let plugins = PluginRegistry::new(
+        db.clone(),
+        live.clone(),
+        Arc::clone(&clock),
+        std::mem::take(&mut deps.plugins),
+    );
     let history = HistoryService::new(db.snapshots(), Arc::clone(&clock))
         .with_refs(db.message_refs())
         .with_traces(db.message_traces())
@@ -461,13 +477,8 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         .with_rooms(db.rooms())
         .with_agents(db.agents())
         .with_task_service(core.tasks.clone())
-        .with_live(live.clone());
-    let plugins = PluginRegistry::new(
-        db.clone(),
-        live.clone(),
-        Arc::clone(&clock),
-        std::mem::take(&mut deps.plugins),
-    );
+        .with_live(live.clone())
+        .with_decorators(plugins.state_registry().clone());
     let personal = PersonalServices::new(
         db,
         &core.tasks,
@@ -510,10 +521,14 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         db.clone(),
         Arc::clone(&deps.clock),
     ));
+    let core_runs = Arc::new(TalkCoreRunService::new());
+    let room_writer = Arc::new(KernelRoomWriter::new());
     plugins.use_workspace_readiness_reader(Arc::clone(&readiness_reader) as _);
     plugins.use_onboarding_host(Arc::clone(&onboarding_host) as _);
     plugins.use_ops_host(Arc::clone(&ops_host) as _);
     plugins.use_work_evidence_sink(Arc::clone(&work_evidence_sink));
+    plugins.use_core_runs(Arc::clone(&core_runs) as _);
+    plugins.use_room_writer(Arc::clone(&room_writer) as _);
     Foundation {
         core,
         approvals,
@@ -530,6 +545,8 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         onboarding_host,
         ops_host,
         work_evidence_sink,
+        core_runs,
+        room_writer,
     }
 }
 
