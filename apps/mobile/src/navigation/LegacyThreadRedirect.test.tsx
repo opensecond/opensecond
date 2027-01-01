@@ -47,7 +47,7 @@ vi.mock("@/ui", () => ({
   ErrorState: ({ message }: { message: string }) => <div data-error="true">{message}</div>,
 }));
 
-const { SessionRedirectScreen, TaskRedirectScreen } = await import("./LegacyThreadRedirect");
+const { SessionRedirectScreen } = await import("./LegacyThreadRedirect");
 
 beforeEach(() => {
   effects.length = 0;
@@ -60,40 +60,6 @@ beforeEach(() => {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("LegacyThreadRedirect (mobile)", () => {
-  it("redirects TaskRedirectScreen synchronously from cached state", () => {
-    mockStateData = {
-      room: 1,
-      rooms: [],
-      on: true,
-      busy: false,
-      unread: false,
-      pending: 0,
-      chat: [],
-      earlier: false,
-      push: false,
-      checkins: [],
-      did: [],
-      issues: [{ id: 42, title: "Cached", threadRoom: 77 } as NonNullable<OpenSecondState["issues"]>[number]],
-    };
-    const replace = vi.fn();
-    renderToStaticMarkup(<TaskRedirectScreen route={{ key: "k", name: "Task", params: { id: 42 } }} navigation={{ replace } as never} />);
-    effects.forEach((fn) => fn());
-    expect(setRoom).toHaveBeenCalledWith(77);
-    expect(replace).toHaveBeenCalledWith("Chat", { room: 77 });
-    expect(threadsGet).not.toHaveBeenCalled();
-  });
-
-  it("fetches canonical thread room for uncached TaskRedirectScreen", async () => {
-    threadsGet.mockResolvedValue({ id: 88 });
-    const replace = vi.fn();
-    renderToStaticMarkup(<TaskRedirectScreen route={{ key: "k", name: "Task", params: { id: 43 } }} navigation={{ replace } as never} />);
-    effects.forEach((fn) => fn());
-    await flush();
-    expect(threadsGet).toHaveBeenCalledWith("task:43");
-    expect(setRoom).toHaveBeenCalledWith(88);
-    expect(replace).toHaveBeenCalledWith("Chat", { room: 88 });
-  });
-
   it("redirects SessionRedirectScreen synchronously from cached state", () => {
     mockStateData = {
       room: 1,

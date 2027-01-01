@@ -65,7 +65,6 @@ import {
   type PinAction,
   type ScrollPhase,
 } from "./pinning";
-import { ProposalCards } from "./ProposalCards";
 import { QuickReplies } from "./QuickReplies";
 import { quickRepliesOf } from "./quickReplyChips";
 import { canQuoteMessage } from "./quoteSelection";
@@ -76,8 +75,6 @@ import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBloc
 import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
-import { ThreadUpdateFold, ThreadUpdateRow } from "./ThreadUpdateRow";
-import { isThreadUpdate } from "./threadUpdates";
 import { useWarmChat } from "./warmChat";
 import type { ActionPromptBlockData, BotHatchedBlockData, MemoryAttributionItem } from "@opensecond/client-sync/mentionsAndActions";
 import { parseBotHatchedBlock } from "./Phase3Blocks";
@@ -113,7 +110,6 @@ export type MessageListItemType =
   | "assistant"
   | "media"
   | "thread_update"
-  | "thread_update_fold"
   | "group_event"
   | "event_batch"
   | "pending"
@@ -131,8 +127,6 @@ export function getMessageListItemType(item: MessageListItem): MessageListItemTy
       return "working";
     case "outcome":
       return "outcome";
-    case "threadUpdateFold":
-      return "thread_update_fold";
     case "queued":
       return "queued";
     case "threadStatus":
@@ -142,7 +136,7 @@ export function getMessageListItemType(item: MessageListItem): MessageListItemTy
     case "events":
       return "event_batch";
     case "message":
-      if (isThreadUpdate(item.msg)) return "thread_update";
+      if (item.msg.rollup != null) return "thread_update";
       if ((item.msg.files?.length ?? 0) > 0) return "media";
       return item.msg.mine ? "user" : "assistant";
   }
@@ -799,7 +793,6 @@ export function MessageList(props: MessageListProps) {
       items.findIndex(
         (it) =>
           (it.kind === "message" && it.msg.id === id) ||
-          (it.kind === "threadUpdateFold" && it.ids.includes(id)) ||
           (it.kind === "groupEvent" && it.msg.id === id) ||
           (it.kind === "events" && it.ids.includes(id)),
       ),
@@ -964,23 +957,6 @@ export function MessageList(props: MessageListProps) {
           ) : null;
         case "pending":
           return pending ? <PendingRow pending={pending} onRetry={propsOnRetry} onLink={onLink} onQuote={jump} /> : null;
-        case "threadUpdateFold":
-          return (
-            <View>
-              {item.stamp && <Stamp date={item.stamp} />}
-              <ThreadUpdateFold
-                id={String(item.ids[0] ?? item.key)}
-                msgs={item.msgs}
-                issues={propsIssues}
-                agents={propsAgents}
-                rooms={propsRooms}
-                isDirectDm={propsIsDirectDm}
-                dmAgentId={dmAgentId}
-                onOpenThread={propsOnOpenThread}
-                onOpenIssueThread={propsOnOpenIssueThread}
-              />
-            </View>
-          );
         case "groupEvent":
           return (
             <View>
@@ -1669,34 +1645,10 @@ const MessageRow = memo(function MessageRow({
       </Animated.View>
     );
   }
-  if (isThreadUpdate(msg)) {
-    const baseEnter = isEntering ? makeUpwardSettle(MOTION.settle, reduced) : undefined;
-    return (
-      <Animated.View entering={baseEnter}>
-        <View style={{ gap: spacingXs }}>
-          {stamp && <Stamp date={stamp} />}
-          <ThreadUpdateRow
-            message={msg}
-            issues={issues}
-            agents={agents}
-            rooms={rooms}
-            isDirectDm={isDirectDm}
-            dmAgentId={dmAgentId}
-            isLatestAskForThread={isLatestAskForThread}
-            mentions={mentions}
-            onMentionPress={onMentionPress}
-            onLink={onLink}
-            onOpenThread={onOpenThread}
-            onOpenIssueThread={onOpenIssueThread}
-            onPickDecision={onPickDecision}
-          />
-        </View>
-      </Animated.View>
-    );
-  }
   const bubble = msg.mine ? (
     <UserBubble
       messageId={msg.id}
+      message={msg}
       at={msg.at}
       text={msg.text}
       files={msg.files}
@@ -1727,6 +1679,7 @@ const MessageRow = memo(function MessageRow({
   ) : (
     <AssistantBubble
       messageId={msg.id}
+      message={msg}
       text={msg.text}
       files={msg.files}
       reply={msg.reply}
@@ -1791,9 +1744,6 @@ const MessageRow = memo(function MessageRow({
             messageId={msg.id}
             onSendNow={onSendNow}
           />
-        ) : null}
-        {!msg.mine && msg.proposals && msg.proposals.length > 0 ? (
-          <ProposalCards room={room} proposals={msg.proposals} onOpenThread={onOpenThread} />
         ) : null}
         {showQuickReplies && onQuickReply && msg.suggestedReplies ? (
           <QuickReplies replies={msg.suggestedReplies} onPick={onQuickReply} />

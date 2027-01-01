@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { useTheme } from "@/theme";
-import { AgentMentionChip, Text, type MentionChipRole } from "@/ui";
+import { AgentMentionChip, type MentionChipRole } from "./AgentMentionChip";
+import { Text } from "./Text";
 
 /** Formats elapsed waiting time in whole minutes; marks items waiting 15+ min as aged. */
 export function formatWaitingMinutes(iso: string | null | undefined, nowMs = Date.now()): { label: string; aged: boolean } | null {

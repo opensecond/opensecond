@@ -36,8 +36,12 @@ describe("teammate links", () => {
     expect(TEAMMATE_IMPORT_PATH).toBe("import/teammate/:slug");
   });
 
-  it("opens what waits on you and your apps by their own links", () => {
-    expect(opensecondLink("opensecond://waiting")).toEqual({ screen: "Waiting" });
+  it("opens what waits on you (via ExtensionRoute) and your apps by their own links", () => {
+    expect(opensecondLink("opensecond://waiting")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.needs_you",
+      title: "Waiting",
+    });
     expect(opensecondLink("opensecond://apps/")).toEqual({ screen: "Apps" });
     expect(opensecondLink("opensecond://appsfoo")).toBeNull();
   });

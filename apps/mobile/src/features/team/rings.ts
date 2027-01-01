@@ -1,12 +1,30 @@
 import { OWNER, type AgentRow, type Decision, type Issue, type OpenSecondState, type RoomRow } from "@/api";
 import { fitStoryLine, selectStoryTextSource, storyTitle } from "@opensecond/content-core/storyText";
 import { assistantName } from "@/features/chat/channels";
-import { hostRoom, threadRoomOf } from "@/features/liveWork/agentWork";
 import { isTaskThread, mainRoomOf, splitAgentRooms } from "@/features/chat/rooms";
+import { hasActiveRunner, planComplete } from "@/features/chat/threadSecondScreen";
 import { visible } from "@/features/approvals/model";
-import { hasActiveRunner, planComplete } from "@/features/tasks/threadState";
 import type { CastRole } from "@/theme/warm";
 import { castRoleFor } from "@/ui/cast";
+
+function hostRoom(roomId: number, roomsById: ReadonlyMap<number, RoomRow>): number {
+  let cur = roomId;
+  const seen = new Set<number>();
+  while (!seen.has(cur)) {
+    seen.add(cur);
+    const row = roomsById.get(cur);
+    if (!row || row.task == null || row.parent == null) break;
+    cur = row.parent;
+  }
+  return cur;
+}
+
+function threadRoomOf(issue: Pick<Issue, "id" | "threadRoom">, state: OpenSecondState): number | null {
+  if (issue.threadRoom != null) return issue.threadRoom;
+  const fromAnchor = state.taskThreads?.find((t) => t.task === issue.id)?.room;
+  if (fromAnchor != null) return fromAnchor;
+  return state.rooms?.find((r) => r.task === issue.id)?.id ?? null;
+}
 
 /** Ordered issue state displayed as ring segments around each teammate's face. */
 export type RingIssueState = "needs" | "moving" | "paused" | "waiting";

@@ -11,7 +11,6 @@ import { useActions, useChat, useLive, useLiveTurns } from "@/state/hooks";
 import { liveLine } from "@/state/live";
 import { useOpenSecondState } from "@/state/queries";
 import { assistantName, rosterName, rosterOf } from "./channels";
-import { isIssuesChannel } from "./issuesChannel";
 import { liveAgentLabel } from "./liveAgents";
 import { ISSUES_THREAD_GROUPS, listedSpaceIssues, listedThreads, type ListedThread } from "./roomThreads";
 import { chatFiles, discussion, pinnedChips } from "./threadsContext";
@@ -27,7 +26,7 @@ export function ThreadsScreen({ route, navigation }: RootScreenProps<"Threads">)
   const chat = useChat((s) => s.chats[room]);
   const thread = here ? (data?.thread ?? null) : null;
   const current = data?.rooms?.find((r) => r.id === room);
-  const issuesMode = mode === "issues" || (!thread && isIssuesChannel(current));
+  const issuesMode = mode === "issues";
   const agent = useMemo(() => agentsByRoom(data?.agents).get(room), [data?.agents, room]);
   const assistant = assistantName(data);
   const noticer = agent ? visible(agent.name) : emberName(data);

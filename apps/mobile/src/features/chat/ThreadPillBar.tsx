@@ -2,12 +2,10 @@ import { useEffect } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Animated, { LinearTransition, useReducedMotion } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
-import { CircularProgressRing } from "@/features/tasks/CircularProgressRing";
-import { resolveThreadPhase, ringState, type ThreadPhase } from "@/features/tasks/threadState";
 import { MOTION, useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
+import { CircularProgressRing, Icon, Text } from "@/ui";
 import { formatWaitingSince } from "./decisionCards";
-import type { ThreadPillSummary } from "./threadSecondScreen";
+import { resolveThreadPhase, ringState, type ThreadPhase, type ThreadPillSummary } from "./threadSecondScreen";
 
 export interface ThreadPillBarProps {
   summary: ThreadPillSummary;

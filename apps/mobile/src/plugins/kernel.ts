@@ -36,10 +36,10 @@ import { diaryPlugin } from "./diary";
 import { focusPlugin } from "./focus";
 import { healthPlugin } from "./health";
 import { createMobileHostUi } from "./hostUi";
-import { needsYouPlugin } from "./needs-you";
 import { opsPlugin } from "./ops";
 import { roomsPlugin } from "./rooms";
 import { settingsPlugin } from "./settings";
+import { tasksPlugin } from "./tasks";
 import { threadsPlugin } from "./threads";
 import {
   MOBILE_API_TOKEN,
@@ -60,7 +60,7 @@ export const BUILT_IN_MOBILE_PLUGINS: readonly ClientPlugin[] = [
   roomsPlugin,
   chatPlugin,
   threadsPlugin,
-  needsYouPlugin,
+  tasksPlugin,
   diaryPlugin,
   healthPlugin,
   focusPlugin,

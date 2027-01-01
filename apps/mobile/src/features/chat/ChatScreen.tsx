@@ -67,12 +67,10 @@ import {
   syncEngine,
   talkStore,
 } from "@/services";
-import { selectActionGone } from "@/state/actions";
 import { setActiveAnswerPeekRoom } from "@/state/answerPeek";
 import { connectionDiagnosis, offlineReason } from "@/state/connection";
 import { selectDraftAttachments, selectDraftQuotes, selectDraftText } from "@/state/drafts";
 import {
-  useActions,
   useActiveAgentIds,
   useLiveTurns,
   useChat,
@@ -149,7 +147,6 @@ import { openTask as navigateOpenTask, resolveThreadRoom } from "@/navigation/op
 import { AgentConfigSheet } from "@/features/agents/AgentConfigSheet";
 import { HandoffBanner, PausedBanner } from "./Banners";
 import { roomApprovalAsk } from "./agentSurfaces";
-import { BranchSheet } from "./BranchSheet";
 import { AddExternalSheet, RosterSheet, confirmDeleteChannel } from "./ChannelSheets";
 import { agentsHere, assistantName, canDeleteChannel, isBounded, keepsRosters, rosterName, rosterOf } from "./channels";
 import { liveAgentLabel, workingRosterIds } from "./liveAgents";
@@ -178,13 +175,8 @@ import {
 import { formatDeviceLiveness } from "@opensecond/client-sync/modelPicker";
 import { ContextDetailSheet } from "./ContextDetailSheet";
 import { clampContextPercent, hasDisplayableContext } from "./contextFormat";
-import { copyDraftFor } from "@/features/tasks/copyDraft";
 import { hasOpenInlineDecision } from "./decisionCards";
 import { computeChatBottomInset } from "./composerSurface";
-import { IssueQuickChips } from "./IssueQuickChips";
-import { ISSUES_CHANNEL_DEFAULT_ICON, isIssuesChannel, issueQuickChips } from "./issuesChannel";
-import { IssuesBoardView } from "@/features/issues/IssuesBoardView";
-import { submitBoardIssueReport } from "@/features/issues/reportBoardIssue";
 import { MessageList } from "./MessageList";
 import { NeedsYouInline } from "./NeedsYouInline";
 import { NodeDetailsSheet } from "./NodeDetailsSheet";
@@ -196,14 +188,13 @@ import { QuoteSelectionSheet } from "./QuoteSelectionSheet";
 import { formatOpsTime } from "./opsBlocks";
 import { ReportToOpsSheet } from "./ReportToOpsSheet";
 import { quoteExcerptOf, quoteOf } from "./rows";
-import { listedSpaceIssues, listedThreads, threadsTone } from "./roomThreads";
+import { listedThreads, threadsTone } from "./roomThreads";
 import { opensecondStatus } from "./status";
 import { ThreadAssigneeSheet } from "./ThreadAssigneeSheet";
 import { resolveThreadLiveLine, threadComposerPlaceholder } from "./threadChatModel";
 import { ThreadDecisionInline, ThreadInfoSheet } from "./ThreadSecondScreenSheets";
 import { buildThreadPillSummary } from "./threadSecondScreen";
 import type { ThreadsContextTab } from "./threadsContext";
-import { TrackIssueSheet, type DuplicateCandidateView } from "./TrackIssueSheet";
 import { useSeen } from "./useSeen";
 import { WarmChat } from "./warmChat";
 
@@ -420,29 +411,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     },
   });
   const scheduledMessages = isNewThread ? EMPTY_SCHEDULED : (scheduledQuery.data ?? EMPTY_SCHEDULED);
-  const issuesRoom = isIssuesChannel(current);
-  const routeIssuesView = route.params?.issuesView;
-  const [issuesViewOverride, setIssuesViewOverride] = useState<{
-    room: number;
-    param: "board" | "chat" | undefined;
-    view: "board" | "chat";
-  } | null>(null);
-  const issuesView: "board" | "chat" =
-    issuesViewOverride && issuesViewOverride.room === room && issuesViewOverride.param === routeIssuesView
-      ? issuesViewOverride.view
-      : (routeIssuesView ?? "board");
-  const setIssuesView = useCallback(
-    (next: "board" | "chat" | ((cur: "board" | "chat") => "board" | "chat")) => {
-      setIssuesViewOverride((prev) => {
-        const cur = prev && prev.room === room && prev.param === routeIssuesView ? prev.view : (routeIssuesView ?? "board");
-        const resolved = typeof next === "function" ? next(cur) : next;
-        return { room, param: routeIssuesView, view: resolved };
-      });
-    },
-    [room, routeIssuesView],
-  );
-  const issuesBoardActive = issuesRoom && issuesView === "board" && !emberLiteActive;
-  const gone = useActions(selectActionGone);
   useRoomOpenRefresh(room, focused, current, chat);
   const revealNewestSeq = useRoomSync((s) => s.revealNewestSeq[room] ?? 0);
   const inlineGroupIds = useMemo(() => {
@@ -552,10 +520,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       navigation.navigate("Threads", {
         room,
         ...(initialTab ? { initialTab } : {}),
-        ...(issuesRoom ? { mode: "issues" as const } : {}),
       });
     },
-    [issuesRoom, navigation, room, route.params?.room],
+    [navigation, room, route.params?.room],
   );
   const [threadInfoOpen, setThreadInfoOpen] = useState(false);
   const [decisionSheetOpen, setDecisionSheetOpen] = useState(false);
@@ -565,8 +532,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const openThreadInfo = useCallback(() => setThreadInfoOpen(true), []);
   const openAssigneeSheet = useCallback(() => setAssigneeSheetOpen(true), []);
   const [nodeDetailsOpen, setNodeDetailsOpen] = useState(false);
-  const [branchMsg, setBranchMsg] = useState<ChatMsg | null>(null);
-  const [trackMsg, setTrackMsg] = useState<ChatMsg | null>(null);
   const [quoteMsg, setQuoteMsg] = useState<ChatMsg | null>(null);
   const [reportingState, setReportingState] = useState<{
     message: ChatMsg;
@@ -650,15 +615,9 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     [navigation, room, route.params?.room],
   );
   // This room's threads, behind the header's Threads button; a thread has none of its own.
-  const threads = useMemo(
-    () => (thread || !here ? [] : issuesRoom ? listedSpaceIssues(data, current?.space ?? null, gone) : listedThreads(data, room)),
-    [thread, here, issuesRoom, data, current?.space, gone, room],
-  );
+  const threads = useMemo(() => (thread || !here ? [] : listedThreads(data, room)), [thread, here, data, room]);
   const tone = useMemo(() => threadsTone(threads), [threads]);
-  const runOnDevice = useCallback(
-    () => navigation.navigate("RunOnDevice", thread ? { task: thread.task, title: threadIssue?.title } : undefined),
-    [navigation, thread, threadIssue?.title],
-  );
+  const runOnDevice = useCallback(() => navigation.navigate("Machines"), [navigation]);
   // The Scope's Agents (its roster), the header's pill and the `@` typeahead's first names.
   const [rosterOpen, setRosterOpen] = useState(false);
   const [invitingOutside, setInvitingOutside] = useState(false);
@@ -886,25 +845,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         name: current?.name ?? name,
         agent: agent ?? null,
         thread: thread !== null,
-        icon: roomNotifPrefs.icon ?? (issuesRoom ? ISSUES_CHANNEL_DEFAULT_ICON : null),
+        icon: roomNotifPrefs.icon ?? null,
         members: current?.agents,
         leadAgentId: current?.leadAgentId,
         agents: data?.agents,
         assistantName: assistant,
       }),
-    [
-      room,
-      current?.name,
-      current?.agents,
-      current?.leadAgentId,
-      name,
-      agent,
-      thread,
-      roomNotifPrefs.icon,
-      issuesRoom,
-      data?.agents,
-      assistant,
-    ],
+    [room, current?.name, current?.agents, current?.leadAgentId, name, agent, thread, roomNotifPrefs.icon, data?.agents, assistant],
   );
   // Who the room belongs to, to configure: its own agent, or your assistant in the main room; a channel has its roster.
   const ownerId = agent?.id ?? (room === mainRoom ? "main" : null);
@@ -1240,28 +1187,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
         );
         return;
       }
-      if (issuesBoardActive) {
-        const clean = words.trim();
-        if (!clean) return;
-        draftStore.getState().clearDraft(activeServerKey, room);
-        inBackground(
-          submitBoardIssueReport({
-            text: clean,
-            spaceId: current?.space ?? undefined,
-            channelId: room,
-            trackIssue: (req) => api.issues.track(req),
-            onSuccessRefresh: () => {
-              client.invalidateQueries({ queryKey: queryKeys.allIssuesBoards }).catch(() => undefined);
-              client.invalidateQueries({ queryKey: queryKeys.allStates }).catch(() => undefined);
-            },
-            restoreDraft: (draft) => setText(draft),
-            promptDuplicate: (title, message, buttons) => Alert.alert(title, message, buttons),
-            showError: (title, message) => Alert.alert(title, message),
-          }),
-          "ChatScreen: report issue from board",
-        );
-        return;
-      }
       if (emberLiteActive) {
         inBackground(liteStore.getState().send(words), "ChatScreen: send lite");
         draftStore.getState().clearDraft(activeServerKey, room);
@@ -1294,14 +1219,12 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       activeSpacePref,
       client,
       creatingThread,
-      current?.space,
       draftPrefs.deviceId,
       draftPrefs.projectPath,
       draftPrefs.worktree,
       draftSelection,
       emberLiteActive,
       isNewThread,
-      issuesBoardActive,
       navigation,
       newThreadAgentId,
       newThreadSpaceId,
@@ -1309,7 +1232,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       room,
       activeQuotes,
       thread,
-      setText,
     ],
   );
   const explain = useCallback(
@@ -1406,7 +1328,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     setDecisionSheetOpen(false);
     setPinnedBarHeight(36);
     setJumpTarget(null);
-    setTrackMsg(null);
   }
   const pendingJump = useRoomSync((s) => s.jumpTargetByRoom?.[room] ?? null);
   const [takenJump, setTakenJump] = useState<{ id: number; seq: number } | null>(null);
@@ -1694,9 +1615,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     async (block: DecisionCardBlock, choice: string) => {
       const targetRoom = block.threadId ?? room;
       const targetTask = block.taskId ?? thread?.task ?? null;
-      if (block.draft) {
-        copyDraftFor(choice, { question: block.question, options: block.options, draft: block.draft });
-      }
       if (block.sessionId) {
         await talkStore.getState().send(targetRoom, { text: choice, files: [], isThread: true });
         return;
@@ -1728,66 +1646,13 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
     },
     [queryClient, room, thread?.task],
   );
-  const refreshIssueViews = useCallback(
-    (targetRoom?: number) => {
-      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "ChatScreen: issue states");
-      inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allThreads }), "ChatScreen: issue threads");
-      inBackground(
-        api.chat.history(room, { after: 0 }).then((page) => chatStore.getState().hold(room, page.chat)),
-        "ChatScreen: issue history",
-      );
-      if (targetRoom != null && targetRoom !== room) {
-        inBackground(
-          api.chat.history(targetRoom, { after: 0 }).then((page) => chatStore.getState().hold(targetRoom, page.chat)),
-          "ChatScreen: target issue history",
-        );
-      }
-    },
-    [queryClient, room],
-  );
-  const handleCheckDuplicate = useCallback(async (candidateText: string, spaceId: number | null): Promise<DuplicateCandidateView[]> => {
-    const res = await api.issues.checkDuplicate({ text: candidateText, spaceId: spaceId ?? undefined });
-    return (res.duplicates ?? []).map((d) => ({ id: d.id, key: d.key, title: d.title, status: d.status }));
-  }, []);
-  const handleTrackIssue = useCallback(
-    async (params: {
-      messageId: number;
-      text: string;
-      spaceId: number | null;
-      channelId: number;
-      mergeIntoTaskId?: number;
-      forceNew?: boolean;
-    }) => {
-      const reply = await api.issues.track({
-        messageId: params.messageId,
-        text: params.text,
-        spaceId: params.spaceId ?? undefined,
-        channelId: params.channelId,
-        mergeIntoTaskId: params.mergeIntoTaskId,
-        forceNew: params.forceNew,
-      });
-      refreshIssueViews(reply.issuesRoom ?? undefined);
-    },
-    [refreshIssueViews],
-  );
   const handleOpenIssueThread = useCallback(
-    (_taskId: number, key: string, threadRoom: number | null) => {
+    (_taskId: number, _key: string, threadRoom: number | null) => {
       if (threadRoom != null) {
         pushThreadRoom(threadRoom);
-        return;
-      }
-      if (issuesRoom) {
-        send(`How is ${key}?`, []);
-        return;
-      }
-      const spaceIssuesRoom = data?.rooms?.find(
-        (r) => isIssuesChannel(r) && (current?.space == null || r.space == null || r.space === current.space),
-      );
-      if (spaceIssuesRoom) {
-        navigation.navigate("Chat", { room: spaceIssuesRoom.id, draft: `How is ${key}?` });
       }
     },
-    [current, data?.rooms, issuesRoom, navigation, pushThreadRoom, send],
+    [pushThreadRoom],
   );
   const handlePickIssueDecision = useCallback(
     (taskId: number, threadRoom: number | null, choice: string) => {
@@ -1802,23 +1667,15 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           choice,
           onError: (msg) => Alert.alert("Answer not sent", msg),
         }).then((ok) => {
-          if (ok) refreshIssueViews();
+          if (ok) {
+            inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "ChatScreen: issue decision states");
+          }
         }),
         "ChatScreen: issue decision",
       );
     },
-    [queryClient, refreshIssueViews, room],
+    [queryClient, room],
   );
-  const handleResolveDuplicate = useCallback(
-    (messageId: number, action: "merge" | "create_new") => {
-      inBackground(
-        api.issues.resolveDuplicate({ messageId, action }).then((reply) => refreshIssueViews(reply.issuesRoom ?? undefined)),
-        "ChatScreen: resolve duplicate",
-      );
-    },
-    [refreshIssueViews],
-  );
-  const quickChips = useMemo(() => (issuesRoom ? issueQuickChips(data?.agents) : []), [issuesRoom, data?.agents]);
 
   const roomViewOverrides = useRoomViewOverrides();
   const roomViewOverrideContext = useMemo<MobileRoomViewOverrideContext>(
@@ -1933,17 +1790,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           />
         ) : overrideBody !== null ? (
           overrideBody
-        ) : issuesBoardActive ? (
-          <IssuesBoardView
-            roomId={room}
-            spaceId={current?.space ?? null}
-            topInset={topInset}
-            bottomInset={bottomInset}
-            onOpenIssue={(threadId, key, title) =>
-              navigation.navigate("IssueDetail", { threadId, key, title, spaceId: current?.space ?? null, hostRoomId: room })
-            }
-            onOpenOlderIssues={() => navigation.navigate("OlderIssues", { spaceId: current?.space ?? null, hostRoomId: room })}
-          />
         ) : (
           <MessageList
             room={isNewThread ? 0 : room}
@@ -1976,11 +1822,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             onRetry={handleRetrySend}
             onLink={openLink}
             onExplain={explain}
-            onBranch={setBranchMsg}
-            onTrackIssue={!issuesRoom && !emberLiteActive && !isNewThread ? setTrackMsg : undefined}
             onOpenIssueThread={handleOpenIssueThread}
             onPickIssueDecision={handlePickIssueDecision}
-            onResolveDuplicate={handleResolveDuplicate}
             onPressMemoryAttribution={handlePressMemoryAttribution}
             onActionPrompt={handleActionPrompt}
             onConnectHatchedBot={handleConnectHatchedBot}
@@ -2102,9 +1945,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               ? { kind: "custom", element: overrideHeaderToggle }
               : isNewThread || thread
                 ? { kind: "none" }
-                : issuesRoom
-                  ? { kind: "issuesToggle", mode: issuesView, onPress: () => setIssuesView((v) => (v === "board" ? "chat" : "board")) }
-                  : { kind: "threads", tone, onPress: () => openThreads() }
+                : { kind: "threads", tone, onPress: () => openThreads() }
           }
           menu={menu}
           menuOpen={settingsOpen}
@@ -2234,9 +2075,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               />
             ) : null}
           </View>
-          {issuesRoom && !issuesBoardActive && !emberLiteActive && chat !== undefined && quickChips.length > 0 ? (
-            <IssueQuickChips chips={quickChips} onPick={(chip) => send(chip, [])} />
-          ) : null}
           <Composer
             text={text}
             setText={setText}
@@ -2246,15 +2084,11 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
                 ? "Message Ember Lite…"
                 : thread
                   ? threadComposerPlaceholder(threadAgentName, Boolean(inlineAsk || hasInlineDecision || pillSummary?.waitingDecision))
-                  : issuesBoardActive
-                    ? "Report something"
-                    : issuesRoom
-                      ? "Report or ask anything"
-                      : activeTeammateContext
-                        ? activeTeammateContext.kind === "adjust"
-                          ? `Tell ${noticer} what to adjust…`
-                          : `Tell ${noticer} who you need…`
-                        : prompt
+                  : activeTeammateContext
+                    ? activeTeammateContext.kind === "adjust"
+                      ? `Tell ${noticer} what to adjust…`
+                      : `Tell ${noticer} who you need…`
+                    : prompt
             }
             quotes={activeQuotes}
             onRemoveQuote={removeQuote}
@@ -2477,7 +2311,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           onClose={() => setNodeDetailsOpen(false)}
           onOpenRoom={openRoom}
         />
-        <BranchSheet message={branchMsg} onClose={() => setBranchMsg(null)} onBranched={pushThreadRoom} />
         <ReportToOpsSheet
           message={reportingState?.message ?? null}
           roomId={room}
@@ -2491,15 +2324,6 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           onClose={() => setReportingState(null)}
           onJumpToRoomMessage={handleJumpToRoomMessage}
           onAlreadyReported={handleAlreadyReported}
-        />
-        <TrackIssueSheet
-          message={trackMsg}
-          spaceId={current?.space ?? null}
-          roomId={room}
-          existingIssues={data?.issues}
-          checkDuplicate={handleCheckDuplicate}
-          onTrack={handleTrackIssue}
-          onClose={() => setTrackMsg(null)}
         />
         <QuoteSelectionSheet
           message={quoteMsg}

@@ -92,7 +92,7 @@ describe("openRoom and openTask", () => {
 
     setRoom.mockClear();
     openTask(nav, setRoom, 18, null, { replace: true });
-    expect(nav.replace).toHaveBeenLastCalledWith("Task", { id: 18 });
+    expect(nav.replace).toHaveBeenLastCalledWith("ExtensionRoute", { routeId: "tasks.detail", title: "Task", params: { id: 18 } });
 
     openSessionThread(nav, setRoom, { id: "r-solo", title: "Solo" }, undefined, { replace: true });
     expect(nav.replace).toHaveBeenLastCalledWith("Session", { id: "r-solo", title: "Solo" });
@@ -102,12 +102,12 @@ describe("openRoom and openTask", () => {
     openRoom(fallbackNav, setRoom, 91, { replace: true });
     expect(fallbackNav.popTo).toHaveBeenCalledWith("Chat", { room: 91 });
     openTask(fallbackNav, setRoom, 19, null, { replace: true });
-    expect(fallbackNav.navigate).toHaveBeenCalledWith("Task", { id: 19 });
+    expect(fallbackNav.navigate).toHaveBeenCalledWith("ExtensionRoute", { routeId: "tasks.detail", title: "Task", params: { id: 19 } });
     openSessionThread(fallbackNav, setRoom, { id: "r-solo-2" }, undefined, { replace: true });
     expect(fallbackNav.navigate).toHaveBeenCalledWith("Session", { id: "r-solo-2" });
   });
 
-  it("opens the Task screen when no thread room is known", () => {
+  it("opens the tasks.detail ExtensionRoute when no thread room is known", () => {
     const setRoom = vi.fn();
     const nav: RoomNavigator = {
       navigate: vi.fn(),
@@ -115,7 +115,7 @@ describe("openRoom and openTask", () => {
     };
     openTask(nav, setRoom, 18, null);
     expect(setRoom).not.toHaveBeenCalled();
-    expect(nav.navigate).toHaveBeenCalledWith("Task", { id: 18 });
+    expect(nav.navigate).toHaveBeenCalledWith("ExtensionRoute", { routeId: "tasks.detail", title: "Task", params: { id: 18 } });
   });
 });
 
@@ -147,12 +147,12 @@ describe("openRoomThread", () => {
     expect(nav.navigate).toHaveBeenLastCalledWith("Chat", { room: 40 });
   });
 
-  it("falls back to Task only when no thread room exists", () => {
+  it("falls back to ExtensionRoute tasks.detail only when no thread room exists", () => {
     const setRoom = vi.fn();
     const nav: ThreadNavigator = { navigate: vi.fn(), popTo: vi.fn() };
     openRoomThread(nav, setRoom, { id: "task:404", task: 404, session: null, title: "No room", threadRoom: null }, state);
     expect(setRoom).not.toHaveBeenCalled();
-    expect(nav.navigate).toHaveBeenCalledWith("Task", { id: 404 });
+    expect(nav.navigate).toHaveBeenCalledWith("ExtensionRoute", { routeId: "tasks.detail", title: "Task", params: { id: 404 } });
   });
 
   it("opens Session for standalone session threads", () => {

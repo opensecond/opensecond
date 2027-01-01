@@ -279,12 +279,13 @@ describe("PluginSlot", () => {
     }
   });
 
-  it("renders empty markup with zero errors when ops and cloud-vm extensions are omitted or unregistered", async () => {
+  it("renders empty markup with zero errors when ops, tasks, and cloud-vm extensions are omitted or unregistered", async () => {
     const strippedKernel = createMobileKernel({
-      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "ops" && p.manifest.id !== "cloud-vm"),
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "ops" && p.manifest.id !== "tasks" && p.manifest.id !== "cloud-vm"),
     });
     const unregisteredKernel = createMobileKernel();
     unregisteredKernel.unregisterPlugin("ops");
+    unregisteredKernel.unregisterPlugin("tasks");
     unregisteredKernel.unregisterPlugin("cloud-vm");
 
     for (const kernel of [strippedKernel, unregisteredKernel]) {

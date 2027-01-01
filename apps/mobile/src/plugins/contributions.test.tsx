@@ -203,7 +203,6 @@ vi.mock("@/features/chat/TraceRow", () => ({ TraceRow: () => null }));
 vi.mock("@/features/chat/Attachments", () => ({ Attachments: () => null }));
 vi.mock("@/features/chat/QuoteView", () => ({ QuoteView: () => null }));
 vi.mock("@/features/chat/RefChips", () => ({ RefChips: () => null }));
-vi.mock("@/features/chat/ThreadUpdateRow", () => ({ ThreadUpdateRow: () => null }));
 vi.mock("@/features/chat/AnchorThreadLine", () => ({ AnchorThreadLine: () => null }));
 vi.mock("@/features/chat/DelegationGroupCard", () => ({ DelegationGroupCard: () => null }));
 vi.mock("@/features/chat/chatCard", () => ({ chatInk: () => "#111111" }));
@@ -219,9 +218,6 @@ const uiHold = await import("@/ui/HoldToConfirmButton");
 const uiMint = await import("@/ui/MintUndoStrip");
 const uiHeader = await import("@/ui/NeedsYouHeader");
 const uiStage = await import("@/ui/StageTag");
-const legacyHold = await import("@/features/needsYou/HoldToConfirmButton");
-const legacyMint = await import("@/features/needsYou/MintUndoStrip");
-const legacyHeader = await import("@/features/needsYou/NeedsYouHeader");
 
 let prevSink: LogSink | null = null;
 afterEach(() => {
@@ -435,12 +431,12 @@ describe("Mobile Phase 3 contribution sockets", () => {
 });
 
 describe("Lifted Mobile UI primitives and MobileHostUiKit", () => {
-  it("exports HoldToConfirmButton, MintUndoStrip, NeedsYouHeader, and StageTag from @/ui/* and re-exports legacy paths", () => {
-    expect(uiHold.HoldToConfirmButton).toBe(legacyHold.HoldToConfirmButton);
-    expect(uiMint.MintUndoStrip).toBe(legacyMint.MintUndoStrip);
-    expect(uiMint.UNDO_WINDOW_MS).toBe(legacyMint.UNDO_WINDOW_MS);
-    expect(uiHeader.NeedsYouHeader).toBe(legacyHeader.NeedsYouHeader);
-    expect(uiHeader.formatWaitingMinutes).toBe(legacyHeader.formatWaitingMinutes);
+  it("exports HoldToConfirmButton, MintUndoStrip, NeedsYouHeader, and StageTag from @/ui/*", () => {
+    expect(uiHold.HoldToConfirmButton).toBeTypeOf("function");
+    expect(uiMint.MintUndoStrip).toBeTypeOf("function");
+    expect(uiMint.UNDO_WINDOW_MS).toBe(5_000);
+    expect(uiHeader.NeedsYouHeader).toBeTypeOf("function");
+    expect(uiHeader.formatWaitingMinutes).toBeTypeOf("function");
     expect(uiStage.StageTag).toBeTypeOf("function");
 
     const html = renderToStaticMarkup(

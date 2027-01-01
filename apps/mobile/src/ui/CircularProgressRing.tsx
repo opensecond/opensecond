@@ -3,7 +3,6 @@ import { AccessibilityInfo, Animated, View } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { ringFraction } from "./threadState";
 
 export type RingState = "running" | "waiting" | "done" | "idle";
 
@@ -15,6 +14,13 @@ export interface CircularProgressRingProps {
   size?: number;
   /** Words for screen readers; "3 of 5 steps" by default. */
   accessibilityLabel?: string;
+}
+
+/** The ring's fill: done of total, at least a sliver while running so it never looks stopped; waiting shows only real progress. */
+export function ringFraction(done: number, total: number, state: RingState): number {
+  if (state === "done") return 1;
+  const f = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
+  return state === "running" ? Math.max(f, 0.12) : f;
 }
 
 /**

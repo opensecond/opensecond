@@ -49,10 +49,8 @@ vi.mock("@/theme", () => ({
     spacing: { xs: 4, sm: 8, md: 12 },
   }),
 }));
-vi.mock("@/features/tasks/CircularProgressRing", () => ({
-  CircularProgressRing: ({ done, total }: { done: number; total: number }) => <span data-ring={`${done}/${total}`} />,
-}));
 vi.mock("@/ui", () => ({
+  CircularProgressRing: ({ done, total }: { done: number; total: number }) => <span data-ring={`${done}/${total}`} />,
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));

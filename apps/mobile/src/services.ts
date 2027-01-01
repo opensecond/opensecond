@@ -33,7 +33,6 @@ import { createDiaryStore } from "@/features/diary/store";
 import { createExpoMediaFs } from "@/features/files/expoMediaFs";
 import { createMediaCache } from "@/features/files/mediaCache";
 import { resolveHomeDeviceName } from "@/features/machines/huts";
-import { createNeedsUiStore } from "@/features/needsYou/store";
 import { appleHealth } from "@/health/native";
 import { createHealthStore, type HealthKept } from "@/health/sharing";
 import { createLiteClient } from "@/lite/client";
@@ -246,7 +245,6 @@ export const chatStore = createChatStore(api, {
 export const liveStore = createLiveStore();
 export const roomNotificationsStore = createRoomNotificationsStore();
 export const roomSyncStore = createRoomSyncStore();
-export const needsUiStore = createNeedsUiStore();
 export const metadataCache = createMetadataCache({ storage: AsyncStorage });
 
 // Legacy JSON snapshot storage kept only for one-time migration and cleanup of the retired 4 MB cache file.
@@ -497,7 +495,6 @@ function serverChanged(): void {
   });
   roomNotificationsStore.getState().reset();
   roomSyncStore.getState().reset();
-  needsUiStore.getState().reset();
   inBackground(queryClient.resetQueries(), "services: resetQueries");
   const sid = activeServerId();
   if (sid !== null) {
@@ -588,7 +585,6 @@ export const talkStore = createTalkStore({
 });
 export const actionsStore = createActionsStore(api, {
   onApplied: () => inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "services: invalidateQueries"),
-  onUndo: (task) => needsUiStore.getState().unrecordResolvedByTask(task),
   queryClient,
   chat: chatStore,
   roomNotifications: roomNotificationsStore,
@@ -760,7 +756,6 @@ sessionStore.subscribe((now, before) => {
     });
     roomNotificationsStore.getState().reset();
     roomSyncStore.getState().reset();
-    needsUiStore.getState().reset();
     chatStore.setState({ chats: {}, complete: {} });
     draftStore.getState().clearServerDrafts(oldSid ?? serverKey(before));
     serverImageLoader.clearMemoryCache();

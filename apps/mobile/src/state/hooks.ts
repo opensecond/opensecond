@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { useStore } from "zustand";
 import type { Live } from "@/api";
 import type { DiaryState } from "@/features/diary/store";
-import type { NeedsUiState } from "@/features/needsYou/store";
 import type { HealthState } from "@/health/sharing";
 import type { PushState } from "@/push/registration";
 import {
@@ -16,7 +15,6 @@ import {
   healthStore,
   liteStore,
   liveStore,
-  needsUiStore,
   prefsStore,
   pushStore,
   roomNotificationsStore,
@@ -89,7 +87,6 @@ export function useServerKey(): string | null {
   if (using === "fallback") return session.fallback?.signedIn ? `fallback ${session.fallback.url}` : null;
   return serverKey(session);
 }
-export const useNeedsUi = <T>(select: (s: NeedsUiState) => T): T => useStore(needsUiStore, select);
 export const useLite = <T>(select: (s: LiteState) => T): T => useStore(liteStore, select);
 export const useSyncQueue = <T>(select: (s: SyncQueueState) => T): T => useStore(syncQueueStore, select);
 export const useMirror = <T>(select: (s: MirrorStoreState) => T): T => useStore(syncEngine.mirrorStore, select);

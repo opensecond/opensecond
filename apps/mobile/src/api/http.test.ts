@@ -5,9 +5,15 @@ import { fakeApi, json, memoryStorage, tokens } from "@/test/fakes";
 describe("OpenSecondHttp", () => {
   it("builds GETs with the query, leaving out empty values", async () => {
     const { server, api } = fakeApi();
-    server.on("GET", "/api/tasks", () => json(200, { tasks: [] }));
-    await api.tasks.list({ q: taskKey(212), project: "none", status: ["waiting", "todo"], closed: true, owner: undefined });
-    const url = server.to("/api/tasks")[0]!.url;
+    server.on("GET", "/api/threads", () => json(200, { threads: [], total: 0 }));
+    await api.http.get("/api/threads", {
+      q: taskKey(212),
+      project: "none",
+      status: "waiting,todo",
+      closed: 1,
+      owner: undefined,
+    });
+    const url = server.to("/api/threads")[0]!.url;
     // The search box's key goes out in the server's spelling, whatever prefix the build shows.
     expect(Object.fromEntries(url.searchParams)).toEqual({
       q: `${CONTRACT_TASK_KEY_PREFIX}212`,

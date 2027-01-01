@@ -1,5 +1,11 @@
 import type { ChatMsg, DecisionCardBlock } from "@/api";
-import { answerLabel } from "@/features/needsYou/model";
+
+/** Short human-readable label for a decision choice button. */
+function answerLabel(choice: string): string {
+  const trimmed = choice.trim();
+  if (!trimmed) return "Choose";
+  return trimmed;
+}
 
 const LEGACY_RECHECK_RE = /^re-?checked(?::|\s|$)/i;
 

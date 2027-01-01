@@ -67,7 +67,7 @@ const EXPECTED_PLUGIN_IDS = [
   "rooms",
   "chat",
   "threads",
-  "needs-you",
+  "tasks",
   "diary",
   "health",
   "focus",
@@ -84,7 +84,6 @@ const EXPECTED_PLUGIN_IDS = [
   "onboarding",
   "perceive",
   "routines",
-  "tasks",
   "theme",
   "wake",
 ] as const;
@@ -178,7 +177,7 @@ afterEach(() => {
 });
 
 describe("mobile microkernel plugin host", () => {
-  it("registers all 12 built-in plugins plus 12 lazy declarative extensions with valid unique mobile manifests", () => {
+  it("registers all 12 built-in plugins plus 11 lazy declarative extensions with valid unique mobile manifests", () => {
     expect(BUILT_IN_MOBILE_PLUGINS).toHaveLength(12);
     const records = mobileKernel.listPlugins();
     expect(records.map((r) => r.manifest.id)).toEqual([...EXPECTED_PLUGIN_IDS]);
@@ -348,7 +347,7 @@ describe("mobile microkernel plugin host", () => {
 
     expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health", "focus"]);
     expect(mobileKernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["rooms", "agents", "diary"]);
-    expect(mobileKernel.resolveSlots("chat_header_action").map((s) => s.pluginId)).toEqual(["threads", "browser"]);
+    expect(mobileKernel.resolveSlots("chat_header_action").map((s) => s.pluginId)).toEqual(["threads", "browser", "tasks"]);
 
     expect(mobileKernel.disablePlugin("health")).toBe(true);
     expect(mobileKernel.getVersion()).toBe(v0 + 1);
@@ -620,7 +619,7 @@ describe("mobile microkernel plugin host", () => {
     const runtime = createMobileKernel();
     expect(runtime.unregisterPlugin("focus")).toBe(true);
     expect(runtime.unregisterPlugin("health")).toBe(true);
-    expect(runtime.listPlugins()).toHaveLength(22);
+    expect(runtime.listPlugins()).toHaveLength(21);
     expect(runtime.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
     expect(runtime.resolveRoute(FOCUS_ROUTE_ID)).toBeUndefined();
     expect(runtime.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT)).toEqual([]);
@@ -661,13 +660,13 @@ describe("mobile microkernel plugin host", () => {
     ).toEqual(["rooms:rooms-list:100", "agents:agents-roster:85", "diary:diary-notes:70"]);
     expect(
       mobileKernel.resolveSlots("chat_message_action").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
-    ).toEqual(["ops:ops-report-action:80"]);
+    ).toEqual(["ops:ops-report-action:80", "tasks:tasks-chat-message-action:70"]);
     expect(mobileKernel.resolveSlots("right_rail").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "cloud-vm:cloud-vm-live-screen:70",
     ]);
     expect(
       mobileKernel.resolveSlots("chat_header_action").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
-    ).toEqual(["threads:threads-header:90", "browser:browser-live-view:80"]);
+    ).toEqual(["threads:threads-header:90", "browser:browser-live-view:80", "tasks:tasks-chat-header-action:70"]);
 
     const records = new Map(mobileKernel.listPlugins().map((r) => [r.manifest.id, r.manifest]));
     expect(records.get("diary")?.dependsOn).toEqual(["settings"]);
@@ -696,9 +695,9 @@ describe("mobile microkernel plugin host", () => {
 
     const targets = [
       { id: "diary", slot: "sidebar_section", remainingSlotPlugins: ["rooms", "agents"], routes: [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID] },
-      { id: "ops", slot: "chat_message_action", remainingSlotPlugins: [], routes: [] },
+      { id: "ops", slot: "chat_message_action", remainingSlotPlugins: ["tasks"], routes: [] },
       { id: "cloud-vm", slot: "right_rail", remainingSlotPlugins: [], routes: [LIVE_SCREEN_ROUTE_ID] },
-      { id: "browser", slot: "chat_header_action", remainingSlotPlugins: ["threads"], routes: [BROWSER_ROUTE_ID] },
+      { id: "browser", slot: "chat_header_action", remainingSlotPlugins: ["threads", "tasks"], routes: [BROWSER_ROUTE_ID] },
     ] as const;
 
     const allRoutes = [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID, LIVE_SCREEN_ROUTE_ID, BROWSER_ROUTE_ID] as const;
@@ -711,7 +710,7 @@ describe("mobile microkernel plugin host", () => {
       expect(runtime.unregisterPlugin(target.id)).toBe(true);
 
       for (const kernel of [omitted, runtime]) {
-        expect(kernel.listPlugins()).toHaveLength(kernel === omitted ? 11 : 23);
+        expect(kernel.listPlugins()).toHaveLength(kernel === omitted ? 11 : 22);
         expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
         for (const routeId of allRoutes) {
           if ((target.routes as readonly string[]).includes(routeId)) {
@@ -738,7 +737,7 @@ describe("mobile microkernel plugin host", () => {
     }
 
     for (const kernel of [omittedAll, runtimeAll]) {
-      expect(kernel.listPlugins()).toHaveLength(kernel === omittedAll ? 8 : 20);
+      expect(kernel.listPlugins()).toHaveLength(kernel === omittedAll ? 8 : 19);
       for (const target of targets) {
         expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
         expect(kernel.emitEvent({ topic: `${target.id}.updated`, pluginId: target.id })).toBe(0);

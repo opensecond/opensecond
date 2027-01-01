@@ -13,9 +13,8 @@ import { inBackground } from "@/log";
 import { openChat } from "@/navigation/openChat";
 import type { RootScreenProps } from "@/navigation/types";
 import { api, prefsStore } from "@/services";
-import { needsRows, needsSummary } from "@/features/needsYou/model";
 import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
-import { useActions, useDraftStore, usePrefs, useRoomNotificationsStore, useServerKey } from "@/state/hooks";
+import { useDraftStore, usePrefs, useRoomNotificationsStore, useServerKey } from "@/state/hooks";
 import { runOptimisticRoomStatus } from "@/state/optimisticMutations";
 import { useOpenSecondState, useDeleteRoom, usePrioritizeVisibleRooms } from "@/state/queries";
 import { queryKeys } from "@/state/query";
@@ -155,7 +154,6 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   });
   const deleteRoom = useDeleteRoom();
 
-  const gone = useActions((s) => s.gone);
   const activeServerKey = useServerKey();
   const serverDrafts = useDraftStore(useMemo(() => selectServerDrafts(activeServerKey), [activeServerKey]));
   const notifState = useRoomNotificationsStore((s) => s);
@@ -166,12 +164,14 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const workingAgents = useMemo(() => workingAgentsAnywhere(all), [all]);
   const split = useMemo(() => splitAgentRooms(all, state.data?.agents), [all, state.data?.agents]);
   const agentOf = useMemo(() => new Map(split.agents.map((a) => [a.room.id, a.agent])), [split.agents]);
-  // From what the Needs you tab counts, so the rows' counts add up to its badge (the server's one count when it sends it).
+  // Core room waiting counts from room.needs + pending approvals waiting on the owner.
   const needs = useMemo(() => {
-    const byRoom = roomNeeds(all, needsRows(state.data, gone), undefined, state.data?.approvals ?? [], state.data?.agents ?? []);
-    const total = state.data?.needs ? needsSummary(state.data, gone).total : null;
-    return roomNeedsTo(byRoom, total, mainRoomOf(all, state.data?.agents ?? []));
-  }, [all, state.data, gone]);
+    const byRoom = roomNeeds(all, [], undefined, state.data?.approvals ?? [], state.data?.agents ?? []);
+    for (const r of all) {
+      if (r.needs > 0) byRoom.set(r.id, Math.max(byRoom.get(r.id) ?? 0, r.needs));
+    }
+    return roomNeedsTo(byRoom, null, mainRoomOf(all, state.data?.agents ?? []));
+  }, [all, state.data]);
   if (state.data === undefined) return <Loading label="Reaching OpenSecond" />;
 
   const assistant = assistantName(state.data);
