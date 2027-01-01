@@ -19959,6 +19959,24 @@ export interface components {
              */
             version: number;
         };
+        /** @description Generic room badge contributed by a plugin via `RoomBadgePort`. */
+        PluginRoomBadge: {
+            /**
+             * Format: int64
+             * @description Optional numeric count (`0` when non-numeric).
+             */
+            count?: number;
+            /** @description Plugin-defined badge kind (unique per `(plugin_id, room_id)`). */
+            kind: string;
+            /** @description Short display label. */
+            label: string;
+            /** @description Owning plugin identifier. */
+            pluginId: string;
+            /** @description Visual tone hint (`"neutral"`, `"info"`, `"warning"`, `"danger"`). */
+            tone: string;
+            /** @description Timestamp when the badge was last updated. */
+            updatedAt: components["schemas"]["Timestamp"];
+        };
         /**
          * @description One of: chat.rightRail, sidebar.section, task.badge, command.palette, settings.panel. A newer server may send another word; clients keep it as it is.
          * @example chat.rightRail
@@ -23543,6 +23561,10 @@ export interface components {
             pending: number;
             /** @description Pinned messages in the open room, newest-pinned first. Left out when none are pinned. */
             pinned?: components["schemas"]["PinnedMessage"][];
+            /** @description Generic plugin-owned state slices keyed by `plugin_id`; omitted when empty. */
+            pluginState?: {
+                [key: string]: unknown;
+            };
             /** @description The projects. */
             projects?: components["schemas"]["Project"][];
             /**
@@ -23556,6 +23578,10 @@ export interface components {
             report?: components["schemas"]["WeekReport"] | null;
             /** @description The room this state is for. */
             room: components["schemas"]["RoomId"];
+            /** @description Generic plugin-contributed room badges keyed by room id string; omitted when empty. */
+            roomBadges?: {
+                [key: string]: components["schemas"]["PluginRoomBadge"][];
+            };
             roomContext?: components["schemas"]["RoomContextUsage"] | null;
             roomNotifications?: components["schemas"]["RoomNotificationPrefs"] | null;
             /** @description Every room's line for the switcher: Main first, then by last activity. */

@@ -345,11 +345,24 @@ impl TaskStore {
                 vec![room.get().into()],
             ))
             .await?;
-        txn.commit().await?;
         let next = row
             .map(|r| r.try_get_by_index::<i64>(0))
             .transpose()?
             .and_then(|v| u64::try_from(v).ok());
+        if let Some(new_fence) = next {
+            drop(
+                txn.execute_raw(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Sqlite,
+                    "UPDATE room_threads SET fence_token = ? WHERE room_id = ?",
+                    vec![
+                        i64::try_from(new_fence).unwrap_or(i64::MAX).into(),
+                        room.get().into(),
+                    ],
+                ))
+                .await,
+            );
+        }
+        txn.commit().await?;
         Ok(next)
     }
 
@@ -370,15 +383,23 @@ impl TaskStore {
                 vec![task.get().into()],
             ))
             .await?;
-        txn.commit().await?;
         let pair = match row {
             Some(r) => {
                 let room_id: i64 = r.try_get_by_index(0)?;
                 let fence: i64 = r.try_get_by_index(1)?;
+                drop(
+                    txn.execute_raw(sea_orm::Statement::from_sql_and_values(
+                        sea_orm::DbBackend::Sqlite,
+                        "UPDATE room_threads SET fence_token = ? WHERE room_id = ?",
+                        vec![fence.into(), room_id.into()],
+                    ))
+                    .await,
+                );
                 Some((RoomId::new(room_id), u64::try_from(fence).unwrap_or(1)))
             }
             None => None,
         };
+        txn.commit().await?;
         Ok(pair)
     }
 
@@ -483,6 +504,8 @@ impl TaskStore {
         active.fence_token = Set(new_fence_i64);
         active.updated = Set(millis(now));
         active.update(&txn).await?;
+        crate::rooms::ensure_room_thread_in_tx(&txn, room, assignee, new_fence_i64, None, now)
+            .await?;
 
         let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
             &txn,
@@ -576,6 +599,86 @@ impl TaskStore {
             new_fence,
             withdrawn.rows_affected,
         )))
+    }
+
+    /// Mirrors a Core bounded-thread reassignment (`room_threads`) onto legacy `thread_work` and
+    /// `work_items` when a legacy work facet exists for `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn mirror_thread_assignment(
+        &self,
+        room: RoomId,
+        assignee: &opensecond_core::task::ThreadAssignee,
+        new_fence: u64,
+        now: Timestamp,
+    ) -> Result<(), DbError> {
+        let txn = begin_write(&self.conn).await?;
+        if let Some(tw_row) = thread_work::Entity::find_by_id(room.get())
+            .one(&txn)
+            .await?
+        {
+            let mut tw_active = tw_row.into_active_model();
+            apply_assignee_to_active_model(&mut tw_active, assignee);
+            tw_active.fence_token = Set(i64::try_from(new_fence).unwrap_or(i64::MAX));
+            tw_active.updated = Set(millis(now));
+            tw_active.update(&txn).await?;
+
+            let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
+                &txn,
+                room,
+                assignee,
+                Some("owner"),
+                now,
+            ))
+            .await?;
+            let _ = Box::pin(crate::work_items::append_event_in_tx(
+                &txn,
+                &crate::work_items::NewWorkEvent {
+                    thread_id: room,
+                    kind: opensecond_core::work_item::WorkEventKind::AssigneeChanged,
+                    from_status: None,
+                    to_status: None,
+                    actor_kind: opensecond_core::work_item::ActorKind::Human,
+                    actor_id: Some("owner".to_owned()),
+                    reason: None,
+                    evidence_id: None,
+                    payload_json: serde_json::json!({
+                        "role": "lead",
+                        "principalKind": assignee.kind_str(),
+                        "agentId": assignee.agent_id().map(opensecond_core::agents::AgentId::as_str),
+                    })
+                    .to_string(),
+                    idempotency_key: None,
+                    at: now,
+                },
+            ))
+            .await?;
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
+    /// Mirrors a bumped Core fence token onto legacy `thread_work` if a row exists for `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn mirror_fence_token(&self, room: RoomId, new_fence: u64) -> Result<(), DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let _ = txn
+            .execute_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                "UPDATE thread_work SET fence_token = ? WHERE room_id = ?",
+                vec![
+                    i64::try_from(new_fence).unwrap_or(i64::MAX).into(),
+                    room.get().into(),
+                ],
+            ))
+            .await?;
+        txn.commit().await?;
+        Ok(())
     }
 
     /// The task linked to Thread room `room`, if any.
@@ -2698,6 +2801,15 @@ async fn create(
     };
     apply_assignee_to_active_model(&mut work, &initial_assignee);
     work.insert(txn).await?;
+    crate::rooms::ensure_room_thread_in_tx(
+        txn,
+        thread_room.id,
+        &initial_assignee,
+        1,
+        Some(thread_room.id),
+        now,
+    )
+    .await?;
 
     let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
         txn,

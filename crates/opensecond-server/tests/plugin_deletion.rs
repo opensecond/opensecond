@@ -14,9 +14,13 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use jiff::Timestamp;
-use opensecond_core::{DeviceDetails, ManualClock, OsRandom};
+use opensecond_core::{DeviceDetails, ManualClock, OsRandom, RoomId, SpaceId};
 use opensecond_db::{Database, DatabaseUrl};
-use opensecond_plugin_sdk::{CoreRunService as _, OpenSecondPlugin};
+use opensecond_plugin_sdk::{
+    Capability, CoreRunRequest, CoreRunService as _, CoreRunStatus, MessageBlockDecorator,
+    NeedsYouContributor, NeedsYouItem, NewPluginBoundedRoom, OpenSecondPlugin, PluginContext,
+    PluginError, PluginHealth, PluginManifest, RoomWriter, StateContributor,
+};
 use opensecond_plugin_tasks::TASKS_PLUGIN_ID;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
@@ -160,6 +164,142 @@ async fn exercise_core_and_verify_tasks_absent(state: &AppState, router: &Router
         "expected posted message in history: {body}"
     );
 
+    // Exercise full Core bounded thread lifecycle with ZERO tasks/thread_work rows!
+    let (status, body) = request_json(
+        router,
+        Request::post("/api/threads")
+            .header("authorization", bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "title": "Pure Core Bounded Thread",
+                    "channelId": room_id
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "POST /api/threads failed without tasks plugin ({status}): {body}"
+    );
+    let created_thread: Value = serde_json::from_str(&body).unwrap();
+    let thread_id = created_thread["id"].as_i64().expect("created thread id");
+    assert!(
+        created_thread["work"].is_null(),
+        "pure Core bounded thread must have no work facet: {body}"
+    );
+    let stored_room = state
+        .rooms()
+        .store()
+        .get(RoomId::new(thread_id))
+        .await
+        .unwrap()
+        .expect("bounded thread room stored");
+    assert!(
+        stored_room.task.is_none(),
+        "POST /api/threads must create a Room with rooms.task IS NULL"
+    );
+    assert!(
+        state
+            .tasks()
+            .store()
+            .fence_token_of(RoomId::new(thread_id))
+            .await
+            .unwrap()
+            .is_none(),
+        "POST /api/threads must create zero thread_work rows"
+    );
+
+    // Send a message inside the pure Core bounded thread.
+    let (status, body) = request_json(
+        router,
+        Request::post(format!("/api/threads/{thread_id}/messages"))
+            .header("authorization", bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "text": "hello in pure core bounded thread" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "POST /api/threads/{{id}}/messages failed ({status}): {body}"
+    );
+
+    // Update (rename + mark done + reopen) the pure Core bounded thread.
+    let (status, body) = request_json(
+        router,
+        Request::patch(format!("/api/threads/{thread_id}"))
+            .header("authorization", bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "title": "Renamed Core Thread", "status": "done" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "PATCH /api/threads/{{id}} failed ({status}): {body}"
+    );
+    let updated_thread: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(updated_thread["title"], "Renamed Core Thread");
+    assert_eq!(updated_thread["status"], "done");
+
+    // Reassign the pure Core bounded thread (human -> main agent) and verify fence bump.
+    let (status, body) = request_json(
+        router,
+        Request::post(format!("/api/threads/{thread_id}/assign"))
+            .header("authorization", bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "assigneeKind": "human" }).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "POST /api/threads/{{id}}/assign failed ({status}): {body}"
+    );
+    let assigned: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(assigned["assigneeKind"], "human");
+    assert_eq!(assigned["fenceToken"], 2);
+
+    // Move device on the pure Core bounded thread.
+    let (status, body) = request_json(
+        router,
+        Request::post(format!("/api/threads/{thread_id}/move-device"))
+            .header("authorization", bearer)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "device": "server", "note": "handover test" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "POST /api/threads/{{id}}/move-device failed ({status}): {body}"
+    );
+
+    // Verify GET /api/sync succeeds cleanly with pure Core bounded threads.
+    let (status, body) = request_json(
+        router,
+        Request::get("/api/sync?v=5")
+            .header("authorization", bearer)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "GET /api/sync failed: {body}");
+
     // Every tasks-domain route and plugin route returns 404 Not Found.
     for (method, path) in [
         (Method::GET, "/api/tasks"),
@@ -209,4 +349,216 @@ async fn tasks_plugin_deletion_leaves_core_healthy() {
 async fn zero_plugins_leaves_core_healthy() {
     let (_dir, state, router, bearer) = boot_with_plugins(Vec::new()).await;
     exercise_core_and_verify_tasks_absent(&state, &router, &bearer).await;
+}
+
+#[derive(Debug)]
+struct SocketProbePlugin {
+    core_runs: std::sync::OnceLock<Arc<dyn opensecond_plugin_sdk::CoreRunService>>,
+    room_writer: std::sync::OnceLock<Arc<dyn RoomWriter>>,
+}
+
+impl SocketProbePlugin {
+    fn new() -> Self {
+        Self {
+            core_runs: std::sync::OnceLock::new(),
+            room_writer: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+const PROBE_MANIFEST: PluginManifest = PluginManifest {
+    id: std::borrow::Cow::Borrowed("socket-probe"),
+    name: std::borrow::Cow::Borrowed("Socket Probe"),
+    version: std::borrow::Cow::Borrowed("0.1.0"),
+    description: std::borrow::Cow::Borrowed("Verifies Phase 0 SDK sockets end-to-end"),
+    capabilities: std::borrow::Cow::Borrowed(&[Capability::ReadRooms]),
+    hooks: std::borrow::Cow::Borrowed(&[]),
+    migrations: std::borrow::Cow::Borrowed(&[]),
+    ui_slots: std::borrow::Cow::Borrowed(&[]),
+    settings_schema: None,
+    default_enabled: true,
+};
+
+impl OpenSecondPlugin for SocketProbePlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &PROBE_MANIFEST
+    }
+
+    fn init<'a>(
+        &'a self,
+        ctx: &'a PluginContext,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), PluginError>> {
+        if let Some(runs) = ctx.core_runs_arc() {
+            drop(self.core_runs.set(runs));
+        }
+        if let Some(writer) = ctx.room_writer_arc() {
+            drop(self.room_writer.set(writer));
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn health(&self) -> futures_util::future::BoxFuture<'_, PluginHealth> {
+        Box::pin(async { PluginHealth::healthy() })
+    }
+}
+
+#[derive(Debug)]
+struct ProbeStateContributor;
+
+impl StateContributor for ProbeStateContributor {
+    fn plugin_id(&self) -> &'static str {
+        "socket-probe"
+    }
+
+    fn state_slice(&self) -> futures_util::future::BoxFuture<'_, Value> {
+        Box::pin(async { json!({ "ready": true, "count": 3 }) })
+    }
+}
+
+#[derive(Debug)]
+struct ProbeNeedsYouContributor;
+
+impl NeedsYouContributor for ProbeNeedsYouContributor {
+    fn items(
+        &self,
+        space_id: Option<SpaceId>,
+    ) -> futures_util::future::BoxFuture<'_, Vec<NeedsYouItem>> {
+        Box::pin(async move {
+            vec![NeedsYouItem {
+                plugin_id: "socket-probe".to_owned(),
+                item_id: "n1".to_owned(),
+                space_id,
+                room_id: Some(RoomId::MAIN),
+                title: "Socket probe needs attention".to_owned(),
+                detail: None,
+                urgency: "high".to_owned(),
+                action_route: None,
+                updated_at: "2026-12-30T02:00:00.000Z".to_owned(),
+            }]
+        })
+    }
+}
+
+#[derive(Debug)]
+struct ProbeMessageDecorator;
+
+impl MessageBlockDecorator for ProbeMessageDecorator {
+    fn plugin_id(&self) -> &'static str {
+        "socket-probe"
+    }
+
+    fn decorate<'a>(
+        &'a self,
+        lines: &'a mut [opensecond_api::chat::ChatMessage],
+    ) -> futures_util::future::BoxFuture<'a, Result<(), PluginError>> {
+        Box::pin(async move {
+            for line in lines {
+                if line.text == "decorate-me" {
+                    line.text.push_str(" [decorated]");
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn phase0_sdk_sockets_are_wired_end_to_end() {
+    let probe = Arc::new(SocketProbePlugin::new());
+    let (_dir, state, router, bearer) = boot_with_plugins(vec![Arc::clone(&probe) as _]).await;
+
+    // 1. RoomWriter socket creates a bounded room, posts a message + event line, and renames it.
+    let writer = probe
+        .room_writer
+        .get()
+        .expect("RoomWriter must be injected into built-in plugins");
+    let created_room = writer
+        .create_bounded_room(NewPluginBoundedRoom {
+            parent_room_id: RoomId::MAIN,
+            anchor_message_id: None,
+            title: "Plugin Written Thread".to_owned(),
+            assignee_agent_id: None,
+            assign_human: false,
+        })
+        .await
+        .unwrap();
+    let msg_id = writer
+        .post_message(created_room, "user", "decorate-me".to_owned(), Vec::new())
+        .await
+        .unwrap();
+    assert!(msg_id.get() > 0);
+    let evt_id = writer
+        .post_event_line(created_room, "Plugin event".to_owned())
+        .await
+        .unwrap();
+    assert!(evt_id.get() > msg_id.get());
+    writer
+        .update_room_title(created_room, "Plugin Renamed Thread".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(
+        state
+            .rooms()
+            .store()
+            .get(created_room)
+            .await
+            .unwrap()
+            .unwrap()
+            .name,
+        "Plugin Renamed Thread"
+    );
+
+    // 2. CoreRunService socket spawns, inspects, and cancels a run in the created room.
+    let runs = probe
+        .core_runs
+        .get()
+        .expect("CoreRunService must be injected into built-in plugins");
+    let handle = runs
+        .spawn_run(CoreRunRequest {
+            room_id: created_room,
+            prompt: "Run a socket smoke check".to_owned(),
+            label: Some("smoke".to_owned()),
+            metadata: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(handle.room_id, created_room);
+    assert!(matches!(
+        runs.run_status(&handle.run_id).await.unwrap(),
+        Some(CoreRunStatus::Running | CoreRunStatus::Completed)
+    ));
+    runs.cancel_run(&handle.run_id).await.unwrap();
+    assert_eq!(
+        runs.run_status(&handle.run_id).await.unwrap(),
+        Some(CoreRunStatus::Cancelled)
+    );
+
+    // 3. StateContributor, NeedsYouContributor, and MessageBlockDecorator wired into unified registry.
+    let registry = state.plugins().state_registry();
+    registry.register_state_contributor(Arc::new(ProbeStateContributor));
+    registry.register_needs_you_contributor(Arc::new(ProbeNeedsYouContributor));
+    registry.register_message_decorator(Arc::new(ProbeMessageDecorator));
+
+    let (status, body) = request_json(
+        &router,
+        Request::get(format!("/api/state?room={}", created_room.get()))
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "GET /api/state failed: {body}");
+    let state_json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(state_json["pluginState"]["socket-probe"]["ready"], true);
+    assert_eq!(state_json["pluginState"]["socket-probe"]["count"], 3);
+    assert!(
+        state_json["chat"]
+            .as_array()
+            .is_some_and(|msgs| msgs.iter().any(|m| m["text"] == "decorate-me [decorated]")),
+        "MessageBlockDecorator must run during GET /api/state: {body}"
+    );
+
+    let needs_items = registry.collect_needs_you(Some(SpaceId::PERSONAL)).await;
+    assert_eq!(needs_items.len(), 1);
+    assert_eq!(needs_items[0].title, "Socket probe needs attention");
 }

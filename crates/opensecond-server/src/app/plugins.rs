@@ -159,6 +159,17 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) -> ReportLog {
         let service = opensecond_plugin_tasks::TasksPluginService::new(host);
         plugin.bind_service(service.clone());
         services.insert(service);
+        ctx.foundation
+            .plugins
+            .state_registry()
+            .register_message_decorator(Arc::new(TasksMessageBlockDecorator {
+                tasks: ctx.db.tasks(),
+                rooms: ctx.db.rooms(),
+                agents: ctx.db.agents(),
+                proposals: ctx.db.message_proposals(),
+                task_service: ctx.foundation.core.tasks.clone(),
+                live: ctx.foundation.live.clone(),
+            }));
     }
     ctx.foundation.plugins.register_services(services);
     match ctx.talk_mem.briefings.as_ref() {
@@ -176,6 +187,57 @@ struct BriefingsReportTracker(opensecond_plugin_briefings::report::ReportTracker
 impl opensecond_server_tasks::report::ReportTrackerPort for BriefingsReportTracker {
     fn note_at(&self, now: jiff::Timestamp, peer: Option<std::net::IpAddr>, path: &str) -> bool {
         self.0.note_at(now, peer, path)
+    }
+}
+
+#[derive(Debug)]
+struct TasksMessageBlockDecorator {
+    tasks: opensecond_db::TaskStore,
+    rooms: opensecond_db::RoomStore,
+    agents: opensecond_db::AgentStore,
+    proposals: opensecond_db::MessageProposalStore,
+    task_service: TaskService,
+    live: LiveHub,
+}
+
+impl opensecond_plugin_sdk::MessageBlockDecorator for TasksMessageBlockDecorator {
+    fn plugin_id(&self) -> &'static str {
+        opensecond_plugin_tasks::TASKS_PLUGIN_ID
+    }
+
+    fn decorate<'a>(
+        &'a self,
+        lines: &'a mut [opensecond_api::chat::ChatMessage],
+    ) -> futures_util::future::BoxFuture<'a, Result<(), opensecond_plugin_sdk::PluginError>> {
+        Box::pin(async move {
+            let non_mine_ids: Vec<opensecond_core::MessageId> = lines
+                .iter()
+                .filter(|line| !line.mine)
+                .map(|line| crate::convert::message_from_api(line.id))
+                .collect();
+            if !non_mine_ids.is_empty() {
+                let proposals_map = self
+                    .proposals
+                    .of_messages(&non_mine_ids)
+                    .await
+                    .map_err(|e| opensecond_plugin_sdk::PluginError::Storage(e.to_string()))?;
+                crate::services::message_blocks::apply_proposals(proposals_map, lines);
+            }
+            crate::services::message_blocks::hydrate_decisions(&self.tasks, lines)
+                .await
+                .map_err(|e| opensecond_plugin_sdk::PluginError::Storage(e.to_string()))?;
+            crate::services::message_blocks::hydrate_issue_blocks(
+                &self.tasks,
+                &self.rooms,
+                &self.agents,
+                Some(&self.task_service),
+                Some(&self.live),
+                lines,
+            )
+            .await
+            .map_err(|e| opensecond_plugin_sdk::PluginError::Storage(e.to_string()))?;
+            Ok(())
+        })
     }
 }
 

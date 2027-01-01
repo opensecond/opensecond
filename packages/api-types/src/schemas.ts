@@ -788,6 +788,7 @@ export type PluginHealthInfo = components["schemas"]["PluginHealthInfo"];
 export type PluginHealthStatus = components["schemas"]["PluginHealthStatus"];
 export type PluginLiveEvent = components["schemas"]["PluginLiveEvent"];
 export type PluginMigrationInfo = components["schemas"]["PluginMigrationInfo"];
+export type PluginRoomBadge = components["schemas"]["PluginRoomBadge"];
 export type PluginSlotKind = components["schemas"]["PluginSlotKind"];
 export type PluginSource = components["schemas"]["PluginSource"];
 export type PluginUiSlot = components["schemas"]["PluginUiSlot"];

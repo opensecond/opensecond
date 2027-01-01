@@ -6,23 +6,34 @@
 //! - [`NoopCoreRunService`] and late-bindable [`KernelCoreRunService`]
 //! - [`PluginStateRegistry`] aggregating [`StateContributor`] and [`NeedsYouContributor`] slices
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
+use opensecond_api::chat::{ChatMessage, MessageBlock};
 use opensecond_api::plugins::PluginLiveEvent;
-use opensecond_core::SpaceId;
-use opensecond_db::{RoomBadgeRow, RoomBadgeStore, SearchDocQuery, SearchDocRow, SearchDocStore};
+use opensecond_core::agents::AgentId;
+use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::task::ThreadAssignee;
+use opensecond_core::{MessageId, RoomId, SpaceId};
+use opensecond_db::{
+    NewBoundedThread, RoomBadgeRow, RoomBadgeStore, SearchDocQuery, SearchDocRow, SearchDocStore,
+};
 use opensecond_plugin_sdk::{
     CoreRunError, CoreRunHandle, CoreRunRequest, CoreRunService, CoreRunStatus,
-    NeedsYouContributor, NeedsYouItem, PluginError, PluginStateChangedEvent, RoomBadge,
-    RoomBadgePort, SearchDoc, SearchHit, SearchIndexPort, SearchQuery, StateContributor,
+    MessageBlockDecorator, NeedsYouContributor, NeedsYouItem, NewPluginBoundedRoom, PluginError,
+    PluginStateChangedEvent, RoomBadge, RoomBadgePort, RoomWriter, RunLifecycleEvent,
+    RunLifecycleKind, SearchDoc, SearchHit, SearchIndexPort, SearchQuery, StateContributor,
     timestamp_to_api,
 };
 use serde_json::{Map, Value};
 
+use crate::app::AppState;
 use crate::services::live::LiveHub;
+use crate::services::state::{PluginStateContext, PluginStateContributor, StateError};
 
 /// Per-contributor timeout when collecting aggregated plugin state or needs-you items.
 const CONTRIBUTOR_TIMEOUT: Duration = Duration::from_secs(2);
@@ -158,7 +169,7 @@ impl RoomBadgePort for KernelRoomBadges {
     fn clear_badge<'a>(
         &'a self,
         plugin_id: &'a str,
-        room_id: opensecond_core::RoomId,
+        room_id: RoomId,
         kind: &'a str,
     ) -> BoxFuture<'a, Result<(), PluginError>> {
         let store = self.store.clone();
@@ -175,7 +186,7 @@ impl RoomBadgePort for KernelRoomBadges {
 
     fn badges_for_room(
         &self,
-        room_id: opensecond_core::RoomId,
+        room_id: RoomId,
     ) -> BoxFuture<'_, Result<Vec<RoomBadge>, PluginError>> {
         let store = self.store.clone();
         Box::pin(async move {
@@ -189,7 +200,7 @@ impl RoomBadgePort for KernelRoomBadges {
 
     fn badges_for_rooms<'a>(
         &'a self,
-        room_ids: &'a [opensecond_core::RoomId],
+        room_ids: &'a [RoomId],
     ) -> BoxFuture<'a, Result<Vec<RoomBadge>, PluginError>> {
         let store = self.store.clone();
         let ids = room_ids.to_vec();
@@ -330,12 +341,422 @@ impl CoreRunService for KernelCoreRunService {
     }
 }
 
-/// Host registry collecting plugin [`StateContributor`] slices, [`NeedsYouContributor`] items,
-/// and emitting generic `state_changed` live events.
+#[derive(Clone, Debug)]
+struct TrackedCoreRun {
+    room_id: RoomId,
+    status: CoreRunStatus,
+}
+
+/// Real [`CoreRunService`] implementation backed by Core [`crate::services::talk::TalkService`],
+/// [`opensecond_db::RoomStore`], and [`super::HookBus`] so plugins can spawn, cancel, resume, and
+/// inspect background room runs without importing server internals.
+#[derive(Clone, Default)]
+pub struct TalkCoreRunService {
+    inner: Arc<OnceLock<Weak<crate::app::Inner>>>,
+    runs: Arc<Mutex<BTreeMap<String, TrackedCoreRun>>>,
+    next_id: Arc<AtomicU64>,
+}
+
+impl std::fmt::Debug for TalkCoreRunService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let count = self
+            .runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        f.debug_struct("TalkCoreRunService")
+            .field("bound", &self.inner.get().is_some())
+            .field("tracked_runs", &count)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TalkCoreRunService {
+    /// Creates an unbound [`TalkCoreRunService`] ready for late binding to [`crate::AppState`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Binds this service to the assembled [`crate::app::Inner`].
+    pub(crate) fn bind(&self, inner: Weak<crate::app::Inner>) {
+        drop(self.inner.set(inner));
+    }
+
+    fn upgrade(&self) -> Result<AppState, CoreRunError> {
+        self.inner
+            .get()
+            .and_then(Weak::upgrade)
+            .map(AppState::from_inner)
+            .ok_or_else(|| CoreRunError::Refused("core run service not bound yet".to_owned()))
+    }
+}
+
+impl CoreRunService for TalkCoreRunService {
+    fn spawn_run(&self, req: CoreRunRequest) -> BoxFuture<'_, Result<CoreRunHandle, CoreRunError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let prompt = req.prompt.trim().to_owned();
+            if prompt.is_empty() {
+                return Err(CoreRunError::InvalidInput(
+                    "core run prompt must not be empty".to_owned(),
+                ));
+            }
+            let app = this.upgrade()?;
+            let room_exists = app
+                .rooms()
+                .store()
+                .get(req.room_id)
+                .await
+                .map_err(|e| CoreRunError::Internal(e.to_string()))?
+                .is_some();
+            if !room_exists {
+                return Err(CoreRunError::NotFound(format!("room {}", req.room_id)));
+            }
+            let space_id = app
+                .rooms()
+                .store()
+                .space_of(req.room_id)
+                .await
+                .ok()
+                .flatten();
+            let seq = this.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+            let run_id = format!("core-run-{seq}");
+            app.talk()
+                .post(req.room_id, prompt)
+                .await
+                .map_err(|e| CoreRunError::Refused(e.to_string()))?;
+            this.runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(
+                    run_id.clone(),
+                    TrackedCoreRun {
+                        room_id: req.room_id,
+                        status: CoreRunStatus::Running,
+                    },
+                );
+            let now = app.clock().now();
+            app.plugins().hooks().on_run_event(RunLifecycleEvent {
+                run_id: run_id.clone(),
+                room_id: req.room_id,
+                space_id,
+                kind: RunLifecycleKind::Started,
+                summary: req.label,
+                occurred_at: now,
+            });
+            Ok(CoreRunHandle {
+                run_id,
+                room_id: req.room_id,
+                status: CoreRunStatus::Running,
+            })
+        })
+    }
+
+    fn cancel_run<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, Result<(), CoreRunError>> {
+        let this = self.clone();
+        let run_id = run_id.to_owned();
+        Box::pin(async move {
+            let app = this.upgrade()?;
+            let room_id = {
+                let mut guard = this
+                    .runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(entry) = guard.get_mut(&run_id) else {
+                    return Err(CoreRunError::NotFound(run_id));
+                };
+                entry.status = CoreRunStatus::Cancelled;
+                entry.room_id
+            };
+            drop(app.talk().interrupt(room_id).await);
+            let space_id = app.rooms().store().space_of(room_id).await.ok().flatten();
+            let now = app.clock().now();
+            app.plugins().hooks().on_run_event(RunLifecycleEvent {
+                run_id,
+                room_id,
+                space_id,
+                kind: RunLifecycleKind::Cancelled,
+                summary: None,
+                occurred_at: now,
+            });
+            Ok(())
+        })
+    }
+
+    fn resume_run<'a>(
+        &'a self,
+        run_id: &'a str,
+        input: Option<String>,
+    ) -> BoxFuture<'a, Result<CoreRunHandle, CoreRunError>> {
+        let this = self.clone();
+        let run_id = run_id.to_owned();
+        Box::pin(async move {
+            let app = this.upgrade()?;
+            let room_id = {
+                let guard = this
+                    .runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(entry) = guard.get(&run_id) else {
+                    return Err(CoreRunError::NotFound(run_id));
+                };
+                entry.room_id
+            };
+            let text = input
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Resume run.")
+                .to_owned();
+            app.talk()
+                .post(room_id, text)
+                .await
+                .map_err(|e| CoreRunError::Refused(e.to_string()))?;
+            {
+                let mut guard = this
+                    .runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(entry) = guard.get_mut(&run_id) {
+                    entry.status = CoreRunStatus::Running;
+                }
+            }
+            let space_id = app.rooms().store().space_of(room_id).await.ok().flatten();
+            let now = app.clock().now();
+            app.plugins().hooks().on_run_event(RunLifecycleEvent {
+                run_id: run_id.clone(),
+                room_id,
+                space_id,
+                kind: RunLifecycleKind::Started,
+                summary: Some("resumed".to_owned()),
+                occurred_at: now,
+            });
+            Ok(CoreRunHandle {
+                run_id,
+                room_id,
+                status: CoreRunStatus::Running,
+            })
+        })
+    }
+
+    fn run_status<'a>(
+        &'a self,
+        run_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<CoreRunStatus>, CoreRunError>> {
+        let this = self.clone();
+        let run_id = run_id.to_owned();
+        Box::pin(async move {
+            let tracked = {
+                let guard = this
+                    .runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.get(&run_id).cloned()
+            };
+            let Some(entry) = tracked else {
+                return Ok(None);
+            };
+            if entry.status == CoreRunStatus::Running
+                && let Ok(app) = this.upgrade()
+                && !app.talk().busy(entry.room_id)
+                && app.live().now(entry.room_id).is_none()
+            {
+                let mut guard = this
+                    .runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(slot) = guard.get_mut(&run_id)
+                    && slot.status == CoreRunStatus::Running
+                {
+                    slot.status = CoreRunStatus::Completed;
+                    return Ok(Some(CoreRunStatus::Completed));
+                }
+            }
+            Ok(Some(entry.status))
+        })
+    }
+}
+
+/// Kernel [`RoomWriter`] implementation allowing plugins to create Core bounded rooms, post
+/// messages/events, and rename rooms without importing Core stores directly.
+#[derive(Clone, Default)]
+pub struct KernelRoomWriter {
+    inner: Arc<OnceLock<Weak<crate::app::Inner>>>,
+}
+
+impl std::fmt::Debug for KernelRoomWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KernelRoomWriter")
+            .field("bound", &self.inner.get().is_some())
+            .finish()
+    }
+}
+
+impl KernelRoomWriter {
+    /// Creates an unbound [`KernelRoomWriter`] ready for late binding to [`crate::AppState`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Binds this room writer to the assembled [`crate::app::Inner`].
+    pub(crate) fn bind(&self, inner: Weak<crate::app::Inner>) {
+        drop(self.inner.set(inner));
+    }
+
+    fn upgrade(&self) -> Result<AppState, PluginError> {
+        self.inner
+            .get()
+            .and_then(Weak::upgrade)
+            .map(AppState::from_inner)
+            .ok_or_else(|| PluginError::Internal("room writer not bound yet".to_owned()))
+    }
+}
+
+impl RoomWriter for KernelRoomWriter {
+    fn create_bounded_room(
+        &self,
+        req: NewPluginBoundedRoom,
+    ) -> BoxFuture<'_, Result<RoomId, PluginError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let app = this.upgrade()?;
+            let title = req.title.trim();
+            if title.is_empty() {
+                return Err(PluginError::ToolRefused(
+                    "bounded room title must not be empty".to_owned(),
+                ));
+            }
+            let assignee = if req.assign_human {
+                ThreadAssignee::Human
+            } else if let Some(raw) = req.assignee_agent_id.as_deref() {
+                let agent_id = AgentId::parse(raw).map_err(|_| {
+                    PluginError::ToolRefused(format!("invalid assignee agent id '{raw}'"))
+                })?;
+                ThreadAssignee::Agent(agent_id)
+            } else {
+                ThreadAssignee::Agent(AgentId::MAIN)
+            };
+            let now = app.clock().now();
+            let room = app
+                .rooms()
+                .store()
+                .create_bounded_thread(
+                    NewBoundedThread {
+                        parent: req.parent_room_id,
+                        anchor: req.anchor_message_id,
+                        name: title.to_owned(),
+                        assignee,
+                        root_thread_id: None,
+                    },
+                    now,
+                )
+                .await
+                .map_err(|e| PluginError::Storage(e.to_string()))?;
+            let space_id = app.rooms().store().space_of(room.id).await.ok().flatten();
+            app.sync().publish_room(room.id, space_id, false).await;
+            Box::pin(app.sync().publish_thread(room.id, false)).await;
+            Ok(room.id)
+        })
+    }
+
+    fn post_message(
+        &self,
+        room_id: RoomId,
+        author: &str,
+        text: String,
+        blocks: Vec<MessageBlock>,
+    ) -> BoxFuture<'_, Result<MessageId, PluginError>> {
+        let this = self.clone();
+        let author = author.to_owned();
+        Box::pin(async move {
+            let app = this.upgrade()?;
+            if author.eq_ignore_ascii_case("user") {
+                let msg = app
+                    .talk()
+                    .post_user_message(room_id, text)
+                    .await
+                    .map_err(|e| PluginError::Storage(e.to_string()))?;
+                return Ok(MessageId::new(msg.id.get()));
+            }
+            let msg = app
+                .talk()
+                .post_assistant_message(room_id, text, &blocks, &[])
+                .await
+                .map_err(|e| PluginError::Storage(e.to_string()))?;
+            Ok(MessageId::new(msg.id.get()))
+        })
+    }
+
+    fn post_event_line(
+        &self,
+        room_id: RoomId,
+        text: String,
+    ) -> BoxFuture<'_, Result<MessageId, PluginError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let app = this.upgrade()?;
+            let now = app.clock().now();
+            let stored = app
+                .messages()
+                .append(
+                    NewMessage {
+                        room: room_id,
+                        author: Author::Event,
+                        text,
+                        reply_to: None,
+                    },
+                    now,
+                )
+                .await
+                .map_err(|e| PluginError::Storage(e.to_string()))?;
+            let chat_msg =
+                crate::services::runners::chat_message_from_stored(&stored, now, Vec::new());
+            let seq = app
+                .sync()
+                .publish_message(room_id, None, &stored, &chat_msg, None, None)
+                .await;
+            app.live().push_message_with_sync(
+                room_id,
+                None,
+                chat_msg,
+                Some(seq),
+                stored.client_id,
+                stored.author_is_guest,
+            );
+            Ok(stored.id)
+        })
+    }
+
+    fn update_room_title(
+        &self,
+        room_id: RoomId,
+        title: String,
+    ) -> BoxFuture<'_, Result<(), PluginError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let app = this.upgrade()?;
+            app.rooms()
+                .rename_thread(room_id, &title)
+                .await
+                .map_err(|e| PluginError::Storage(e.to_string()))?;
+            let space_id = app.rooms().store().space_of(room_id).await.ok().flatten();
+            app.sync().publish_room(room_id, space_id, false).await;
+            Ok(())
+        })
+    }
+}
+
+/// Unified host registry collecting plugin [`StateContributor`] slices, [`NeedsYouContributor`]
+/// items, [`MessageBlockDecorator`] hooks, legacy [`PluginStateContributor`] adapters, and
+/// emitting generic `state_changed` live events.
 #[derive(Clone, Default)]
 pub struct PluginStateRegistry {
     state_contributors: Arc<RwLock<Vec<Arc<dyn StateContributor>>>>,
+    legacy_contributors: Arc<RwLock<Vec<Arc<dyn PluginStateContributor>>>>,
     needs_you_contributors: Arc<RwLock<Vec<Arc<dyn NeedsYouContributor>>>>,
+    message_decorators: Arc<RwLock<Vec<Arc<dyn MessageBlockDecorator>>>>,
 }
 
 impl std::fmt::Debug for PluginStateRegistry {
@@ -345,14 +766,28 @@ impl std::fmt::Debug for PluginStateRegistry {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len();
+        let legacy_ids: Vec<String> = self
+            .legacy_contributors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|c| c.id().to_owned())
+            .collect();
         let needs_you_count = self
             .needs_you_contributors
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len();
+        let decorator_count = self
+            .message_decorators
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
         f.debug_struct("PluginStateRegistry")
             .field("state_contributors", &state_count)
+            .field("legacy_contributors", &legacy_ids)
             .field("needs_you_contributors", &needs_you_count)
+            .field("message_decorators", &decorator_count)
             .finish()
     }
 }
@@ -372,12 +807,143 @@ impl PluginStateRegistry {
             .push(contributor);
     }
 
+    /// Registers a legacy [`PluginStateContributor`] mutating `GET /api/state` directly.
+    pub fn register(&self, contributor: Arc<dyn PluginStateContributor>) {
+        self.legacy_contributors
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(contributor);
+    }
+
     /// Registers a [`NeedsYouContributor`] supplying actionable owner items.
     pub fn register_needs_you_contributor(&self, contributor: Arc<dyn NeedsYouContributor>) {
         self.needs_you_contributors
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(contributor);
+    }
+
+    /// Registers a [`MessageBlockDecorator`] hydrating message blocks & inline metadata.
+    pub fn register_message_decorator(&self, decorator: Arc<dyn MessageBlockDecorator>) {
+        self.message_decorators
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(decorator);
+    }
+
+    /// Whether no state contributors (generic or legacy) are registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Total number of registered state contributors (generic + legacy).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        let generic = self
+            .state_contributors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        let legacy = self
+            .legacy_contributors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        generic + legacy
+    }
+
+    /// Identifiers of registered state contributors in execution order.
+    #[must_use]
+    pub fn ids(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .legacy_contributors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|c| c.id().to_owned())
+            .collect();
+        out.extend(
+            self.state_contributors
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .map(|c| c.plugin_id().to_owned()),
+        );
+        out
+    }
+
+    /// Combined runtime fingerprint across all registered legacy state contributors.
+    #[must_use]
+    pub fn runtime_fingerprint(&self, now: Timestamp) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let legacy = self
+            .legacy_contributors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for contributor in &legacy {
+            contributor.id().hash(&mut hasher);
+            contributor.runtime_fingerprint(now).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Applies every registered legacy [`PluginStateContributor`] AND collects all generic
+    /// [`StateContributor`] slices into `state.plugin_state`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`StateError`] reported by a legacy contributor.
+    pub async fn apply_all(
+        &self,
+        ctx: PluginStateContext,
+        state: &mut opensecond_api::state::State,
+    ) -> Result<(), StateError> {
+        let legacy = self
+            .legacy_contributors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for contributor in &legacy {
+            contributor.apply(ctx, state).await?;
+        }
+        let slices = self.collect_state_slices().await;
+        for (plugin_id, value) in slices {
+            state.plugin_state.insert(plugin_id, value);
+        }
+        Ok(())
+    }
+
+    /// Runs every registered [`MessageBlockDecorator`] across `lines` in registration order,
+    /// isolating errors so one plugin cannot break chat loading.
+    pub async fn decorate_messages(&self, lines: &mut [ChatMessage]) {
+        if lines.is_empty() {
+            return;
+        }
+        let decorators = self
+            .message_decorators
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for decorator in decorators {
+            let plugin_id = decorator.plugin_id();
+            if let Err(err) = decorator.decorate(lines).await {
+                tracing::warn!(plugin = %plugin_id, %err, "message block decorator failed");
+            }
+        }
+    }
+
+    /// Whether at least one [`MessageBlockDecorator`] is registered.
+    #[must_use]
+    pub fn has_message_decorators(&self) -> bool {
+        !self
+            .message_decorators
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
     }
 
     /// Collects all registered plugin state slices into a map keyed by `plugin_id`.

@@ -164,6 +164,7 @@ fn wire_targets_and_talk(
         .use_heard(Arc::new(GuardHeard(f.core.guard.clone())));
     tm.talk.use_transfer(area.transfer.clone());
     tm.talk.use_hooks(f.plugins.hooks().clone());
+    tm.talk.use_decorators(f.plugins.state_registry().clone());
     tm.talk.use_browser(ui.browser.clone());
     let agent_turns = crate::services::agent_turns::AgentTurns::new(db, Arc::clone(clock));
     if let Some(feed) = f.core.builtin_ai.local_feed() {
@@ -357,6 +358,8 @@ fn build_state_service(
         },
     )
     .with_push(ui.push.clone())
+    .with_room_badges(db.room_badges())
+    .with_plugin_state_registry(f.plugins.state_registry().clone())
     .with_versioner(versioner.clone());
     wire_state_versioner(
         &versioner,

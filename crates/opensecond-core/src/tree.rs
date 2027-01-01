@@ -169,6 +169,17 @@ pub struct TreeNode {
 }
 
 impl TreeNode {
+    /// Constructs a task-free tree node for a room or bounded thread.
+    #[must_use]
+    pub const fn new(id: RoomId, parent: Option<RoomId>, anchor: Option<MessageId>) -> Self {
+        Self {
+            id,
+            parent,
+            task: None,
+            anchor,
+        }
+    }
+
     /// Whether this node is Main ([`RoomId::MAIN`]).
     #[must_use]
     pub const fn is_main(&self) -> bool {
@@ -480,6 +491,24 @@ impl RoomTree {
             other => other,
         }
         .map_err(TreeRefusal::from)
+    }
+
+    /// Validates creating a new task-free bounded thread under `parent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeRefusal`] if `parent` does not exist or nesting exceeds [`MAX_TREE_DEPTH`].
+    pub fn validate_new_bounded_thread(&self, parent: RoomId) -> Result<(), TreeRefusal> {
+        let Some(space) = self.scopes.space_of(&parent) else {
+            return Err(TreeRefusal::MissingParent(parent));
+        };
+        self.scopes
+            .validate_new_scope(
+                space,
+                &Parent::Scope(parent),
+                Lifetime::Bounded(BoundedKind::Thread),
+            )
+            .map_err(TreeRefusal::from)
     }
 
     /// Validates creating a new task thread under `parent` for `task`.

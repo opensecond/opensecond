@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use opensecond_core::agents::{Agent, AgentId};
 use opensecond_core::task::TaskId;
-use opensecond_db::{AgentStore, DbError, TaskStore};
+use opensecond_db::{AgentStore, DbError, RoomStore, TaskStore};
 
 /// The folder of agents' own folders, in the data folder.
 const AGENTS_FOLDER: &str = "agents";
@@ -91,19 +91,29 @@ pub async fn make_private_folder(folder: &Path) -> io::Result<()> {
 pub struct AgentRoots {
     data_dir: PathBuf,
     work_dir: PathBuf,
+    rooms: Option<RoomStore>,
     tasks: TaskStore,
 }
 
 impl AgentRoots {
-    /// Roots under `data_dir` (agents' own folders) and `work_dir` (tasks' work folders), the
+    /// Roots under `data_dir` (agents' own folders) and `work_dir` (thread/task work folders), the
     /// tasks read from `tasks`.
     #[must_use]
     pub fn new(data_dir: PathBuf, work_dir: PathBuf, tasks: TaskStore) -> Self {
         Self {
             data_dir,
             work_dir,
+            rooms: None,
             tasks,
         }
+    }
+
+    /// Attaches Core [`RoomStore`] so bounded thread work folders are discovered directly from
+    /// `room_threads` even without `thread_work`.
+    #[must_use]
+    pub fn with_rooms(mut self, rooms: RoomStore) -> Self {
+        self.rooms = Some(rooms);
+        self
     }
 
     /// The agent `id`'s own folder.
@@ -130,6 +140,14 @@ impl AgentRoots {
             tracing::warn!(agent = %agent.id, %error, "an agent's folder couldn't be made");
         }
         let mut roots = vec![folder];
+        if let Some(rooms) = &self.rooms {
+            for room_id in rooms
+                .bounded_rooms_for_assignee(&agent.id, ROOT_TASKS)
+                .await?
+            {
+                roots.push(self.work_dir.join(format!("thread-{}", room_id.get())));
+            }
+        }
         let mut seen_tasks = std::collections::BTreeSet::new();
         for task in self.tasks.of_assignee(&agent.id, ROOT_TASKS).await? {
             if seen_tasks.insert(task.id) {

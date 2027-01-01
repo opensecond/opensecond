@@ -14,7 +14,7 @@ use crate::readers::{
     CalendarReader, DarkStatusReader, HealthReader, MemoryReader, OnboardingHost, OutageReader,
     RoomReader, TaskReader, TurnReader, WorkspaceReadinessReader,
 };
-use crate::sockets::{CoreRunService, RoomBadgePort, SearchIndexPort};
+use crate::sockets::{CoreRunService, RoomBadgePort, RoomWriter, SearchIndexPort};
 use crate::storage::PluginStoreHandle;
 use crate::work_evidence::WorkEvidenceSink;
 
@@ -41,6 +41,7 @@ pub struct PluginContext {
     work_evidence_sink: Option<Arc<dyn WorkEvidenceSink>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     core_runs: Option<Arc<dyn CoreRunService>>,
+    room_writer: Option<Arc<dyn RoomWriter>>,
     search_index: Option<Arc<dyn SearchIndexPort>>,
     room_badges: Option<Arc<dyn RoomBadgePort>>,
     plugin_store: Option<PluginStoreHandle>,
@@ -399,6 +400,18 @@ impl PluginContext {
         self.core_runs.clone()
     }
 
+    /// Returns the optional narrow [`RoomWriter`] socket, if provided by the host.
+    #[must_use]
+    pub fn room_writer(&self) -> Option<&dyn RoomWriter> {
+        self.room_writer.as_deref()
+    }
+
+    /// Returns a shared handle to the narrow [`RoomWriter`] socket, if provided.
+    #[must_use]
+    pub fn room_writer_arc(&self) -> Option<Arc<dyn RoomWriter>> {
+        self.room_writer.clone()
+    }
+
     /// Returns the optional shared FTS5 search index socket, if provided by the host.
     #[must_use]
     pub fn search_index(&self) -> Option<&dyn SearchIndexPort> {
@@ -445,6 +458,7 @@ pub struct PluginContextBuilder {
     work_evidence_sink: Option<Arc<dyn WorkEvidenceSink>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     core_runs: Option<Arc<dyn CoreRunService>>,
+    room_writer: Option<Arc<dyn RoomWriter>>,
     search_index: Option<Arc<dyn SearchIndexPort>>,
     room_badges: Option<Arc<dyn RoomBadgePort>>,
     plugin_store: Option<PluginStoreHandle>,
@@ -473,6 +487,7 @@ impl PluginContextBuilder {
             work_evidence_sink: None,
             ask_resolver: None,
             core_runs: None,
+            room_writer: None,
             search_index: None,
             room_badges: None,
             plugin_store: None,
@@ -633,6 +648,13 @@ impl PluginContextBuilder {
         self
     }
 
+    /// Supplies the optional narrow [`RoomWriter`] socket.
+    #[must_use]
+    pub fn with_room_writer(mut self, writer: Arc<dyn RoomWriter>) -> Self {
+        self.room_writer = Some(writer);
+        self
+    }
+
     /// Supplies the optional shared FTS5 search index socket.
     #[must_use]
     pub fn with_search_index(mut self, index: Arc<dyn SearchIndexPort>) -> Self {
@@ -668,6 +690,7 @@ impl PluginContextBuilder {
             work_evidence_sink: self.work_evidence_sink,
             ask_resolver: self.ask_resolver,
             core_runs: self.core_runs,
+            room_writer: self.room_writer,
             search_index: self.search_index,
             room_badges: self.room_badges,
             plugin_store: self.plugin_store,

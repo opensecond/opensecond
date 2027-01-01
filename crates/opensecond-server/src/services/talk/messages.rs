@@ -400,7 +400,8 @@ impl TalkService {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "builds a wire ChatMessage for live push with its committed attachments, quotes, refs, and trace"
+        clippy::too_many_lines,
+        reason = "builds a wire ChatMessage for live push with its committed attachments, quotes, refs, decorators, and trace"
     )]
     pub(super) async fn push_chat_message(
         &self,
@@ -446,12 +447,6 @@ impl TalkService {
         );
         if message.author == Author::Assistant
             && let Err(error) =
-                crate::services::proposals::fill(&self.inner.proposals, &mut lines).await
-        {
-            tracing::warn!(%error, "an answer's proposals could not be read");
-        }
-        if message.author == Author::Assistant
-            && let Err(error) =
                 crate::services::suggested_replies::fill(&self.inner.suggested_replies, &mut lines)
                     .await
         {
@@ -461,6 +456,16 @@ impl TalkService {
             crate::services::message_blocks::fill(&self.inner.blocks, &mut lines).await
         {
             tracing::warn!(%error, "a message's blocks could not be read");
+        }
+        if let Some(decorators) = self.inner.decorators.get()
+            && decorators.has_message_decorators()
+        {
+            decorators.decorate_messages(&mut lines).await;
+        } else if message.author == Author::Assistant
+            && let Err(error) =
+                crate::services::proposals::fill(&self.inner.proposals, &mut lines).await
+        {
+            tracing::warn!(%error, "an answer's proposals could not be read");
         }
         if let Some(mut chat_msg) = lines.pop() {
             chat_msg.refs = refs;
@@ -710,6 +715,11 @@ impl TalkService {
             && let Some(agent) = snapshot.primary_agent(room)
         {
             return agent;
+        }
+        if let Ok(Some(assignee)) = self.inner.rooms.assignee_of_room(room).await
+            && let Some(agent) = assignee.agent_id()
+        {
+            return agent.clone();
         }
         if let Ok(Some(assignee)) = self.inner.tasks.assignee_of_room(room).await
             && let Some(agent) = assignee.agent_id()

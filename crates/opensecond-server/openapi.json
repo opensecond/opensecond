@@ -61296,6 +61296,44 @@
           }
         }
       },
+      "PluginRoomBadge": {
+        "type": "object",
+        "description": "Generic room badge contributed by a plugin via `RoomBadgePort`.",
+        "required": [
+          "pluginId",
+          "kind",
+          "label",
+          "tone",
+          "updatedAt"
+        ],
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "description": "Owning plugin identifier."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Plugin-defined badge kind (unique per `(plugin_id, room_id)`)."
+          },
+          "label": {
+            "type": "string",
+            "description": "Short display label."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Optional numeric count (`0` when non-numeric)."
+          },
+          "tone": {
+            "type": "string",
+            "description": "Visual tone hint (`\"neutral\"`, `\"info\"`, `\"warning\"`, `\"danger\"`)."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Timestamp when the badge was last updated."
+          }
+        }
+      },
       "PluginSlotKind": {
         "type": "string",
         "description": "One of: chat.rightRail, sidebar.section, task.badge, command.palette, settings.panel. A newer server may send another word; clients keep it as it is.",
@@ -70903,6 +70941,27 @@
                 "type": "null"
               }
             ]
+          },
+          "pluginState": {
+            "type": "object",
+            "description": "Generic plugin-owned state slices keyed by `plugin_id`; omitted when empty.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "roomBadges": {
+            "type": "object",
+            "description": "Generic plugin-contributed room badges keyed by room id string; omitted when empty.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/PluginRoomBadge"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "apiVersion": {
             "type": "integer",

@@ -271,12 +271,12 @@ async fn every_major_mutation_immediately_invalidates_state_etag() {
         .unwrap();
     (_, etag) = assert_invalidates(&app, &session, "room=1", &etag, "task ask").await;
 
-    // 6. Creating & updating a canonical thread.
+    // 6. Creating & updating a canonical thread (both work-faceted and pure Core bounded).
     let thread_res = app
         .call(
             Call::post("/api/threads")
                 .token(&session)
-                .json(&json!({ "title": "Thread Cache Check" })),
+                .json(&json!({ "title": "Thread Cache Check", "brief": "Cache check" })),
         )
         .await;
     assert_eq!(thread_res.status, 200, "{}", thread_res.text);
@@ -303,6 +303,38 @@ async fn every_major_mutation_immediately_invalidates_state_etag() {
                 .any(|t| t.title == "Thread Cache Renamed"),
         "expected renamed thread in rooms or taskThreads"
     );
+
+    let core_thread_res = app
+        .call(
+            Call::post("/api/threads")
+                .token(&session)
+                .json(&json!({ "title": "Core Thread Cache Check" })),
+        )
+        .await;
+    assert_eq!(core_thread_res.status, 200, "{}", core_thread_res.text);
+    let core_thread_id = core_thread_res.json()["id"].as_i64().unwrap();
+    let core_detail_1 = app
+        .call(Call::get(&format!("/api/threads/{core_thread_id}")).token(&session))
+        .await;
+    assert_eq!(core_detail_1.status, 200, "{}", core_detail_1.text);
+    let core_etag = core_detail_1.header("etag").to_owned();
+    let patch_core = app
+        .call(
+            Call::patch(&format!("/api/threads/{core_thread_id}"))
+                .token(&session)
+                .json(&json!({ "title": "Core Thread Cache Renamed" })),
+        )
+        .await;
+    assert_eq!(patch_core.status, 200, "{}", patch_core.text);
+    let core_detail_2 = app
+        .call(
+            Call::get(&format!("/api/threads/{core_thread_id}"))
+                .token(&session)
+                .header(headers::IF_NONE_MATCH, &core_etag),
+        )
+        .await;
+    assert_eq!(core_detail_2.status, 200, "{}", core_detail_2.text);
+    assert_eq!(core_detail_2.json()["title"], "Core Thread Cache Renamed");
 
     // 7. Updating settings (UI/busySendMode).
     let settings = app

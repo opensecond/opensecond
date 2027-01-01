@@ -299,6 +299,7 @@ pub(super) async fn live(
                         goals: app.plan().events().subscribe(),
                         onboarding: app.live().subscribe_onboarding_changed(),
                         provisioning: app.live().subscribe_provisioning_progress(),
+                        plugin_events: app.live().subscribe_plugin_events(),
                     });
                 futures_util::future::Either::Left(multiplexed_home_stream(MultiplexedHomeConfig {
                     replayed,
@@ -909,6 +910,7 @@ struct HomeWorkspaceBroadcasts {
     goals: broadcast::Receiver<opensecond_api::goals::GoalsEvent>,
     onboarding: broadcast::Receiver<opensecond_api::onboarding::OnboardingChangedEvent>,
     provisioning: broadcast::Receiver<opensecond_api::provisioning::ProvisionProgressEvent>,
+    plugin_events: broadcast::Receiver<opensecond_api::plugins::PluginLiveEvent>,
 }
 
 struct BufferedFocusState {
@@ -1514,9 +1516,17 @@ fn multiplexed_home_stream(
         with_goals,
         broadcast_json_events(ws.onboarding, ONBOARDING_CHANGED_EVENT, stopping.clone()),
     );
-    Box::pin(futures_util::stream::select(
+    let with_provisioning = futures_util::stream::select(
         with_onboarding,
-        broadcast_json_events(ws.provisioning, PROVISIONING_EVENT, stopping),
+        broadcast_json_events(ws.provisioning, PROVISIONING_EVENT, stopping.clone()),
+    );
+    Box::pin(futures_util::stream::select(
+        with_provisioning,
+        broadcast_json_events(
+            ws.plugin_events,
+            opensecond_api::plugins::PLUGIN_EVENT,
+            stopping,
+        ),
     ))
 }
 

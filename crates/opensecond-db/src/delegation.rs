@@ -40,7 +40,7 @@ use crate::budget_ledger::{
 };
 use crate::entity::{
     approval_request, configured_agent, execution_budget_reservation, message, message_block, room,
-    room_link, scope_agent, thread_delegation_group, thread_work,
+    room_link, room_thread, scope_agent, thread_delegation_group, thread_work,
 };
 use crate::tasks::{apply_assignee_to_active_model, next_task_id};
 use crate::time::{instant, millis};
@@ -602,6 +602,26 @@ impl DelegationStore {
             };
             apply_assignee_to_active_model(&mut work, &assignee);
             work.insert(&txn).await.map_err(DbError::Query)?;
+            room_thread::ActiveModel {
+                room_id: Set(child_room_id.get()),
+                assignee_kind: Set(assignee.kind_str().to_owned()),
+                assignee_agent_id: Set(assignee.agent_id().map(|a| a.as_str().to_owned())),
+                fence_token: Set(1),
+                settled_at: Set(None),
+                delegated_by_agent_id: Set(Some(params.delegated_by_agent_id.as_str().to_owned())),
+                root_thread_id: Set(Some(root_thread_id.get())),
+                delegation_depth: Set(i32::from(child_depth)),
+                delegation_state: Set(Some(DelegationState::Queued.as_str().to_owned())),
+                fanout_group_id: Set(Some(params.group_id.clone())),
+                rollup_policy: Set(params.rollup_policy.as_str().to_owned()),
+                child_rollup_notified_at: Set(None),
+                budget_allocated_cents: Set(child.budget_allocated_cents.map(to_i64_saturating)),
+                budget_spent_cents: Set(0),
+                updated_at: Set(ts),
+            }
+            .insert(&txn)
+            .await
+            .map_err(DbError::Query)?;
             let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
                 &txn,
                 child_room_id,
@@ -745,12 +765,49 @@ impl DelegationStore {
         thread_id: RoomId,
         target_agent_id: &AgentId,
     ) -> Result<(), DelegationDbError> {
-        let all_work = thread_work::Entity::find()
+        let all_rt = room_thread::Entity::find()
             .all(&self.conn)
             .await
             .map_err(DbError::Query)?;
+        let bounded_rooms: BTreeMap<i64, Option<i64>> = room::Entity::find()
+            .select_only()
+            .columns([room::Column::Id, room::Column::Parent])
+            .filter(
+                sea_orm::Condition::any()
+                    .add(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
+                    .add(room::Column::Task.is_not_null()),
+            )
+            .into_tuple::<(i64, Option<i64>)>()
+            .all(&self.conn)
+            .await
+            .map_err(DbError::Query)?
+            .into_iter()
+            .collect();
         let all_depends = load_depends_on_edges(&self.conn).await?;
-        let nodes = build_graph_nodes(&all_work);
+        let nodes: Vec<DelegationGraphNode> = all_rt
+            .iter()
+            .map(|rt| {
+                let parent_thread_id = bounded_rooms
+                    .get(&rt.room_id)
+                    .copied()
+                    .flatten()
+                    .filter(|pid| bounded_rooms.contains_key(pid))
+                    .map(RoomId::new);
+                DelegationGraphNode {
+                    thread_id: RoomId::new(rt.room_id),
+                    parent_thread_id,
+                    assignee_agent_id: rt
+                        .assignee_agent_id
+                        .as_deref()
+                        .and_then(|s| AgentId::parse(s).ok()),
+                    state: rt
+                        .delegation_state
+                        .as_deref()
+                        .and_then(DelegationState::parse)
+                        .unwrap_or(DelegationState::Queued),
+                }
+            })
+            .collect();
         check_thread_assign_acyclicity(thread_id, target_agent_id, &nodes, &all_depends)?;
         Ok(())
     }
@@ -1745,6 +1802,14 @@ async fn revoke_thread_in_txn(
     active.fence_token = Set(new_fence_i64);
     active.updated = Set(ts);
     active.update(txn).await?;
+    drop(
+        txn.execute_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "UPDATE room_threads SET fence_token = ?, updated_at = ? WHERE room_id = ?",
+            vec![new_fence_i64.into(), ts.into(), thread_id.get().into()],
+        ))
+        .await,
+    );
 
     let withdrawn = approval_request::Entity::update_many()
         .col_expr(approval_request::Column::State, Expr::value("withdrawn"))
