@@ -96,6 +96,7 @@ opensecond-api = { workspace = true, features = ["openapi", "validate"] }
 # Provider instances: the owner's mode ceilings are kept as JSON.
 opensecond-core = { workspace = true, features = ["serde"] }
 opensecond-db = { workspace = true }
+opensecond-plugin-agents = { workspace = true }
 opensecond-plugin-beliefs = { workspace = true }
 opensecond-plugin-wake = { workspace = true }
 opensecond-plugin-briefings = { workspace = true }

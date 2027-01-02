@@ -24,12 +24,9 @@ use crate::app::AppState;
 pub(crate) use runners::SESSION_MOVE;
 pub(crate) use watch::CORE_WATCH_TOOLS;
 
-mod agent_memory;
 mod agent_set;
-mod agents;
 mod alerts;
 mod approvals;
-mod delegation;
 mod external_memory;
 mod facts;
 mod files;
@@ -103,7 +100,6 @@ pub(super) async fn ensure_not_guest_or_revoked(
 /// Registers every built-in core MCP tool module into `reg` in deterministic order.
 pub(crate) fn register_core_tools(reg: &mut crate::plugins::tool_registry::CoreToolRegistrar) {
     thread_ops::register(reg);
-    delegation::register(reg);
     secret_links::register(reg);
     threads::register(reg);
     wake::register(reg);
@@ -116,8 +112,6 @@ pub(crate) fn register_core_tools(reg: &mut crate::plugins::tool_registry::CoreT
     facts::register(reg);
     runners::register(reg);
     approvals::register(reg);
-    agents::register(reg);
-    agent_memory::register(reg);
     external_memory::register(reg);
     mcp_proxy::register(reg);
 }
@@ -674,14 +668,13 @@ mod tests {
         let tools = core_registry.room_tools();
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
-        assert_eq!(eager.len(), 48, "unexpected eager count: {eager:?}");
-        assert_eq!(lazy.len(), 8, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 56);
+        assert_eq!(eager.len(), 43, "unexpected eager count: {eager:?}");
+        assert_eq!(lazy.len(), 7, "unexpected lazy count: {lazy:?}");
+        assert_eq!(tools.iter().count(), 50);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();
         let mut expected_lazy = vec![
-            "agent_dm",
             "mcp_call",
             "mcp_tools",
             "session_move",
@@ -711,9 +704,7 @@ mod tests {
             "thread_read",
             "thread_list",
             "thread_assign",
-            "thread_delegate",
             "room_send",
-            "agent_send",
             "rooms",
             "threads",
             "thread_start",

@@ -71,6 +71,7 @@ export type AgentWorkSummary = components["schemas"]["AgentWorkSummary"];
 export type AgentsIntroBlock = components["schemas"]["AgentsIntroBlock"];
 export type AgentsLine = components["schemas"]["AgentsLine"];
 export type AgentsPage = components["schemas"]["AgentsPage"];
+export type AgentsSummary = components["schemas"]["AgentsSummary"];
 export type AnchorThread = components["schemas"]["AnchorThread"];
 export type Appearance = components["schemas"]["Appearance"];
 export type Approval = components["schemas"]["Approval"];

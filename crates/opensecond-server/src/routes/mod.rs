@@ -20,10 +20,7 @@ use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{SignedIn, Viewer};
 
-mod agent_permissions;
 mod agent_provider;
-mod agents;
-mod agents_inbound;
 mod approvals;
 mod approve;
 mod auth;
@@ -34,7 +31,6 @@ mod canonical_threads;
 mod compute;
 mod connect;
 pub(crate) mod connections;
-mod delegation;
 mod document;
 mod ember_name;
 mod engine_setup;
@@ -433,7 +429,6 @@ fn provider_and_compute_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter
             compute::set_space_compute
         ))
         .routes(routes!(compute::get_agent_brain, compute::set_agent_brain))
-        .routes(routes!(agent_permissions::status, agent_permissions::save))
         .routes(routes!(waitlist::lists))
         .routes(routes!(waitlist::join))
         .routes(routes!(push::register))
@@ -460,9 +455,6 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(canonical_threads::move_thread_device))
         .routes(routes!(message_actions::resolve_action_prompt))
         .routes(routes!(builds::provenance))
-        .routes(routes!(delegation::delegate))
-        .routes(routes!(delegation::list))
-        .routes(routes!(delegation::cancel))
         .routes(routes!(events::events))
 }
 
@@ -504,22 +496,6 @@ fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
 #[inline(never)]
 fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
     router
-        .routes(routes!(agents::list, agents::create))
-        .routes(routes!(agents::hatch_agent))
-        .routes(routes!(agents::page, agents::change, agents::delete))
-        .routes(routes!(agents::get_info, agents::update_info))
-        .routes(routes!(agents::add_to_group))
-        .routes(routes!(agents::get_dm, agents::post_dm))
-        .routes(routes!(agents::channels))
-        .routes(routes!(agents::tools))
-        .routes(routes!(agents::accounts))
-        .routes(routes!(agents::policies))
-        .routes(routes!(agents::exemptions, agents::replace_exemptions))
-        .routes(routes!(agents::supervision))
-        .routes(routes!(agents::supervision_action))
-        .routes(routes!(agents_inbound::inbound))
-        .routes(routes!(agents_inbound::notes))
-        .routes(routes!(agents_inbound::slack_action))
         .routes(routes!(approvals::approvers, approvals::create_approver))
         .routes(routes!(
             approvals::change_approver,
@@ -586,6 +562,18 @@ fn is_family_plugin_route(plugin_id: &str, path: &str) -> bool {
         && (path == "/family" || path.starts_with("/family/"))
 }
 
+fn agents_inbound_id<'a>(plugin_id: &str, path: &'a str) -> Option<&'a str> {
+    if plugin_id != opensecond_plugin_agents::AGENTS_PLUGIN_ID {
+        return None;
+    }
+    let rest = path.strip_prefix("/api/agents/")?;
+    let id = rest
+        .strip_suffix("/inbound")
+        .or_else(|| rest.strip_suffix("/notes"))
+        .or_else(|| rest.strip_suffix("/slack-actions"))?;
+    (!id.is_empty() && !id.contains('/')).then_some(id)
+}
+
 fn is_custom_auth_plugin_route(plugin_id: &str, path: &str) -> bool {
     match plugin_id {
         opensecond_plugin_hands::HANDS_PLUGIN_ID => matches!(
@@ -610,7 +598,8 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
         }
         opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => path == "/api/whatsapp",
         opensecond_plugin_memory::MEMORY_PLUGIN_ID => path == opensecond_api::paths::MEMORY_EXPORT,
-        opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID
+        opensecond_plugin_agents::AGENTS_PLUGIN_ID
+        | opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID
         | opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
         | opensecond_plugin_screen::SCREEN_PLUGIN_ID
         | opensecond_plugin_ops::OPS_PLUGIN_ID => true,
@@ -647,6 +636,41 @@ async fn plugin_route_auth(
             return err.into_response();
         }
         return next.run(Request::from_parts(parts, body)).await;
+    }
+    if let Some(agent_id) = agents_inbound_id(&plugin_id, path) {
+        // Check the agent's inbound bearer token before the request body is read.
+        let token = mcp::bearer(request.headers());
+        if let Err(error) = app.agent_conversations().bridge_of(agent_id, token).await {
+            let status = match &error {
+                crate::services::agents::InboundError::Unproven => {
+                    axum::http::StatusCode::UNAUTHORIZED
+                }
+                crate::services::agents::InboundError::NotItsChannel(_) => {
+                    axum::http::StatusCode::FORBIDDEN
+                }
+                crate::services::agents::InboundError::NoAgent(_) => {
+                    axum::http::StatusCode::NOT_FOUND
+                }
+                crate::services::agents::InboundError::Talk(_)
+                | crate::services::agents::InboundError::Db(_) => {
+                    tracing::error!(
+                        %error,
+                        "an agent's inbound message or bridge note was not taken"
+                    );
+                    return (
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                        axum::Json(opensecond_api::error::ErrorBody::new("It was not taken.")),
+                    )
+                        .into_response();
+                }
+            };
+            return (
+                status,
+                axum::Json(opensecond_api::error::ErrorBody::new(error.to_string())),
+            )
+                .into_response();
+        }
+        return next.run(request).await;
     }
     if is_hmac_signed_plugin_webhook(&plugin_id, method, path)
         || is_family_plugin_route(&plugin_id, path)
@@ -746,7 +770,11 @@ pub fn openapi() -> Document {
         let sub = plugin.register_routes(opensecond_plugin_sdk::PluginRouter::new());
         if !sub.is_empty() {
             let sub_router = sub.into_inner().with_state::<AppState>(());
-            if plugin.route_prefix().is_some() {
+            let has_absolute_paths = !sub_router.get_openapi().paths.paths.is_empty()
+                && sub_router.get_openapi().paths.paths.keys().all(|path| {
+                    path.starts_with("/api/") || path == "/family" || path.starts_with("/family/")
+                });
+            if plugin.route_prefix().is_some() || has_absolute_paths {
                 router = router.merge(sub_router);
             } else {
                 let id = plugin.manifest().id.clone();

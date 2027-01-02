@@ -934,6 +934,63 @@ impl Database {
         Ok(existing != 0)
     }
 
+    /// Returns `true` when legacy custom bot or delegation state exists in SQLite (custom rows in
+    /// `configured_agents` beyond `"main"`, or any row in `thread_delegation_groups`), used to
+    /// preserve the `agents` plugin enabled across upgrades even when `plugins:defaults_seeded`
+    /// was written by an earlier release before `agents` was extracted.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn has_legacy_custom_agents(&self) -> Result<bool, DbError> {
+        use sea_orm::{ConnectionTrait as _, DatabaseBackend, Statement};
+        let has_configured = self
+            .read_conn
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'configured_agents'",
+            ))
+            .await?
+            .is_some();
+        if has_configured {
+            let custom = self
+                .read_conn
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Sqlite,
+                    "SELECT EXISTS(SELECT 1 FROM configured_agents WHERE id != 'main')",
+                ))
+                .await?
+                .and_then(|r| r.try_get_by_index::<i64>(0).ok())
+                .unwrap_or(0);
+            if custom != 0 {
+                return Ok(true);
+            }
+        }
+        let has_delegations = self
+            .read_conn
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_delegation_groups'",
+            ))
+            .await?
+            .is_some();
+        if has_delegations {
+            let groups = self
+                .read_conn
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Sqlite,
+                    "SELECT EXISTS(SELECT 1 FROM thread_delegation_groups)",
+                ))
+                .await?
+                .and_then(|r| r.try_get_by_index::<i64>(0).ok())
+                .unwrap_or(0);
+            if groups != 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Generic plugin-owned FTS5 document store (`search_docs` / `search_docs_fts`).
     #[must_use]
     pub fn search_docs(&self) -> SearchDocStore {

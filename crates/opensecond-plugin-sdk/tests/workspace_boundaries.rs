@@ -94,6 +94,7 @@ const FORBIDDEN_CORE_SERVER_TASKS_SYMBOLS: &[&str] = &[
 ];
 const EXTENSIONS_GIT_PREFIX: &str = "git+https://github.com/opensecond/extensions";
 const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
+    "opensecond-plugin-agents",
     "opensecond-plugin-beliefs",
     "opensecond-plugin-briefings",
     "opensecond-plugin-calendar",
@@ -609,7 +610,7 @@ fn workspace_plugin_boundaries_hold() {
 
     assert!(
         layout.plugin_dirs.is_empty(),
-        "all 26 server plugins live in opensecond/extensions; expected zero in-tree `plugins/*` directories, found {:?}",
+        "all 27 server plugins live in opensecond/extensions; expected zero in-tree `plugins/*` directories, found {:?}",
         layout.plugin_dirs
     );
     println!(
@@ -1189,6 +1190,16 @@ fn empty_core_forbids_legacy_vertical_db_stores_and_services() {
         "work_items.rs",
     ];
 
+    const FORBIDDEN_CORE_AGENT_ROUTES: &[&str] = &[
+        "routes/agents.rs",
+        "routes/agents_inbound.rs",
+        "routes/delegation.rs",
+        "routes/agent_permissions.rs",
+        "mcp/tools/agents.rs",
+        "mcp/tools/agent_memory.rs",
+        "mcp/tools/delegation.rs",
+    ];
+
     let root = workspace_root_dir().expect("SDK crate must live under crates/<pkg>");
 
     let mut violations = Vec::new();
@@ -1205,6 +1216,14 @@ fn empty_core_forbids_legacy_vertical_db_stores_and_services() {
         if path.exists() {
             violations.push(format!(
                 "extracted vertical server service must not exist: crates/opensecond-server/src/services/{rel}"
+            ));
+        }
+    }
+    for rel in FORBIDDEN_CORE_AGENT_ROUTES {
+        let path = root.join("crates/opensecond-server/src").join(rel);
+        if path.exists() {
+            violations.push(format!(
+                "extracted agents plugin route/tool must not re-appear in Core: crates/opensecond-server/src/{rel}"
             ));
         }
     }

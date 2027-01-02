@@ -321,7 +321,7 @@ async fn fresh_workspace_evaluates_9_steps_and_live_truth_overrides_skip() {
     let (st, raw) = get_json(&h.router, paths::PLUGINS, &h.bearer).await;
     assert_eq!(st, 200);
     let plugins: PluginsPage = serde_json::from_str(&raw).unwrap();
-    assert_eq!(plugins.plugins.len(), 26);
+    assert_eq!(plugins.plugins.len(), 27);
     let ob = plugins
         .plugins
         .iter()
@@ -1175,19 +1175,20 @@ async fn minimal_core_omits_tasks_steps_and_expands_live_when_tasks_enabled() {
     assert!(h.state.plugins().is_plugin_enabled(ONBOARDING_PLUGIN_ID));
     assert!(h.state.plugins().is_plugin_enabled("memory"));
     assert!(!h.state.plugins().is_plugin_enabled("tasks"));
+    assert!(!h.state.plugins().is_plugin_enabled("agents"));
 
     let (st, raw) = get_json(&h.router, paths::ONBOARDING, &h.bearer).await;
     assert_eq!(st, 200, "{raw}");
     let minimal: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
-    assert_eq!(minimal.total_count, 7);
-    assert_eq!(minimal.required_total_count, 6);
-    assert_eq!(minimal.steps.len(), 7);
+    assert_eq!(minimal.total_count, 6);
+    assert_eq!(minimal.required_total_count, 5);
+    assert_eq!(minimal.steps.len(), 6);
     assert!(
-        !minimal
-            .steps
-            .iter()
-            .any(|s| matches!(s.id, OnboardingStepId::FirstTask | OnboardingStepId::Goals)),
-        "Minimal Core must omit task-owned steps: {:?}",
+        !minimal.steps.iter().any(|s| matches!(
+            s.id,
+            OnboardingStepId::FirstTask | OnboardingStepId::Goals | OnboardingStepId::MeetAgents
+        )),
+        "Minimal Core must omit task-owned and agents-owned steps: {:?}",
         minimal.steps
     );
     assert!(
@@ -1207,13 +1208,13 @@ async fn minimal_core_omits_tasks_steps_and_expands_live_when_tasks_enabled() {
     else {
         panic!("expected FirstSteps block on seed");
     };
-    assert_eq!(card.total_count, 7);
+    assert_eq!(card.total_count, 6);
     assert!(
-        !card
-            .steps
-            .iter()
-            .any(|s| matches!(s.id, OnboardingStepId::FirstTask | OnboardingStepId::Goals)),
-        "seeded FirstSteps card must omit disabled tasks steps"
+        !card.steps.iter().any(|s| matches!(
+            s.id,
+            OnboardingStepId::FirstTask | OnboardingStepId::Goals | OnboardingStepId::MeetAgents
+        )),
+        "seeded FirstSteps card must omit disabled tasks and agents steps"
     );
 
     // Live-enabling `tasks` immediately surfaces `first_task` and `goals` without restart.
@@ -1225,8 +1226,8 @@ async fn minimal_core_omits_tasks_steps_and_expands_live_when_tasks_enabled() {
     let (st, raw) = get_json(&h.router, paths::ONBOARDING, &h.bearer).await;
     assert_eq!(st, 200, "{raw}");
     let expanded: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
-    assert_eq!(expanded.total_count, 9);
-    assert_eq!(expanded.required_total_count, 7);
+    assert_eq!(expanded.total_count, 8);
+    assert_eq!(expanded.required_total_count, 6);
     assert!(
         expanded
             .steps
@@ -1238,5 +1239,28 @@ async fn minimal_core_omits_tasks_steps_and_expands_live_when_tasks_enabled() {
             .steps
             .iter()
             .any(|s| s.id == OnboardingStepId::Goals)
+    );
+    assert!(
+        !expanded
+            .steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::MeetAgents)
+    );
+
+    // Live-enabling `agents` immediately surfaces `meet_agents` without restart.
+    h.state
+        .plugins()
+        .set_plugin_enabled("agents", true)
+        .await
+        .unwrap();
+    let (st, raw) = get_json(&h.router, paths::ONBOARDING, &h.bearer).await;
+    assert_eq!(st, 200, "{raw}");
+    let full: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
+    assert_eq!(full.total_count, 9);
+    assert_eq!(full.required_total_count, 7);
+    assert!(
+        full.steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::MeetAgents)
     );
 }

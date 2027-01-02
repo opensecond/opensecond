@@ -18,7 +18,7 @@ pub(crate) async fn plugins_route_lists_registered_plugins_and_requires_sign_in(
     let reply = app.call(Call::get(paths::PLUGINS).token(&session)).await;
     assert_eq!(reply.status, 200);
     let page: PluginsPage = reply.read_as();
-    assert_eq!(page.plugins.len(), 26);
+    assert_eq!(page.plugins.len(), 27);
     for (id, prefix) in [
         ("focus", Some("/api/plugins/focus")),
         ("briefings", Some("/api/plugins/briefings")),
@@ -46,6 +46,7 @@ pub(crate) async fn plugins_route_lists_registered_plugins_and_requires_sign_in(
         ("provisioning", Some("/api/provisioning")),
         ("screen", Some("/api/screen")),
         ("tasks", Some("/api/tasks")),
+        ("agents", Some("/api/plugins/agents")),
     ] {
         let plugin = page.plugins.iter().find(|p| p.id == id).unwrap();
         assert!(plugin.enabled, "{id} should be enabled");
@@ -115,7 +116,7 @@ pub(crate) async fn builtin_plugin_toggle_gates_routes_and_validates_requests() 
         disabled_body.plugin.health.status,
         PluginHealthStatus::Disabled
     );
-    assert_eq!(disabled_body.plugins.len(), 26);
+    assert_eq!(disabled_body.plugins.len(), 27);
 
     assert_eq!(
         app.send(Call::get("/api/tasks").token(&session).request())
@@ -163,7 +164,7 @@ pub(crate) async fn minimal_fresh_install_starts_clean_and_hot_enables_tasks() {
     let reply = app.call(Call::get(paths::PLUGINS).token(&session)).await;
     assert_eq!(reply.status, 200);
     let page: PluginsPage = reply.read_as();
-    assert_eq!(page.plugins.len(), 26);
+    assert_eq!(page.plugins.len(), 27);
 
     let enabled_ids: Vec<&str> = page
         .plugins
@@ -183,13 +184,16 @@ pub(crate) async fn minimal_fresh_install_starts_clean_and_hot_enables_tasks() {
         "only the 4 essential plugins should start enabled on fresh install, got: {enabled_ids:?}"
     );
 
-    // Optional extension route starts 404 on fresh install.
-    assert_eq!(
-        app.send(Call::get("/api/tasks").token(&session).request())
-            .await
-            .status(),
-        404
-    );
+    // Optional extension routes start 404 on fresh install (including `agents`).
+    for path in ["/api/tasks", "/api/agents", "/api/agent/permissions"] {
+        assert_eq!(
+            app.send(Call::get(path).token(&session).request())
+                .await
+                .status(),
+            404,
+            "fresh minimal install must start with {path} returning 404"
+        );
+    }
 
     // Hot-enabling Tasks lazily runs its migrations/init and immediately serves 200.
     let tasks_toggle = paths::builtin_plugin("tasks");
@@ -240,7 +244,7 @@ pub(crate) async fn minimal_fresh_install_preserves_existing_workspace_on_upgrad
         .with_default_policy(PluginDefaultPolicy::MinimalFreshInstall);
         upgraded.boot().await.unwrap();
         let listed = upgraded.list().await;
-        assert_eq!(listed.len(), 26);
+        assert_eq!(listed.len(), 27);
         assert!(
             listed.iter().all(|p| p.enabled),
             "existing workspace upgrade must keep all previously active extensions enabled"

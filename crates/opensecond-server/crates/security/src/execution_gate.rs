@@ -6,7 +6,7 @@
 //! Thread's fence token advances.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use futures_util::future::BoxFuture;
 use opensecond_core::RoomId;
@@ -75,8 +75,10 @@ impl ExecutionGateError {
     }
 }
 
+type DynamicAgentToolsProvider = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// Thin microkernel execution gate wiring pure policy evaluation to SQLite and revokers.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ExecutionGateService {
     agents: AgentStore,
     rooms: RoomStore,
@@ -84,6 +86,23 @@ pub struct ExecutionGateService {
     tokens: ExecutionTokenRegistry,
     revokers: Arc<Mutex<Vec<Arc<dyn LeaseRevoker>>>>,
     agent_base_tools: fn() -> &'static [String],
+    dynamic_agent_tools: Arc<RwLock<Option<DynamicAgentToolsProvider>>>,
+}
+
+impl std::fmt::Debug for ExecutionGateService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExecutionGateService")
+            .field("has_budget_ledger", &self.budget_ledger.is_some())
+            .field(
+                "has_dynamic_agent_tools",
+                &self
+                    .dynamic_agent_tools
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_some(),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl ExecutionGateService {
@@ -97,6 +116,7 @@ impl ExecutionGateService {
             tokens,
             revokers: Arc::default(),
             agent_base_tools: empty_agent_base_tools,
+            dynamic_agent_tools: Arc::default(),
         }
     }
 
@@ -113,6 +133,23 @@ impl ExecutionGateService {
     pub fn with_agent_base_tools(mut self, provider: fn() -> &'static [String]) -> Self {
         self.agent_base_tools = provider;
         self
+    }
+
+    /// Attaches a live dynamic provider returning currently active plugin-registered `Agent`
+    /// scope tool names (for example from `opensecond-plugin-agents`).
+    pub fn set_dynamic_agent_tools(&self, provider: DynamicAgentToolsProvider) {
+        *self
+            .dynamic_agent_tools
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(provider);
+    }
+
+    fn dynamic_agent_tool_names(&self) -> Vec<String> {
+        self.dynamic_agent_tools
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map_or_else(Vec::new, |provider| provider())
     }
 
     /// Registers a [`LeaseRevoker`] hook invoked on agent disable and thread fence bumps.
@@ -161,6 +198,7 @@ impl ExecutionGateService {
             set
         } else {
             let mut set: BTreeSet<String> = (self.agent_base_tools)().iter().cloned().collect();
+            set.extend(self.dynamic_agent_tool_names());
             for baseline in policy_tools(identity.policy, identity.runtime_kind) {
                 set.insert(baseline);
             }
