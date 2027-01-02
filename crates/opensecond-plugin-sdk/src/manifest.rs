@@ -116,6 +116,9 @@ pub enum Capability {
     /// Record verified external work-item evidence via [`crate::work_evidence::WorkEvidenceSink`]
     /// (built-in inbound connectors only; never exposed as an MCP tool or to external plugins).
     WriteWorkEvidence,
+    /// Inspect paired fleet machines and dispatch detached batch commands via
+    /// [`crate::fleet_batch::FleetBatchPort`].
+    FleetDispatch,
 }
 
 impl Capability {
@@ -142,6 +145,7 @@ impl Capability {
             Self::CompactSessions => "compact_sessions",
             Self::ReportIncidents => "report_incidents",
             Self::WriteWorkEvidence => "write_work_evidence",
+            Self::FleetDispatch => "fleet_dispatch",
         }
     }
 
@@ -168,6 +172,7 @@ impl Capability {
             "compact_sessions" => Some(Self::CompactSessions),
             "report_incidents" => Some(Self::ReportIncidents),
             "write_work_evidence" => Some(Self::WriteWorkEvidence),
+            "fleet_dispatch" => Some(Self::FleetDispatch),
             _ => None,
         }
     }

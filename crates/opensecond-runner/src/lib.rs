@@ -9,6 +9,8 @@
 //! run a whole runner in-process.
 
 pub mod accounts;
+pub mod batch;
+pub mod caps;
 pub mod chrome_profiles;
 pub mod cli;
 pub mod client;
@@ -19,6 +21,7 @@ pub mod http;
 pub mod jobs;
 pub mod link;
 pub mod machine;
+pub mod mask;
 pub mod pair;
 pub mod providers;
 pub mod relay;

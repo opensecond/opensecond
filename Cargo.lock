@@ -3684,7 +3684,7 @@ version = "0.1.0"
 [[package]]
 name = "opensecond-fleet"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1#4c941104d1561df266c0380bb4489c5a896f87e1"
+source = "git+https://github.com/opensecond/runtime?rev=094441ce4a14285190e7de66c9a4036af25621a4#094441ce4a14285190e7de66c9a4036af25621a4"
 dependencies = [
  "data-encoding",
  "serde",
@@ -4975,6 +4975,7 @@ name = "opensecond-runner"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "clap",
  "flate2",
  "form_urlencoded",

@@ -17,6 +17,7 @@ pub mod asks;
 pub mod context;
 pub mod error;
 pub mod events;
+pub mod fleet_batch;
 pub mod grounding;
 pub mod hooks;
 pub mod intake_privacy;
@@ -41,6 +42,10 @@ pub use events::{
     KERNEL_PLUGIN_ID, KernelEventPublisher, PluginEvent, TOPIC_BUDGET_BRAKE,
     TOPIC_DELEGATION_ROLLED_UP, TOPIC_THREAD_ASSIGNED, TOPIC_THREAD_DELEGATED, ThreadAssignedEvent,
     ThreadDelegatedEvent,
+};
+pub use fleet_batch::{
+    FleetBatchLogChunk, FleetBatchPort, FleetBatchRunState, FleetBatchRunStatus, FleetBatchSource,
+    FleetBatchStartRequest, FleetCapabilityProbe, FleetMachineInfo,
 };
 pub use grounding::{
     GroundingClaim, GroundingKey, GroundingMention, GroundingPacket, GroundingPolarity,

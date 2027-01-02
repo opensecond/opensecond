@@ -17,15 +17,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 pub use opensecond_fleet::{
-    AdminMode, AdmissionState, CapabilityTag, ConfigError, ContentDigest,
-    DEFAULT_ACCEPTABLE_PAUSE_MS, DEFAULT_EWMA_ALPHA, DEFAULT_INITIAL_INTERVAL_MS,
-    DEFAULT_MIN_STD_DEV_MS, DEFAULT_OFFLINE_THRESHOLD, DEFAULT_SUSPECT_THRESHOLD,
-    DEFAULT_WINDOW_SIZE, EwmaMetrics, FleetError, FleetEvent, GIB, HysteresisThresholds,
-    ID_MAX_LEN, IdError, LifecycleError, Liveness, NodeId, NodeRecord, NodeRejection, NodeState,
-    PREFERRED_NODE_BONUS, PhiConfig, PhiDetector, PlacementError, PlacementOutcome, PressureReason,
-    RECONNECT_JITTER_TAG, ReconnectConfig, RejectionReason, ScoredCandidate, TelemetrySample,
-    WorkloadId, WorkloadRequirements, erfc, evaluate_admission, ewma_step, phi_from_stats,
-    place_workload, reconcile_node, reconnect_delay_ms,
+    AdminMode, AdmissionState, CapabilityProbe, CapabilitySnapshot, CapabilityState, CapabilityTag,
+    ConfigError, ContentDigest, DEFAULT_ACCEPTABLE_PAUSE_MS, DEFAULT_EWMA_ALPHA,
+    DEFAULT_INITIAL_INTERVAL_MS, DEFAULT_MEMORY_PRESSURE_COOLDOWN_MS,
+    DEFAULT_MEMORY_PRESSURE_PSI_FULL, DEFAULT_MIN_STD_DEV_MS, DEFAULT_OFFLINE_THRESHOLD,
+    DEFAULT_SUSPECT_THRESHOLD, DEFAULT_WINDOW_SIZE, EwmaMetrics, FleetError, FleetEvent, GIB,
+    HungRunSignal, HysteresisThresholds, ID_MAX_LEN, IdError, LifecycleError, Liveness,
+    LostCapability, MAX_CAPABILITY_REASON_CHARS, MemoryPressureGate, MemoryPressureStatus, NodeId,
+    NodeRecord, NodeRejection, NodeState, PREFERRED_NODE_BONUS, PhiConfig, PhiDetector,
+    PlacementError, PlacementOutcome, PressureReason, RECONNECT_JITTER_TAG, ReconnectConfig,
+    RejectionReason, ScoredCandidate, TelemetrySample, WorkloadId, WorkloadRequirements, erfc,
+    evaluate_admission, evaluate_hung_run, ewma_step, phi_from_stats, place_workload,
+    reconcile_node, reconnect_delay_ms, truncate_capability_reason,
 };
 
 use crate::machine;
@@ -500,6 +503,10 @@ pub struct FleetNodeSnapshot {
     pub ewma: EwmaMetrics,
     /// Capability tags advertised by the node.
     pub capabilities: BTreeSet<CapabilityTag>,
+    /// Auto-probed capability states keyed by lowercase capability name.
+    pub capability_probes: BTreeMap<String, CapabilityState>,
+    /// Current OS memory-pressure cooldown gate status.
+    pub memory_pressure: MemoryPressureStatus,
     /// Active workload identifiers assigned to the node.
     pub active_workloads: BTreeSet<WorkloadId>,
 }
@@ -518,6 +525,13 @@ impl FleetNodeSnapshot {
             admission: node.admission().clone(),
             ewma: node.ewma().clone(),
             capabilities: node.capabilities().clone(),
+            capability_probes: node
+                .capability_snapshot()
+                .probes()
+                .iter()
+                .map(|(k, v)| (k.as_str().to_owned(), v.clone()))
+                .collect(),
+            memory_pressure: node.memory_pressure_status(now_ms),
             active_workloads: node.active_workloads().clone(),
         }
     }
@@ -716,6 +730,39 @@ impl FleetTracker {
         at: Timestamp,
     ) -> Result<Vec<FleetEvent>, FleetError> {
         self.record_telemetry(machine, timestamp_ms(at), None)
+    }
+
+    /// Ingests auto-probed host capability reports for `machine`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if `machine` fails [`NodeId`] normalization or node creation fails.
+    pub fn record_capability_probes(
+        &mut self,
+        machine: &str,
+        probes: Vec<CapabilityProbe>,
+    ) -> Result<(), FleetError> {
+        let node_id = machine_node_id(machine)?;
+        let node = self.ensure_node_mut(&node_id, Self::default_caps())?;
+        node.record_capability_probes(probes);
+        Ok(())
+    }
+
+    /// Records an OS memory-pressure observation for `machine` and returns the updated gate status.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FleetError`] if `machine` fails [`NodeId`] normalization or node creation fails.
+    pub fn observe_memory_pressure(
+        &mut self,
+        machine: &str,
+        at: Timestamp,
+        os_critical: bool,
+        mem_psi_full: Option<f64>,
+    ) -> Result<MemoryPressureStatus, FleetError> {
+        let node_id = machine_node_id(machine)?;
+        let node = self.ensure_node_mut(&node_id, Self::default_caps())?;
+        Ok(node.observe_memory_pressure(timestamp_ms(at), os_critical, mem_psi_full))
     }
 
     /// Evaluates level-triggered reconciliation for `machine` at `at`.
