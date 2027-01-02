@@ -467,7 +467,7 @@ export function AccountSignInPanel({
                 stacked
                   ? "w-full"
                   : scheme === "dark"
-                    ? "border-white bg-white text-black hover:bg-neutral-100"
+                    ? "border-[var(--eh-border)] bg-white/15 text-[var(--eh-text)] hover:bg-white/22"
                     : "border-black bg-black text-white hover:bg-neutral-800",
               )}
               onClick={() => {

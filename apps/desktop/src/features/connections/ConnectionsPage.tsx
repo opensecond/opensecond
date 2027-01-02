@@ -36,6 +36,7 @@ import {
 import { loadProviders, useProviders } from "@/features/providers/providersStore.ts";
 import { buildConnectionsHubItems } from "@/features/settings/connectionsCatalog.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { GmailGuideButton } from "./GmailSetupGuide.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AddMcpServerDialog } from "./AddMcpServerDialog.tsx";
 import { AddSecondAccountDialog } from "./AddSecondAccountDialog.tsx";
@@ -841,7 +842,10 @@ function ConnectionsPageClassic({
             setDetailParentConnector(multiConnector);
             setDetailId(id);
           }}
-          onAddAccount={() => setAddAccountConnector(multiConnector)}
+          onAddAccount={() => {
+            if (multiConnector === "outlook") store.getState().navigate({ kind: "appConnect", app: "outlook" });
+            else setAddAccountConnector(multiConnector);
+          }}
           onSaveRouting={(next) => {
             saveLiveRouting(multiConnector, next).catch(() => undefined);
           }}
@@ -1145,6 +1149,7 @@ function ConnectionsPageClassic({
                   <span className="min-w-0 flex-1 truncate text-[var(--eh-text-muted)]">
                     {needsYouConns[0].alert?.title ?? needsYouConns[0].health?.lastError ?? "Needs attention"}
                   </span>
+                  {needsYouConns[0].connector === "gmail" && <GmailGuideButton label={needsYouConns[0].label} />}
                   <Button variant="primary" size="lg" onClick={() => setDetailId(needsYouConns[0]!.id)}>
                     Fix
                   </Button>
@@ -1222,7 +1227,10 @@ function ConnectionsPageClassic({
                         if (sorted.length > 1) setMultiConnector(connector);
                         else if (sorted[0]) setDetailId(sorted[0].id);
                       },
-                      onAddAccount: () => setAddAccountConnector(connector),
+                      onAddAccount: () => {
+                        if (connector === "outlook") store.getState().navigate({ kind: "appConnect", app: "outlook" });
+                        else setAddAccountConnector(connector);
+                      },
                       accounts: sorted.map((c, idx) => ({
                         id: c.id,
                         label: c.label,

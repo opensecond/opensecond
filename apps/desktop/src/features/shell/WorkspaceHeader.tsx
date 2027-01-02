@@ -173,7 +173,6 @@ export function WorkspaceHeader({
     else openRoomSidebarTab(activeRoom, tab);
   };
 
-  const isWin = Boolean(platform?.isElectron && platform.platform === "win32");
   const isLinuxElectron = Boolean(platform?.isElectron && platform.platform === "linux");
 
   const degradedBadge =
@@ -280,7 +279,6 @@ export function WorkspaceHeader({
       data-testid="workspace-header"
       className={cn(
         "eh-drag-region relative z-20 flex h-[60px] shrink-0 select-none items-center gap-3.5 border-b border-[var(--eh-border-subtle)] bg-[var(--eh-bg)] pr-5 pl-7",
-        isWin && "pr-[140px]",
       )}
     >
       <div className="eh-no-drag flex min-w-0 items-center gap-2 text-body-lg">

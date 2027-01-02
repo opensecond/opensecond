@@ -5129,6 +5129,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
+ "toml_edit",
  "tower",
  "tracing",
  "tracing-subscriber",

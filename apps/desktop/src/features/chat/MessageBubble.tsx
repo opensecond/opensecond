@@ -25,6 +25,7 @@ import { resolveMessageAuthor } from "./messageAuthor.ts";
 import { useMentionProfiles } from "./useComposerMentions.tsx";
 import type { ReplyTarget } from "@/state/workspaceStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { GmailGuideButton, isGmailAlert } from "@/features/connections/GmailSetupGuide.tsx";
 import { CHAT_PROSE, recapLabel } from "./agent/agentSurfaces.ts";
 import { RecapLine, WorkedRecap } from "./agent/ThreadMarks.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
@@ -789,6 +790,7 @@ export function MessageBubble({
               renderMention={renderMention}
               className={CHAT_PROSE}
             />
+            {isGmailAlert(message.text) && <div><GmailGuideButton /></div>}
             {sharedAttachments}
             {sharedRefs}
             {sharedThreads}

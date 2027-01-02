@@ -1,4 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { CUSTOM_CLIENT_CALLBACK } from "@/api/connectionCallback.ts";
+import { OutlookSetupGuide } from "./OutlookSetupGuide.tsx";
+import { GmailSetupGuide } from "./GmailSetupGuide.tsx";
 import type { CatalogEntry, ConnectionFlow, ConnectionView, GroupPolicy, ImapTlsMode, SpaceView } from "@/api/types.ts";
 import { Button, Checkbox, Dialog, Icon, Input, LogoTile, OsMark, Select, cn, useToast } from "@/design-system/index.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
@@ -6,6 +9,7 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { markForConnector } from "./connectorMarks.ts";
 import type { DirectoryEntry } from "./directory.ts";
 import { PermissionRow, permissionLabel } from "./PermissionRow.tsx";
+import { BASIC_OUTLOOK, matchesOutlookAccess, OutlookPermissions } from "./OutlookPermissions.tsx";
 import { connectPlan, type ToolPermission } from "./serverStubs.ts";
 import { SpaceChips } from "@/features/spaces/SpaceChips.tsx";
 
@@ -77,9 +81,11 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
   const [selectedSpaces, setSelectedSpaces] = useState<number[]>(() => [defaultSpaceId ?? 1]);
   const [accountLabel, setAccountLabel] = useState("");
   const [requestSend, setRequestSend] = useState(false);
+  const [outlook, setOutlook] = useState(BASIC_OUTLOOK);
   const [requestWrite, setRequestWrite] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [showCustomOauth, setShowCustomOauth] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [oauthClientId, setOauthClientId] = useState("");
   const [oauthClientSecret, setOauthClientSecret] = useState("");
 
@@ -113,9 +119,11 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
     setSelectedSpaces([defaultSpaceId ?? 1]);
     setAccountLabel("");
     setRequestSend(false);
+    setOutlook(BASIC_OUTLOOK);
     setRequestWrite(false);
     setApiKey("");
     setShowCustomOauth(false);
+    setShowGuide(false);
     setOauthClientId("");
     setOauthClientSecret("");
     setImapPreset("gmail");
@@ -154,7 +162,7 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
         }
       }
       if (Object.keys(changed).length > 0) {
-        await client.patchConnection(connectionId, { groups: changed }).catch(() => undefined);
+        await client.patchConnection(connectionId, { groups: changed });
       }
     },
     [catalogEntry, client, perms],
@@ -169,9 +177,17 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
         .getConnectionFlow(activeFlow.flowId)
         .then(async (next) => {
           if (!active) return;
-          setActiveFlow(next);
           if (next.state === "completed") {
-            await applyChosenPolicies(next.connectionId);
+            try {
+              await applyChosenPolicies(next.connectionId);
+            } catch {
+              if (!active) return;
+              setFlowError(
+                "Sign-in succeeded, but your assistant rules could not be saved. Check this account in Connections before using it.",
+              );
+              setStep("error");
+              return;
+            }
             if (!active) return;
             setStep("connected");
             onConnected?.(next.connectionId);
@@ -194,6 +210,19 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
   }, [activeFlow, applyChosenPolicies, client, flowPollTick, isLiveCatalog, onConnected, step]);
 
   if (!entry && !catalogEntry) return null;
+  if (showGuide && targetId === "outlook") return <OutlookSetupGuide onClose={() => setShowGuide(false)} />;
+  if (showGuide && targetId === "gmail") {
+    return (
+      <GmailSetupGuide
+        onClose={() => setShowGuide(false)}
+        onEnter={() => {
+          setShowGuide(false);
+          setStep("choose");
+          setShowCustomOauth(true);
+        }}
+      />
+    );
+  }
 
   const choice = (id: string, fallback: ToolPermission): ToolPermission => perms[id] ?? fallback;
 
@@ -264,7 +293,7 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
 
       if (OAUTH_CONNECTORS.has(catalogEntry.id)) {
         const customClient =
-          oauthClientId.trim().length > 0
+          showCustomOauth && oauthClientId.trim().length > 0
             ? {
                 clientId: oauthClientId.trim(),
                 ...(oauthClientSecret.trim() ? { clientSecret: oauthClientSecret.trim() } : {}),
@@ -274,10 +303,14 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
           connector: catalogEntry.id,
           ...(label ? { label } : {}),
           ...(spaceList ? { spaces: spaceList } : {}),
-          ...(catalogEntry.id === "gmail" || catalogEntry.id === "outlook" ? { send: requestSend } : {}),
+          ...(catalogEntry.id === "gmail" ? { send: requestSend } : {}),
+          ...(catalogEntry.id === "outlook" ? outlook : {}),
           ...(catalogEntry.id === "google-drive" ? { write: requestWrite } : {}),
           ...(customClient ? { client: customClient } : {}),
         });
+        if (catalogEntry.id === "outlook" && !matchesOutlookAccess(flow.authorizeUrl, outlook)) {
+          throw new Error("The Microsoft sign-in request did not match your choices. Update your Home and try again.");
+        }
         setActiveFlow(flow);
         setStep("sign-in");
         openExternal(flow.authorizeUrl);
@@ -374,10 +407,18 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
   );
   const canSubmitLiveImap =
     !isImap || (imapUsername.trim().length > 0 && imapPassword.length > 0 && (imapPreset !== "custom" || imapHost.trim().length > 0));
-  const starterPrompts = isLiveCatalog ? (catalogEntry?.starterPrompts ?? []) : (plan?.tryAsking ?? []);
+  const isOutlook = isLiveCatalog && catalogEntry?.id === "outlook";
+  const starterPrompts = isOutlook ? [] : isLiveCatalog ? (catalogEntry?.starterPrompts ?? []) : (plan?.tryAsking ?? []);
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} size="lg" className="max-w-[560px]" data-testid="connect-flow">
+      {targetId === "gmail" && ((!showCustomOauth && step === "choose") || step === "error") && (
+        <div className="mb-3 flex justify-end">
+          <Button variant="secondary" onClick={() => setShowGuide(true)}>
+            Gmail setup guide
+          </Button>
+        </div>
+      )}
       {step === "choose" && (
         <div data-testid="connect-step-choose">
           <Steps on={1} />
@@ -388,23 +429,34 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
               <p className="mt-0.5 text-caption text-[var(--eh-text-faint)]">Step 1 of 3 · choose what your assistant may do</p>
             </div>
           </div>
+          {isOutlook && <OutlookPermissions value={outlook} onChange={setOutlook} />}
           <p className="mt-4 mb-1.5 text-list leading-[1.6] text-[var(--eh-text-muted)]">
-            You can change this any time. Anything set to Ask me shows up in Needs you first.
+            {isOutlook
+              ? "Assistant rules apply within the access you approve on Microsoft's sign-in page."
+              : "You can change this any time. Anything set to Ask me shows up in Needs you first."}
           </p>
 
           {isLiveCatalog && catalogEntry ? (
             <>
-              {catalogEntry.actionGroups.map((g, i) => (
-                <PermissionRow
-                  key={g.id}
-                  testId={`connect-group-${g.id}`}
-                  first={i === 0}
-                  title={g.label}
-                  fixedCore={g.fixedCore}
-                  value={choice(g.id, toPolicy(g.defaultPolicy))}
-                  onChange={(v) => setPerms((p) => ({ ...p, [g.id]: v }))}
-                />
-              ))}
+              {catalogEntry.actionGroups
+                .filter((g) => !isOutlook || ((g.id !== "change" || outlook.calendar === "write") && (g.id !== "send" || outlook.send)))
+                .map((g, i) => (
+                  <PermissionRow
+                    key={g.id}
+                    testId={`connect-group-${g.id}`}
+                    first={i === 0}
+                    title={
+                      isOutlook && g.id === "read"
+                        ? [outlook.readBody ? "Read mail" : "Read mail headers", outlook.calendar === "none" ? "" : " and calendar"].join(
+                            "",
+                          )
+                        : g.label
+                    }
+                    fixedCore={g.fixedCore}
+                    value={choice(g.id, toPolicy(g.defaultPolicy))}
+                    onChange={(v) => setPerms((p) => ({ ...p, [g.id]: v }))}
+                  />
+                ))}
 
               {isImap && (
                 <div
@@ -494,7 +546,7 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
                   placeholder={`e.g. Work ${catalogEntry.title}`}
                 />
                 <SpaceChips label="Spaces" spaces={spaces} selected={selectedSpaces} onToggle={toggleSpace} />
-                {(catalogEntry.id === "gmail" || catalogEntry.id === "outlook") && (
+                {catalogEntry.id === "gmail" && (
                   <Checkbox
                     checked={requestSend}
                     onCheckedChange={setRequestSend}
@@ -519,6 +571,27 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
                     </button>
                     {showCustomOauth && (
                       <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        {isOutlook || targetId === "gmail" ? (
+                          <div
+                            data-testid="custom-oauth-help"
+                            className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--eh-border)] p-3 sm:col-span-2"
+                          >
+                            <p className="min-w-[180px] flex-1 text-caption text-[var(--eh-text-muted)]">
+                              {isOutlook
+                                ? "Already registered OpenSecond? Use its application ID. For a local desktop client, leave the secret blank."
+                                : "Already have a Google web client? Reuse its ID and secret. Otherwise, start with the Gmail API."}
+                            </p>
+                            <Button variant="secondary" onClick={() => setShowGuide(true)}>
+                              {isOutlook ? "Outlook setup guide" : "Gmail setup guide"}
+                            </Button>
+                          </div>
+                        ) : (
+                          <p className="text-caption text-[var(--eh-text-muted)] sm:col-span-2">
+                            In your provider's settings, register your Home's public URL followed by{" "}
+                            <code className="break-all">{CUSTOM_CLIENT_CALLBACK}</code> as the redirect URI. Match the protocol, host and
+                            port exactly.
+                          </p>
+                        )}
                         <Input label="Client ID" monospace value={oauthClientId} onChange={(e) => setOauthClientId(e.target.value)} />
                         <Input
                           label="Client secret (optional)"
@@ -567,7 +640,7 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
               size="lg"
               data-testid="connect-continue"
               loading={busy}
-              disabled={busy || !canSubmitLiveImap}
+              disabled={busy || !canSubmitLiveImap || (isOutlook && showCustomOauth && !oauthClientId.trim())}
               onClick={() => {
                 if (isLiveCatalog) startLiveFlow().catch(() => undefined);
                 else if (isPreview) setStep("sign-in");
@@ -602,7 +675,8 @@ export function ConnectFlowDialog({ entry, catalogEntry, spaces = [], defaultSpa
           </div>
           <h2 className="mt-[18px] text-page-title font-semibold tracking-[-0.01em]">Sign in on {targetName}</h2>
           <p className="mx-auto mt-2 max-w-[420px] text-list leading-[1.6] text-[var(--eh-text-muted)]">
-            We opened your {targetName} sign-in page in the browser. Sign in there and approve OpenSecond. This window updates on its own.
+            Sign in on the {targetName} page in your browser. Approve only if the permissions match your choices. This window updates on its
+            own.
           </p>
           <p className="mx-auto mt-[18px] w-max rounded-full bg-[var(--eh-surface-raised)] px-3.5 py-[7px] text-caption text-[var(--eh-text-muted)]">
             {activeFlow ? `Waiting for ${activeFlow.connectionId}` : `${plan?.signInHost ?? targetName} · waiting for you`}

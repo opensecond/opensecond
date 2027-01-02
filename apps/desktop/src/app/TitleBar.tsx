@@ -36,7 +36,7 @@ export function TitleBar({
     <header
       className={cn(
         "eh-drag-region flex h-[46px] shrink-0 select-none items-center justify-between gap-3 bg-[var(--eh-bg)] px-4",
-        isWin && "pr-[140px]",
+        isWin && "eh-caption-space",
       )}
     >
       <div className="eh-no-drag flex items-center gap-2">

@@ -1,5 +1,5 @@
 import { Icon } from "./Icon.tsx";
-import { useEffect, useId, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "../utils/cn.ts";
 import { DIALOG_SURFACE } from "./fieldLook.ts";
 import { renderPortal } from "./useFloatingPosition.ts";
@@ -46,13 +46,17 @@ export function Dialog({
   const titleId = useId();
   const descId = useId();
 
+  // Inline close handlers change on each keystroke. Only opening and closing
+  // the dialog should move focus, while Escape must call the latest handler.
+  const dismissOnEscape = useEffectEvent(() => onOpenChange(false));
+
   useEffect(() => {
     if (!open) return undefined;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     const focusTimer = setTimeout(() => {
       const panel = panelRef.current;
-      if (!panel) return;
+      if (!panel || panel.contains(document.activeElement)) return;
       const firstFocusable = panel.querySelector<HTMLElement>(
         'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
@@ -62,7 +66,7 @@ export function Dialog({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onOpenChange(false);
+        dismissOnEscape();
         return;
       }
       if (e.key === "Tab" && panelRef.current) {
@@ -90,7 +94,7 @@ export function Dialog({
       window.removeEventListener("keydown", onKeyDown);
       previousFocusRef.current?.focus();
     };
-  }, [open, onOpenChange]);
+  }, [open]);
 
   if (!open) return null;
 

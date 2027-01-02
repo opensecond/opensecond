@@ -923,8 +923,8 @@ pub trait ConnectionHost: fmt::Debug + Send + Sync {
     /// Probes Mac helper availability.
     fn mac_health(&self) -> BoxFuture<'_, HostMacHealth>;
 
-    /// Reads last Gmail error string for `account`, if any.
-    fn gmail_error<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Option<String>>;
+    /// Reads the synced mailbox identity and error for this Gmail connection.
+    fn gmail_status<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Option<LegacyMailAccount>>;
     /// Lists saved Slack workspaces read by the Mac.
     fn slack_saved_workspaces(&self) -> BoxFuture<'_, Vec<String>>;
     /// Reads assistant WhatsApp connection status.
@@ -1027,7 +1027,7 @@ impl ConnectionHost for NoConnectionHost {
         Box::pin(async { HostMacHealth::NotSetUp })
     }
 
-    fn gmail_error<'a>(&'a self, _account: &'a str) -> BoxFuture<'a, Option<String>> {
+    fn gmail_status<'a>(&'a self, _account: &'a str) -> BoxFuture<'a, Option<LegacyMailAccount>> {
         Box::pin(async { None })
     }
 

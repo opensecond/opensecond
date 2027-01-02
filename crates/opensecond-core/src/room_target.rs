@@ -3,8 +3,8 @@
 //!
 //! `auto` uses the project's default hut (when the project names one), else the server's own
 //! machine; a pinned target names a runner machine, a working folder on it, and optionally a git
-//! worktree of the room's own. Main, an agent's room and a family member's room stay on the
-//! server's machine. A hut-pinned room never silently falls back to the server when that hut is
+//! worktree of the room's own. Main requires an explicit pin and never inherits a default.
+//! A hut-pinned room never silently falls back to the server when that hut is
 //! offline.
 
 use jiff::{SignedDuration, Timestamp};
@@ -46,7 +46,7 @@ pub enum Target {
 /// What kind of room this is, for target pinning rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomKind {
-    /// `RoomId::MAIN`: the supervisor, always on the server.
+    /// `RoomId::MAIN`: the supervisor, local unless explicitly pinned.
     Main,
     /// An owner's room (project or general), pinnable.
     Normal,
@@ -144,11 +144,10 @@ impl ResolvedTarget {
 ///
 /// # Errors
 ///
-/// Returns the plain reason why Main, agent rooms, and family rooms stay on the server.
+/// Returns the reason a configured agent or family room cannot be pinned.
 pub const fn can_pin(kind: RoomKind) -> Result<(), &'static str> {
     match kind {
-        RoomKind::Normal => Ok(()),
-        RoomKind::Main => Err("Main stays on the server's machine"),
+        RoomKind::Normal | RoomKind::Main => Ok(()),
         RoomKind::Agent => Err("An agent's room stays on the server's machine"),
         RoomKind::Family => Err("A family member's room stays on the server's machine"),
     }
@@ -173,7 +172,7 @@ pub fn resolve(
 /// Resolves a room's effective target from its `kind`, its saved `target`, optional parent/project
 /// default, optional Space default runner target, and the known `huts` at `now`.
 ///
-/// `Main` and `Family` rooms always stay on [`ResolvedTarget::Server`]. `Normal` rooms honor
+/// `Main` only honors explicit pins. `Family` stays on the server. `Normal` rooms honor
 /// their own pin, then `parent_default`, then `space_default`. `Agent` rooms remain unpinnable
 /// manually via [`can_pin`], while inheriting `parent_default` or `space_default` when `target` is
 /// [`Target::Auto`] so specialist tasks run on the right runner target.
@@ -186,12 +185,9 @@ pub fn resolve_with_space_default(
     huts: &[HutStatus],
     now: Timestamp,
 ) -> ResolvedTarget {
-    if matches!(kind, RoomKind::Main | RoomKind::Family) {
-        return ResolvedTarget::Server;
-    }
     let inherited = parent_default.or(space_default);
     let (pinned, own) = match (kind, target) {
-        (RoomKind::Normal, Target::Pinned(pinned)) => (pinned, true),
+        (RoomKind::Normal | RoomKind::Main, Target::Pinned(pinned)) => (pinned, true),
         (RoomKind::Agent, _) | (RoomKind::Normal, Target::Auto) => match inherited {
             Some(default) => (default, false),
             None => return ResolvedTarget::Server,
@@ -329,9 +325,9 @@ mod tests {
     }
 
     #[test]
-    fn only_normal_rooms_can_be_pinned() {
+    fn normal_rooms_and_main_can_be_pinned() {
         assert!(can_pin(RoomKind::Normal).is_ok());
-        assert!(can_pin(RoomKind::Main).is_err());
+        assert!(can_pin(RoomKind::Main).is_ok());
         assert!(can_pin(RoomKind::Agent).is_err());
         assert!(can_pin(RoomKind::Family).is_err());
     }
@@ -427,8 +423,34 @@ mod tests {
             ),
             ResolvedTarget::Server
         );
-        // Main and Family rooms stay on Server even if given a pinned target or defaults.
-        for kind in [RoomKind::Main, RoomKind::Family] {
+        // Main only leaves the server with an explicit pin.
+        assert_eq!(
+            resolve_with_space_default(
+                RoomKind::Main,
+                &Target::Auto,
+                Some(&project_hut),
+                Some(&project_hut),
+                std::slice::from_ref(&online_hut),
+                now,
+            ),
+            ResolvedTarget::Server
+        );
+        assert!(matches!(
+            resolve(
+                RoomKind::Main,
+                &Target::Pinned(project_hut.clone()),
+                None,
+                std::slice::from_ref(&online_hut),
+                now
+            ),
+            ResolvedTarget::Hut {
+                own: true,
+                online: true,
+                ..
+            }
+        ));
+        {
+            let kind = RoomKind::Family;
             assert_eq!(
                 resolve(
                     kind,

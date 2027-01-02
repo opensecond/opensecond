@@ -35,9 +35,16 @@
 :where(.wk) button {
   font: inherit;
   letter-spacing: inherit;
-  color: inherit;
   cursor: pointer;
   white-space: nowrap;
+}
+:root[data-scheme="dark"] .wk :is(.eh-primary, .wk-btn.ink) {
+  background: rgb(255 255 255 / 15%);
+  color: var(--eh-text);
+  border-color: var(--eh-border);
+}
+:root[data-scheme="dark"] .wk :is(.eh-primary, .wk-btn.ink):hover:not(:disabled) {
+  background: rgb(255 255 255 / 22%);
 }
 :where(.wk) button:disabled {
   cursor: default;

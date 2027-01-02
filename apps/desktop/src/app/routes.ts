@@ -6,6 +6,7 @@ export type SettingsPane =
   | "ember"
   | "appearance"
   | "devices"
+  | "email"
   | "extensions"
   | "connections"
   | "sharing"
@@ -247,6 +248,7 @@ const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set<SettingsPane>([
   "ember",
   "appearance",
   "devices",
+  "email",
   "connections",
   "sharing",
   "privacy",

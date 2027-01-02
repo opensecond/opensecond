@@ -160,6 +160,9 @@ impl ClaudeAssistant {
                 allowed_slice,
             )
             .await;
+        if compute.requires_codex_runner {
+            return Err(ClaudeError::CodexRunnerRequired);
+        }
         let model = compute.model.or_else(|| self.config.model.clone());
         if let Some(model_name) = model.as_deref() {
             live.timing().set_model(model_name);

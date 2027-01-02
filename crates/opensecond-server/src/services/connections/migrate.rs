@@ -200,8 +200,15 @@ impl ConnectionService {
     }
 }
 
+// Starting OAuth creates a draft before the browser returns. Polling a draft
+// turns its missing token into a false expiration alert. Reauthorization marks
+// the connection connected again, so expired accounts can wait for that too.
+fn poll_gmail(c: &StoredConnector) -> bool {
+    c.connector == "gmail" && c.auth == "connected"
+}
+
 impl ConnectionService {
-    /// Lists Gmail account names stored in the connector vault (running one-time migration).
+    /// Lists signed-in Gmail accounts for mail polling after legacy migration.
     pub async fn mail_auth_accounts(&self) -> Vec<String> {
         self.migrate_legacy().await;
         let mut accounts: Vec<String> = self
@@ -211,7 +218,7 @@ impl ConnectionService {
             .await
             .unwrap_or_default()
             .into_iter()
-            .filter(|c| c.connector == "gmail")
+            .filter(poll_gmail)
             .filter_map(|c| c.id.strip_prefix("gmail:").map(str::to_owned))
             .collect();
         accounts.sort();
@@ -346,6 +353,23 @@ impl opensecond_connector_core::SecretStore for SlackToken {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn gmail_polling_skips_incomplete_and_expired_sign_ins() {
+        for (connector, auth, expected) in [
+            ("gmail", "needs_setup", false),
+            ("gmail", "expired", false),
+            ("gmail", "connected", true),
+            ("outlook", "connected", false),
+        ] {
+            let stored = super::StoredConnector {
+                connector: connector.to_owned(),
+                auth: auth.to_owned(),
+                ..super::StoredConnector::default()
+            };
+            assert_eq!(super::poll_gmail(&stored), expected, "{connector} {auth}");
+        }
+    }
+
     #[test]
     fn slack_s_code_is_read_from_the_connector_s_words() {
         assert_eq!(

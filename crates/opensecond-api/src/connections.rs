@@ -782,6 +782,18 @@ pub struct ConnectionStart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "validate", garde(skip))]
     pub send: Option<bool>,
+    /// Outlook only. Read full messages and attachments instead of basic mail properties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub read_body: Option<bool>,
+    /// Outlook only. Calendar permission: `none` (default), `read`, or `write` (includes read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(inner(length(min = 1, max = 5))))]
+    pub calendar: Option<String>,
+    /// Outlook only. Request a refresh token for access after the current token expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(skip))]
+    pub background_sync: Option<bool>,
     /// Ask for write access too (for `google-drive`: requests `drive` alongside `drive.readonly`,
     /// gated by `Ask` / `Never` policies). Left out: read only.
     #[serde(default, skip_serializing_if = "Option::is_none")]

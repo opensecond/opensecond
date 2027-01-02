@@ -127,6 +127,11 @@ pub struct ClaudeConfig {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClaudeError {
+    /// Codex chat runs on an explicitly selected runner.
+    #[error(
+        "To use Codex in Main, open the model picker and choose your paired computer under Runs on."
+    )]
+    CodexRunnerRequired,
     /// The CLI could not start.
     #[error(transparent)]
     Spawn(#[from] SpawnError),

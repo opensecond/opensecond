@@ -22,7 +22,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
  * outline; `outline` and `ghost` stay quiet; `danger` is reserved for destruction.
  */
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: "bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] border border-transparent hover:opacity-88",
+  primary: "eh-primary bg-[var(--eh-cta)] text-[var(--eh-cta-fg)] border border-transparent hover:opacity-88",
   yes: "bg-[var(--eh-sun)] text-[var(--eh-sun-ink)] border border-transparent hover:bg-[var(--eh-sun-hover)] active:brightness-95",
   secondary:
     "bg-transparent text-[var(--eh-text)] border border-[var(--eh-border)] hover:border-[var(--eh-border-heavy)] active:bg-[var(--eh-control-fill)]",

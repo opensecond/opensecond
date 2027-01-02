@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
+import path, { posix, win32 } from "node:path";
 import type { HutKeepLit, HutPairResult, HutStatusSnapshot } from "../src/shared/ipc.ts";
 import { buildClaudeSearchPath, detectLocalClaudeBinary, resolveUserShellPath } from "./claudeCli.ts";
 import { hutHoldsData, migrateLegacyHutData, nodeHutMigrationFs, type HutMigrationFs, type HutMigrationResult } from "./hutMigration.ts";
@@ -101,6 +101,7 @@ export function resolveRunnerPaths(
   env: Record<string, string | undefined>,
   names: RunnerNames = RUNNER_NAMES,
 ): RunnerPaths {
+  const path = platform === "win32" ? win32 : posix;
   const xdg = (name: string, fallbackParts: string[]): string => {
     const val = env[name];
     if (val && path.isAbsolute(val)) return val;
@@ -234,10 +235,9 @@ export function databaseUrlFromPath(dbPath: string): string {
   let out = "sqlite://";
   for (const byte of bytes) {
     const ch = String.fromCharCode(byte);
-    if (/[A-Za-z0-9/._~:-]/.test(ch) && ch !== ":") {
+    // Match DatabaseUrl::from_path in opensecond-db, including the Windows drive colon.
+    if (/[A-Za-z0-9/._~-]/.test(ch)) {
       out += ch;
-    } else if (byte === 58 && /^[A-Za-z]:/.test(dbPath) && out === `sqlite://${dbPath[0]}`) {
-      out += ":";
     } else {
       out += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
     }
@@ -279,6 +279,7 @@ export function findServerBinary(options: {
   isExecutableFile: (target: string) => boolean;
 }): string | null {
   const ext = options.platform === "win32" ? ".exe" : "";
+  const path = options.platform === "win32" ? win32 : posix;
   const binName = `${SERVER_BINARY_BASE}${ext}`;
   const candidates: string[] = [];
 

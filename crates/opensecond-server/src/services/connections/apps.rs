@@ -128,17 +128,12 @@ pub const GOOGLE_DRIVE: AppSpec = AppSpec {
     send_scopes: &[opensecond_connector_google_drive::DRIVE_FULL_SCOPE],
 };
 
-/// Outlook: mail and calendar; `Mail.Send` only when the owner asks for sending.
+/// Outlook resolves the mailbox via /me. Additional permissions are explicit per account.
 pub const OUTLOOK: AppSpec = AppSpec {
     connector: "outlook",
     title: "Outlook",
     provider: Provider::Microsoft,
-    read_scopes: &[
-        "offline_access",
-        "User.Read",
-        "Mail.Read",
-        "Calendars.ReadWrite",
-    ],
+    read_scopes: &["User.Read", "Mail.ReadBasic"],
     send_scopes: &["Mail.Send"],
 };
 
@@ -233,6 +228,15 @@ pub fn short_name(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outlook_reads_only_basic_mail_by_default() {
+        assert_eq!(OUTLOOK.scopes(false), ["User.Read", "Mail.ReadBasic"]);
+        assert_eq!(
+            OUTLOOK.scopes(true),
+            ["User.Read", "Mail.ReadBasic", "Mail.Send"]
+        );
+    }
 
     #[test]
     fn gmail_reads_only_unless_sending_is_asked_for() {

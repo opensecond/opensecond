@@ -28,6 +28,7 @@ import { W6ModelsChromeView, chromeFromServer } from "./w6/W6ModelsChrome.tsx";
 import { W6More } from "./w6/W6Parts.tsx";
 import { W6_DEMO_ACTIVITY, W6_DEMO_DEVICES, W6_DEMO_MODELS } from "./w6/w6Demo.ts";
 import type { W6ModelsChrome } from "./w6/w6Model.ts";
+const EmailAccountsPane = lazy(() => import("./EmailAccountsPane.tsx"));
 import { WhereItLivesPane } from "./where/WhereItLivesPane.tsx";
 import { useAgentsPluginEnabled, useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
@@ -100,6 +101,14 @@ const SETTINGS_NAV: readonly NavMeta[] = [
     page: "modelsChrome",
     keywords: "models providers pools failover history quotas claude codex opencode acp billing account sign in plan ai",
     icon: "cpu",
+  },
+  {
+    key: "email",
+    id: "email",
+    group: "Runtime",
+    label: "Email accounts",
+    keywords: "mail inbox gmail google outlook microsoft imap mailbox connect sign in",
+    icon: "mail",
   },
   {
     key: "chrome",
@@ -217,7 +226,7 @@ export interface SettingsPageProps {
 
 /**
  * Settings (W6): its own header with the trail "Settings › <section>", a 220px column of sections in four groups
- * (General, Runtime, System, More) with search, and the open section beside it. Where it lives takes the full width.
+ * (General, Runtime, System, More) with search, and the open section beside it.
  */
 export function SettingsPage({
   initialPane,
@@ -273,7 +282,6 @@ export function SettingsPage({
   const active = entryFor(pane === "agents" && !agentsEnabled ? "privacy" : pane);
   const title =
     active.page === "teamPrivacy" && !agentsEnabled ? "Privacy & notifications" : active.page ? PAGE_TITLE[active.page] : active.label;
-  const full = pane === "where";
 
   return (
     <WarmPage testId="settings-page" look="settings">
@@ -285,50 +293,47 @@ export function SettingsPage({
         ]}
       />
       <div className="flex min-h-0 flex-1">
-        {!full && (
-          <nav data-testid="settings-rail" aria-label="Settings sections" className="wk-sn w6-sn overflow-y-auto">
-            {GROUPS.map((group) => {
-              const items = filteredNav.filter((n) => n.group === group);
-              if (items.length === 0) return null;
-              return (
-                <Fragment key={group}>
-                  <div className="wk-sn-g" aria-hidden="true">
-                    {group}
-                  </div>
-                  {items.map((item) => {
-                    const on = item.key === active.key || (!!item.page && item.page === active.page);
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        data-testid={`settings-nav-${item.key}`}
-                        aria-current={on ? "page" : undefined}
-                        onClick={() => select(item)}
-                      >
-                        <Icon name={item.icon} className="h-4 w-4 shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </Fragment>
-              );
-            })}
-            <label className="wk-inp mt-auto shrink-0">
-              <Icon name="search" className="h-3.5 w-3.5 shrink-0" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search settings"
-                aria-label="Search settings"
-              />
-            </label>
-          </nav>
-        )}
+        <nav data-testid="settings-rail" aria-label="Settings sections" className="wk-sn w6-sn overflow-y-auto">
+          {GROUPS.map((group) => {
+            const items = filteredNav.filter((n) => n.group === group);
+            if (items.length === 0) return null;
+            return (
+              <Fragment key={group}>
+                <div className="wk-sn-g" aria-hidden="true">
+                  {group}
+                </div>
+                {items.map((item) => {
+                  const on = item.key === active.key || (!!item.page && item.page === active.page);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      data-testid={`settings-nav-${item.key}`}
+                      aria-current={on ? "page" : undefined}
+                      onClick={() => select(item)}
+                    >
+                      <Icon name={item.icon} className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </Fragment>
+            );
+          })}
+          <label className="wk-inp mt-auto shrink-0">
+            <Icon name="search" className="h-3.5 w-3.5 shrink-0" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search settings" aria-label="Search settings" />
+          </label>
+        </nav>
 
         <section data-testid="settings-island" aria-label={title} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <div ref={contentRef} className="wk-scroll">
-            {full ? (
+            {pane === "where" ? (
               <WhereItLivesPane />
+            ) : pane === "email" ? (
+              <Suspense fallback={<p className="p-6">Loading email accounts…</p>}>
+                <EmailAccountsPane />
+              </Suspense>
             ) : (
               <div className="wk-spg">
                 <div

@@ -108,6 +108,17 @@ function list(props: {
 
 let store = createWorkspaceStore({ demoMode: null });
 
+it("offers the Gmail guide on an assistant sign-in warning without treating ordinary mail as an error", () => {
+  const { stream } = setup();
+  stream("Gmail is connected.");
+  expect(screen.queryByRole("button", { name: "Gmail setup guide" })).toBeNull();
+  stream("Gmail appears to still need sign-in. OpenSecond has an active **Sign in to gmail:main-2 again** task.");
+  fireEvent.click(screen.getByRole("button", { name: "Gmail setup guide" }));
+  expect(screen.getByTestId("gmail-setup-guide")).toHaveTextContent("Enable the Gmail API");
+  fireEvent.click(screen.getByRole("button", { name: "Skip to verification" }));
+  expect(screen.getByTestId("gmail-setup-guide")).toHaveTextContent("Verify the connection");
+});
+
 /** Renders the list over a 500 px viewport and lets the first frame pin it to the bottom. */
 function setup() {
   store = createWorkspaceStore({ demoMode: null });

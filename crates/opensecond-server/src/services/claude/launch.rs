@@ -157,10 +157,9 @@ impl ClaudeAssistant {
         } else {
             args.push(format!("--permission-mode={}", agent_room::AGENT_MODE));
         }
+        args.push("--strict-mcp-config".to_owned());
         if agent.is_some() {
-            args.extend(
-                ["--setting-sources=", "--tools=", "--strict-mcp-config"].map(str::to_owned),
-            );
+            args.extend(["--setting-sources=", "--tools="].map(str::to_owned));
         }
         if let Some(resume) = resume {
             args.push(format!("--resume={resume}"));

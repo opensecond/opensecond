@@ -5,6 +5,7 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { readServerAddress } from "./AddMcpServerDialog.tsx";
+import EmailAccountsPane from "../settings/EmailAccountsPane.tsx";
 import { ConnectionsPage } from "./ConnectionsPage.tsx";
 
 afterEach(cleanup);
@@ -196,7 +197,7 @@ describe("Connections · live server", () => {
   const jsonRes = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-  async function renderLivePage() {
+  async function renderLivePage(emailSettings = false, outlookScopes?: string) {
     const calls: Array<{ method: string; path: string; search: string; body?: unknown }> = [];
     let flowPolls = 0;
     let reauthPolls = 0;
@@ -320,6 +321,28 @@ describe("Connections · live server", () => {
         connected: false,
         connectionIds: [],
       },
+      ...(outlookScopes
+        ? [
+            {
+              id: "outlook",
+              title: "Outlook",
+              kind: "app",
+              category: "mail_calendar",
+              source: "library",
+              authModes: ["oauth"],
+              capabilities: ["read", "act"],
+              actionGroups: [
+                { id: "read", label: "Read mail and calendar", defaultPolicy: "allow" },
+                { id: "change", label: "Add and change events", defaultPolicy: "ask" },
+                { id: "send", label: "Send mail as you", defaultPolicy: "ask", fixedCore: true },
+              ],
+              tags: ["mail"],
+              starterPrompts: [],
+              connected: false,
+              connectionIds: [],
+            },
+          ]
+        : []),
     ];
 
     const fetchImpl = vi.fn<typeof fetch>((input, init) => {
@@ -540,7 +563,9 @@ describe("Connections · live server", () => {
             {
               flowId: "oauth-1",
               connectionId: "slack:main",
-              authorizeUrl: "https://slack.example.test/oauth",
+              authorizeUrl: outlookScopes
+                ? "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?scope=" + encodeURIComponent(outlookScopes)
+                : "https://slack.example.test/oauth",
               state: "pending",
               startedAt: "2026-12-20T10:00:00Z",
               expiresAt: "2026-12-20T10:10:00Z",
@@ -666,14 +691,134 @@ describe("Connections · live server", () => {
     render(
       <ThemeProvider>
         <ToastProvider>
-          <WorkspaceStoreProvider value={store}>
-            <ConnectionsPage />
-          </WorkspaceStoreProvider>
+          <WorkspaceStoreProvider value={store}>{emailSettings ? <EmailAccountsPane /> : <ConnectionsPage />}</WorkspaceStoreProvider>
         </ToastProvider>
       </ThemeProvider>,
     );
     return { store, calls };
   }
+
+  it("requests basic Outlook mail access by default and leaves custom credentials out when collapsed", async () => {
+    const { store, calls } = await renderLivePage(true, "User.Read Mail.ReadBasic");
+    fireEvent.click(await screen.findByText("Add Outlook"));
+    expect(screen.queryByText("Read mail and calendar")).toBeNull();
+    expect(screen.queryByText("Add and change events")).toBeNull();
+    fireEvent.click(screen.getByText("Use your own OAuth client"));
+    fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "unused-client" } });
+    fireEvent.click(screen.getByText("Hide custom OAuth client"));
+    fireEvent.click(screen.getByTestId("connect-continue"));
+    await screen.findByTestId("connect-step-sign-in");
+    expect(calls.find((c) => c.path === "/api/connections/oauth/start")?.body).toEqual({
+      connector: "outlook",
+      spaces: [1],
+      readBody: false,
+      calendar: "none",
+      send: false,
+      backgroundSync: false,
+    });
+    store.getState().dispose();
+  });
+
+  it("keeps optional Outlook permissions and client registration independent", async () => {
+    const { store, calls } = await renderLivePage(true, "User.Read Mail.Read Calendars.Read offline_access Mail.Send");
+    fireEvent.click(await screen.findByText("Add Outlook"));
+    fireEvent.click(screen.getByText("Read message bodies and attachments"));
+    fireEvent.click(screen.getByText("Allow background access"));
+    fireEvent.change(screen.getByLabelText("Calendar access"), { target: { value: "read" } });
+    expect(screen.queryByText("Add and change events")).toBeNull();
+    fireEvent.click(screen.getByText("Allow sending mail"));
+    fireEvent.click(screen.getByText("Use your own OAuth client"));
+    fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "my-client" } });
+    fireEvent.click(screen.getByTestId("connect-continue"));
+    await screen.findByTestId("connect-step-sign-in");
+    expect(calls.find((c) => c.path === "/api/connections/oauth/start")?.body).toMatchObject({
+      readBody: true,
+      calendar: "read",
+      send: true,
+      backgroundSync: true,
+      client: { clientId: "my-client" },
+    });
+    store.getState().dispose();
+  });
+
+  it.each(["Gmail", "Outlook"])("guides custom %s setup without starting authorization or losing input", async (provider) => {
+    const { store, calls } = await renderLivePage(true, "User.Read Mail.ReadBasic");
+    fireEvent.click(await screen.findByText("Add " + provider));
+    fireEvent.click(screen.getByText("Use your own OAuth client"));
+    fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "keep-me" } });
+    fireEvent.click(within(screen.getByTestId("custom-oauth-help")).getByRole("button", { name: provider + " setup guide" }));
+    const guide = within(await screen.findByTestId(provider.toLowerCase() + "-setup-guide"));
+    expect(guide.getByText(provider === "Gmail" ? "Open Gmail API library ↗" : "Open Microsoft Entra ↗")).toBeVisible();
+    fireEvent.click(guide.getByText("Next"));
+    if (provider === "Gmail") fireEvent.click(guide.getByText("Next"));
+    expect(await guide.findByText("https://box.example.test/api/connections/oauth/callback")).toBeVisible();
+    expect(guide.getByText("Copy redirect URI")).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByLabelText("Client ID")).toHaveValue("keep-me");
+    expect(calls.some((c) => c.path === "/api/connections/oauth/start")).toBe(false);
+    store.getState().dispose();
+  });
+
+  it("blocks unexpected Outlook calendar access from older servers", async () => {
+    const { store } = await renderLivePage(true, "User.Read Mail.Read Calendars.ReadWrite offline_access");
+    fireEvent.click(await screen.findByText("Add Outlook"));
+    fireEvent.click(screen.getByTestId("connect-continue"));
+    expect((await screen.findAllByText(/did not match your choices/)).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("connect-step-sign-in")).toBeNull();
+    store.getState().dispose();
+  });
+
+  it("keeps keyboard focus while typing an email label and restores it on Escape", async () => {
+    const { store } = await renderLivePage(true);
+    const opener = await screen.findByRole("button", { name: "Add Gmail" });
+    opener.focus();
+    fireEvent.click(opener);
+    const label = await screen.findByPlaceholderText("e.g. Work Gmail");
+    await waitFor(() => expect(screen.getByTestId("connect-flow").contains(document.activeElement)).toBe(true));
+    label.focus();
+    for (const value of ["W", "Wo", "Work"]) {
+      fireEvent.change(label, { target: { value } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(label).toHaveFocus();
+    }
+    fireEvent.keyDown(label, { key: "Escape" });
+    expect(opener).toHaveFocus();
+    store.getState().dispose();
+  });
+
+  it("manages a direct mailbox from Settings and opens the IMAP form without adding AI accounts", async () => {
+    const { store, calls } = await renderLivePage(true);
+    expect(await screen.findAllByText("alex@example.com")).toHaveLength(1);
+    expect(screen.queryByText("Add Codex")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Manage alex@example.com" }));
+    expect(await screen.findByTestId("connection-detail-back")).toHaveTextContent("Email accounts");
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/connections/gmail%3Awork")).toBe(true));
+    fireEvent.click(screen.getByTestId("connection-detail-back"));
+    fireEvent.click(screen.getByText("Add IMAP"));
+    expect(await screen.findByTestId("imap-username")).toBeInTheDocument();
+    store.getState().dispose();
+  });
+
+  it("walks from a Gmail alert through direct setup without starting another sign-in", async () => {
+    const { store, calls } = await renderLivePage();
+    const banner = await screen.findByTestId("connections-needs-banner");
+    fireEvent.click(within(banner).getByRole("button", { name: "Gmail setup guide" }));
+    const guide = within(await screen.findByTestId("gmail-setup-guide"));
+    expect(guide.getByText("Direct connection · Work Gmail")).toBeInTheDocument();
+    expect(guide.getByText(/Enable the Gmail API/)).toBeInTheDocument();
+    fireEvent.click(guide.getByRole("button", { name: "Next" }));
+    expect(guide.getByText(/Test users/)).toBeInTheDocument();
+    fireEvent.click(guide.getByRole("button", { name: "Next" }));
+    expect(await guide.findByText("https://box.example.test/api/connections/oauth/callback")).toBeInTheDocument();
+    fireEvent.click(guide.getByRole("button", { name: "Next" }));
+    expect(guide.getByText(/Client secret/)).toBeInTheDocument();
+    fireEvent.click(guide.getByRole("button", { name: "Back" }));
+    expect(guide.getByRole("button", { name: "Copy redirect URI" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("gmail-setup-guide")).toBeNull();
+    expect(calls.some((c) => c.method === "POST" && c.path.includes("/connections/"))).toBe(false);
+    store.getState().dispose();
+  });
 
   it("renders real KPIs, Space filters, Chrome discovery, ledger-ranked suggestions, and detail controls", async () => {
     const { store, calls } = await renderLivePage();
@@ -834,6 +979,10 @@ describe("Connections · live server", () => {
     // Live OAuth flow (Slack)
     fireEvent.click(screen.getByTestId("connections-cat-messaging"));
     fireEvent.click(screen.getByTestId("connection-row-slack"));
+    fireEvent.click(await screen.findByText("Use your own OAuth client"));
+    expect(screen.getByText("/api/connections/oauth/callback")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Hide custom OAuth client"));
+    expect(screen.queryByText("/api/connections/oauth/callback")).toBeNull();
     fireEvent.click(await screen.findByTestId("connect-continue"));
     expect(await screen.findByTestId("connect-step-connected", undefined, { timeout: 3500 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));

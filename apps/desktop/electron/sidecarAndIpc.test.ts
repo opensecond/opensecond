@@ -45,6 +45,12 @@ describe("RunnerSidecar paths, discovery, and lifecycle", () => {
     expect(databaseUrlFromPath("/home/example/a?b#c/opensecond.db")).toBe("sqlite:///home/example/a%3Fb%23c/opensecond.db");
   });
 
+  it("matches the Rust database URL encoder for Windows drive paths", () => {
+    expect(databaseUrlFromPath("C:\\Users\\Ada\\opensecond.db")).toBe("sqlite://C%3A%5CUsers%5CAda%5Copensecond.db");
+    expect(databaseUrlFromPath("d:\\René #1\\100%.db")).toBe("sqlite://d%3A%5CRen%C3%A9%20%231%5C100%25.db");
+    expect(databaseUrlFromPath("D:/folder/File.db")).toBe("sqlite://D%3A/folder/File.db");
+  });
+
   it("searches macOS bundle, beside exe, then OPENSECOND_SERVER_BIN", () => {
     const execs = new Set(["/opt/bin/opensecond-server"]);
     const found = findServerBinary({
@@ -131,6 +137,9 @@ describe("RunnerSidecar paths, discovery, and lifecycle", () => {
     };
 
     const paths = resolveRunnerPaths("linux", "/home/example", {});
+    // Exercise the Windows database argument independently of the host running Vitest.
+    paths.databasePath = "C:\\Users\\Ada\\opensecond.db";
+    const dbUrl = "sqlite://C%3A%5CUsers%5CAda%5Copensecond.db";
     files.set(paths.machineKeyPath, "key");
 
     const sidecar = new RunnerSidecar({
@@ -159,6 +168,10 @@ describe("RunnerSidecar paths, discovery, and lifecycle", () => {
 
     const paired = await sidecar.pairCode();
     expect(paired.code).toBe("MINT-9876");
+    const serve = spawnedCalls.find((args) => args[0] === "serve") ?? [];
+    expect(serve).toContain("--database-url");
+    expect(serve[serve.indexOf("--database-url") + 1]).toBe(dbUrl);
+    expect(syncCalls).toContainEqual(["pair", "--json", "--database-url", dbUrl]);
 
     sidecar.letGoOnQuit();
     expect(terminatedPids).toEqual([4242]);

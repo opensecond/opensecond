@@ -410,12 +410,17 @@ impl ConnectionHost for KernelConnectionHost {
         })
     }
 
-    fn gmail_error<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Option<String>> {
+    fn gmail_status<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Option<LegacyMailAccount>> {
         Box::pin(async move {
             let app = self
                 .app()
                 .filter(|app| app.plugins().is_plugin_enabled("messaging"))?;
-            app.messaging()?.gmail().state(account).await.error
+            let state = app.messaging()?.gmail().state(account).await;
+            Some(LegacyMailAccount {
+                email: state.email,
+                error: state.error,
+                ..Default::default()
+            })
         })
     }
 
@@ -1872,6 +1877,16 @@ fn to_port_storage_err(
 #[derive(Clone, Debug)]
 pub struct KernelConnectionsCorePort(pub ConnectionService);
 
+// The extension chooses the first eligible cloud calendar. A mail-only
+// Outlook account must not shadow another account with calendar access.
+fn calendar_allowed(stored: &StoredConnector, write: bool) -> bool {
+    stored.connector != "outlook"
+        || auth::ConnectorConfig::of(stored)
+            .scopes
+            .iter()
+            .any(|scope| scope == "Calendars.ReadWrite" || (!write && scope == "Calendars.Read"))
+}
+
 impl opensecond_plugin_connections::ConnectionsCorePort for KernelConnectionsCorePort {
     fn now(&self) -> Timestamp {
         self.0.now()
@@ -1963,7 +1978,12 @@ impl opensecond_plugin_connections::ConnectionsCorePort for KernelConnectionsCor
                 .storage
                 .connector_list()
                 .await
-                .map(|rows| rows.iter().map(to_port_connector).collect())
+                .map(|rows| {
+                    rows.iter()
+                        .filter(|stored| calendar_allowed(stored, false))
+                        .map(to_port_connector)
+                        .collect()
+                })
                 .map_err(to_port_storage_err)
         })
     }
@@ -2398,6 +2418,9 @@ impl ExternalConnectors for KernelExternalConnectors {
         days: u32,
     ) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
+            if !calendar_allowed(stored, false) {
+                return Err("Calendar access is off for this Outlook account.".into());
+            }
             let port_stored = to_port_connector(stored);
             self.0.calendar_upcoming(&port_stored, days).await
         })
@@ -2409,6 +2432,9 @@ impl ExternalConnectors for KernelExternalConnectors {
         event: &'a ExternalCalendarEvent,
     ) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
+            if !calendar_allowed(stored, true) {
+                return Err("Calendar editing is off for this Outlook account.".into());
+            }
             let port_stored = to_port_connector(stored);
             let mapped = opensecond_plugin_connections::NewEvent {
                 title: event.title.clone(),
@@ -2425,6 +2451,27 @@ impl ExternalConnectors for KernelExternalConnectors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outlook_calendar_requires_an_explicit_matching_grant() {
+        let mut stored = StoredConnector {
+            connector: "outlook".into(),
+            ..StoredConnector::default()
+        };
+        for (scope, read, write) in [
+            ("Mail.ReadBasic", false, false),
+            ("Calendars.Read", true, false),
+            ("Calendars.ReadWrite", true, true),
+        ] {
+            stored.config = serde_json::json!({"scopes": [scope]}).to_string();
+            assert_eq!(calendar_allowed(&stored, false), read);
+            assert_eq!(calendar_allowed(&stored, true), write);
+        }
+        stored.config = "invalid".into();
+        assert!(!calendar_allowed(&stored, false));
+        stored.connector = "google-calendar".into();
+        assert!(calendar_allowed(&stored, true));
+    }
 
     #[test]
     fn every_gated_tool_is_a_tool_the_sessions_get() {

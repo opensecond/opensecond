@@ -9,6 +9,7 @@ import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx
 import { AppTile } from "./AppsBrowse.tsx";
 import { W7_ACCOUNTS } from "./appsW7Demo.ts";
 import { markForConnector } from "./connectorMarks.ts";
+import { GmailGuideButton } from "./GmailSetupGuide.tsx";
 import "./apps7.css";
 
 /** One account of an app, as the Accounts page lists it. */
@@ -242,6 +243,7 @@ export function AppAccountsPage() {
                 <h1 className="text-lead font-semibold tracking-[-0.015em]">{mailTitle}</h1>
                 <p className="text-meta text-[var(--eh-text-muted)]">One connection, its own rules for each account</p>
               </div>
+              {connector === "gmail" && <GmailGuideButton />}
               <WarmButton size="sm" icon={<Icon name="plus" aria-hidden="true" className="h-3.5 w-3.5" />} onClick={addAccount}>
                 Add an account
               </WarmButton>

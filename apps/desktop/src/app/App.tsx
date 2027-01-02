@@ -533,7 +533,10 @@ function AppInner({ startup }: { startup: StartupParams }) {
   }, [bridge, onboardingOwnsChrome, platform.isElectron, platform.platform]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--eh-bg)] text-[var(--eh-text)]">
+    <div
+      data-windows-overlay={platform.isElectron && platform.platform === "win32" ? "" : undefined}
+      className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--eh-bg)] text-[var(--eh-text)]"
+    >
       {isStandaloneRoute && !onboardingOwnsChrome && (
         <TitleBar
           route={topRoute}

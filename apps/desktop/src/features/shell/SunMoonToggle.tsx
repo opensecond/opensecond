@@ -25,7 +25,7 @@ export function SunMoonToggle({ className }: { className?: string }) {
         fireAndForget(store.getState().syncThemeToServer({ appearance: next }));
       }}
       className={cn(
-        "relative inline-grid h-9 w-16 shrink-0 grid-cols-2 items-center justify-items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-sidebar-bg)] px-[3px] text-[var(--eh-text-muted)] transition-colors duration-150",
+        "eh-theme-toggle relative inline-grid h-9 w-16 shrink-0 grid-cols-2 items-center justify-items-center rounded-full border border-[var(--eh-border)] bg-[var(--eh-sidebar-bg)] px-[3px] text-[var(--eh-text-muted)] transition-colors duration-150",
         "hover:border-[var(--eh-border-heavy)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]",
         className,
       )}
