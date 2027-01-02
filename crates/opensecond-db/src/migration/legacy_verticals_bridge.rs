@@ -55,6 +55,28 @@ pub(crate) const THEME_MIGRATED_KEY: &str = "plugin:theme:legacy_migrated";
 /// Setting key recorded once all 9 legacy Core agent/delegation/scope-roster tables have been
 /// copied into `plugin_agents_*`.
 pub(crate) const AGENTS_MIGRATED_KEY: &str = "plugin:agents:legacy_migrated";
+/// Setting key recorded once all 13 legacy proactive plugin tables (`wake`, `focus`, `perceive`,
+/// `routines`, `briefings`, `dark`) have been losslessly archived into
+/// `plugin_proactive_legacy_archive`.
+pub(crate) const PROACTIVE_MIGRATED_KEY: &str = "plugin:proactive:legacy_migrated";
+
+/// Canonical list of all 13 legacy proactive plugin tables copied losslessly into
+/// `plugin_proactive_legacy_archive`.
+pub(crate) const LEGACY_PROACTIVE_SOURCE_TABLES: &[&str] = &[
+    "plugin_wake_receipts",
+    "plugin_focus_candidate_meta",
+    "plugin_focus_events",
+    "plugin_focus_signals",
+    "plugin_focus_snapshots",
+    "plugin_perceive_decisions",
+    "plugin_perceive_snapshots",
+    "plugin_routines_kv",
+    "plugin_routines_runs",
+    "plugin_briefings_preps",
+    "plugin_briefings_runs",
+    "plugin_briefings_signals",
+    "plugin_dark_policy_revisions",
+];
 
 /// Summary returned by [`crate::Database::migrate_legacy_verticals_to_plugin_tables`] and
 /// [`crate::Database::migrate_legacy_provisioning_settings`].
@@ -853,8 +875,83 @@ pub(crate) async fn migrate_legacy_verticals_to_plugin_tables(
     record_outcome(&mut report, "memory", migrate_memory(conn).await?);
     record_outcome(&mut report, "theme", migrate_theme(conn).await?);
     record_outcome(&mut report, "agents", migrate_legacy_agents(conn).await?);
+    record_outcome(
+        &mut report,
+        "proactive",
+        migrate_legacy_proactive(conn).await?,
+    );
 
     Ok(report)
+}
+
+/// Losslessly copies 100% of rows from any existing legacy proactive plugin tables (`wake`,
+/// `focus`, `perceive`, `routines`, `briefings`, `dark`) into `plugin_proactive_legacy_archive`
+/// inside an atomic `BEGIN IMMEDIATE` transaction guarded by `plugin:proactive:legacy_migrated`.
+async fn migrate_legacy_proactive(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, PROACTIVE_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    if !table_exists(conn, "plugin_proactive_legacy_archive").await? {
+        return Ok(VerticalOutcome::TablesAbsent);
+    }
+
+    let tx = begin_write(conn).await?;
+    if is_marked_migrated(&tx, PROACTIVE_MIGRATED_KEY).await? {
+        tx.commit().await?;
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+
+    let now_secs = jiff::Timestamp::now().as_second();
+    let mut total_copied: u64 = 0;
+
+    for &source_table in LEGACY_PROACTIVE_SOURCE_TABLES {
+        if !table_exists(&tx, source_table).await? {
+            continue;
+        }
+        // Inspect column names dynamically via PRAGMA table_info so every column is archived
+        // losslessly into a JSON object without hardcoding per-table schemas.
+        let pragma_sql = format!("PRAGMA table_info(\"{source_table}\")");
+        let col_rows = tx
+            .query_all_raw(Statement::from_string(DbBackend::Sqlite, pragma_sql))
+            .await?;
+        let mut cols: Vec<String> = Vec::with_capacity(col_rows.len());
+        for row in col_rows {
+            if let Ok(name) = row.try_get::<String>("", "name") {
+                cols.push(name);
+            }
+        }
+        if cols.is_empty() {
+            continue;
+        }
+
+        let json_args: String = cols
+            .iter()
+            .map(|c| {
+                let escaped_lit = c.replace('\'', "''");
+                let escaped_id = c.replace('"', "\"\"");
+                format!("'{escaped_lit}', \"{escaped_id}\"")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let insert_sql = format!(
+            "INSERT OR IGNORE INTO plugin_proactive_legacy_archive (source_table, row_key, row_json, migrated_at)
+             SELECT ?, CAST(rowid AS TEXT), json_object({json_args}), ?
+             FROM \"{source_table}\""
+        );
+        let res = tx
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                insert_sql,
+                vec![source_table.into(), now_secs.into()],
+            ))
+            .await?;
+        total_copied = total_copied.saturating_add(res.rows_affected());
+    }
+
+    stamp_migrated(&tx, PROACTIVE_MIGRATED_KEY).await?;
+    tx.commit().await?;
+    Ok(VerticalOutcome::Migrated(total_copied))
 }
 
 /// Copies legacy Core `provisioningRuns` and `cloudVms` settings into `plugin:provisioning:*`
@@ -1277,6 +1374,7 @@ mod tests {
                 "memory",
                 "theme",
                 "agents",
+                "proactive",
             ]
         );
 
@@ -1462,7 +1560,7 @@ mod tests {
             ]
         );
         assert_eq!(first.already_migrated_plugins, Vec::<String>::new());
-        assert_eq!(first.absent_plugins, Vec::<String>::new());
+        assert_eq!(first.absent_plugins, vec!["proactive"]);
         // Wave 1: notes (3) + calendar (6) + health (8) + family (2) + routines (3) = 22
         // Wave 2/3 table-backed:
         //   hands: 1 chrome_device + 2 settings = 3
@@ -1751,7 +1849,7 @@ mod tests {
             .unwrap();
         assert_eq!(second.rows_copied, 0);
         assert_eq!(second.migrated_plugins, Vec::<String>::new());
-        assert_eq!(second.absent_plugins, Vec::<String>::new());
+        assert_eq!(second.absent_plugins, vec!["proactive"]);
         assert_eq!(
             second.already_migrated_plugins,
             vec![
@@ -1823,6 +1921,7 @@ mod tests {
                 "memory",
                 "theme",
                 "agents",
+                "proactive",
             ]
         );
         assert_eq!(first.rows_copied, 1);
@@ -1869,6 +1968,7 @@ mod tests {
                 "lab",
                 "memory",
                 "agents",
+                "proactive",
             ]
         );
         assert_eq!(second.rows_copied, 3);

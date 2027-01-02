@@ -40,7 +40,6 @@ use crate::services::room_notifications::prefs_to_api;
 use crate::services::runners::RunnerService;
 use crate::services::settings_build::BuildService;
 use crate::services::threads::{ThreadError, ThreadService};
-use crate::services::wake::WakeService;
 
 /// Characters of a room's last message shown in the switcher.
 const LAST_LENGTH: usize = 120;
@@ -106,8 +105,8 @@ pub struct Sections {
     pub builds: BuildService,
     /// `threads`, `followed` and `t3Running`: the coding-thread app's threads.
     pub threads: ThreadService,
-    /// `on`, `pending`, `checkins` and `watches`: the wake rule.
-    pub wake: WakeService,
+    /// `pending`: waiting room events count.
+    pub events: opensecond_db::EventStore,
     /// `did`: the activity log.
     pub log: LogStore,
     /// `awareness`: how fresh each source is.
@@ -580,8 +579,8 @@ impl StateService {
             self.sections.runners.state_and_my_sessions(),
             async {
                 tokio::join!(
-                    self.sections.wake.is_on(),
-                    self.sections.wake.pending(),
+                    async { Ok::<bool, DbError>(true) },
+                    self.sections.events.count_waiting(),
                     async { Vec::<api::runner::agents::AgentNow>::new() },
                     async {
                         match &self.sections.theme {
@@ -596,8 +595,8 @@ impl StateService {
                     self.auth_info(),
                     self.push_ready(),
                     self.sections.builds.latest(),
-                    self.sections.wake.checkins(),
-                    self.sections.wake.watches(),
+                    async { Ok::<Vec<api::wake::Checkin>, DbError>(Vec::new()) },
+                    async { Ok::<Vec<api::wake::Watch>, DbError>(Vec::new()) },
                     self.did(labelled_at),
                     async {
                         if slim {

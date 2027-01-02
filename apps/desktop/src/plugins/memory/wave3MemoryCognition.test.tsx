@@ -1,22 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type OpenSecondApiClient } from "@/api/client.ts";
-import type { MemorySummaryResponse, PerceiveSummaryResponse, PluginDescriptor, WakeSummaryResponse } from "@/api/types.ts";
+import type { OpenSecondApiClient } from "@/api/client.ts";
+import type { MemorySummaryResponse, PluginDescriptor } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { SettingsAboutYouPane } from "@/features/settings/SettingsPrivacyUpdatesShortcutsPanes.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { resetMemorySummaryCache } from "@/plugins/memory/memorySummaryCache.ts";
-import { resetPerceiveSummaryCache } from "@/plugins/perceive/PerceiveSettingsPanel.tsx";
 import { clearPluginSlotRegistry } from "@/plugins/registry.ts";
-import WakeSettingsPanel from "@/plugins/wake/WakeSettingsPanel.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 
 beforeEach(() => {
   clearPluginSlotRegistry();
   resetMemorySummaryCache();
-  resetPerceiveSummaryCache();
   resetDesktopKernelForTests();
 });
 
@@ -24,7 +21,6 @@ afterEach(() => {
   cleanup();
   clearPluginSlotRegistry();
   resetMemorySummaryCache();
-  resetPerceiveSummaryCache();
   resetDesktopKernelForTests();
 });
 
@@ -55,14 +51,6 @@ const MEMORY_PLUGIN: PluginDescriptor = {
   routePrefix: "/api/plugins/memory",
   settingsSchema: null,
   health: { status: "healthy", message: "ok", consecutiveFailures: 0, totalFailures: 0 },
-};
-
-const PERCEIVE_PLUGIN: PluginDescriptor = {
-  ...MEMORY_PLUGIN,
-  id: "perceive",
-  name: "Perceive",
-  uiSlots: [{ slot: "settings.panel", slotId: "perceive-settings", title: "Perceive", priority: 55 }],
-  routePrefix: "/api/plugins/perceive",
 };
 
 const MEMORY_SUMMARY: MemorySummaryResponse = {
@@ -134,100 +122,7 @@ const MEMORY_SUMMARY: MemorySummaryResponse = {
   recentObservations: [],
 };
 
-const PERCEIVE_SUMMARY: PerceiveSummaryResponse = {
-  pluginId: "perceive",
-  config: {
-    backend: "local_llama_cpp",
-    injectTurnContext: true,
-    observeTurns: true,
-    modelId: "perceive-1.7b",
-    modelVersion: "v2",
-    inferenceTimeoutMs: 2500,
-    maxContextTokens: 240,
-  },
-  backend: { kind: "local_llama_cpp", label: "Local llama-server", configured: true, reachable: true, detail: "ok" },
-  calibration: {
-    loaded: true,
-    source: "calibration.json",
-    tauLow: 0.35,
-    tauHigh: 0.88,
-    targetRiskAlpha: 0.05,
-    calibrationN: 512,
-    plattSlope: 4.1,
-    plattIntercept: -1.2,
-    plattL2Reg: 0.01,
-    minMutationMargin: 0.2,
-    confidenceFeature: "decision_composite",
-    onlineUpdates: 2,
-  },
-  artifact: {
-    weightsBundled: false,
-    recommendedModelId: "perceive-1.7b",
-    recommendedModelVersion: "v2",
-    recommendedQuantizations: ["Q4_K_M"],
-    verified: true,
-    manifestLoaded: true,
-    manifestVersion: "v2",
-  },
-  grounding: { active: true, consumers: ["memory"], packetsEmitted: 10, packetsDelivered: 10 },
-  telemetry: {
-    totalDecisions: 5,
-    acceptedLocal: 4,
-    escalated: 1,
-    abstained: 0,
-    mutatedClaims: 2,
-    quarantinedClaims: 0,
-    saturationWarnings: 0,
-    backendFailures: 0,
-    feedbackUpdates: 2,
-  },
-  storedDecisionsCount: 5,
-};
-
-const WAKE_SUMMARY: WakeSummaryResponse = {
-  config: {
-    mode: "active",
-    baseCost: 1.5,
-    quietHoursPenalty: 4.0,
-    askEnabled: true,
-    askEffort: 1,
-    actGain: 5,
-    wrongActCost: 2,
-    missCost: 4,
-    askMinStakes: 1,
-    actThreshold: 0.85,
-    askThreshold: 0.11,
-    forgetting: true,
-    forgettingHalfLifeSecs: 604800,
-    cusumThreshold: 4.5,
-    alwaysWakeKinds: ["direct_message"],
-    digestAfterSecs: 3600,
-    minFitSamples: 20,
-  },
-  days: 7,
-  receipts: 25,
-  score: {
-    joined: 25,
-    replied: 12,
-    worked: 2,
-    wouldWake: 10,
-    wouldAsk: 3,
-    wouldDefer: 7,
-    wouldDrop: 5,
-    appliedAsk: 3,
-    askReplied: 2,
-    askNoReply: 1,
-    trueWakes: 9,
-    wastedWakes: 1,
-    missed: 2,
-    saved: 13,
-    precision: 0.9,
-    recall: 0.82,
-  },
-  sources: [],
-};
-
-describe("Wave 3 Memory Cognition, ConceptGraph, FSRS-5, Perceive & Wake UI", () => {
+describe("Wave 3 Memory Cognition, ConceptGraph & FSRS-5 UI", () => {
   it("filters sidebar cues by active Space and shows conflict/FSRS-5 due badges", async () => {
     const mockClient = { getMemorySummary: vi.fn().mockResolvedValue(MEMORY_SUMMARY) } as unknown as OpenSecondApiClient;
     const store = createWorkspaceStore({ demoMode: null });
@@ -400,88 +295,6 @@ describe("Wave 3 Memory Cognition, ConceptGraph, FSRS-5, Perceive & Wake UI", ()
     fireEvent.click(within(item).getByRole("button", { name: "Good" }));
     await waitFor(() => expect(reviewMemoryRetention).toHaveBeenCalledWith("fact:prefs/editor", { outcome: "good" }));
     expect(await within(item).findByText(/Next 12\.4d/)).toBeInTheDocument();
-  });
-
-  it("renders Perceive chat grounding status, backend probe, and calibration reload errors cleanly", async () => {
-    const mockClient = {
-      getPerceivePluginSummary: vi.fn().mockResolvedValue(PERCEIVE_SUMMARY),
-      updatePerceivePluginConfig: vi.fn().mockResolvedValue(PERCEIVE_SUMMARY.config),
-      probePerceivePlugin: vi.fn().mockResolvedValue({
-        backend: { ...PERCEIVE_SUMMARY.backend, latencyMs: 12.4 },
-        calibrationLoaded: true,
-        artifactVerified: true,
-        groundingActive: true,
-        checkedAt: 1,
-      }),
-      reloadPerceiveCalibration: vi.fn().mockRejectedValue(new Error("SHA-256 mismatch")),
-    } as unknown as OpenSecondApiClient;
-
-    const store = createWorkspaceStore({ demoMode: null });
-    store.setState({ connectionMode: "live", plugins: [PERCEIVE_PLUGIN], pluginsLoaded: true, getClient: () => mockClient });
-    wrap(<PluginSlot slot="settings.panel" />, store);
-
-    expect(await screen.findByTestId("perceive-grounding-status")).toHaveTextContent("Chat grounding: Active");
-    fireEvent.click(screen.getByTestId("perceive-probe-btn"));
-    expect(await screen.findByTestId("perceive-probe-result")).toHaveTextContent("12.4 ms");
-
-    fireEvent.click(screen.getByTestId("perceive-reload-calibration-btn"));
-    fireEvent.click(screen.getByRole("button", { name: "Verify & reload" }));
-    expect(await screen.findByTestId("perceive-action-error")).toHaveTextContent("SHA-256 mismatch");
-  });
-
-  it("renders Wake Active controls, switches mode, and handles fit/apply 422 cleanly", async () => {
-    const updateWakeConfig = vi.fn().mockResolvedValue({ ...WAKE_SUMMARY.config, mode: "shadow" });
-    const applyWakeFit = vi
-      .fn()
-      .mockRejectedValueOnce(new ApiError(422, "Need at least 20 labelled samples"))
-      .mockResolvedValueOnce({
-        applied: true,
-        days: 7,
-        samples: 25,
-        minSamples: 20,
-        previousBaseCost: 1.5,
-        previousQuietHoursPenalty: 4.0,
-        currentLoss: 10,
-        fittedLoss: 8,
-        config: { ...WAKE_SUMMARY.config, baseCost: 2.2 },
-      });
-    const mockClient = {
-      getWakeSummary: vi.fn().mockResolvedValue(WAKE_SUMMARY),
-      updateWakeConfig,
-      getWakeFit: vi.fn().mockResolvedValue({
-        days: 7,
-        samples: 25,
-        minSamples: 20,
-        daytimeSamples: 20,
-        quietSamples: 5,
-        canApply: true,
-        currentBaseCost: 1.5,
-        currentQuietHoursPenalty: 4.0,
-        baseCost: 2.2,
-        current: { trueWakes: 9, wastedWakes: 1, missed: 2, saved: 13 },
-        fitted: { trueWakes: 9, wastedWakes: 0, missed: 2, saved: 14 },
-        wakeAll: { trueWakes: 11, wastedWakes: 14, missed: 0, saved: 0 },
-        random: { precision: 0.4, recall: 0.4, expectedLoss: 12 },
-        currentLoss: 10,
-        fittedLoss: 8,
-      }),
-      applyWakeFit,
-      getWakeReceipts: vi.fn().mockResolvedValue({ receipts: [] }),
-    } as unknown as OpenSecondApiClient;
-
-    const store = createWorkspaceStore({ demoMode: null });
-    store.setState({ connectionMode: "live", getClient: () => mockClient });
-    wrap(<WakeSettingsPanel />, store);
-
-    await screen.findByTestId("wake-settings-panel");
-    fireEvent.click(within(screen.getByTestId("wake-mode-control")).getByRole("radio", { name: "Shadow" }));
-    await waitFor(() => expect(updateWakeConfig).toHaveBeenCalledWith({ mode: "shadow" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Check fit" }));
-    fireEvent.click(await screen.findByTestId("wake-fit-apply-btn"));
-    expect(await screen.findByTestId("wake-fit-error")).toHaveTextContent("Need at least 20 labelled samples");
-    fireEvent.click(screen.getByTestId("wake-fit-apply-btn"));
-    await waitFor(() => expect(applyWakeFit).toHaveBeenCalledTimes(2));
   });
 
   it("filters facts by Space and renders grounding, superseded, and FSRS-5 badges in SettingsAboutYouPane", async () => {

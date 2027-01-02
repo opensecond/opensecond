@@ -92,25 +92,23 @@ const REQUIRED_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./store", 
 const API_ONLY_EXT_PACKAGES = ["ext-screen"] as const;
 const API_ONLY_EXT_EXPORTS = [".", "./manifest", "./api"] as const;
 
+const NO_STORE_EXT_PACKAGES = ["ext-proactive"] as const;
+const NO_STORE_EXT_EXPORTS = [".", "./manifest", "./api", "./model", "./plugin"] as const;
+
 const DECLARATIVE_VIEW_EXT_PACKAGES = [
-  "ext-briefings",
   "ext-calendar",
   "ext-compact",
   "ext-connectors",
-  "ext-dark",
   "ext-health",
   "ext-memory",
   "ext-onboarding",
-  "ext-perceive",
-  "ext-routines",
   "ext-tasks",
   "ext-theme",
-  "ext-wake",
 ] as const;
 
-const RICH_EXT_PACKAGES = ["browser", "calendar", "cloud-vm", "diary", "focus", "memory", "ops", "tasks"] as const;
+const RICH_EXT_PACKAGES = ["browser", "calendar", "cloud-vm", "diary", "memory", "ops", "proactive", "tasks"] as const;
 
-const MOBILE_UI_EXT_PACKAGES = ["browser", "cloud-vm", "diary", "focus", "ops", "tasks"] as const;
+const MOBILE_UI_EXT_PACKAGES = ["browser", "cloud-vm", "diary", "ops", "proactive", "tasks"] as const;
 
 const CLIENT_API_ENDPOINT_SUBPATHS = [
   { subpath: "./endpoints", expectedTarget: "./src/endpoints/index.ts" },
@@ -885,46 +883,36 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
     expect(desktopRuntimeExt).toEqual([]);
 
     const expectedDesktop = [
-      "briefings",
       "browser",
       "calendar",
       "cloud-vm",
       "compact",
       "connectors",
-      "dark",
       "diary",
-      "focus",
       "health",
       "memory",
       "onboarding",
       "ops",
-      "perceive",
-      "routines",
+      "proactive",
       "screen",
       "tasks",
       "theme",
-      "wake",
     ] as const;
     const expectedMobile = [
-      "briefings",
       "browser",
       "calendar",
       "cloud-vm",
       "compact",
       "connectors",
-      "dark",
       "diary",
-      "focus",
       "health",
       "memory",
       "onboarding",
       "ops",
-      "perceive",
-      "routines",
+      "proactive",
       "screen",
       "tasks",
       "theme",
-      "wake",
     ] as const;
     const pinRe = /^github:opensecond\/extensions#([0-9a-f]{40})&path:extensions\/([a-z0-9-]+)\/client$/;
     const seenShas = new Set<string>();
@@ -953,9 +941,11 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       };
       const requiredExports = (API_ONLY_EXT_PACKAGES as readonly string[]).includes(`ext-${name}`)
         ? [...API_ONLY_EXT_EXPORTS]
-        : (DECLARATIVE_VIEW_EXT_PACKAGES as readonly string[]).includes(`ext-${name}`)
-          ? [...REQUIRED_EXT_EXPORTS, "./view"]
-          : [...REQUIRED_EXT_EXPORTS];
+        : (NO_STORE_EXT_PACKAGES as readonly string[]).includes(`ext-${name}`)
+          ? [...NO_STORE_EXT_EXPORTS]
+          : (DECLARATIVE_VIEW_EXT_PACKAGES as readonly string[]).includes(`ext-${name}`)
+            ? [...REQUIRED_EXT_EXPORTS, "./view"]
+            : [...REQUIRED_EXT_EXPORTS];
 
       for (const subpath of requiredExports) {
         const entry = installedPkg.exports?.[subpath];

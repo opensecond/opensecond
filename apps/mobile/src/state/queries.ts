@@ -22,7 +22,6 @@ import {
   type CloudVmSleepRequest,
   type CloudVmWakeRequest,
   type FailoverHistoryQuery,
-  type FocusConfigUpdate,
   type PinMessageReply,
   type PinnedMessage,
   type PickerChange,
@@ -543,37 +542,18 @@ export function useAgentProvider(enabled = true) {
   return useQuery({ queryKey: queryKeys.agentProvider, queryFn: ({ signal }) => api.agentProvider.provider(signal), enabled });
 }
 
-/** Whether Focus is on, and how it stands (`GET /api/plugins/focus/config`). */
-export function useFocusConfig(enabled = true) {
-  return useQuery({ queryKey: queryKeys.focusConfig, queryFn: ({ signal }) => api.focus.config(signal), enabled });
-}
-
-/** Turns Focus on or off; the answer is how it stands after. */
-export function useSetFocusConfig() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (update: FocusConfigUpdate) => api.focus.setConfig(update),
-    onSuccess: (config) => client.setQueryData(queryKeys.focusConfig, config),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.focusConfig }),
-  });
-}
-
 /** How the built-in services run (`GET /api/settings/builtin-ai`). */
 export function useBuiltinAi(enabled = true) {
   return useQuery({ queryKey: queryKeys.builtinAi, queryFn: ({ signal }) => api.settings.builtinAi(signal), enabled });
 }
 
-/** Saves how the built-in services run; Focus's status follows it, so it is read again too. */
+/** Saves how the built-in services run. */
 export function useSetBuiltinAi() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (update: BuiltinAiUpdate) => api.settings.setBuiltinAi(update),
     onSuccess: (view) => client.setQueryData(queryKeys.builtinAi, view),
-    onSettled: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.builtinAi }),
-        client.invalidateQueries({ queryKey: queryKeys.focusConfig }),
-      ]),
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.builtinAi }),
   });
 }
 

@@ -351,9 +351,6 @@ fn the_document_lists_the_slice_s_routes() {
         ("GET", paths::CHROME_PAIR_STATUS),
         ("GET", paths::CHROME_EXTENSION_ZIP),
         ("GET", paths::CHROME_EXTENSION_ZIPS[1]),
-        ("GET", "/api/dark"),
-        ("POST", "/api/dark"),
-        ("DELETE", "/api/dark"),
         ("GET", opensecond_api::connect::PROBE),
         ("POST", opensecond_api::connect::LINK_STATEMENT),
         ("GET", "/api/agents"),
@@ -403,19 +400,24 @@ fn the_document_lists_the_slice_s_routes() {
         ("GET", "/api/plugins/runtime"),
         ("POST", "/api/plugins/runtime/reload"),
         ("GET", "/api/plugins/runtime/{id}/view"),
-        ("GET", "/api/plugins/briefings/summary"),
-        ("GET", "/api/plugins/briefings/runs"),
-        ("POST", "/api/plugins/briefings/config"),
-        ("POST", "/api/plugins/briefings/digests"),
-        ("POST", "/api/plugins/briefings/preps"),
-        ("GET", "/api/plugins/focus/state"),
-        ("GET", "/api/plugins/focus/summary"),
-        ("POST", "/api/plugins/focus/frames"),
-        ("POST", "/api/plugins/focus/steps"),
-        ("POST", "/api/plugins/focus/edges"),
-        ("POST", "/api/plugins/focus/rooms/{id}/sweep"),
-        ("GET", "/api/plugins/focus/config"),
-        ("PUT", "/api/plugins/focus/config"),
+        ("GET", "/api/plugins/proactive/status"),
+        ("POST", "/api/plugins/proactive/toggle"),
+        ("GET", "/api/plugins/proactive/watches"),
+        ("POST", "/api/plugins/proactive/watches"),
+        ("DELETE", "/api/plugins/proactive/watches/{id}"),
+        ("GET", "/api/plugins/proactive/routines"),
+        ("POST", "/api/plugins/proactive/routines"),
+        ("DELETE", "/api/plugins/proactive/routines/{id}"),
+        ("GET", "/api/plugins/proactive/focus"),
+        ("PUT", "/api/plugins/proactive/focus"),
+        ("GET", "/api/plugins/proactive/dark"),
+        ("PUT", "/api/plugins/proactive/dark"),
+        ("GET", "/api/plugins/proactive/briefings"),
+        ("POST", "/api/plugins/proactive/briefings/compose"),
+        ("GET", "/api/plugins/proactive/timeline"),
+        ("POST", "/api/plugins/proactive/feedback"),
+        ("POST", "/api/plugins/proactive/signals"),
+        ("POST", "/api/plugins/proactive/tick"),
         ("GET", "/api/plugins/memory/summary"),
         ("GET", "/api/plugins/memory/profile"),
         ("POST", "/api/plugins/memory/search"),
@@ -434,17 +436,6 @@ fn the_document_lists_the_slice_s_routes() {
         ("GET", "/api/plugins/health/days"),
         ("GET", "/api/plugins/health/screentime"),
         ("GET", "/api/plugins/health/sync-log"),
-        ("GET", "/api/plugins/dark/summary"),
-        ("POST", "/api/plugins/dark/config"),
-        ("GET", "/api/plugins/dark/revisions"),
-        ("GET", "/api/plugins/perceive/summary"),
-        ("POST", "/api/plugins/perceive/config"),
-        ("GET", "/api/plugins/perceive/decisions"),
-        ("POST", "/api/plugins/perceive/analyze"),
-        ("POST", "/api/plugins/perceive/feedback"),
-        ("GET", "/api/plugins/perceive/grammar"),
-        ("GET", "/api/plugins/perceive/probe"),
-        ("POST", "/api/plugins/perceive/calibration/reload"),
         ("GET", "/api/plugins/jisr/status"),
         ("POST", "/api/plugins/jisr/config"),
         ("GET", "/api/plugins/jisr/connectors"),
@@ -457,11 +448,6 @@ fn the_document_lists_the_slice_s_routes() {
         ("GET", "/api/plugins/beliefs/receipts"),
         ("POST", "/api/plugins/beliefs/sweep"),
         ("POST", "/api/plugins/beliefs/config"),
-        ("GET", "/api/plugins/wake/summary"),
-        ("GET", "/api/plugins/wake/receipts"),
-        ("GET", "/api/plugins/wake/fit"),
-        ("POST", "/api/plugins/wake/fit/apply"),
-        ("POST", "/api/plugins/wake/config"),
         ("GET", "/api/plugins/compact/summary"),
         ("POST", "/api/plugins/compact/config"),
         ("GET", "/api/plugins/compact/stats"),
@@ -517,6 +503,13 @@ fn the_document_lists_the_slice_s_routes() {
 #[tokio::test]
 async fn the_router_serves_exactly_the_documented_routes() {
     let app = TestApp::new().await;
+    // Enable opt-in built-in plugins (default-off proactive engine) so every documented
+    // route is mounted and verified against the live router.
+    app.state
+        .plugins()
+        .set_plugin_enabled("proactive", true)
+        .await
+        .unwrap();
     for (method, path) in documented() {
         let request = Request::builder()
             .method(Method::from_bytes(method.as_bytes()).unwrap())

@@ -511,7 +511,7 @@ async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool
         "task_work",
         "tasks",
     ];
-    const KEPT_EAGER: [&str; 22] = [
+    const KEPT_EAGER: [&str; 19] = [
         "thread_open",
         "thread_reply",
         "thread_ask",
@@ -528,9 +528,6 @@ async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool
         "thread_start",
         "thread_send",
         "follow",
-        "watch",
-        "watch_note",
-        "stop_watch",
         "send_file",
         "machines",
         "assistant_account",

@@ -32,7 +32,6 @@ use opensecond_api::connections::{
 };
 use opensecond_api::providers::ProviderPatch;
 pub use opensecond_connector_core::ConnectionMeta;
-use opensecond_core::briefs;
 use opensecond_core::memory::external::ExternalMemorySettings;
 use opensecond_core::scope::ScopeMeta;
 use opensecond_core::space::Space;
@@ -55,7 +54,7 @@ pub use self::service::{
     Admission, ConnectionDeps, ConnectionError, ConnectionParts, ConnectionService, Pass,
     SpaceError,
 };
-use opensecond_plugin_sdk::{Capability, SkippedSource};
+use opensecond_plugin_sdk::SkippedSource;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -472,21 +471,11 @@ impl ConnectionHost for KernelConnectionHost {
     }
 
     fn has_morning_brief_routine(&self) -> BoxFuture<'_, Result<bool, String>> {
-        Box::pin(async move {
-            let Some(routines) = self.app().and_then(|app| app.routines().cloned()) else {
-                return Ok(false);
-            };
-            let list = routines.routines().await.map_err(|e| e.to_string())?;
-            Ok(list.iter().any(|r| briefs::is_morning_brief(&r.what)))
-        })
+        Box::pin(async { Ok(false) })
     }
 
     fn briefings_reads_calendar(&self) -> bool {
-        let Some(app) = self.app() else {
-            return false;
-        };
-        app.plugins()
-            .has_enabled_capability("briefings", Capability::ReadCalendar)
+        false
     }
 
     fn task_status(&self, id: TaskId) -> BoxFuture<'_, Option<Status>> {

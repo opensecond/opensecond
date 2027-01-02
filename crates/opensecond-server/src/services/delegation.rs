@@ -137,7 +137,6 @@ pub struct DelegationService {
     events: KernelEventPublisher,
     clock: Arc<dyn Clock>,
     random: Arc<dyn RandomSource>,
-    wake: std::sync::OnceLock<crate::services::wake::WakeService>,
 }
 
 impl DelegationService {
@@ -168,21 +167,6 @@ impl DelegationService {
             events,
             clock,
             random,
-            wake: std::sync::OnceLock::new(),
-        }
-    }
-
-    /// Binds [`WakeService`](crate::services::wake::WakeService) after construction so delegated
-    /// child rooms wake their assignees immediately.
-    pub fn use_wake(&self, wake: crate::services::wake::WakeService) {
-        drop(self.wake.set(wake));
-    }
-
-    async fn wake_claimed_child(&self, thread_id: RoomId, _task_id: Option<i64>) {
-        if let Some(wake) = self.wake.get()
-            && let Err(err) = wake.nudge(thread_id).await
-        {
-            tracing::warn!(%err, room = %thread_id, "failed waking delegated child room");
         }
     }
 
@@ -496,16 +480,6 @@ impl DelegationService {
             .try_claim_next_queued(agent_id, self.clock.now())
             .await
             .map_err(map_db_error)?;
-        if let Some(ref c) = claimed {
-            let task_id = self
-                .rooms
-                .get(c.thread_id)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|r| r.task.map(opensecond_core::task::TaskId::get));
-            self.wake_claimed_child(c.thread_id, task_id).await;
-        }
         Ok(claimed)
     }
 

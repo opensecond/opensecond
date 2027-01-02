@@ -15,12 +15,6 @@ use crate::common::{Call, TestApp};
 #[tokio::test]
 pub(crate) async fn an_event_needs_text_and_waits_in_its_room() {
     let app = TestApp::new().await;
-    app.state
-        .routines()
-        .unwrap()
-        .set(Some(&[]), None)
-        .await
-        .unwrap();
     let session = app.sign_in().await;
     for body in [
         json!({}),
@@ -235,12 +229,6 @@ async fn with_program_key() -> TestApp {
             }
         })
         .await;
-    app.state
-        .routines()
-        .unwrap()
-        .set(Some(&[]), None)
-        .await
-        .unwrap();
     let ms = 1_795_651_200_000_i64;
     let conn = sea_orm::Database::connect(app.url.as_str()).await.unwrap();
     for statement in [

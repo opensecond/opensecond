@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 
 use opensecond_core::Clock;
-use opensecond_db::{MessageStore, MessageTraceStore, PinnedMessageStore};
+use opensecond_db::{EventStore, MessageStore, MessageTraceStore, PinnedMessageStore};
 use opensecond_identity::Scheme;
 use tokio_util::sync::CancellationToken;
 
@@ -44,7 +44,6 @@ use crate::services::runner_dispatch::RunnerTaskDispatcher;
 use crate::services::runner_links::RunnerLinks;
 use crate::services::runner_pairing::RunnerPairingService;
 use crate::services::runners::RunnerService;
-use crate::services::scheduled::ScheduledService;
 use crate::services::secret_links::SecretLinkService;
 use crate::services::settings_build::BuildService;
 use crate::services::setup::SetupService;
@@ -54,7 +53,6 @@ use crate::services::talk::TalkService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::TransferService;
 use crate::services::uploads::UploadService;
-use crate::services::wake::WakeService;
 
 #[derive(Debug)]
 pub(crate) struct KernelCore {
@@ -93,6 +91,7 @@ pub(crate) struct ChatKernel {
     pub(super) rooms: RoomsService,
     pub(super) history: HistoryService,
     pub(super) messages: MessageStore,
+    pub(super) events: EventStore,
     pub(super) message_traces: MessageTraceStore,
     pub(super) pinned_messages: PinnedMessageStore,
     pub(super) uploads: UploadService,
@@ -113,9 +112,7 @@ pub(crate) struct ThreadWorkKernel {
     pub(super) release_builds: opensecond_db::ReleaseBuildStore,
     pub(super) nodes: NodeService,
     pub(super) threads: ThreadService,
-    pub(super) scheduled: ScheduledService,
     pub(super) delegation: crate::services::delegation::DelegationService,
-    pub(super) wake: WakeService,
     pub(super) context: ContextService,
     /// Tasks carry plans.
     pub(super) task_plans: bool,

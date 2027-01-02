@@ -55,9 +55,9 @@ pub use hook_bus::{
 };
 pub use ops_host::{EmptyOpsReportHost, KernelOpsHost};
 pub use readers::{
-    DbPluginStorage, KernelCalendarReader, KernelDarkStatusReader, KernelMemoryReader,
-    KernelOnboardingHost, KernelRoomReader, KernelTaskReader, KernelTurnReader,
-    KernelWorkspaceReadinessReader, PluginFamilyMembership,
+    DbPluginStorage, KernelCalendarReader, KernelMemoryReader, KernelOnboardingHost,
+    KernelRoomReader, KernelTaskReader, KernelTurnReader, KernelWorkspaceReadinessReader,
+    PluginFamilyMembership,
 };
 pub use runtime_loader::RuntimeExtensionLoader;
 pub use runtime_mcp::{
@@ -70,82 +70,20 @@ pub use sockets::{
 pub use tool_registry::ToolRegistry;
 pub use work_evidence::{EmptyWorkEvidenceSink, KernelWorkEvidenceSink};
 
-/// Built-in microkernel plugins registered at server startup (`ADR 0042`), Focus reading
-/// turns through Perceive alone.
+/// Built-in microkernel plugins registered at server startup (`ADR 0042`).
 #[must_use]
 pub fn builtin_plugins() -> Vec<Arc<dyn OpenSecondPlugin>> {
-    builtin_plugins_with(None)
-}
-
-/// Built-in microkernel plugins, Focus reading turns through Perceive's per-turn lift and
-/// `structured` (a model endpoint answering strict JSON readings) when given.
-#[must_use]
-pub fn builtin_plugins_with(
-    structured: Option<Arc<dyn opensecond_plugin_focus::semantic::StructuredTurnExtractor>>,
-) -> Vec<Arc<dyn OpenSecondPlugin>> {
-    let perceive = opensecond_plugin_perceive::PerceivePlugin::new();
-    let extraction =
-        crate::services::focus_extraction::focus_extraction(perceive.focus_feed(), structured);
-    builtin_plugins_around(extraction, perceive)
-}
-
-/// Built-in microkernel plugins, Focus reading turns under the owner's built-in AI setting `ai`
-/// (Ember Lite by default), with Perceive's lift as its on-device tier.
-#[must_use]
-pub fn builtin_plugins_reading(
-    ai: &crate::services::builtin_ai::BuiltinAi,
-) -> Vec<Arc<dyn OpenSecondPlugin>> {
-    builtin_plugins_reading_with_perceive(
-        ai,
-        opensecond_plugin_perceive::PerceiveBootstrapConfig::default(),
-    )
-}
-
-/// Built-in microkernel plugins with explicit Perceive startup bootstrap defaults.
-#[must_use]
-pub fn builtin_plugins_reading_with_perceive(
-    ai: &crate::services::builtin_ai::BuiltinAi,
-    perceive_bootstrap: opensecond_plugin_perceive::PerceiveBootstrapConfig,
-) -> Vec<Arc<dyn OpenSecondPlugin>> {
-    let perceive = if perceive_bootstrap.is_empty() {
-        opensecond_plugin_perceive::PerceivePlugin::new()
-    } else {
-        opensecond_plugin_perceive::PerceivePlugin::with_bootstrap(perceive_bootstrap)
-    };
-    ai.use_local(Arc::new(
-        crate::services::focus_extraction::PerceiveFocusBridge::new(perceive.focus_feed()),
-    ));
-    let extraction =
-        crate::services::focus_extraction::switched_focus_extraction(perceive.focus_feed(), ai);
-    builtin_plugins_around(extraction, perceive)
-}
-
-fn builtin_plugins_around(
-    extraction: opensecond_plugin_focus::semantic::FocusExtraction,
-    perceive: opensecond_plugin_perceive::PerceivePlugin,
-) -> Vec<Arc<dyn OpenSecondPlugin>> {
     vec![
-        Arc::new(opensecond_plugin_focus::FocusPlugin::with_extraction(
-            extraction,
-        )),
-        Arc::new(opensecond_plugin_briefings::BriefingsPlugin::new()),
-        Arc::new(opensecond_plugin_memory::MemoryPlugin::with_grounding(
-            Arc::new(perceive.ground_feed_for("memory")),
-        )),
+        Arc::new(opensecond_plugin_proactive::ProactivePlugin::new()),
+        Arc::new(opensecond_plugin_memory::MemoryPlugin::new()),
         Arc::new(opensecond_plugin_health::HealthPlugin::new()),
-        Arc::new(opensecond_plugin_dark::DarkPlugin::new()),
-        Arc::new(opensecond_plugin_beliefs::BeliefsPlugin::with_grounding(
-            Arc::new(perceive.ground_feed_for("beliefs")),
-        )),
-        Arc::new(perceive),
+        Arc::new(opensecond_plugin_beliefs::BeliefsPlugin::new()),
         Arc::new(opensecond_plugin_connectors::JisrPlugin::new()),
-        Arc::new(opensecond_plugin_wake::WakePlugin::new()),
         Arc::new(opensecond_plugin_compact::CompactPlugin::new()),
         Arc::new(opensecond_plugin_onboarding::OnboardingPlugin::new()),
         Arc::new(opensecond_plugin_ops::OpsPlugin::new()),
         Arc::new(opensecond_plugin_calendar::CalendarPlugin::new()),
         Arc::new(opensecond_plugin_voice::VoicePlugin::new()),
-        Arc::new(opensecond_plugin_routines::RoutinesPlugin::new()),
         Arc::new(opensecond_plugin_notes::NotesPlugin::new()),
         Arc::new(opensecond_plugin_family::FamilyPlugin::new()),
         Arc::new(opensecond_plugin_theme::ThemePlugin::new()),
@@ -1118,7 +1056,7 @@ impl PluginRegistry {
                         %err,
                         "failed migrating legacy Core provisioning settings"
                     );
-                    PluginError::Storage(err.to_string())
+                    PluginError::Storage(crate::error::chain(&err))
                 })?;
             if report.rows_copied > 0 {
                 tracing::info!(
@@ -1144,7 +1082,7 @@ impl PluginRegistry {
                         %err,
                         "failed migrating legacy Core task rows into tasks plugin tables"
                     );
-                    PluginError::Storage(err.to_string())
+                    PluginError::Storage(crate::error::chain(&err))
                 })?;
             if report.rows_copied > 0 {
                 tracing::info!(
@@ -1158,7 +1096,7 @@ impl PluginRegistry {
                 | opensecond_plugin_calendar::CALENDAR_PLUGIN_ID
                 | opensecond_plugin_health::HEALTH_PLUGIN_ID
                 | opensecond_plugin_family::FAMILY_PLUGIN_ID
-                | opensecond_plugin_routines::ROUTINES_PLUGIN_ID
+                | opensecond_plugin_proactive::PROACTIVE_PLUGIN_ID
                 | opensecond_plugin_hands::HANDS_PLUGIN_ID
                 | opensecond_plugin_calls::CALLS_PLUGIN_ID
                 | opensecond_plugin_voice::VOICE_PLUGIN_ID
@@ -1178,7 +1116,7 @@ impl PluginRegistry {
                         %err,
                         "failed migrating legacy Core vertical rows into plugin tables"
                     );
-                    PluginError::Storage(err.to_string())
+                    PluginError::Storage(crate::error::chain(&err))
                 })?;
             if report.rows_copied > 0 {
                 tracing::info!(

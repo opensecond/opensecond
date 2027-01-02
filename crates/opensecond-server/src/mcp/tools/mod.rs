@@ -38,7 +38,6 @@ mod secret_links;
 mod suggested_replies;
 mod thread_ops;
 mod threads;
-mod wake;
 mod watch;
 
 /// Deserializes a tri-state JSON patch field: omitted (`None`), explicit `null` (`Some(None)`),
@@ -102,7 +101,6 @@ pub(crate) fn register_core_tools(reg: &mut crate::plugins::tool_registry::CoreT
     thread_ops::register(reg);
     secret_links::register(reg);
     threads::register(reg);
-    wake::register(reg);
     watch::register(reg);
     files::register(reg);
     suggested_replies::register(reg);
@@ -502,13 +500,7 @@ mod tests {
         let names: Vec<&str> = tools.iter().map(AnyTool::name).collect();
         let mut sorted = names.clone();
         sorted.sort_unstable();
-        let mut want = vec![
-            "wake_me_at",
-            "list_checkins",
-            "cancel_checkin",
-            "room_send",
-            alerts::TELL_OWNER,
-        ];
+        let mut want = vec!["room_send", alerts::TELL_OWNER];
         want.sort_unstable();
         assert_eq!(sorted, want, "every family tool is a room tool");
     }
@@ -668,9 +660,9 @@ mod tests {
         let tools = core_registry.room_tools();
         let eager: Vec<&str> = tools.iter_eager().map(AnyTool::name).collect();
         let lazy: Vec<&str> = tools.iter_lazy().map(AnyTool::name).collect();
-        assert_eq!(eager.len(), 43, "unexpected eager count: {eager:?}");
+        assert_eq!(eager.len(), 36, "unexpected eager count: {eager:?}");
         assert_eq!(lazy.len(), 7, "unexpected lazy count: {lazy:?}");
-        assert_eq!(tools.iter().count(), 50);
+        assert_eq!(tools.iter().count(), 43);
 
         let mut sorted_lazy = lazy.clone();
         sorted_lazy.sort_unstable();
@@ -710,9 +702,6 @@ mod tests {
             "thread_start",
             "thread_send",
             "follow",
-            "watch",
-            "watch_note",
-            "stop_watch",
             "send_file",
             "machines",
             "assistant_account",
@@ -797,12 +786,15 @@ mod tests {
             "health_plugin_summary",
             "theme",
             "mcp_call",
-            "briefings_status",
-            "focus_stack_status",
-            "perceive_status",
+            "proactive_status",
+            "proactive_watch",
+            "proactive_routine",
+            "proactive_focus",
+            "proactive_briefing",
+            "proactive_timeline",
+            "proactive_feedback",
             "jisr_status",
             "show_onboarding_card",
-            "set_routines",
             "mac_record",
             "memory_configure",
         ] {

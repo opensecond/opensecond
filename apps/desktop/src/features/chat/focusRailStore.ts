@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { RoomFocusStateProvider } from "@opensecond/ext-focus/store";
-import type { FocusRoomStateResponse, PluginDescriptor } from "@/api/types.ts";
+import type { PluginDescriptor } from "@/api/types.ts";
+
+export interface RoomFocusStateProvider {
+  subscribe(listener: () => void): () => void;
+  getRoomState(roomId: number): unknown;
+  ensureRoomLoaded(roomId: number): void;
+}
 import { getDesktopKernel, getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 
@@ -61,7 +66,7 @@ export function useFocusAvailable(): boolean {
  * Resolves the highest-priority `work_strip.room_focus` kernel contribution without importing any extension directly.
  * Returns `null` when the kernel has not booted or the contributing extension is disabled/unregistered.
  */
-export function useKernelRoomFocusState(roomId: number, enabled: boolean): FocusRoomStateResponse | null {
+export function useKernelRoomFocusState(roomId: number, enabled: boolean): unknown {
   const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const client = useWorkspace((s) => s.getClient());

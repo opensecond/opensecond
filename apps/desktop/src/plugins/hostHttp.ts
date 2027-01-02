@@ -37,16 +37,6 @@ function toTransportOpts(options: HostHttpOptions | undefined) {
   };
 }
 
-function readNumericRoomQuery(options: HostHttpOptions | undefined): number {
-  const raw = options?.query?.room;
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-  if (typeof raw === "string") {
-    const parsed = Number(raw);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return 1;
-}
-
 type ClientMethod = (...args: readonly unknown[]) => Promise<unknown>;
 
 function getClientMethod(client: OpenSecondApiClient, name: string): ClientMethod | undefined {
@@ -56,15 +46,9 @@ function getClientMethod(client: OpenSecondApiClient, name: string): ClientMetho
 }
 
 const GET_SIGNAL: Readonly<Record<string, string>> = {
-  "focus/summary": "getFocusSummary",
   "health/summary": "getHealthPluginSummary",
-  "briefings/summary": "getBriefingsSummary",
   "memory/summary": "getMemorySummary",
-  "perceive/summary": "getPerceivePluginSummary",
-  "perceive/probe": "probePerceivePlugin",
-  "perceive/grammar": "getPerceiveGrammar",
   "jisr/status": "getJisrPluginStatus",
-  "dark/summary": "getDarkPluginSummary",
 };
 
 const GET_QUERY_SIGNAL: Readonly<Record<string, string>> = {
@@ -74,33 +58,15 @@ const GET_QUERY_SIGNAL: Readonly<Record<string, string>> = {
   "memory/revisions": "getMemoryRevisions",
   "memory/graph": "getMemoryGraph",
   "memory/retention": "getMemoryRetention",
-  "perceive/decisions": "getPerceiveDecisions",
-  "wake/summary": "getWakeSummary",
-  "wake/receipts": "getWakeReceipts",
-  "wake/fit": "getWakeFit",
 };
 
 const POST_BODY: Readonly<Record<string, string>> = {
-  "focus/frames": "mutateFocusFrame",
-  "focus/steps": "mutateFocusStep",
   "health/config": "updateHealthPluginConfig",
-  "briefings/config": "updateBriefingsConfig",
-  "briefings/digests": "generateBriefingsDigest",
   "memory/config": "updateMemoryConfig",
   "memory/cues": "mutateMemoryCue",
   "memory/conflicts/resolve": "resolveMemoryConflict",
   "memory/graph/links": "upsertMemoryGraphLink",
-  "perceive/config": "updatePerceivePluginConfig",
-  "perceive/analyze": "analyzePerceive",
-  "perceive/feedback": "submitPerceiveFeedback",
-  "wake/config": "updateWakeConfig",
   "jisr/config": "updateJisrPluginConfig",
-  "dark/config": "updateDarkPluginConfig",
-};
-
-const POST_BODY_DEFAULT: Readonly<Record<string, string>> = {
-  "perceive/calibration/reload": "reloadPerceiveCalibration",
-  "wake/fit/apply": "applyWakeFit",
 };
 
 const RETENTION_REVIEW_RE = /^memory\/retention\/([^/]+)\/review$/;
@@ -142,12 +108,6 @@ function fallbackClientRequest<T>(
   const sub = relPath.slice(8);
 
   if (method === "GET") {
-    if (sub === "focus/state") {
-      const fn = getClientMethod(client, "getFocusState");
-      if (!fn) return unavailable();
-      const room = readNumericRoomQuery(options);
-      return (signal ? fn(room, signal) : fn(room)) as Promise<T>;
-    }
     const signalMethod = GET_SIGNAL[sub];
     if (signalMethod) {
       const fn = getClientMethod(client, signalMethod);
@@ -165,11 +125,6 @@ function fallbackClientRequest<T>(
     return unavailable();
   }
 
-  if (method === "PUT" && sub === "focus/config") {
-    const fn = getClientMethod(client, "setFocusConfig");
-    return fn ? (fn(body) as Promise<T>) : unavailable();
-  }
-
   if (method === "POST") {
     if (sub === "memory/search") {
       const fn = getClientMethod(client, "searchMemoryRecall");
@@ -179,11 +134,6 @@ function fallbackClientRequest<T>(
     if (bodyMethod) {
       const fn = getClientMethod(client, bodyMethod);
       return fn ? (fn(body) as Promise<T>) : unavailable();
-    }
-    const defaultBodyMethod = POST_BODY_DEFAULT[sub];
-    if (defaultBodyMethod) {
-      const fn = getClientMethod(client, defaultBodyMethod);
-      return fn ? (fn(body ?? {}) as Promise<T>) : unavailable();
     }
     const match = RETENTION_REVIEW_RE.exec(sub);
     if (match?.[1]) {

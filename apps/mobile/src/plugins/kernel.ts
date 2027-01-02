@@ -34,10 +34,10 @@ import {
   syncMobileRuntimeExtensions,
 } from "./declarativeExtensions";
 import { diaryPlugin } from "./diary";
-import { focusPlugin } from "./focus";
 import { healthPlugin } from "./health";
 import { createMobileHostUi } from "./hostUi";
 import { opsPlugin } from "./ops";
+import { proactivePlugin } from "./proactive";
 import { roomsPlugin } from "./rooms";
 import { settingsPlugin } from "./settings";
 import { tasksPlugin } from "./tasks";
@@ -64,11 +64,11 @@ export const BUILT_IN_MOBILE_PLUGINS: readonly ClientPlugin[] = [
   tasksPlugin,
   diaryPlugin,
   healthPlugin,
-  focusPlugin,
   opsPlugin,
   cloudVmPlugin,
   browserPlugin,
   agentsPlugin,
+  proactivePlugin,
 ];
 
 const MOBILE_SERVER_PLUGIN_ALIASES: readonly (readonly [serverId: string, clientId: string])[] = [

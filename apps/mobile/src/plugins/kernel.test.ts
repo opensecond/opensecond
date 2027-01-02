@@ -22,7 +22,7 @@ import { AGENTS_MOBILE_ROUTE_IDS } from "@opensecond/ext-agents/manifest";
 import { BROWSER_ROUTE_ID } from "@opensecond/ext-browser";
 import { LIVE_SCREEN_ROUTE_ID } from "@opensecond/ext-cloud-vm";
 import { DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID } from "@opensecond/ext-diary";
-import { FOCUS_ROUTE_ID, FOCUS_WORK_STRIP_CONTRIBUTION_POINT } from "@opensecond/ext-focus";
+import { PROACTIVE_PAGE_ROUTE_ID } from "@opensecond/ext-proactive/manifest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
 import type { OpenSecondApi } from "@/api";
@@ -77,22 +77,17 @@ const EXPECTED_PLUGIN_IDS = [
   "tasks",
   "diary",
   "health",
-  "focus",
   "ops",
   "cloud-vm",
   "browser",
   "agents",
-  "briefings",
+  "proactive",
   "calendar",
   "compact",
   "jisr",
-  "dark",
   "memory",
   "onboarding",
-  "perceive",
-  "routines",
   "theme",
-  "wake",
 ] as const;
 
 function makeMockServices() {
@@ -184,7 +179,7 @@ afterEach(() => {
 });
 
 describe("mobile microkernel plugin host", () => {
-  it("registers all 12 built-in plugins plus 11 lazy declarative extensions with valid unique mobile manifests", () => {
+  it("registers all 12 built-in plugins plus 6 lazy declarative extensions with valid unique mobile manifests", () => {
     expect(BUILT_IN_MOBILE_PLUGINS).toHaveLength(12);
     const records = mobileKernel.listPlugins();
     expect(records.map((r) => r.manifest.id)).toEqual([...EXPECTED_PLUGIN_IDS]);
@@ -195,7 +190,7 @@ describe("mobile microkernel plugin host", () => {
       expect(seenIds.has(record.manifest.id)).toBe(false);
       seenIds.add(record.manifest.id);
       expect(record.manifest.platforms).toContain("mobile");
-      if (record.manifest.id === "agents") {
+      if (record.manifest.id === "agents" || record.manifest.id === "proactive") {
         expect(record.manifest.serverManaged).toBe(true);
         expect(record.manifest.defaultEnabled).toBe(false);
         expect(record.enabled).toBe(false);
@@ -358,22 +353,22 @@ describe("mobile microkernel plugin host", () => {
     const unsub = mobileKernel.subscribe(listener);
     const v0 = mobileKernel.getVersion();
 
-    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health", "focus"]);
+    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health"]);
     expect(mobileKernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["rooms", "diary"]);
     expect(mobileKernel.resolveSlots("chat_header_action").map((s) => s.pluginId)).toEqual(["threads", "browser", "tasks"]);
 
     expect(mobileKernel.disablePlugin("health")).toBe(true);
     expect(mobileKernel.getVersion()).toBe(v0 + 1);
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "focus"]);
+    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
 
     expect(mobileKernel.enablePlugin("health")).toBe(true);
     expect(mobileKernel.getVersion()).toBe(v0 + 2);
     expect(listener).toHaveBeenCalledTimes(2);
-    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health", "focus"]);
+    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health"]);
 
     unsub();
-    mobileKernel.disablePlugin("focus");
+    mobileKernel.disablePlugin("health");
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
@@ -590,24 +585,19 @@ describe("mobile microkernel plugin host", () => {
     expect(logged).toEqual([{ where: "plugin:failing-events:event:focus.updated", cause: boom }]);
   });
 
-  it("registers Focus and Health Host SDK routes, slots, and contributions", () => {
-    const focusRoute = mobileKernel.resolveRoute(FOCUS_ROUTE_ID);
-    expect(focusRoute?.pluginId).toBe("focus");
-    expect(focusRoute?.declaration).toEqual({ routeId: "Focus", title: "Focus", presentation: "screen" });
-
-    const focusContrib = mobileKernel.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT);
-    expect(focusContrib).toHaveLength(1);
-    expect(focusContrib[0]?.pluginId).toBe("focus");
+  it("registers Proactive and Health Host SDK manifests and slots", () => {
+    const proactiveRecord = mobileKernel.listPlugins().find((r) => r.manifest.id === "proactive");
+    expect(proactiveRecord?.enabled).toBe(false);
+    expect(proactiveRecord?.manifest.routes?.some((r) => r.routeId === PROACTIVE_PAGE_ROUTE_ID)).toBe(true);
 
     const settingsSlots = mobileKernel.resolveSlots("settings_panel");
     expect(settingsSlots.map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "settings:settings-main:100",
       "health:health-settings-row:60",
-      "focus:focus-settings-row:50",
     ]);
   });
 
-  it("satisfies the Delete-One-Extension invariant when focus and health are omitted or unregistered", async () => {
+  it("satisfies the Delete-One-Extension invariant when proactive and health are omitted or unregistered", async () => {
     const events: ClientLifecycleEvent[] = [
       { type: "boot", serverId: "srv-a" },
       { type: "foreground" },
@@ -618,24 +608,22 @@ describe("mobile microkernel plugin host", () => {
     ];
 
     const stripped = createMobileKernel({
-      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "focus" && p.manifest.id !== "health"),
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "proactive" && p.manifest.id !== "health"),
     });
     expect(stripped.listPlugins()).toHaveLength(10);
     expect(stripped.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
-    expect(stripped.resolveRoute(FOCUS_ROUTE_ID)).toBeUndefined();
-    expect(stripped.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT)).toEqual([]);
+    expect(stripped.resolveRoute(PROACTIVE_PAGE_ROUTE_ID)).toBeUndefined();
     for (const event of events) {
       const result = await stripped.dispatchLifecycle(event);
       expect(result.failed).toEqual([]);
     }
 
     const runtime = createMobileKernel();
-    expect(runtime.unregisterPlugin("focus")).toBe(true);
+    expect(runtime.unregisterPlugin("proactive")).toBe(true);
     expect(runtime.unregisterPlugin("health")).toBe(true);
-    expect(runtime.listPlugins()).toHaveLength(21);
+    expect(runtime.listPlugins()).toHaveLength(16);
     expect(runtime.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
-    expect(runtime.resolveRoute(FOCUS_ROUTE_ID)).toBeUndefined();
-    expect(runtime.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT)).toEqual([]);
+    expect(runtime.resolveRoute(PROACTIVE_PAGE_ROUTE_ID)).toBeUndefined();
     for (const event of events) {
       const result = await runtime.dispatchLifecycle(event);
       expect(result.failed).toEqual([]);
@@ -723,7 +711,7 @@ describe("mobile microkernel plugin host", () => {
       expect(runtime.unregisterPlugin(target.id)).toBe(true);
 
       for (const kernel of [omitted, runtime]) {
-        expect(kernel.listPlugins()).toHaveLength(kernel === omitted ? 11 : 22);
+        expect(kernel.listPlugins()).toHaveLength(kernel === omitted ? 11 : 17);
         expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
         for (const routeId of allRoutes) {
           if ((target.routes as readonly string[]).includes(routeId)) {
@@ -750,7 +738,7 @@ describe("mobile microkernel plugin host", () => {
     }
 
     for (const kernel of [omittedAll, runtimeAll]) {
-      expect(kernel.listPlugins()).toHaveLength(kernel === omittedAll ? 8 : 19);
+      expect(kernel.listPlugins()).toHaveLength(kernel === omittedAll ? 8 : 14);
       for (const target of targets) {
         expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
         expect(kernel.emitEvent({ topic: `${target.id}.updated`, pluginId: target.id })).toBe(0);

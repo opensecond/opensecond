@@ -4,8 +4,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::AppState;
 use crate::services::connections::ConnectionService;
-use crate::services::meeting_prep::MeetingPrep;
-use crate::services::nightly::NightlyService;
 use crate::services::recall::RecallService;
 
 impl AppState {
@@ -20,19 +18,6 @@ impl AppState {
     #[must_use]
     pub fn recall(&self) -> Option<&RecallService> {
         self.inner.plugins.service::<RecallService>()
-    }
-
-    /// The nightly memory review, when the Briefings plugin is registered.
-    #[must_use]
-    pub fn nightly(&self) -> Option<&NightlyService> {
-        self.inner.plugins.service::<NightlyService>()
-    }
-
-    /// Meeting prep: a task to prepare the owner before each meeting, when the Briefings plugin
-    /// is registered.
-    #[must_use]
-    pub fn meeting_prep(&self) -> Option<&MeetingPrep> {
-        self.inner.plugins.service::<MeetingPrep>()
     }
 
     /// Cancelled when the server starts shutting down, so long-lived responses (live streams)

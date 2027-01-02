@@ -20,9 +20,7 @@ use opensecond_core::event::NewEvent;
 use opensecond_core::memory::recall::{Filter, Found, ReadableScope, source};
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, RoomId, SpaceId};
-use opensecond_db::{
-    ConversationStore, Database, DependencyStore, EventStore, LogStore, SettingKey, SettingStore,
-};
+use opensecond_db::{ConversationStore, Database, EventStore, LogStore};
 use opensecond_plugin_calendar::{
     CalendarActivitySink, CalendarStorageError, CloudCalendarBridge, CloudNewEvent,
 };
@@ -35,14 +33,9 @@ use opensecond_plugin_memory::{
     FactEventSink, FactService, LearningChatReader, LearningService, MEMORY_PLUGIN_ID,
     MemoryPlugin, MemoryStorageError, PluginCorrectionStorage, SaidRecord,
 };
-use opensecond_plugin_messaging::news::NEWS_WAKES;
 use opensecond_plugin_notes::{NoteRecallBridge, NoteStorageError};
 use opensecond_plugin_onboarding::EnabledPluginCheck;
-use opensecond_plugin_routines::{
-    PluginRoutineStorage, QUIET_KEY, Quiet, Routine, RoutineControlBridge, RoutineEventBridge,
-    RoutineService, RoutineSignalSink, RoutineStorage, RoutineStorageError,
-};
-use opensecond_plugin_sdk::{PluginStoreHandle, SignalEvent};
+use opensecond_plugin_sdk::PluginStoreHandle;
 use opensecond_plugin_theme::{
     ThemeError, ThemeLogSink, ThemeService, ThemeStorageError, page as theme_page,
 };
@@ -51,11 +44,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::plugin_bridges_w23::plugin_store_handle;
 use crate::convert::message_to_api;
-use crate::plugins::{DbPluginStorage, HookBus, PluginRegistry};
+use crate::plugins::{DbPluginStorage, PluginRegistry};
 use crate::services::activity::ActivityLog;
 use crate::services::connections::ConnectionService;
 use crate::services::live::LiveHub;
-use crate::services::meeting_prep::MeetingPrep;
 use crate::services::presence::Presence;
 use crate::services::recall::RecallService;
 use crate::services::talk::{Said, TalkError, TalkService};
@@ -305,177 +297,6 @@ impl FamilyHostBridge for KernelFamilyHost {
                 .seen(room)
                 .await
                 .map_err(|err| FamilyStorageError(err.to_string()))
-        })
-    }
-}
-
-/// Event dispatch and outage bridge for `PluginRoutineStorage` over Core's `EventStore` and
-/// `DependencyStore`.
-#[derive(Clone, Debug)]
-pub(super) struct KernelRoutineEvents {
-    pub(super) events: EventStore,
-    pub(super) dependencies: DependencyStore,
-}
-
-impl RoutineEventBridge for KernelRoutineEvents {
-    fn event_exists(&self, key: &str) -> BoxFuture<'_, Result<bool, RoutineStorageError>> {
-        let key = key.to_owned();
-        Box::pin(async move {
-            self.events
-                .exists(&key)
-                .await
-                .map_err(|err| RoutineStorageError(err.to_string()))
-        })
-    }
-
-    fn add_routine_event(
-        &self,
-        room: RoomId,
-        text: String,
-        key: String,
-        at: Timestamp,
-    ) -> BoxFuture<'_, Result<bool, RoutineStorageError>> {
-        Box::pin(async move {
-            let event = NewEvent::new(room, "routine", text).once(key);
-            self.events
-                .add(event, at)
-                .await
-                .map(|added| added.is_some())
-                .map_err(|err| RoutineStorageError(err.to_string()))
-        })
-    }
-
-    fn skipped_morning_brief(&self) -> BoxFuture<'_, Result<Vec<String>, RoutineStorageError>> {
-        Box::pin(async move {
-            crate::services::connections::skipped_for_routine(
-                &self.dependencies,
-                crate::services::connections::dependencies::MORNING_BRIEF,
-            )
-            .await
-            .map(|items| items.into_iter().map(|s| s.line).collect())
-            .map_err(|err| RoutineStorageError(err.to_string()))
-        })
-    }
-}
-
-/// Thin wrapper over [`PluginRoutineStorage`] that mirrors `set_quiet` into Core `settings['quiet']`
-/// so Core's `QuietService` (`talk`, `wake`) stays synchronized without depending on the routines
-/// plugin.
-#[derive(Clone, Debug)]
-pub(super) struct SyncedRoutineStorage {
-    pub(super) inner: PluginRoutineStorage,
-    pub(super) settings: SettingStore,
-}
-
-impl RoutineStorage for SyncedRoutineStorage {
-    fn get_routines(&self) -> BoxFuture<'_, Result<Option<Vec<Routine>>, RoutineStorageError>> {
-        self.inner.get_routines()
-    }
-
-    fn set_routines(
-        &self,
-        routines: Vec<Routine>,
-    ) -> BoxFuture<'_, Result<(), RoutineStorageError>> {
-        self.inner.set_routines(routines)
-    }
-
-    fn get_quiet(&self) -> BoxFuture<'_, Result<Option<Quiet>, RoutineStorageError>> {
-        self.inner.get_quiet()
-    }
-
-    fn set_quiet(&self, quiet: Quiet) -> BoxFuture<'_, Result<(), RoutineStorageError>> {
-        Box::pin(async move {
-            self.inner.set_quiet(quiet.clone()).await?;
-            let key: SettingKey<Quiet> = SettingKey::new(QUIET_KEY);
-            self.settings
-                .set(&key, &quiet)
-                .await
-                .map_err(|err| RoutineStorageError(err.to_string()))
-        })
-    }
-
-    fn set_switch(&self, key: String, on: bool) -> BoxFuture<'_, Result<(), RoutineStorageError>> {
-        self.inner.set_switch(key, on)
-    }
-
-    fn get_switch(&self, key: &str) -> BoxFuture<'_, Result<Option<bool>, RoutineStorageError>> {
-        self.inner.get_switch(key)
-    }
-
-    fn event_exists(&self, key: &str) -> BoxFuture<'_, Result<bool, RoutineStorageError>> {
-        self.inner.event_exists(key)
-    }
-
-    fn add_routine_event(
-        &self,
-        room: RoomId,
-        text: String,
-        key: String,
-        at: Timestamp,
-    ) -> BoxFuture<'_, Result<bool, RoutineStorageError>> {
-        self.inner.add_routine_event(room, text, key, at)
-    }
-
-    fn skipped_morning_brief(&self) -> BoxFuture<'_, Result<Vec<String>, RoutineStorageError>> {
-        self.inner.skipped_morning_brief()
-    }
-}
-
-/// Signal sink forwarding routine signals to the kernel [`HookBus`].
-#[derive(Clone, Debug)]
-pub(super) struct KernelRoutineSignals(pub(super) HookBus);
-
-impl RoutineSignalSink for KernelRoutineSignals {
-    fn emit_signal(&self, event: SignalEvent) {
-        self.0.on_signal_event(event);
-    }
-}
-
-/// Kernel control bridge handling `set_routines` side effects (`news`, `meeting_prep`, activity).
-#[derive(Clone, Debug)]
-pub(super) struct KernelRoutineControl {
-    pub(super) routines: RoutineService,
-    pub(super) settings: SettingStore,
-    pub(super) meeting_prep: MeetingPrep,
-    pub(super) activity: ActivityLog,
-}
-
-impl RoutineControlBridge for KernelRoutineControl {
-    fn set_news_wakes(&self, on: bool) -> BoxFuture<'_, Result<(), RoutineStorageError>> {
-        Box::pin(async move {
-            let db_key = SettingKey::<bool>::new(NEWS_WAKES.name());
-            let plugin_key = SettingKey::<bool>::named(format!(
-                "plugin:{}:{}",
-                opensecond_plugin_messaging::MESSAGING_PLUGIN_ID,
-                NEWS_WAKES.name()
-            ));
-            self.routines.set_switch_key(NEWS_WAKES.name(), on).await?;
-            self.settings
-                .set(&plugin_key, &on)
-                .await
-                .map_err(|err| RoutineStorageError(err.to_string()))?;
-            self.settings
-                .set(&db_key, &on)
-                .await
-                .map_err(|err| RoutineStorageError(err.to_string()))
-        })
-    }
-
-    fn set_meeting_prep(&self, on: bool) -> BoxFuture<'_, Result<(), RoutineStorageError>> {
-        Box::pin(async move {
-            self.meeting_prep
-                .set_enabled(on)
-                .await
-                .map_err(|err| RoutineStorageError(err.to_string()))
-        })
-    }
-
-    fn record_activity(&self, note: String) -> BoxFuture<'_, Result<(), RoutineStorageError>> {
-        Box::pin(async move {
-            self.activity
-                .note(note)
-                .await
-                .map_err(|err| RoutineStorageError(err.to_string()))
         })
     }
 }

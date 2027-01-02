@@ -237,15 +237,11 @@ pub(crate) enum OpenApiShard {
     Routes,
     Agents,
     Sealed,
-    PluginBriefings,
-    PluginFocus,
+    PluginProactive,
     PluginMemory,
     PluginHealth,
-    PluginDark,
-    PluginPerceive,
     PluginJisr,
     PluginBeliefs,
-    PluginWake,
     PluginCompact,
     PluginTasks,
     PluginAgents,
@@ -263,24 +259,16 @@ pub(crate) fn shard_for_path(path: &str) -> OpenApiShard {
             | opensecond_api::sealed::PAIR_ACCOUNT
     ) {
         OpenApiShard::Sealed
-    } else if path.starts_with("/api/plugins/briefings/") {
-        OpenApiShard::PluginBriefings
-    } else if path.starts_with("/api/plugins/focus/") {
-        OpenApiShard::PluginFocus
+    } else if path.starts_with("/api/plugins/proactive/") {
+        OpenApiShard::PluginProactive
     } else if path.starts_with("/api/plugins/memory/") {
         OpenApiShard::PluginMemory
     } else if path.starts_with("/api/plugins/health/") {
         OpenApiShard::PluginHealth
-    } else if path.starts_with("/api/plugins/dark/") {
-        OpenApiShard::PluginDark
-    } else if path.starts_with("/api/plugins/perceive/") {
-        OpenApiShard::PluginPerceive
     } else if path.starts_with("/api/plugins/jisr/") {
         OpenApiShard::PluginJisr
     } else if path.starts_with("/api/plugins/beliefs/") {
         OpenApiShard::PluginBeliefs
-    } else if path.starts_with("/api/plugins/wake/") {
-        OpenApiShard::PluginWake
     } else if path.starts_with("/api/plugins/compact/") {
         OpenApiShard::PluginCompact
     } else if path.starts_with("/api/plugins/tasks/") || PLUGIN_TASKS_PATHS.contains(&path) {

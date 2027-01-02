@@ -9,7 +9,6 @@ use opensecond_core::{Clock, OsRandom, RandomSource, SystemClock};
 use opensecond_plugin_calendar::{CalendarItems, CalendarProvider, NoCalendar};
 use opensecond_plugin_calls::live_call::{Copilot, LiveTranscriber, NoCopilot, NoLiveTranscriber};
 use opensecond_plugin_calls::{CallTranscriber, CallsConfig, NoTranscriber};
-use opensecond_plugin_dark::DarkModels;
 use opensecond_plugin_family::{FamilyDirectory, NoFamily, NoReminders, RoomReminders};
 use opensecond_plugin_hands::browser::desk::{StepGate, TaskDesk};
 use opensecond_plugin_hands::browser::engine::{BrowserEngine, NoBrowser};
@@ -30,7 +29,6 @@ use crate::services::guard::{GuardConfig, Judge, NoJudge, RepoRemotes};
 use crate::services::push::PushSenders;
 use crate::services::recall::{Embedder, NoEmbedder, RecallReranker};
 use crate::services::runner_api::{NoRunners, RunnerApi};
-use crate::services::scheduled::ScheduleSource;
 use crate::services::talk::{Assistant, Silent};
 
 /// The providers the personal plugins (calls, voice, calendar, health) are built from; a test
@@ -117,8 +115,6 @@ pub struct Dependencies {
     /// The key a program on this machine hands the assistant a job with;
     /// none: no program can.
     pub program_key: Option<String>,
-    /// What the Scheduled page lists, besides what the server schedules itself.
-    pub schedule: Vec<Arc<dyn ScheduleSource>>,
     /// The embedding model recall searches by meaning with (none: by words alone).
     pub embedder: Arc<dyn Embedder>,
     /// Optional Stage-2 neural cross-encoder reranker for recall search and episode recall.
@@ -173,8 +169,6 @@ pub struct Dependencies {
     /// Reader for local `Local State` Chrome profile discovery (none: default host reader over
     /// `browser_home` / `home`).
     pub chrome_discoverer: Option<Arc<dyn ChromeProfileDiscoverer>>,
-    /// The models the off-the-record room talks with.
-    pub dark: DarkModels,
     /// Who a family member's device key belongs to.
     pub family_directory: Arc<dyn FamilyDirectory>,
     /// The check-ins each room asked for.
@@ -269,7 +263,6 @@ impl Default for Dependencies {
             home: std::env::var_os("HOME").map(PathBuf::from),
             task_plans: false,
             program_key: None,
-            schedule: Vec::new(),
             embedder: Arc::new(NoEmbedder),
             reranker: None,
             transcripts: None,
@@ -292,7 +285,6 @@ impl Default for Dependencies {
             chrome_extension_zip: None,
             chrome_url: None,
             chrome_discoverer: None,
-            dark: DarkModels::default(),
             family_directory: Arc::new(NoFamily),
             room_reminders: Arc::new(NoReminders),
             machine: None,

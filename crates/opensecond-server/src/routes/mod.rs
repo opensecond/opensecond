@@ -11,7 +11,7 @@ use axum::http::{Method, Request};
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use utoipa::openapi::OpenApi as Document;
-use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
+use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityRequirement, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -257,19 +257,15 @@ const BEARER: &str = "bearer";
         (name = "health", description = "The owner's health and screen time, sent in by their devices"),
         (name = "messaging", description = "The owner's messages from outside the app, and the assistant's own WhatsApp number"),
         (name = "browser", description = "The browser the assistant drives, and the owner's Chrome profiles"),
-        (name = "dark", description = "The off-the-record room, which the assistant never sees"),
         (name = "family", description = "A family member's own rooms, through the household server"),
         (name = "agents", description = "Configured agents, their channels, tools, accounts and policies, approvers and trusted requesters"),
         (name = "approvals", description = "Approval requests: what an agent's outward step waits on, decided once by its approver"),
         (name = "plugins", description = "Microkernel plugins, health, routes, and declarative UI slots"),
         (name = "onboarding", description = "Onboarding First Steps checklist, guided chat turns, and setup cards"),
         (name = "ops", description = "Report to Ops incident capture, forensics preview, and target configuration"),
-        (name = "briefings", description = "Briefings plugin: meeting prep, nightly memory review, and workspace digests"),
-        (name = "focus", description = "Focus plugin: discourse focus stack, Sticky-CRP turn routing, and dual task-plan DAG"),
+        (name = "proactive", description = "Proactive engine plugin: signal triage, focus, wake, routines, briefings, quiet-mode, and global kill switch"),
         (name = "memory-plugin", description = "Memory plugin: retrieval orchestration, profile synthesis, pinned cues, and learning observations"),
         (name = "health-plugin", description = "Personal Health plugin: daily health/screen-time summaries, walk-task policy, and sync audit log"),
-        (name = "dark-plugin", description = "Dark Room plugin: off-the-record isolation diagnostics and local-first routing policy"),
-        (name = "perceive-plugin", description = "Perceive plugin: dual-track conversational perception, calibration manifest, and local/hosted backend status"),
         (name = "jisr-plugin", description = "Jisr connector bridge plugin: inbound-only external signal ingestion, webhooks, cursors, and manual sync"),
         (name = "meta", description = "This document, and the server's health")
     )
@@ -788,12 +784,45 @@ pub fn openapi() -> Document {
     if !workspace_mounted {
         router = router.merge(workspace_transfer::router());
     }
-    router.split_for_parts().1
+    let mut doc = router.split_for_parts().1;
+    apply_default_plugin_bearer_security(&mut doc);
+    doc
 }
 
 /// The `OpenAPI` document including any mounted `/api/plugins/<id>/*` routes.
 pub(crate) fn openapi_for(state: &AppState) -> Document {
-    api_for(state).split_for_parts().1
+    let mut doc = api_for(state).split_for_parts().1;
+    apply_default_plugin_bearer_security(&mut doc);
+    doc
+}
+
+/// Plugin routers inherit the server's bearer auth middleware unless explicitly marked public.
+fn apply_default_plugin_bearer_security(doc: &mut Document) {
+    let bearer = SecurityRequirement::new("bearer", Vec::<String>::new());
+    for (path, item) in &mut doc.paths.paths {
+        if !path.starts_with("/api/plugins/")
+            || path == "/api/plugins/jisr/webhooks/github/{connection_id}"
+        {
+            continue;
+        }
+        for op in [
+            item.get.as_mut(),
+            item.put.as_mut(),
+            item.post.as_mut(),
+            item.delete.as_mut(),
+            item.options.as_mut(),
+            item.head.as_mut(),
+            item.patch.as_mut(),
+            item.trace.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if op.security.is_none() {
+                op.security = Some(vec![bearer.clone()]);
+            }
+        }
+    }
 }
 
 /// The document as it is served and committed: pretty-printed JSON with a final newline.

@@ -91,8 +91,6 @@ export type RootStackParamList = {
   PoolEditor: { id?: string; seedInstanceId?: string; seedDevice?: string } | undefined;
   /** Recent failover transitions across pools and instances. */
   FailoverHistory: { pool?: string; instance?: string } | undefined;
-  /** Focus: how it keeps track of what each room is working on, and how it reads messages. */
-  Focus: undefined;
   /** Generic dynamic route container for screens contributed by client extensions. */
   ExtensionRoute: { routeId: string; title?: string; params?: Record<string, unknown> };
   /** Phone push status and every room's notification settings. */

@@ -5,8 +5,14 @@ use std::sync::Arc;
 use opensecond_api::live::TurnEndReason;
 use opensecond_core::event::Event;
 use opensecond_core::message::{Author, HistoryQuery, Message, NewMessage};
-use opensecond_core::wake::{PER_WAKE, event_line};
 use opensecond_core::{EventId, MessageId, RoomId};
+
+/// Maximum waiting events folded into one turn.
+const PER_WAKE: u64 = 20;
+
+fn event_line(kind: &str, text: &str) -> String {
+    format!("- [{kind}] {text}")
+}
 use opensecond_db::{DbError, TurnMark};
 use tokio_util::sync::CancellationToken;
 

@@ -55,15 +55,12 @@ use crate::services::presence::Presence;
 use crate::services::push::PushService;
 use crate::services::push::live_activity::LiveActivityService;
 use crate::services::rooms::RoomsService;
-use crate::services::schedule_sources::{AssistantSchedule, RoutinePeriodicTick};
-use crate::services::scheduled::ScheduledService;
-use crate::services::scheduled_messages::{CompositePeriodicTick, ScheduledMessagesService};
+use crate::services::scheduled_messages::ScheduledMessagesService;
 use crate::services::secret_links::{SecretLinkParts, SecretLinkService};
 use crate::services::settings_build::BuildService;
 use crate::services::talk::{Assistant, TalkParts, TalkService};
 use crate::services::threads::ThreadService;
 use crate::services::uploads::UploadService;
-use crate::services::wake::{WakeParts, WakeService};
 
 pub(super) struct CorePrimitives {
     pub(super) state_public_url: String,
@@ -133,7 +130,6 @@ pub(super) struct UiServices {
     pub(super) threads: ThreadService,
     pub(super) stopping: CancellationToken,
     pub(super) quiet: crate::services::quiet::QuietService,
-    pub(super) routines_plugin: Option<opensecond_plugin_routines::RoutinesPlugin>,
     pub(super) notes_plugin: Option<opensecond_plugin_notes::NotesPlugin>,
     pub(super) memory_plugin: Option<opensecond_plugin_memory::MemoryPlugin>,
     pub(super) learning: LearningService,
@@ -145,12 +141,9 @@ pub(super) struct UiServices {
 pub(super) struct TalkAndMemory {
     pub(super) talk: TalkService,
     pub(super) rooms: RoomsService,
-    pub(super) wake: WakeService,
     pub(super) agent_conversations: AgentConversations,
-    pub(super) scheduled: ScheduledService,
     pub(super) scheduled_messages: ScheduledMessagesService,
     pub(super) facts: FactService,
-    pub(super) briefings: Option<opensecond_plugin_briefings::BriefingsPlugin>,
     pub(super) recall: opensecond_plugin_memory::RecallService,
     pub(super) memory_tool_host: Arc<KernelMemoryToolHost>,
     pub(super) context: ContextService,
@@ -188,12 +181,10 @@ struct DisplayAndPush {
     builds: BuildService,
 }
 
-struct TalkAndWake {
+struct TalkAndRooms {
     talk: TalkService,
     rooms: RoomsService,
-    wake: WakeService,
     agent_conversations: AgentConversations,
-    scheduled: ScheduledService,
     scheduled_messages: ScheduledMessagesService,
 }
 
@@ -688,12 +679,6 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
         Arc::clone(clock),
         deps.zone.clone(),
     );
-    let routines_plugin = f
-        .plugins
-        .plugin_as::<opensecond_plugin_routines::RoutinesPlugin>(
-            opensecond_plugin_routines::ROUTINES_PLUGIN_ID,
-        )
-        .cloned();
     let notes_plugin = f
         .plugins
         .plugin_as::<opensecond_plugin_notes::NotesPlugin>(opensecond_plugin_notes::NOTES_PLUGIN_ID)
@@ -736,7 +721,6 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
         threads,
         stopping,
         quiet,
-        routines_plugin,
         notes_plugin,
         memory_plugin,
         learning,
@@ -746,12 +730,12 @@ fn build_ui_services(db: &Database, f: &Foundation, deps: &mut Dependencies) -> 
     }
 }
 
-fn build_talk_and_wake(
+fn build_talk_and_rooms(
     db: &Database,
     f: &Foundation,
     ui: &UiServices,
     deps: &mut Dependencies,
-) -> TalkAndWake {
+) -> TalkAndRooms {
     let clock = &deps.clock;
     let talk = TalkService::new(TalkParts {
         messages: db.messages(),
@@ -790,63 +774,34 @@ fn build_talk_and_wake(
         f.uploads.clone(),
         Arc::clone(clock),
     );
-    let wake = WakeService::new(WakeParts {
-        settings: db.settings(),
-        events: db.events(),
-        rooms: db.rooms(),
-        talk: talk.clone(),
-        threads: ui.threads.clone(),
-        quiet: ui.quiet.clone(),
-        periodic: Some(Arc::new(CompositePeriodicTick::new(vec![
-            Arc::new(RoutinePeriodicTick::new(
-                ui.routines_plugin.clone(),
-                rooms.clone(),
-            )),
-            Arc::new(scheduled_messages.clone()),
-        ]))),
-        activity: f.core.activity.clone(),
-        clock: Arc::clone(clock),
-    });
     let agent_conversations = AgentConversations::new(ConversationParts {
         agents: db.agents(),
         messages: db.messages(),
+        events: db.events(),
         secrets: opensecond_plugin_sdk::secrets::Secrets::new(
             f.core.secrets_dir_for_messaging.clone(),
         ),
         slack: Arc::clone(&deps.agent_slack),
         talk: talk.clone(),
-        wake: wake.clone(),
         private: f.core.private.clone(),
         roots: f.core.agent_roots.clone(),
         clock: Arc::clone(clock),
     });
-    let mut schedule = std::mem::take(&mut deps.schedule);
-    schedule.push(Arc::new(AssistantSchedule::new(
-        wake.clone(),
-        ui.routines_plugin.clone(),
-    )));
-    let scheduled = ScheduledService::new(schedule);
-    TalkAndWake {
+    TalkAndRooms {
         talk,
         rooms,
-        wake,
         agent_conversations,
-        scheduled,
         scheduled_messages,
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "wires talk, facts, recall, nightly, and memory/notes/messaging plugin readers together"
-)]
 fn build_talk_and_memory(
     db: &Database,
     f: &Foundation,
     ui: &UiServices,
     deps: &mut Dependencies,
 ) -> TalkAndMemory {
-    let tw = build_talk_and_wake(db, f, ui, deps);
+    let tw = build_talk_and_rooms(db, f, ui, deps);
     let clock = &deps.clock;
     let facts = build_fact_service(
         FactService::folder_beside(db.path()),
@@ -866,12 +821,6 @@ fn build_talk_and_memory(
             calendar_plugin,
         )));
     f.plugins.use_health_reader(Arc::clone(&f.health_reader));
-    let briefings = f
-        .plugins
-        .plugin_as::<opensecond_plugin_briefings::BriefingsPlugin>(
-            opensecond_plugin_briefings::BRIEFINGS_PLUGIN_ID,
-        )
-        .cloned();
     let recall_notes = ui
         .notes_plugin
         .clone()
@@ -919,34 +868,13 @@ fn build_talk_and_memory(
         crate::plugins::KernelMemoryReader::new(ui.learning.clone(), facts.clone())
             .with_recall(recall.clone()),
     ));
-    let profile = crate::services::profile::build_profile_service(
-        facts.clone(),
-        Arc::clone(clock),
-        deps.zone.clone(),
-    );
-    drop(crate::services::nightly::build_nightly_service(
-        crate::services::nightly::NightlyParts {
-            settings: db.settings(),
-            learning: ui.learning.clone(),
-            facts: facts.clone(),
-            profile,
-            talk: tw.talk.clone(),
-            clock: Arc::clone(clock),
-            zone: deps.zone.clone(),
-        },
-        briefings.as_ref(),
-    ));
-    let context = ContextService::new(db.settings(), Arc::clone(clock))
-        .with_routines(ui.routines_plugin.clone());
+    let context = ContextService::new(db.settings(), Arc::clone(clock));
     TalkAndMemory {
         talk: tw.talk,
         rooms: tw.rooms,
-        wake: tw.wake,
         agent_conversations: tw.agent_conversations,
-        scheduled: tw.scheduled,
         scheduled_messages: tw.scheduled_messages,
         facts,
-        briefings,
         recall,
         memory_tool_host,
         context,

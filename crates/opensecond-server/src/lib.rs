@@ -57,8 +57,6 @@ use identity::{KeyFileError, Machine};
 use opensecond_plugin_calendar::{CalendarProvider, HttpMacCalendar, NoCalendar};
 use opensecond_plugin_calls::live_call::{LiveTranscriber, NoLiveTranscriber, ResidentTranscriber};
 use opensecond_plugin_calls::{CallTranscriber, CallsConfig, CommandTranscriber, NoTranscriber};
-use opensecond_plugin_dark::DarkModels;
-use opensecond_plugin_dark::chat_model::{ChatModel, NoChatModel, OpenAiChat};
 use opensecond_plugin_family::{HttpFamilyDirectory, NoFamily};
 use opensecond_plugin_hands::mac::{HttpMacHelper, MacHelper, NoMacHelper};
 use opensecond_plugin_voice::{self, OpenAiConfig, OpenAiVoice, VoiceConfig};
@@ -72,7 +70,9 @@ use services::recall::{
 };
 use services::runner_api::{HttpRunners, RunnerAt};
 use services::runners::TICK_EVERY;
-use services::threads::POLL_EVERY;
+
+/// How often user-initiated delayed chat messages (`scheduled_messages`) are checked for delivery.
+const SCHEDULED_MESSAGES_TICK: Duration = Duration::from_secs(15);
 
 /// How often approvals that are due expire.
 const APPROVALS_TICK: Duration = Duration::from_mins(1);
@@ -258,46 +258,25 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     // The paired runners are read before anything reaches a runner or a runner reports.
     state.runner_pairing().load().await?;
     tracing::info!(push = state.push().ready().await, "push services");
-    // The coding-thread app's threads are polled by the wake rule, so a followed thread's end
-    // wakes Main.
     let collecting = state
         .plugins()
         .is_plugin_enabled("messaging")
         .then(|| state.messaging().cloned())
         .flatten()
         .map(|messaging| tokio::spawn(messaging.keep_collecting(state.stopping().clone())));
-    let polling = tokio::spawn(
+    // User-initiated delayed message sends ("Send Tonight", `scheduled_messages`).
+    let delivering_scheduled = tokio::spawn(
         state
-            .wake()
+            .scheduled_messages()
             .clone()
-            .keep_following(POLL_EVERY, state.stopping().clone()),
+            .keep_delivering(SCHEDULED_MESSAGES_TICK, state.stopping().clone()),
     );
-    let waking = tokio::spawn(
-        state
-            .wake()
-            .clone()
-            .keep_ticking(services::wake::TICK_EVERY, state.stopping().clone()),
-    );
-    let prepping = state
-        .plugins()
-        .is_plugin_enabled("briefings")
-        .then(|| state.meeting_prep().cloned())
-        .flatten()
-        .map(|mp| {
-            tokio::spawn(mp.keep_ticking(services::meeting_prep::TICK, state.stopping().clone()))
-        });
     let indexing = state
         .plugins()
         .is_plugin_enabled("memory")
         .then(|| state.recall().cloned())
         .flatten()
         .map(|recall| tokio::spawn(recall.keep_indexing(RECALL_EVERY, state.stopping().clone())));
-    let reviewing = state
-        .plugins()
-        .is_plugin_enabled("briefings")
-        .then(|| state.nightly().cloned())
-        .flatten()
-        .map(|nightly| tokio::spawn(nightly.keep_running(state.stopping().clone())));
     let looking = tokio::spawn(
         state
             .runners()
@@ -401,9 +380,6 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
                                 continue;
                             }
                             state.talk().drain_waiting(room).await;
-                            if let Err(error) = state.wake().nudge(room).await {
-                                tracing::warn!(%room, %machine, %error, "failed waking hut room on connect");
-                            }
                         }
                     }
                     Err(error) => {
@@ -455,15 +431,8 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
     )
     .await;
     served.map_err(RunError::Serve)?;
-    polling.abort();
-    waking.abort();
-    if let Some(task) = prepping {
-        task.abort();
-    }
+    delivering_scheduled.abort();
     if let Some(task) = indexing {
-        task.abort();
-    }
-    if let Some(task) = reviewing {
         task.abort();
     }
     looking.abort();
@@ -582,7 +551,6 @@ async fn dependencies(
         push,
         program_key,
         task_plans: config.tasks.task_plans,
-        schedule: vec![Arc::new(services::scheduled::SystemdTimers)],
         secrets_dir: config.secrets_dir.clone(),
         public_url: config.link_base(),
         mac: mac_helper(&config.mac).await?,
@@ -671,7 +639,6 @@ async fn dependencies(
         browser_home: config.browser.home.clone(),
         chrome_extension_zip: config.browser.extension_zip.clone(),
         chrome_url: config.browser.chrome_url.clone(),
-        dark: dark_models(config, &http),
         family_directory: match &config.family_directory {
             Some(url) => Arc::new(HttpFamilyDirectory::new(http.clone(), url.clone())),
             None => Arc::new(NoFamily),
@@ -711,10 +678,7 @@ async fn dependencies(
             }),
             ..services::connections::ConnectionDeps::default()
         },
-        plugins: plugins::builtin_plugins_reading_with_perceive(
-            &builtin_ai,
-            config.perceive.to_bootstrap(),
-        ),
+        plugins: plugins::builtin_plugins(),
         plugin_default_policy: plugins::PluginDefaultPolicy::MinimalFreshInstall,
         builtin_ai: Some(builtin_ai),
         ember_lite,
@@ -1211,40 +1175,6 @@ fn browser_engine(
             )
         }
         None => Arc::new(opensecond_plugin_hands::browser::engine::NoBrowser),
-    }
-}
-
-/// The off-the-record room's models `config` names: the cloud one (or none) and a local one
-/// tried first.
-fn dark_models(config: &ServeConfig, http: &reqwest::Client) -> DarkModels {
-    let side = &config.side_models;
-    let secrets = &config.secrets_dir;
-    let made = |url: &str, key: &str| OpenAiChat::new(http.clone(), url, Some(secrets.join(key)));
-    let cloud: Arc<dyn ChatModel> = side
-        .dark_url
-        .as_deref()
-        .map(|url| made(url, config::DARK_MODEL_KEY))
-        .map_or_else(
-            || Arc::new(NoChatModel) as Arc<dyn ChatModel>,
-            |model| match &side.dark_model {
-                Some(id) => Arc::new(model.with_model(id.clone())),
-                None => Arc::new(model),
-            },
-        );
-    let local = side
-        .dark_local_url
-        .as_deref()
-        .map(|url| made(url, config::DARK_LOCAL_KEY))
-        .map(|model| {
-            (
-                Arc::new(model.with_health_check()) as Arc<dyn ChatModel>,
-                side.dark_local_label.clone(),
-            )
-        });
-    DarkModels {
-        cloud,
-        cloud_label: side.dark_label.clone(),
-        local,
     }
 }
 

@@ -85,7 +85,11 @@ pub(super) async fn events(
         None => None,
     };
     let room = found.map_or(RoomId::MAIN, |room| room.id);
-    app.wake().event(room, kind, &text).await.map_err(fault)?;
+    let event = opensecond_core::event::NewEvent::new(room, kind, text);
+    app.events()
+        .add(event, app.clock().now())
+        .await
+        .map_err(fault)?;
     Ok(Json(OkReply::OK).into_response())
 }
 

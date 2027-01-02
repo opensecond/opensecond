@@ -96,15 +96,12 @@ const EXTENSIONS_GIT_PREFIX: &str = "git+https://github.com/opensecond/extension
 const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
     "opensecond-plugin-agents",
     "opensecond-plugin-beliefs",
-    "opensecond-plugin-briefings",
     "opensecond-plugin-calendar",
     "opensecond-plugin-calls",
     "opensecond-plugin-compact",
     "opensecond-plugin-connections",
     "opensecond-plugin-connectors",
-    "opensecond-plugin-dark",
     "opensecond-plugin-family",
-    "opensecond-plugin-focus",
     "opensecond-plugin-hands",
     "opensecond-plugin-health",
     "opensecond-plugin-lab",
@@ -113,14 +110,12 @@ const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
     "opensecond-plugin-notes",
     "opensecond-plugin-onboarding",
     "opensecond-plugin-ops",
-    "opensecond-plugin-perceive",
+    "opensecond-plugin-proactive",
     "opensecond-plugin-provisioning",
-    "opensecond-plugin-routines",
     "opensecond-plugin-screen",
     "opensecond-plugin-tasks",
     "opensecond-plugin-theme",
     "opensecond-plugin-voice",
-    "opensecond-plugin-wake",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -610,13 +605,78 @@ fn workspace_plugin_boundaries_hold() {
 
     assert!(
         layout.plugin_dirs.is_empty(),
-        "all 27 server plugins live in opensecond/extensions; expected zero in-tree `plugins/*` directories, found {:?}",
+        "all {} server plugins live in opensecond/extensions; expected zero in-tree `plugins/*` directories, found {:?}",
+        EXTRACTED_SERVER_PLUGINS.len(),
         layout.plugin_dirs
     );
     println!(
         "verified 0 in-tree plugin crates under plugins/, {} external server plugins, and opensecond-plugin-sdk under crates/: zero forbidden dependencies",
         EXTRACTED_SERVER_PLUGINS.len()
     );
+}
+
+#[test]
+fn core_spawns_zero_proactive_background_loops() {
+    let root = workspace_root_dir().expect("workspace root");
+
+    let deleted_core_files = [
+        "crates/opensecond-core/src/briefs.rs",
+        "crates/opensecond-core/src/dark.rs",
+        "crates/opensecond-core/src/schedule.rs",
+        "crates/opensecond-core/src/wake.rs",
+        "crates/opensecond-server/src/services/wake.rs",
+        "crates/opensecond-server/src/services/scheduled.rs",
+        "crates/opensecond-server/src/services/schedule_sources.rs",
+        "crates/opensecond-server/src/services/focus_extraction.rs",
+        "crates/opensecond-server/src/services/meeting_prep.rs",
+        "crates/opensecond-server/src/services/nightly.rs",
+        "crates/opensecond-server/src/mcp/tools/wake.rs",
+    ];
+    for rel in deleted_core_files {
+        let full = root.join(rel);
+        assert!(
+            !full.exists(),
+            "proactive Core file `{rel}` must remain deleted; proactive logic lives in opensecond/proactive"
+        );
+    }
+
+    let forbidden_tokens = [
+        "RoutinePeriodicTick",
+        "WakeService",
+        "keep_following",
+        "meeting_prep",
+        "nightly",
+        "services::wake",
+    ];
+    for rel in [
+        "crates/opensecond-server/src/lib.rs",
+        "crates/opensecond-server/src/app/build.rs",
+    ] {
+        let body = fs::read_to_string(root.join(rel))
+            .unwrap_or_else(|err| panic!("failed reading {rel}: {err}"));
+        for token in forbidden_tokens {
+            assert!(
+                !body.contains(token),
+                "`{rel}` must not reference `{token}`; Core spawns zero proactive background loops"
+            );
+        }
+    }
+
+    let server_manifest = fs::read_to_string(root.join("crates/opensecond-server/Cargo.toml"))
+        .expect("failed reading crates/opensecond-server/Cargo.toml");
+    for legacy_crate in [
+        "opensecond-plugin-wake",
+        "opensecond-plugin-focus",
+        "opensecond-plugin-perceive",
+        "opensecond-plugin-routines",
+        "opensecond-plugin-briefings",
+        "opensecond-plugin-dark",
+    ] {
+        assert!(
+            !server_manifest.contains(legacy_crate),
+            "crates/opensecond-server/Cargo.toml must not depend on legacy proactive crate `{legacy_crate}`"
+        );
+    }
 }
 
 fn check_runner_dependencies(metadata: &Metadata) -> Vec<String> {
@@ -1545,7 +1605,7 @@ mod synthetic_checks {
             .as_array()
             .unwrap()
             .iter()
-            .position(|p| p["id"] == "opensecond-plugin-wake")
+            .position(|p| p["id"] == "opensecond-plugin-proactive")
             .unwrap();
         value["packages"][idx]["dependencies"]
             .as_array_mut()
@@ -1555,7 +1615,7 @@ mod synthetic_checks {
             .as_array()
             .unwrap()
             .iter()
-            .position(|n| n["id"] == "opensecond-plugin-wake")
+            .position(|n| n["id"] == "opensecond-plugin-proactive")
             .unwrap();
         value["resolve"]["nodes"][node_idx]["dependencies"]
             .as_array_mut()
@@ -1566,7 +1626,7 @@ mod synthetic_checks {
         assert!(
             violations
                 .iter()
-                .any(|msg| msg.contains("opensecond-plugin-wake -> opensecond-server")),
+                .any(|msg| msg.contains("opensecond-plugin-proactive -> opensecond-server")),
             "expected external plugin server violation, got: {violations:?}"
         );
     }

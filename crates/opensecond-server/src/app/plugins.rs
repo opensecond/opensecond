@@ -6,7 +6,6 @@ use std::sync::Arc;
 use opensecond_core::{Clock, RandomSource};
 use opensecond_db::Database;
 use opensecond_plugin_calls::{CallService, LiveCallService};
-use opensecond_plugin_dark::DarkService;
 use opensecond_plugin_family::{
     FamilyPlugin, FamilyService, FamilyThemePort, NoFamilyTheme, PluginFamilyStorage,
     SdkFamilyRoomBridge,
@@ -25,7 +24,6 @@ use opensecond_plugin_hands::{
 };
 use opensecond_plugin_messaging::Messaging;
 use opensecond_plugin_provisioning::CloudVmService;
-use opensecond_plugin_routines::{PluginRoutineStorage, RoutineService};
 use opensecond_plugin_screen::LiveScreenService;
 use opensecond_plugin_sdk::PluginStoreHandle;
 use opensecond_plugin_voice::VoiceService;
@@ -35,8 +33,7 @@ use super::deps::Dependencies;
 use super::plugin_bridges::{
     KernelCalendarActivity, KernelCloudCalendar, KernelEnabledPluginCheck, KernelFamilyHost,
     KernelFamilyTheme, KernelHealthActivity, KernelLabPluginStoreProvider, KernelLabWakeCounter,
-    KernelNoteRecall, KernelRoutineControl, KernelRoutineEvents, KernelRoutineSignals,
-    SyncedRoutineStorage,
+    KernelNoteRecall,
 };
 use super::plugin_bridges_w23::{
     GuardDesk, GuardGate, KernelBrowserGateControl, KernelCloudVmStateNotifier,
@@ -218,27 +215,6 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginSe
         ctx.msg_compute,
         ctx.deps,
     );
-    let clock = &deps.clock;
-    let folder = db.path().parent().unwrap_or_else(|| Path::new(""));
-    let dark = match f
-        .plugins
-        .plugin_as::<opensecond_plugin_dark::DarkPlugin>(opensecond_plugin_dark::DARK_PLUGIN_ID)
-    {
-        Some(plugin) => plugin.build_sqlite_service(
-            folder,
-            Arc::clone(clock),
-            deps.dark.clone(),
-            ui.stopping.clone(),
-        ),
-        None => DarkService::new_sqlite(
-            folder,
-            Arc::clone(clock),
-            deps.dark.clone(),
-            ui.stopping.clone(),
-        ),
-    };
-    f.plugins
-        .use_dark_status_reader(Arc::new(crate::plugins::KernelDarkStatusReader::new(dark)));
     let calendar_plugin = f
         .plugins
         .plugin_as::<opensecond_plugin_calendar::CalendarPlugin>(
@@ -261,48 +237,6 @@ fn bind_personal_and_side_plugins(ctx: &BindContext<'_>, services: &mut PluginSe
         plugin.bind_service(f.voice.clone());
         plugin.bind_talk(Arc::new(KernelVoiceTalkBridge::new(tm.talk.clone())));
         services.insert(f.voice.clone());
-    }
-    let meeting_prep = crate::services::meeting_prep::build_meeting_prep(
-        calendar_plugin,
-        db.rooms(),
-        db.messages(),
-        db.settings(),
-        Arc::clone(clock),
-        deps.zone.clone(),
-        tm.briefings.as_ref(),
-    );
-    if let Some(briefings) = tm.briefings.as_ref() {
-        if let Some(nightly) = briefings.nightly() {
-            services.insert(nightly.clone());
-        }
-        services.insert(meeting_prep.clone());
-    }
-    if let Some(plugin) = f
-        .plugins
-        .plugin_as::<opensecond_plugin_routines::RoutinesPlugin>(
-            opensecond_plugin_routines::ROUTINES_PLUGIN_ID,
-        )
-        && let Ok(store) = db.plugin_store(opensecond_plugin_routines::ROUTINES_PLUGIN_ID)
-    {
-        let handle = PluginStoreHandle::new(Arc::new(DbPluginStorage::new(store)));
-        let bridge = Arc::new(KernelRoutineEvents {
-            events: db.events(),
-            dependencies: db.dependencies(),
-        });
-        let storage = Arc::new(SyncedRoutineStorage {
-            inner: PluginRoutineStorage::with_bridge(handle, bridge),
-            settings: db.settings(),
-        });
-        let routines = RoutineService::new(storage, Arc::clone(clock), deps.zone.clone());
-        routines.use_signal_sink(Arc::new(KernelRoutineSignals(f.plugins.hooks().clone())));
-        plugin.bind_service(routines.clone());
-        plugin.bind_control(Arc::new(KernelRoutineControl {
-            routines,
-            settings: db.settings(),
-            meeting_prep,
-            activity: f.core.activity.clone(),
-        }));
-        services.insert(plugin.clone());
     }
     bind_notes_and_family_plugins(db, f, ui, tm, deps, services);
     bind_ui_appearance_plugins(f, ui, services);
@@ -766,16 +700,6 @@ impl super::AppState {
             .service::<FamilyPlugin>()
             .filter(|plugin| plugin.plugin_store().is_some())
             .and_then(FamilyPlugin::service)
-    }
-
-    /// The routines and quiet hours, when the Routines plugin is registered and initialized.
-    #[must_use]
-    pub fn routines(&self) -> Option<&RoutineService> {
-        self.inner
-            .plugins
-            .service::<opensecond_plugin_routines::RoutinesPlugin>()
-            .filter(|plugin| plugin.plugin_store().is_some())
-            .and_then(opensecond_plugin_routines::RoutinesPlugin::service)
     }
 
     /// The owner's Mac, through its helper, when the Hands plugin is registered.

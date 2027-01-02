@@ -59,11 +59,6 @@ mod fake_mac;
     dead_code,
     reason = "shared harness across server, server_routes, and services test binaries"
 )]
-mod fake_model;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_routes, and services test binaries"
-)]
 mod fake_personal;
 mod fake_push;
 #[expect(
