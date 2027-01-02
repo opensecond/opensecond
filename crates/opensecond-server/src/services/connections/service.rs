@@ -1294,10 +1294,15 @@ impl ConnectionService {
         let mut ids: BTreeSet<String> = library.iter().map(|e| e.source.id()).collect();
         for mut entry in library {
             if let Source::Gmail(account) = &entry.source
-                && let Some(error) = self.inner.host_port.gmail_error(account).await
                 && entry.auth == "connected"
+                && let Some(status) = self.inner.host_port.gmail_status(account).await
             {
-                entry.health = Some(down(error));
+                if entry.account.is_none() {
+                    entry.account = status.email;
+                }
+                if let Some(error) = status.error {
+                    entry.health = Some(down(error));
+                }
             }
             out.push(entry);
         }

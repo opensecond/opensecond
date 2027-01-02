@@ -60,6 +60,47 @@ impl From<McpError> for ConnectionError {
     }
 }
 
+// Save the exact scopes the broker will also use on reauthorization. A copied
+// OpenSecond policy must never grant Microsoft permissions on another account.
+fn set_app_grant(
+    config: &mut ConnectorConfig,
+    app: apps::AppSpec,
+    start: &ConnectionStart,
+    copied_send: bool,
+) -> Result<(), ConnectionError> {
+    if app != apps::OUTLOOK {
+        config.send = start
+            .write
+            .or(start.send)
+            .unwrap_or(copied_send || config.send);
+        config.scopes = app.scopes(config.send);
+        return Ok(());
+    }
+
+    let send = start.send.unwrap_or(false);
+    let mut scopes = app.scopes(send);
+    if start.read_body.unwrap_or(false) {
+        scopes.retain(|scope| scope != "Mail.ReadBasic");
+        scopes.push("Mail.Read".to_owned());
+    }
+    match start.calendar.as_deref().unwrap_or("none") {
+        "none" => {}
+        "read" => scopes.push("Calendars.Read".to_owned()),
+        "write" => scopes.push("Calendars.ReadWrite".to_owned()),
+        _ => {
+            return Err(ConnectionError::Invalid(
+                "Outlook calendar access must be none, read or write.".to_owned(),
+            ));
+        }
+    }
+    if start.background_sync.unwrap_or(false) {
+        scopes.push("offline_access".to_owned());
+    }
+    config.send = send;
+    config.scopes = scopes;
+    Ok(())
+}
+
 impl ConnectionService {
     // ── Signing in ──
 
@@ -130,10 +171,7 @@ impl ConnectionService {
                 ..StoredConnector::default()
             });
         let mut config = ConnectorConfig::of(&stored);
-        let default_send = if copied_send { true } else { config.send };
-        let elevated = start.write.or(start.send).unwrap_or(default_send);
-        config.send = elevated;
-        config.scopes = app.scopes(elevated);
+        set_app_grant(&mut config, app, start, copied_send)?;
         if let Some(client) = &start.client {
             let vault = self.inner.broker.vault();
             vault
@@ -918,5 +956,60 @@ impl ConnectionService {
             ..LedgerEntry::default()
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn outlook_does_not_inherit_elevated_permissions() {
+        let mut config = ConnectorConfig {
+            send: true,
+            scopes: vec!["Calendars.ReadWrite".to_owned()],
+            ..Default::default()
+        };
+        let start: ConnectionStart =
+            serde_json::from_value(json!({"connector": "outlook", "write": true})).unwrap();
+        set_app_grant(&mut config, apps::OUTLOOK, &start, true).unwrap();
+        assert!(!config.send);
+        assert_eq!(config.scopes, ["User.Read", "Mail.ReadBasic"]);
+    }
+
+    #[test]
+    fn outlook_stores_only_the_permissions_requested_for_reauthorization() {
+        let mut config = ConnectorConfig::default();
+        for (options, additional) in [
+            (json!({"calendar":"none"}), vec![]),
+            (json!({"calendar":"read"}), vec!["Calendars.Read"]),
+            (json!({"calendar":"write"}), vec!["Calendars.ReadWrite"]),
+            (json!({"backgroundSync":true}), vec!["offline_access"]),
+            (json!({"send":true}), vec!["Mail.Send"]),
+        ] {
+            let mut request = options;
+            request["connector"] = json!("outlook");
+            let start = serde_json::from_value(request).unwrap();
+            set_app_grant(&mut config, apps::OUTLOOK, &start, false).unwrap();
+            let stored = StoredConnector {
+                config: config.to_json(),
+                ..Default::default()
+            };
+            let mut expected = vec!["User.Read", "Mail.ReadBasic"];
+            expected.extend(additional);
+            assert_eq!(ConnectorConfig::of(&stored).scopes, expected);
+        }
+        let start = serde_json::from_value(json!({
+            "connector":"outlook", "readBody":true, "calendar":"read"
+        }))
+        .unwrap();
+        set_app_grant(&mut config, apps::OUTLOOK, &start, false).unwrap();
+        assert_eq!(config.scopes, ["User.Read", "Mail.Read", "Calendars.Read"]);
+        let invalid = ConnectionStart {
+            calendar: Some("full".to_owned()),
+            ..start
+        };
+        assert!(set_app_grant(&mut config, apps::OUTLOOK, &invalid, false).is_err());
     }
 }

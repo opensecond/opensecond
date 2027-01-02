@@ -10719,6 +10719,10 @@ export interface components {
          *     one): `gmail`, `google-calendar`, `google-drive`, `outlook` or `slack`.
          */
         ConnectionStart: {
+            /** @description Outlook only. Request a refresh token for access after the current token expires. */
+            backgroundSync?: boolean | null;
+            /** @description Outlook only. Calendar permission: `none` (default), `read`, or `write` (includes read). */
+            calendar?: string | null;
             client?: components["schemas"]["OAuthClientCredentials"] | null;
             /** @description The connector: `gmail`, `google-calendar`, `google-drive`, `outlook` or `slack`. */
             connector: string;
@@ -10733,6 +10737,8 @@ export interface components {
             name?: string | null;
             /** @description Project/channel/space keys to route to this account in `projectDefaults`. */
             projects?: string[] | null;
+            /** @description Outlook only. Read full messages and attachments instead of basic mail properties. */
+            readBody?: boolean | null;
             /** @description Optional connector scope (`{"folders": [...]}` or `[...]`), validated before sign-in. */
             scope?: unknown;
             /**

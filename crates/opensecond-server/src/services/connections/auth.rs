@@ -38,6 +38,17 @@ use super::vault::{ConnectionVault, OAUTH_RECORD};
 use opensecond_plugin_sdk::secrets::Secrets;
 use opensecond_plugin_sdk::timestamp_to_api;
 
+// A desktop release may carry a publisher's public application ID. Never
+// embed a secret or send a desktop authorization code to a remote Home.
+fn outlook_desktop_client(redirect: &str, id: &str) -> Option<(String, String)> {
+    let url = url::Url::parse(redirect).ok()?;
+    let id = id.trim();
+    (!id.is_empty()
+        && matches!(url.scheme(), "http" | "https")
+        && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+    .then(|| (id.to_owned(), String::new()))
+}
+
 /// How long a sign-in flow waits for the owner.
 const FLOW_FOR: SignedDuration = SignedDuration::from_mins(10);
 /// Flows kept after they end, for `GET /api/connections/flows/{flowId}`.
@@ -297,7 +308,17 @@ impl AuthBroker {
         let (id, secret) = provider.client_secrets();
         let id = self.inner.secrets.read(id).await;
         let secret = self.inner.secrets.read(secret).await;
-        (!id.is_empty()).then_some((id, secret))
+        if !id.is_empty() {
+            return Some((id, secret));
+        }
+        if provider != apps::Provider::Microsoft {
+            return None;
+        }
+        let public_id = std::env::var("OPENSECOND_MICROSOFT_CLIENT_ID")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| option_env!("OPENSECOND_MICROSOFT_CLIENT_ID").map(String::from))?;
+        outlook_desktop_client(&self.inner.redirect, &public_id)
     }
 
     /// The OAuth provider `stored` signs in with: its app's, with the owner's own client or the
@@ -352,6 +373,11 @@ impl AuthBroker {
             (id, own(CLIENT_SECRET).await?)
         } else {
             let (id, secret) = self.server_client(app.provider).await.ok_or_else(|| {
+                if app.provider == apps::Provider::Microsoft {
+                    return AuthError::Invalid(
+                        "Microsoft sign-in is unavailable on this Home. Ask the Home operator to configure the Microsoft app ID, or use your own OAuth client under advanced settings.".into(),
+                    );
+                }
                 AuthError::Invalid(format!(
                     "There is no OAuth client for {} on this server: bring your own (client) or \
                      set up the server's.",
@@ -731,5 +757,22 @@ impl SecretStore for TokenSecrets {
         key: &'a str,
     ) -> BoxFuture<'a, Result<(), SecretError>> {
         self.broker.vault().delete_secret(tenant, key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::outlook_desktop_client;
+
+    #[test]
+    fn outlook_public_client_is_secretless_and_local_only() {
+        let local = "http://127.0.0.1:18990/api/connections/oauth/callback";
+        assert_eq!(
+            outlook_desktop_client(local, " desktop-id "),
+            Some(("desktop-id".into(), String::new()))
+        );
+        assert!(outlook_desktop_client(local, "").is_none());
+        assert!(outlook_desktop_client("https://localhost.example.org", "id").is_none());
+        assert!(outlook_desktop_client("http://localhost@remote.test", "id").is_none());
     }
 }

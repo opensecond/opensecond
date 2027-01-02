@@ -38169,6 +38169,27 @@
             ],
             "description": "Ask for sending too (Gmail's `gmail.send`, Outlook's `Mail.Send`): every send still asks\nthe owner first. Left out: read only."
           },
+          "readBody": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Outlook only. Read full messages and attachments instead of basic mail properties."
+          },
+          "calendar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Outlook only. Calendar permission: `none` (default), `read`, or `write` (includes read)."
+          },
+          "backgroundSync": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Outlook only. Request a refresh token for access after the current token expires."
+          },
           "write": {
             "type": [
               "boolean",
