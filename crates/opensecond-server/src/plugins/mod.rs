@@ -7,6 +7,7 @@
 pub mod asks;
 pub mod event_bus;
 pub mod external;
+pub mod fleet_batch;
 pub mod health;
 pub mod hook_bus;
 pub mod ops_host;
@@ -31,11 +32,11 @@ use opensecond_api::time::Timestamp as ApiTimestamp;
 use opensecond_core::Clock;
 use opensecond_db::{Database, PluginMigrationInput, SettingKey};
 use opensecond_plugin_sdk::{
-    AskResolver, CalendarReader, Capability, CoreRunService, DarkStatusReader, HealthReader,
-    HookRegistrar, MemoryReader, OnboardingHost, OpenSecondPlugin, OpsReportHost, PluginContext,
-    PluginError, PluginHealth, PluginHealthStatus, PluginManifest, PluginRouter, PluginSlotKind,
-    PluginStoreHandle, PluginToolRegistrar, RoomBadgePort, RoomWriter, SearchIndexPort,
-    WorkspaceReadinessReader, is_valid_plugin_id, table_prefix,
+    AskResolver, CalendarReader, Capability, CoreRunService, DarkStatusReader, FleetBatchPort,
+    HealthReader, HookRegistrar, MemoryReader, OnboardingHost, OpenSecondPlugin, OpsReportHost,
+    PluginContext, PluginError, PluginHealth, PluginHealthStatus, PluginManifest, PluginRouter,
+    PluginSlotKind, PluginStoreHandle, PluginToolRegistrar, RoomBadgePort, RoomWriter,
+    SearchIndexPort, WorkspaceReadinessReader, is_valid_plugin_id, table_prefix,
 };
 use utoipa_axum::router::OpenApiRouter;
 
@@ -498,6 +499,7 @@ pub struct PluginRegistry {
     room_writer: Arc<OnceLock<Arc<dyn RoomWriter>>>,
     search_index: Arc<OnceLock<Arc<dyn SearchIndexPort>>>,
     room_badges: Arc<OnceLock<Arc<dyn RoomBadgePort>>>,
+    fleet_batch_port: Arc<OnceLock<Arc<dyn FleetBatchPort>>>,
     state_registry: PluginStateRegistry,
     services: Arc<OnceLock<PluginServiceMap>>,
     plugins: Arc<Vec<Arc<dyn OpenSecondPlugin>>>,
@@ -597,6 +599,7 @@ impl PluginRegistry {
             room_writer: Arc::new(OnceLock::new()),
             search_index: Arc::new(OnceLock::new()),
             room_badges: Arc::new(OnceLock::new()),
+            fleet_batch_port: Arc::new(OnceLock::new()),
             state_registry,
             services: Arc::new(OnceLock::new()),
             plugins: Arc::new(plugins),
@@ -690,6 +693,11 @@ impl PluginRegistry {
     /// Overrides the shared [`RoomBadgePort`] socket exposed to built-in plugins.
     pub fn use_room_badges(&self, badges: Arc<dyn RoomBadgePort>) {
         drop(self.room_badges.set(badges));
+    }
+
+    /// Binds the [`FleetBatchPort`] for plugins declaring [`Capability::FleetDispatch`].
+    pub fn use_fleet_batch_port(&self, port: Arc<dyn FleetBatchPort>) {
+        drop(self.fleet_batch_port.set(port));
     }
 
     /// Registry aggregating plugin state slices, needs-you items, and `state_changed` events.
@@ -1561,6 +1569,11 @@ impl PluginRegistry {
                 .cloned()
                 .unwrap_or_else(|| Arc::new(KernelRoomBadges::new(self.db.room_badges())));
             builder = builder.with_room_badges(room_badges);
+            if manifest.has_capability(Capability::FleetDispatch)
+                && let Some(fleet_batch) = self.fleet_batch_port.get()
+            {
+                builder = builder.with_fleet_batch_port(Arc::clone(fleet_batch));
+            }
         }
         builder.build()
     }

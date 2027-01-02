@@ -253,6 +253,13 @@ pub(super) fn build_runners_and_wires(
         Arc::clone(clock),
         Arc::clone(&deps.random),
     );
+    f.plugins.use_fleet_batch_port(Arc::new(
+        crate::plugins::fleet_batch::ServerFleetBatchPort::new(
+            area.machines.clone(),
+            area.runner_service.clone(),
+            opensecond_plugin_sdk::secrets::Secrets::new(f.core.secrets_dir_for_messaging.clone()),
+        ),
+    ));
     WiredRunners {
         transfer: area.transfer,
         runner_service: area.runner_service,

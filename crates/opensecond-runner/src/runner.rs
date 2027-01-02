@@ -8,6 +8,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::accounts::{Accounts, Logins};
+use crate::batch::BatchManager;
+use crate::caps::{CAPS_REFRESH_EVERY, CapabilitiesStore, ProbeEnv};
 use crate::config::Config;
 use crate::engine::Engine;
 use crate::engine::acp::AcpAgent;
@@ -63,6 +65,9 @@ pub enum StartError {
     /// An address can't be listened on.
     #[error("cannot listen on {0}: {1}")]
     Listen(SocketAddr, std::io::Error),
+    /// The batch executor store cannot be opened.
+    #[error("batch manager: {0}")]
+    Batch(String),
 }
 
 /// A started runner.
@@ -78,6 +83,10 @@ pub struct Runner {
     pub sessions: Arc<Sessions>,
     /// The reporter.
     pub reporter: Arc<Reporter>,
+    /// Auto-probed host capabilities cache.
+    pub capabilities: CapabilitiesStore,
+    /// Detached batch command executor.
+    pub batch: Arc<BatchManager>,
     /// The addresses it listens on (the port the system picked for port 0).
     pub addresses: Vec<SocketAddr>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
@@ -170,6 +179,11 @@ impl Runner {
             reporter.load_mcp().await;
         }
         let machine = Arc::new(Mutex::new(None::<Value>));
+        let capabilities = CapabilitiesStore::new();
+        let batch = Arc::new(
+            BatchManager::open(&config.home, config.token().unwrap_or_default())
+                .map_err(|e| StartError::Batch(e.to_string()))?,
+        );
         let registry_src = match &o.acp_registry_url {
             Some(url) => AcpRegistrySource::new(config.home.clone()).with_url(url.clone()),
             None => AcpRegistrySource::new(config.home.clone()),
@@ -181,6 +195,8 @@ impl Runner {
             accounts: Arc::clone(&accounts),
             files,
             machine: Arc::clone(&machine),
+            capabilities: capabilities.clone(),
+            batch: Arc::clone(&batch),
             started: now(),
             setup: Arc::default(),
             registry: Arc::new(registry_src),
@@ -235,6 +251,16 @@ impl Runner {
                     tokio::time::sleep(LOOK_EVERY).await;
                 }
             }));
+            let cap_store = capabilities.clone();
+            let user_home = config.user.clone();
+            tasks.push(tokio::spawn(async move {
+                let probe_env = ProbeEnv::from_host(user_home);
+                loop {
+                    let probed = crate::caps::probe_all(&probe_env).await;
+                    cap_store.replace(probed);
+                    tokio::time::sleep(CAPS_REFRESH_EVERY).await;
+                }
+            }));
         }
         if !o.no_samples {
             tasks.push(tokio::spawn(sample(
@@ -242,6 +268,7 @@ impl Runner {
                 Arc::clone(&sessions),
                 Arc::clone(&reporter),
                 machine,
+                capabilities.clone(),
             )));
         }
         Ok(Self {
@@ -250,6 +277,8 @@ impl Runner {
             accounts,
             sessions,
             reporter,
+            capabilities,
+            batch,
             addresses,
             tasks,
         })
@@ -278,6 +307,7 @@ async fn sample(
     sessions: Arc<Sessions>,
     reporter: Arc<Reporter>,
     latest: Arc<Mutex<Option<Value>>>,
+    capabilities: CapabilitiesStore,
 ) {
     let mut sampler = Sampler::new(MachineInfo {
         name: config.name.clone(),
@@ -288,7 +318,7 @@ async fn sample(
         every.tick().await;
         let s = sessions.summary().await;
         let to_u32 = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
-        let body = sampler
+        let mut body = sampler
             .sample(SessionsSummary {
                 running: to_u32(s.running),
                 open: to_u32(s.open),
@@ -296,6 +326,10 @@ async fn sample(
                 list: s.list,
             })
             .await;
+        let caps = capabilities.snapshot();
+        if !caps.is_empty() {
+            body.capabilities = Some(caps);
+        }
         let body = serde_json::to_value(&body).unwrap_or(Value::Null);
         if let Ok(mut m) = latest.lock() {
             *m = Some(body.clone());

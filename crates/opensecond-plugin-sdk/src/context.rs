@@ -8,6 +8,7 @@ use opensecond_core::{Clock, SystemClock};
 use crate::asks::AskResolver;
 use crate::error::PluginError;
 use crate::events::KernelEventPublisher;
+use crate::fleet_batch::FleetBatchPort;
 use crate::manifest::{Capability, PluginManifest};
 use crate::ops::OpsReportHost;
 use crate::readers::{
@@ -44,6 +45,7 @@ pub struct PluginContext {
     room_writer: Option<Arc<dyn RoomWriter>>,
     search_index: Option<Arc<dyn SearchIndexPort>>,
     room_badges: Option<Arc<dyn RoomBadgePort>>,
+    fleet_batch_port: Option<Arc<dyn FleetBatchPort>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
 }
@@ -435,6 +437,41 @@ impl PluginContext {
     pub fn room_badges_arc(&self) -> Option<Arc<dyn RoomBadgePort>> {
         self.room_badges.clone()
     }
+
+    /// Returns the fleet batch execution port when [`Capability::FleetDispatch`] is declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::CapabilityDenied`] or [`PluginError::Internal`].
+    pub fn fleet_batch_port(&self) -> Result<&dyn FleetBatchPort, PluginError> {
+        if !self.manifest.has_capability(Capability::FleetDispatch) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: self.manifest.id.to_string(),
+                capability: Capability::FleetDispatch,
+            });
+        }
+        self.fleet_batch_port.as_deref().ok_or_else(|| {
+            PluginError::Internal("fleet batch port not configured by kernel".to_owned())
+        })
+    }
+
+    /// Returns a shared handle to the fleet batch execution port when
+    /// [`Capability::FleetDispatch`] is declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::CapabilityDenied`] or [`PluginError::Internal`].
+    pub fn fleet_batch_port_arc(&self) -> Result<Arc<dyn FleetBatchPort>, PluginError> {
+        if !self.manifest.has_capability(Capability::FleetDispatch) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: self.manifest.id.to_string(),
+                capability: Capability::FleetDispatch,
+            });
+        }
+        self.fleet_batch_port.clone().ok_or_else(|| {
+            PluginError::Internal("fleet batch port not configured by kernel".to_owned())
+        })
+    }
 }
 
 /// Kernel builder for [`PluginContext`] that automatically drops capabilities omitted from the
@@ -461,6 +498,7 @@ pub struct PluginContextBuilder {
     room_writer: Option<Arc<dyn RoomWriter>>,
     search_index: Option<Arc<dyn SearchIndexPort>>,
     room_badges: Option<Arc<dyn RoomBadgePort>>,
+    fleet_batch_port: Option<Arc<dyn FleetBatchPort>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
 }
@@ -490,6 +528,7 @@ impl PluginContextBuilder {
             room_writer: None,
             search_index: None,
             room_badges: None,
+            fleet_batch_port: None,
             plugin_store: None,
             event_publisher: None,
         }
@@ -669,6 +708,15 @@ impl PluginContextBuilder {
         self
     }
 
+    /// Supplies the fleet batch execution port only if [`Capability::FleetDispatch`] is declared.
+    #[must_use]
+    pub fn with_fleet_batch_port(mut self, port: Arc<dyn FleetBatchPort>) -> Self {
+        if self.manifest.has_capability(Capability::FleetDispatch) {
+            self.fleet_batch_port = Some(port);
+        }
+        self
+    }
+
     /// Builds the capability-filtered [`PluginContext`].
     #[must_use]
     pub fn build(self) -> PluginContext {
@@ -693,6 +741,7 @@ impl PluginContextBuilder {
             room_writer: self.room_writer,
             search_index: self.search_index,
             room_badges: self.room_badges,
+            fleet_batch_port: self.fleet_batch_port,
             plugin_store: self.plugin_store,
             event_publisher: self.event_publisher,
         }
