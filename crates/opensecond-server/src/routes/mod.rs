@@ -520,11 +520,14 @@ fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(agents_inbound::inbound))
         .routes(routes!(agents_inbound::notes))
         .routes(routes!(agents_inbound::slack_action))
-        .routes(routes!(agents::approvers, agents::create_approver))
-        .routes(routes!(agents::change_approver, agents::delete_approver))
+        .routes(routes!(approvals::approvers, approvals::create_approver))
         .routes(routes!(
-            agents::trusted_requesters,
-            agents::replace_trusted_requesters
+            approvals::change_approver,
+            approvals::delete_approver
+        ))
+        .routes(routes!(
+            approvals::trusted_requesters,
+            approvals::replace_trusted_requesters
         ))
         .routes(routes!(approvals::list))
         .routes(routes!(approvals::slack_action))

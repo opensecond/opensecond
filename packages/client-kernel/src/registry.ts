@@ -1,10 +1,16 @@
 import {
   CONTRIBUTION_POINT_AVATAR_DECORATORS,
+  CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS,
   CONTRIBUTION_POINT_MESSAGE_DECORATORS,
+  CONTRIBUTION_POINT_ROOM_HEADER_EXTENSIONS,
+  CONTRIBUTION_POINT_ROOM_INSPECTOR_PANELS,
   CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES,
   matchRouteAliasPattern,
   type AvatarDecoratorContribution,
+  type ComposerMentionProviderContribution,
   type MessageDecoratorContribution,
+  type RoomHeaderExtensionContribution,
+  type RoomInspectorPanelContribution,
   type RoomViewOverrideContribution,
 } from "./contributions";
 import {
@@ -103,6 +109,15 @@ export interface ClientKernel {
   >[];
   resolveMessageDecorators<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
     MessageDecoratorContribution<TContext, TOutput>
+  >[];
+  resolveComposerMentionProviders<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    ComposerMentionProviderContribution<TContext, TOutput>
+  >[];
+  resolveRoomHeaderExtensions<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    RoomHeaderExtensionContribution<TContext, TOutput>
+  >[];
+  resolveRoomInspectorPanels<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    RoomInspectorPanelContribution<TContext, TOutput>
   >[];
   emitEvent(event: ClientLiveEvent): number;
   dispatchLifecycle(event: ClientLifecycleEvent): Promise<LifecycleDispatchResult>;
@@ -792,6 +807,15 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
   const resolveMessageDecorators = <TContext = unknown, TOutput = unknown>() =>
     resolveContributions<MessageDecoratorContribution<TContext, TOutput>>(CONTRIBUTION_POINT_MESSAGE_DECORATORS);
 
+  const resolveComposerMentionProviders = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<ComposerMentionProviderContribution<TContext, TOutput>>(CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS);
+
+  const resolveRoomHeaderExtensions = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<RoomHeaderExtensionContribution<TContext, TOutput>>(CONTRIBUTION_POINT_ROOM_HEADER_EXTENSIONS);
+
+  const resolveRoomInspectorPanels = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<RoomInspectorPanelContribution<TContext, TOutput>>(CONTRIBUTION_POINT_ROOM_INSPECTOR_PANELS);
+
   const emitEvent = (event: ClientLiveEvent): number => {
     let delivered = 0;
     const snapshot = [...eventSubs.values()];
@@ -899,6 +923,9 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     resolveRoomViewOverrides,
     resolveAvatarDecorators,
     resolveMessageDecorators,
+    resolveComposerMentionProviders,
+    resolveRoomHeaderExtensions,
+    resolveRoomInspectorPanels,
     emitEvent,
     dispatchLifecycle,
     subscribe,

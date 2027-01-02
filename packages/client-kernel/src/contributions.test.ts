@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
   CONTRIBUTION_POINT_AVATAR_DECORATORS,
+  CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS,
   CONTRIBUTION_POINT_MESSAGE_DECORATORS,
+  CONTRIBUTION_POINT_ROOM_HEADER_EXTENSIONS,
+  CONTRIBUTION_POINT_ROOM_INSPECTOR_PANELS,
   CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES,
   createClientKernel,
   matchRouteAliasPattern,
   type AvatarDecoratorContribution,
   type ClientPlugin,
+  type ComposerMentionItem,
+  type ComposerMentionProviderContribution,
+  type Disposable,
   type MessageDecoratorContribution,
+  type RoomHeaderExtensionContribution,
+  type RoomInspectorPanelContribution,
   type RoomViewOverrideContribution,
 } from "./index";
 
@@ -146,5 +154,184 @@ describe("client-kernel Phase 3 contribution points & route alias matching", () 
         aliases: ["item/:itemId"],
       },
     });
+  });
+
+  it("registers, resolves, disables, and disposes composerMentionProviders, roomHeaderExtensions, and roomInspectorPanels", () => {
+    const kernel = createClientKernel({ platform: "desktop" });
+
+    interface RoomCtx {
+      readonly roomId: number;
+      readonly kind: "direct" | "group";
+    }
+
+    const alphaItems: readonly ComposerMentionItem[] = [
+      { id: "m-1", label: "Alpha Helper", handle: "alpha", subtitle: "Primary", badge: "active", meta: { rank: 1 } },
+      { id: "m-2", label: "Beta Helper", handle: "beta" },
+    ];
+
+    const primaryMentionProvider: ComposerMentionProviderContribution<RoomCtx, string> = {
+      id: "mention-primary",
+      priority: 30,
+      matches: (ctx) => ctx.kind === "group",
+      getItems: (_ctx, query) => alphaItems.filter((item) => item.handle.includes(query.toLowerCase())),
+      renderChip: (item, ctx) => `chip:${ctx.roomId}:@${item.handle}`,
+      renderQuickCreate: (ctx, query) => `create:${ctx.roomId}:${query}`,
+    };
+
+    const slashMentionProvider: ComposerMentionProviderContribution<RoomCtx, string> = {
+      id: "mention-slash",
+      trigger: "#",
+      priority: 10,
+      matches: () => true,
+      getItems: (_ctx, query) => [{ id: "ref-1", label: `Ref ${query}`, handle: `ref-${query}` }],
+    };
+
+    const headerExtHigh: RoomHeaderExtensionContribution<RoomCtx, string> = {
+      id: "header-status",
+      priority: 25,
+      matches: (ctx) => ctx.roomId === 42,
+      render: (ctx) => `header:${ctx.roomId}`,
+    };
+
+    const headerExtLow: RoomHeaderExtensionContribution<RoomCtx, string> = {
+      id: "header-secondary",
+      priority: 5,
+      matches: () => true,
+      render: (ctx) => `secondary:${ctx.roomId}`,
+    };
+
+    const inspectorPanelPrimary: RoomInspectorPanelContribution<RoomCtx, string> = {
+      id: "panel-details",
+      title: "Details",
+      priority: 40,
+      matches: (ctx) => ctx.kind === "group",
+      render: (ctx) => `panel:details:${ctx.roomId}`,
+    };
+
+    const inspectorPanelSecondary: RoomInspectorPanelContribution<RoomCtx, string> = {
+      id: "panel-activity",
+      title: "Activity",
+      priority: 15,
+      matches: () => true,
+      render: (ctx) => `panel:activity:${ctx.roomId}`,
+    };
+
+    let mentionDisposable: Disposable | undefined;
+    let headerDisposable: Disposable | undefined;
+    let panelDisposable: Disposable | undefined;
+
+    const primaryPlugin: ClientPlugin = {
+      manifest: {
+        id: "primary-ext",
+        name: "Primary Extension",
+        version: "0.1.0",
+        description: "Registers composer mentions, room header extensions, and room inspector panels.",
+        capabilities: [],
+      },
+      setup(ctx) {
+        mentionDisposable = ctx.registerContribution(
+          CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS,
+          primaryMentionProvider.id,
+          primaryMentionProvider,
+          primaryMentionProvider.priority,
+        );
+        headerDisposable = ctx.registerContribution(
+          CONTRIBUTION_POINT_ROOM_HEADER_EXTENSIONS,
+          headerExtHigh.id,
+          headerExtHigh,
+          headerExtHigh.priority,
+        );
+        panelDisposable = ctx.registerContribution(
+          CONTRIBUTION_POINT_ROOM_INSPECTOR_PANELS,
+          inspectorPanelPrimary.id,
+          inspectorPanelPrimary,
+          inspectorPanelPrimary.priority,
+        );
+      },
+    };
+
+    const secondaryPlugin: ClientPlugin = {
+      manifest: {
+        id: "secondary-ext",
+        name: "Secondary Extension",
+        version: "0.1.0",
+        description: "Registers lower-priority sibling contributions.",
+        capabilities: [],
+      },
+      setup(ctx) {
+        ctx.registerContribution(
+          CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS,
+          slashMentionProvider.id,
+          slashMentionProvider,
+          slashMentionProvider.priority,
+        );
+        ctx.registerContribution(CONTRIBUTION_POINT_ROOM_HEADER_EXTENSIONS, headerExtLow.id, headerExtLow, headerExtLow.priority);
+        ctx.registerContribution(
+          CONTRIBUTION_POINT_ROOM_INSPECTOR_PANELS,
+          inspectorPanelSecondary.id,
+          inspectorPanelSecondary,
+          inspectorPanelSecondary.priority,
+        );
+      },
+    };
+
+    kernel.registerPlugin(secondaryPlugin);
+    kernel.registerPlugin(primaryPlugin);
+
+    const groupCtx: RoomCtx = { roomId: 42, kind: "group" };
+    const directCtx: RoomCtx = { roomId: 7, kind: "direct" };
+
+    // Resolution via both typed helpers and generic resolveContributions respects priority ordering.
+    const mentionEntries = kernel.resolveComposerMentionProviders<RoomCtx, string>();
+    expect(mentionEntries.map((e) => e.id)).toEqual(["mention-primary", "mention-slash"]);
+    expect(kernel.resolveContributions(CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS).map((e) => e.id)).toEqual([
+      "mention-primary",
+      "mention-slash",
+    ]);
+    expect(mentionEntries[0]?.value.trigger).toBeUndefined();
+    expect(mentionEntries[0]?.value.matches(groupCtx)).toBe(true);
+    expect(mentionEntries[0]?.value.matches(directCtx)).toBe(false);
+    expect(mentionEntries[0]?.value.getItems(groupCtx, "alp")).toEqual([alphaItems[0]]);
+    expect(mentionEntries[0]?.value.renderChip?.(alphaItems[0]!, groupCtx)).toBe("chip:42:@alpha");
+    expect(mentionEntries[0]?.value.renderQuickCreate?.(groupCtx, "gamma")).toBe("create:42:gamma");
+    expect(mentionEntries[1]?.value.trigger).toBe("#");
+
+    const headerEntries = kernel.resolveRoomHeaderExtensions<RoomCtx, string>();
+    expect(headerEntries.map((e) => e.id)).toEqual(["header-status", "header-secondary"]);
+    expect(headerEntries[0]?.value.matches(groupCtx)).toBe(true);
+    expect(headerEntries[0]?.value.matches(directCtx)).toBe(false);
+    expect(headerEntries[0]?.value.render(groupCtx)).toBe("header:42");
+
+    const panelEntries = kernel.resolveRoomInspectorPanels<RoomCtx, string>();
+    expect(panelEntries.map((e) => e.id)).toEqual(["panel-details", "panel-activity"]);
+    expect(panelEntries[0]?.value.title).toBe("Details");
+    expect(panelEntries[0]?.value.matches(groupCtx)).toBe(true);
+    expect(panelEntries[0]?.value.render(groupCtx)).toBe("panel:details:42");
+
+    // Disabling a plugin immediately stops its contributions without affecting enabled siblings.
+    kernel.disablePlugin("primary-ext");
+    expect(kernel.resolveComposerMentionProviders().map((e) => e.id)).toEqual(["mention-slash"]);
+    expect(kernel.resolveRoomHeaderExtensions().map((e) => e.id)).toEqual(["header-secondary"]);
+    expect(kernel.resolveRoomInspectorPanels().map((e) => e.id)).toEqual(["panel-activity"]);
+
+    // Re-enabling restores them immediately.
+    kernel.enablePlugin("primary-ext");
+    expect(kernel.resolveComposerMentionProviders().map((e) => e.id)).toEqual(["mention-primary", "mention-slash"]);
+    expect(kernel.resolveRoomHeaderExtensions().map((e) => e.id)).toEqual(["header-status", "header-secondary"]);
+    expect(kernel.resolveRoomInspectorPanels().map((e) => e.id)).toEqual(["panel-details", "panel-activity"]);
+
+    // Disposing individual contribution handles removes each contribution cleanly.
+    mentionDisposable?.dispose();
+    expect(kernel.resolveComposerMentionProviders().map((e) => e.id)).toEqual(["mention-slash"]);
+    headerDisposable?.dispose();
+    expect(kernel.resolveRoomHeaderExtensions().map((e) => e.id)).toEqual(["header-secondary"]);
+    panelDisposable?.dispose();
+    expect(kernel.resolveRoomInspectorPanels().map((e) => e.id)).toEqual(["panel-activity"]);
+
+    // Unregistering the remaining plugin disposes all of its contributions.
+    expect(kernel.unregisterPlugin("secondary-ext")).toBe(true);
+    expect(kernel.resolveComposerMentionProviders()).toHaveLength(0);
+    expect(kernel.resolveRoomHeaderExtensions()).toHaveLength(0);
+    expect(kernel.resolveRoomInspectorPanels()).toHaveLength(0);
   });
 });

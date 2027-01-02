@@ -108,11 +108,21 @@ impl TalkService {
         own
     }
 
+    fn is_agents_routing_enabled(&self) -> bool {
+        self.inner
+            .decorators
+            .get()
+            .is_none_or(|registry| registry.is_plugin_enabled("agents"))
+    }
+
     pub(super) async fn route(
         &self,
         room: RoomId,
         said: &Message,
     ) -> crate::services::agent_turns::Routed {
+        if !self.is_agents_routing_enabled() {
+            return crate::services::agent_turns::Routed::own_only();
+        }
         let Some(turns) = self.inner.agent_turns.get() else {
             return crate::services::agent_turns::Routed::own_only();
         };
@@ -593,6 +603,9 @@ impl TalkService {
         trigger: MessageId,
         outcome: opensecond_agent_turn::TurnOutcome,
     ) {
+        if !self.is_agents_routing_enabled() {
+            return;
+        }
         let Some(turns) = self.inner.agent_turns.get() else {
             return;
         };
@@ -602,6 +615,9 @@ impl TalkService {
     }
 
     pub(super) fn route_own_reply(&self, room: RoomId, trigger: MessageId, reply: MessageId) {
+        if !self.is_agents_routing_enabled() {
+            return;
+        }
         let Some(turns) = self.inner.agent_turns.get().cloned() else {
             return;
         };
@@ -637,6 +653,9 @@ impl TalkService {
         start: &Start,
         scope_snapshot: Option<&crate::services::scopes::ScopeSnapshot>,
     ) -> (String, bool) {
+        if !self.is_agents_routing_enabled() {
+            return (start.prompt.clone(), false);
+        }
         let Some(turns) = self.inner.agent_turns.get() else {
             return (start.prompt.clone(), false);
         };

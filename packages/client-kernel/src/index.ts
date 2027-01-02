@@ -62,13 +62,20 @@ export {
 } from "./registry";
 export {
   CONTRIBUTION_POINT_AVATAR_DECORATORS,
+  CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS,
   CONTRIBUTION_POINT_MESSAGE_DECORATORS,
+  CONTRIBUTION_POINT_ROOM_HEADER_EXTENSIONS,
+  CONTRIBUTION_POINT_ROOM_INSPECTOR_PANELS,
   CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES,
   matchRouteAliasPattern,
   type AvatarDecoratorBadge,
   type AvatarDecoratorContribution,
   type AvatarDecoratorTone,
+  type ComposerMentionItem,
+  type ComposerMentionProviderContribution,
   type MessageDecoratorContribution,
+  type RoomHeaderExtensionContribution,
+  type RoomInspectorPanelContribution,
   type RoomViewModeOption,
   type RoomViewOverrideContribution,
 } from "./contributions";

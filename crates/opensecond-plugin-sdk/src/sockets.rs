@@ -9,7 +9,9 @@
 //! - index and search plugin-owned documents via the shared FTS5 [`SearchIndexPort`];
 //! - persist and query generic room badges via [`RoomBadgePort`];
 //! - contribute cross-plugin "needs you" items ([`NeedsYouContributor`]) and live state slices
-//!   ([`StateContributor`], [`PluginStateChangedEvent`]).
+//!   ([`StateContributor`], [`PluginStateChangedEvent`]);
+//! - resolve multi-speaker turns ([`TurnSpeakerResolver`]) and evaluate agent action policies
+//!   ([`AgentPolicyHook`]).
 
 use std::fmt;
 
@@ -424,6 +426,145 @@ pub struct PluginStateChangedEvent {
     pub payload: Option<Value>,
 }
 
+/// Input passed to [`TurnSpeakerResolver::resolve_turn`] when deciding which speaker(s) should
+/// answer a message posted into a room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpeakerRoutingInput {
+    /// Target room where the message was posted.
+    pub room_id: RoomId,
+    /// Identifier of the posted message triggering routing.
+    pub message_id: MessageId,
+    /// Message text evaluated for speaker routing.
+    pub text: String,
+    /// Whether the triggering message was authored by the human owner.
+    pub author_is_user: bool,
+    /// Optional agent identifier when the triggering message was authored by an agent.
+    pub author_agent_id: Option<String>,
+    /// Optional currently active speaker agent identifier for the room.
+    pub active_speaker_agent_id: Option<String>,
+}
+
+/// Planned delegated speaker turn produced by [`TurnSpeakerResolver::resolve_turn`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttributedSpeakerPlan {
+    /// Stable agent identifier attributed to the delegated turn.
+    pub agent_id: String,
+    /// Optional system or slice prompt overlay applied for this speaker turn.
+    pub prompt_overlay: Option<String>,
+    /// Optional model identifier override for this speaker turn.
+    pub model_override: Option<String>,
+    /// Optional explicit allowlist of tool names permitted during this speaker turn.
+    pub tool_allowlist: Option<Vec<String>>,
+    /// Whether this speaker is participating as a guest in the room.
+    pub is_guest: bool,
+    /// Reply hop depth for loop prevention in multi-agent exchanges.
+    pub hop_depth: u8,
+}
+
+/// Outcome of [`TurnSpeakerResolver::resolve_turn`] indicating whether the room's default
+/// assistant answers or delegated speakers should be dispatched.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SpeakerResolution {
+    /// Fall back to the room's default single-assistant behavior.
+    #[default]
+    DefaultAssistant,
+    /// Dispatch to zero or more delegated speakers, optionally also letting the room's own
+    /// primary assistant answer.
+    Delegated {
+        /// Whether the room's own primary assistant should also answer the turn.
+        own_answers: bool,
+        /// Additional attributed speaker plans to run for this turn.
+        speakers: Vec<AttributedSpeakerPlan>,
+    },
+}
+
+/// Domain-agnostic multi-speaker routing socket (`ADR 0042`).
+///
+/// Allows an optional plugin to decide whether an incoming room message should be handled by the
+/// default assistant or routed to one or more attributed speaker lanes without Core chat services
+/// depending on multi-agent domain crates.
+pub trait TurnSpeakerResolver: fmt::Debug + Send + Sync + 'static {
+    /// Resolves which speaker(s) should respond to `input`.
+    fn resolve_turn(
+        &self,
+        input: SpeakerRoutingInput,
+    ) -> BoxFuture<'_, Result<SpeakerResolution, PluginError>>;
+}
+
+/// Default no-op [`TurnSpeakerResolver`] that always resolves to
+/// [`SpeakerResolution::DefaultAssistant`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoTurnSpeakerResolver;
+
+impl TurnSpeakerResolver for NoTurnSpeakerResolver {
+    fn resolve_turn(
+        &self,
+        _input: SpeakerRoutingInput,
+    ) -> BoxFuture<'_, Result<SpeakerResolution, PluginError>> {
+        Box::pin(async { Ok(SpeakerResolution::DefaultAssistant) })
+    }
+}
+
+/// Policy decision returned by [`AgentPolicyHook::evaluate`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AgentPolicyDecision {
+    /// Permit the action without additional approval.
+    #[default]
+    Allow,
+    /// Require owner or external approver confirmation before proceeding.
+    RequireApproval {
+        /// Human-readable reason explaining why approval is required.
+        reason: String,
+    },
+    /// Refuse the action outright.
+    Deny {
+        /// Human-readable reason explaining why the action was denied.
+        reason: String,
+    },
+}
+
+/// Input passed to [`AgentPolicyHook::evaluate`] before an agent performs a guarded action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentPolicyCheckInput {
+    /// Acting agent identifier.
+    pub agent_id: String,
+    /// Optional room scope for the action.
+    pub room_id: Option<RoomId>,
+    /// Optional Space scope for the action.
+    pub space_id: Option<SpaceId>,
+    /// Canonical action identifier being evaluated (e.g., tool or outbound channel action).
+    pub action: String,
+    /// Optional target resource, recipient, or destination for the action.
+    pub target: Option<String>,
+}
+
+/// Domain-agnostic agent policy evaluation socket (`ADR 0042`).
+///
+/// Allows an optional plugin to enforce per-agent policies, exemptions, or supervision rules
+/// without Core approval or execution paths importing plugin internals.
+pub trait AgentPolicyHook: fmt::Debug + Send + Sync + 'static {
+    /// Evaluates whether the action described by `input` is allowed, requires approval, or is
+    /// denied.
+    fn evaluate(
+        &self,
+        input: AgentPolicyCheckInput,
+    ) -> BoxFuture<'_, Result<AgentPolicyDecision, PluginError>>;
+}
+
+/// Default no-op [`AgentPolicyHook`] that always permits actions with
+/// [`AgentPolicyDecision::Allow`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoAgentPolicyHook;
+
+impl AgentPolicyHook for NoAgentPolicyHook {
+    fn evaluate(
+        &self,
+        _input: AgentPolicyCheckInput,
+    ) -> BoxFuture<'_, Result<AgentPolicyDecision, PluginError>> {
+        Box::pin(async { Ok(AgentPolicyDecision::Allow) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
@@ -660,5 +801,65 @@ mod tests {
         assert_eq!(value["payload"]["open"], 3);
         let round_trip: PluginStateChangedEvent = serde_json::from_value(value).unwrap();
         assert_eq!(round_trip, evt);
+    }
+
+    #[tokio::test]
+    async fn no_turn_speaker_resolver_returns_default_assistant() {
+        let resolver = NoTurnSpeakerResolver;
+        assert_eq!(
+            SpeakerResolution::default(),
+            SpeakerResolution::DefaultAssistant
+        );
+
+        let resolution = resolver
+            .resolve_turn(SpeakerRoutingInput {
+                room_id: RoomId::MAIN,
+                message_id: MessageId::new(10),
+                text: "hello @helper".to_owned(),
+                author_is_user: true,
+                author_agent_id: None,
+                active_speaker_agent_id: Some("main".to_owned()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(resolution, SpeakerResolution::DefaultAssistant);
+
+        let delegated = SpeakerResolution::Delegated {
+            own_answers: false,
+            speakers: vec![AttributedSpeakerPlan {
+                agent_id: "helper".to_owned(),
+                prompt_overlay: Some("be brief".to_owned()),
+                model_override: None,
+                tool_allowlist: Some(vec!["search".to_owned()]),
+                is_guest: true,
+                hop_depth: 1,
+            }],
+        };
+        assert_ne!(delegated, SpeakerResolution::DefaultAssistant);
+    }
+
+    #[tokio::test]
+    async fn no_agent_policy_hook_returns_allow() {
+        let hook = NoAgentPolicyHook;
+        let decision = hook
+            .evaluate(AgentPolicyCheckInput {
+                agent_id: "helper".to_owned(),
+                room_id: Some(RoomId::MAIN),
+                space_id: Some(SpaceId::PERSONAL),
+                action: "send_email".to_owned(),
+                target: Some("user@example.com".to_owned()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(decision, AgentPolicyDecision::Allow);
+        assert_eq!(AgentPolicyDecision::default(), AgentPolicyDecision::Allow);
+        assert_ne!(
+            AgentPolicyDecision::RequireApproval {
+                reason: "needs owner ok".to_owned(),
+            },
+            AgentPolicyDecision::Deny {
+                reason: "blocked".to_owned(),
+            }
+        );
     }
 }

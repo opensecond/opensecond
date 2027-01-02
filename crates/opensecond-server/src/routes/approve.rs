@@ -16,7 +16,7 @@ use axum::response::Response;
 use opensecond_core::approvals::shown::visible;
 use opensecond_core::approvals::{ApprovalRequest, Decision, RequestState};
 
-use super::agents::approval_status;
+use super::approvals::approval_status;
 use super::secret_links::{escape, html_page};
 use crate::app::AppState;
 use crate::convert::timestamp_to_api;

@@ -76,11 +76,14 @@ pub use router::PluginRouter;
 pub use secrets::Secrets;
 pub use send_oks::{CardOnly, ChatOk, SendOks, TextOk};
 pub use sockets::{
+    AgentPolicyCheckInput, AgentPolicyDecision, AgentPolicyHook, AttributedSpeakerPlan,
     CoreRunError, CoreRunHandle, CoreRunRequest, CoreRunService, CoreRunStatus,
     MessageBlockDecorator, NeedsYouContributor, NeedsYouItem, NewPluginBoundedRoom,
-    PluginStateChangedEvent, RoomBadge, RoomBadgePort, RoomDeletedEvent, RoomDeletedHook,
-    RoomWriter, RunEventHook, RunLifecycleEvent, RunLifecycleKind, SearchDoc, SearchHit,
-    SearchIndexPort, SearchQuery, SpaceDeletedEvent, SpaceDeletedHook, StateContributor,
+    NoAgentPolicyHook, NoTurnSpeakerResolver, PluginStateChangedEvent, RoomBadge, RoomBadgePort,
+    RoomDeletedEvent, RoomDeletedHook, RoomWriter, RunEventHook, RunLifecycleEvent,
+    RunLifecycleKind, SearchDoc, SearchHit, SearchIndexPort, SearchQuery, SpaceDeletedEvent,
+    SpaceDeletedHook, SpeakerResolution, SpeakerRoutingInput, StateContributor,
+    TurnSpeakerResolver,
 };
 pub use storage::{PluginStorageBackend, PluginStoreHandle, SqlParam, SqlRow};
 pub use tools::{

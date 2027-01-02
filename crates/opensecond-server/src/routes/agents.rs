@@ -1,11 +1,8 @@
-//! Agents, approvers and trusted requesters, from a signed-in device only (in either auth
-//! mode): `GET`/`POST /api/agents`, `GET`/`PATCH`/`DELETE /api/agents/{id}`,
-//! `PUT /api/agents/{id}/channels|tools|accounts|policies`, `GET`/`PUT
-//! /api/agents/{id}/exemptions`, `GET`/`POST /api/approvers`,
-//! `PATCH`/`DELETE /api/approvers/{id}`, `GET`/`PUT /api/trusted-requesters`.
+//! Agents, from a signed-in device only (in either auth mode): `GET`/`POST /api/agents`,
+//! `GET`/`PATCH`/`DELETE /api/agents/{id}`, `PUT /api/agents/{id}/channels|tools|accounts|policies`,
+//! and `GET`/`PUT /api/agents/{id}/exemptions`.
 //!
-//! No agent's token reaches these: an agent never writes agents, policies, exemptions,
-//! approvers or trusted requesters.
+//! No agent's token reaches these: an agent never writes agents, policies, or exemptions.
 
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
@@ -15,116 +12,19 @@ use axum::response::{IntoResponse, Response};
 use opensecond_api::agents::{
     AccountsRequest, AddAgentToGroupRequest, AgentChange, AgentDmRequest, AgentDmResponse,
     AgentInfoResponse, AgentInfoUpdateRequest, AgentPage, AgentSupervisionActionRequest,
-    AgentSupervisionActionResponse, AgentSupervisionChange, AgentsPage, AgentsQuery, Approver,
-    ApproverChange, ApproversPage, ChannelsRequest, ExemptionsPage, ExemptionsRequest,
-    HatchAgentRequest, HatchAgentResponse, NewAgent, PoliciesRequest, ToolsRequest,
-    TrustedRequestersPage,
+    AgentSupervisionActionResponse, AgentSupervisionChange, AgentsPage, AgentsQuery,
+    ChannelsRequest, ExemptionsPage, ExemptionsRequest, HatchAgentRequest, HatchAgentResponse,
+    NewAgent, PoliciesRequest, ToolsRequest,
 };
 use opensecond_api::chat::{BotHatchedBlock, MessageBlock};
 use opensecond_api::error::ErrorBody;
 
+use super::approvals::{Failure, signed_in_with};
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{Invalid, SignedIn, Valid};
 use crate::services::agents::AgentServiceError;
-use crate::services::approvals::ApprovalError;
 use crate::services::compute::ComputeError;
-
-/// Why an agents' or approvals' request failed: its status and `{ error }`, or the API's own
-/// answer (no session, a body the route doesn't take). A server fault is logged and answered
-/// with a fixed sentence.
-#[derive(Debug)]
-pub(super) enum Failure {
-    /// The API's own refusal.
-    Api(ApiError),
-    /// The agents' service.
-    Agents(AgentServiceError),
-    /// The approvals' service.
-    Approvals(ApprovalError),
-}
-
-impl From<ApiError> for Failure {
-    fn from(error: ApiError) -> Self {
-        Self::Api(error)
-    }
-}
-
-impl From<Invalid> for Failure {
-    fn from(invalid: Invalid) -> Self {
-        Self::Api(ApiError::Invalid(invalid))
-    }
-}
-
-impl From<AgentServiceError> for Failure {
-    fn from(error: AgentServiceError) -> Self {
-        Self::Agents(error)
-    }
-}
-
-impl From<ApprovalError> for Failure {
-    fn from(error: ApprovalError) -> Self {
-        Self::Approvals(error)
-    }
-}
-
-impl From<opensecond_db::DbError> for Failure {
-    fn from(error: opensecond_db::DbError) -> Self {
-        Self::Agents(AgentServiceError::Db(error))
-    }
-}
-
-/// The status an approvals' error answers with.
-pub(super) fn approval_status(error: &ApprovalError) -> StatusCode {
-    match error {
-        ApprovalError::NoAgent(_) | ApprovalError::NotFound => StatusCode::NOT_FOUND,
-        ApprovalError::File(_)
-        | ApprovalError::Invalid(_)
-        | ApprovalError::OverCap(_)
-        | ApprovalError::Malformed(_) => StatusCode::BAD_REQUEST,
-        ApprovalError::Unproven(_) => StatusCode::UNAUTHORIZED,
-        ApprovalError::NotYours(_) | ApprovalError::Disabled(_) => StatusCode::FORBIDDEN,
-        ApprovalError::Mismatch | ApprovalError::Closed => StatusCode::CONFLICT,
-        ApprovalError::Gone => StatusCode::GONE,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
-    }
-}
-
-impl IntoResponse for Failure {
-    fn into_response(self) -> Response {
-        let (status, error, code): (StatusCode, String, Option<&'static str>) = match self {
-            Self::Api(error) => return error.into_response(),
-            Self::Agents(error) => match error {
-                AgentServiceError::Refused(msg) => (StatusCode::BAD_REQUEST, msg, None),
-                AgentServiceError::RefusedCode { message, code } => {
-                    (StatusCode::BAD_REQUEST, message, Some(code))
-                }
-                AgentServiceError::Forbidden { message, code } => {
-                    (StatusCode::FORBIDDEN, message, Some(code))
-                }
-                AgentServiceError::Unprocessable { message, code } => {
-                    (StatusCode::UNPROCESSABLE_ENTITY, message, Some(code))
-                }
-                AgentServiceError::NotFound(msg) => (StatusCode::NOT_FOUND, msg, None),
-                AgentServiceError::Conflict(msg) => (StatusCode::CONFLICT, msg, None),
-                other => (StatusCode::INTERNAL_SERVER_ERROR, other.to_string(), None),
-            },
-            Self::Approvals(error) => (approval_status(&error), error.to_string(), None),
-        };
-        if status.is_server_error() {
-            tracing::error!(%error, "an agents or approvals request failed");
-            return (
-                status,
-                Json(ErrorBody::new("Something went wrong on the server.")),
-            )
-                .into_response();
-        }
-        let body = match code {
-            Some(code) => ErrorBody::with_code(error, code),
-            None => ErrorBody::new(error),
-        };
-        (status, Json(body)).into_response()
-    }
-}
 
 fn map_compute_error(err: ComputeError) -> Failure {
     match err {
@@ -140,17 +40,6 @@ fn map_compute_error(err: ComputeError) -> Failure {
         ComputeError::Database(db) => Failure::Agents(AgentServiceError::Db(db)),
         other => Failure::Agents(AgentServiceError::Refused(other.to_string())),
     }
-}
-
-/// The signed-in device acting, then the body: a request without a session is refused before
-/// its body is read.
-fn signed_in_with<T>(
-    device: Result<SignedIn, ApiError>,
-    body: Result<Valid<T>, Invalid>,
-) -> Result<T, Failure> {
-    SignedIn::acting(device)?;
-    let Valid(body) = body?;
-    Ok(body)
 }
 
 /// Every agent, or agents scoped to a Space (`?space=`), filtered by principal kind and guest
@@ -1001,137 +890,6 @@ pub(super) async fn supervision_action(
 ) -> Result<Json<AgentSupervisionActionResponse>, Failure> {
     let body = signed_in_with(device, body)?;
     Ok(Json(app.agents().supervision_action(&id, &body).await?))
-}
-
-/// Every external approver, with how each is reached.
-#[utoipa::path(
-    get,
-    path = "/api/approvers",
-    tag = "agents",
-    security(("bearer" = [])),
-    responses(
-        (status = 200, description = "Every approver", body = ApproversPage),
-        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
-    )
-)]
-pub(super) async fn approvers(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-) -> Result<Json<ApproversPage>, Failure> {
-    SignedIn::acting(device)?;
-    Ok(Json(app.agents().approvers().await?))
-}
-
-/// Adds an external approver.
-#[utoipa::path(
-    post,
-    path = "/api/approvers",
-    tag = "agents",
-    security(("bearer" = [])),
-    request_body = Approver,
-    responses(
-        (status = 200, description = "The approver", body = Approver),
-        (status = 400, description = "Not an approver: no way to reach them, a bad Slack id or URL", body = ErrorBody),
-        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
-        (status = 409, description = "The id is taken", body = ErrorBody),
-    )
-)]
-pub(super) async fn create_approver(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    body: Result<Valid<Approver>, Invalid>,
-) -> Result<Json<Approver>, Failure> {
-    let body = signed_in_with(device, body)?;
-    Ok(Json(app.agents().create_approver(&body).await?))
-}
-
-/// Changes an external approver.
-#[utoipa::path(
-    patch,
-    path = "/api/approvers/{id}",
-    tag = "agents",
-    security(("bearer" = [])),
-    params(("id" = String, Path, description = "The approver's id")),
-    request_body = ApproverChange,
-    responses(
-        (status = 200, description = "The approver as it is now", body = Approver),
-        (status = 400, description = "A change that leaves no approver", body = ErrorBody),
-        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
-        (status = 404, description = "No such approver", body = ErrorBody),
-    )
-)]
-pub(super) async fn change_approver(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    Path(id): Path<String>,
-    body: Result<Valid<ApproverChange>, Invalid>,
-) -> Result<Json<Approver>, Failure> {
-    let body = signed_in_with(device, body)?;
-    Ok(Json(app.agents().change_approver(&id, &body).await?))
-}
-
-/// Deletes an external approver no policy names.
-#[utoipa::path(
-    delete,
-    path = "/api/approvers/{id}",
-    tag = "agents",
-    security(("bearer" = [])),
-    params(("id" = String, Path, description = "The approver's id")),
-    responses(
-        (status = 200, description = "The approvers left", body = ApproversPage),
-        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
-        (status = 404, description = "No such approver", body = ErrorBody),
-        (status = 409, description = "A policy names the approver", body = ErrorBody),
-    )
-)]
-pub(super) async fn delete_approver(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    Path(id): Path<String>,
-) -> Result<Json<ApproversPage>, Failure> {
-    SignedIn::acting(device)?;
-    Ok(Json(app.agents().delete_approver(&id).await?))
-}
-
-/// The trusted requesters.
-#[utoipa::path(
-    get,
-    path = "/api/trusted-requesters",
-    tag = "agents",
-    security(("bearer" = [])),
-    responses(
-        (status = 200, description = "The trusted requesters", body = TrustedRequestersPage),
-        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
-    )
-)]
-pub(super) async fn trusted_requesters(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-) -> Result<Json<TrustedRequestersPage>, Failure> {
-    SignedIn::acting(device)?;
-    Ok(Json(app.agents().trusted_requesters().await?))
-}
-
-/// Replaces the trusted requesters, in one transaction.
-#[utoipa::path(
-    put,
-    path = "/api/trusted-requesters",
-    tag = "agents",
-    security(("bearer" = [])),
-    request_body = TrustedRequestersPage,
-    responses(
-        (status = 200, description = "The trusted requesters as they are now", body = TrustedRequestersPage),
-        (status = 400, description = "A list the rules refuse, or naming an agent that isn't there", body = ErrorBody),
-        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
-    )
-)]
-pub(super) async fn replace_trusted_requesters(
-    State(app): State<AppState>,
-    device: Result<SignedIn, ApiError>,
-    body: Result<Valid<TrustedRequestersPage>, Invalid>,
-) -> Result<Json<TrustedRequestersPage>, Failure> {
-    let body = signed_in_with(device, body)?;
-    Ok(Json(app.agents().replace_trusted_requesters(&body).await?))
 }
 
 /// Complete Agent Info payload: live availability, counts, role/instructions, apps/tools,

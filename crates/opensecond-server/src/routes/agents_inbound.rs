@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use opensecond_api::agents::{InboundMessage, InboundNote, InboundReply};
 use opensecond_api::error::ErrorBody;
 
-use super::agents::Failure;
+use super::approvals::Failure;
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::Valid;
