@@ -99,6 +99,20 @@ type DesktopSlotComponent = ComponentType<PluginSlotComponentProps>;
 
 const DEFAULT_STORAGE_PREFIX = "opensecond:host:";
 
+/**
+ * Lazy delegating wrapper around `desktopPerf` so `createDesktopKernel()` at
+ * module-evaluation time never dereferences `@/state/clientPerf.ts` before
+ * Rollup finishes initializing circular chunks.
+ */
+const LAZY_DESKTOP_PERF: ClientPerfBuffer = {
+  recordSpan: (kind, durationMs, meta) => desktopPerf.recordSpan(kind, durationMs, meta),
+  startSpan: (kind, meta) => desktopPerf.startSpan(kind, meta),
+  incrementCounter: (name, by) => desktopPerf.incrementCounter(name, by),
+  getCounter: (name) => desktopPerf.getCounter(name),
+  snapshot: () => desktopPerf.snapshot(),
+  clear: () => desktopPerf.clear(),
+};
+
 const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
   "ember appearance devices extensions connections sharing privacy advanced account chrome aboutYou credentials agents activity updates where".split(
     " ",
@@ -370,7 +384,7 @@ function ensureDesktopServices(kernel: ClientKernel, services?: Partial<DesktopS
   if (services?.perf !== undefined) {
     kernel.registerService(DESKTOP_PERF_TOKEN, services.perf);
   } else if (!kernel.hasService(DESKTOP_PERF_TOKEN)) {
-    kernel.registerService(DESKTOP_PERF_TOKEN, desktopPerf);
+    kernel.registerService(DESKTOP_PERF_TOKEN, LAZY_DESKTOP_PERF);
   }
   if (services?.store !== undefined) {
     kernel.registerService(DESKTOP_STORE_TOKEN, services.store);
@@ -488,7 +502,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
 
 /** Creates a Desktop `ClientKernel` instance with host SDK services, fault-isolated error accounting, and default extensions. */
 export function createDesktopKernel(options: CreateDesktopKernelOptions = {}): ClientKernel {
-  const perf = options.services?.perf ?? desktopPerf;
+  const perf = options.services?.perf ?? LAZY_DESKTOP_PERF;
   const rawKernel = createClientKernel({
     platform: "desktop",
     onPluginError:
