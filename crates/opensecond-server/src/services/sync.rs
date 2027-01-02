@@ -1475,9 +1475,10 @@ impl SyncService {
             spaces_raw.iter().map(|s| (s.id, s.name.clone())).collect();
         let active_agents = app.live().active_agent_ids();
 
-        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
-        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
-        let rooms: Vec<RoomRow> = visible_rooms
+        let has_ops_target = app.state().ops_host().has_target_room().await;
+        let family_rooms = app.state().ops_host().family_room_ids().await;
+        let live = app.live();
+        let mut rooms: Vec<RoomRow> = visible_rooms
             .iter()
             .map(|r| {
                 let last = last_per_room
@@ -1495,11 +1496,34 @@ impl SyncService {
                     has_ops_target,
                     is_family,
                     unread_by_room.get(&r.id).copied().unwrap_or(0),
+                    live,
                 )
             })
             .collect();
+        let projects_of: BTreeMap<i64, opensecond_api::ids::ProjectId> = visible_rooms
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    r.id.get(),
+                    opensecond_api::ids::ProjectId::new(r.project?.get()),
+                ))
+            })
+            .collect();
+        let provider_status = app.agent_provider().status().await.ok();
+        let default_provider_driver = provider_status
+            .as_ref()
+            .and_then(|s| s.provider.as_ref().map(|p| p.as_str().to_owned()));
+        fill_live_room_metadata(
+            &app,
+            &mut rooms,
+            &projects_of,
+            &threads_page,
+            default_provider_driver.as_deref(),
+            now,
+        )
+        .await;
 
-        let agents: Vec<AgentRow> = agents_raw
+        let mut agents: Vec<AgentRow> = agents_raw
             .into_iter()
             .filter(|a| match scope {
                 SyncAccessScope::OwnerWorkspace => true,
@@ -1511,6 +1535,11 @@ impl SyncService {
                 }
             })
             .collect();
+        let room_last_at: BTreeMap<i64, opensecond_api::time::Timestamp> = rooms
+            .iter()
+            .filter_map(|r| r.last_at.as_ref().map(|ts| (r.id.get(), ts.clone())))
+            .collect();
+        populate_agents_last_active_at(&mut agents, &room_last_at, &threads_page);
 
         let mut room_members = Vec::new();
         let mut group_summaries = Vec::new();
@@ -1537,8 +1566,14 @@ impl SyncService {
         }
 
         let agent_summaries = if include_summaries {
-            self.build_agent_summaries(&app, &agents, &snapshot, &active_agents)
-                .await
+            self.build_agent_summaries(
+                &app,
+                &agents,
+                &snapshot,
+                &active_agents,
+                provider_status.as_ref(),
+            )
+            .await
         } else {
             Vec::new()
         };
@@ -1898,12 +1933,18 @@ impl SyncService {
         };
         let rooms_by_id: BTreeMap<RoomId, Room> =
             rooms_list.into_iter().map(|r| (r.id, r)).collect();
-        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
-        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
+        let has_ops_target = app.state().ops_host().has_target_room().await;
+        let family_rooms = app.state().ops_host().family_room_ids().await;
+        let live = app.live();
         let mut rooms = Vec::new();
+        let mut projects_of = BTreeMap::new();
         for rid in room_ids {
             match rooms_by_id.get(&rid) {
                 Some(r) if scope.allows_room(rid) => {
+                    if let Some(pid) = r.project {
+                        projects_of
+                            .insert(r.id.get(), opensecond_api::ids::ProjectId::new(pid.get()));
+                    }
                     let last = last_per_room
                         .get(&rid)
                         .and_then(|v| v.last())
@@ -1919,6 +1960,7 @@ impl SyncService {
                         has_ops_target,
                         is_family,
                         unread_by_room.get(&rid).copied().unwrap_or(0),
+                        live,
                     ));
                 }
                 None if explicit_room_ids.contains(&rid) => tombstones.push(SyncTombstone {
@@ -1946,6 +1988,68 @@ impl SyncService {
                     seq: None,
                 }),
             }
+        }
+
+        let threads_for_meta: Vec<ThreadSummary> = if !rooms.is_empty() || !agents.is_empty() {
+            app.canonical_threads()
+                .list(
+                    &ThreadListQuery {
+                        include_archived: Some(true),
+                        ..ThreadListQuery::default()
+                    },
+                    None,
+                )
+                .await
+                .map_or_default(|p| p.threads)
+        } else {
+            Vec::new()
+        };
+        let provider_status = if !rooms.is_empty() || (include_summaries && !agents.is_empty()) {
+            app.agent_provider().status().await.ok()
+        } else {
+            None
+        };
+        if !rooms.is_empty() {
+            let default_provider_driver = provider_status
+                .as_ref()
+                .and_then(|s| s.provider.as_ref().map(|p| p.as_str().to_owned()));
+            fill_live_room_metadata(
+                &app,
+                &mut rooms,
+                &projects_of,
+                &threads_for_meta,
+                default_provider_driver.as_deref(),
+                now,
+            )
+            .await;
+        }
+        if !agents.is_empty() {
+            let mut room_last_at: BTreeMap<i64, opensecond_api::time::Timestamp> = rooms
+                .iter()
+                .filter_map(|r| r.last_at.as_ref().map(|ts| (r.id.get(), ts.clone())))
+                .collect();
+            let missing_dm_ids: Vec<RoomId> = agents
+                .iter()
+                .filter_map(|a| a.dm_room_id.or(a.room))
+                .filter(|rid| !room_last_at.contains_key(&rid.get()))
+                .map(|rid| RoomId::new(rid.get()))
+                .collect();
+            if !missing_dm_ids.is_empty()
+                && let Ok(dm_last_map) = self
+                    .db
+                    .messages()
+                    .latest_per_rooms(&missing_dm_ids, 1)
+                    .await
+            {
+                for (rid, msgs) in dm_last_map {
+                    if let Some(m) = msgs.last()
+                        && scope.allows_message(rid, m.id, m.created_at)
+                    {
+                        room_last_at.insert(rid.get(), timestamp_to_api(m.created_at));
+                    }
+                }
+            }
+            populate_agents_last_active_at(&mut agents, &room_last_at, &threads_for_meta);
         }
 
         let mut room_members = Vec::new();
@@ -2035,8 +2139,14 @@ impl SyncService {
         let agent_summaries = if include_summaries && !agents.is_empty() {
             let active_agents =
                 active_agents_opt.get_or_insert_with(|| app.live().active_agent_ids());
-            self.build_agent_summaries(&app, &agents, &snapshot, active_agents)
-                .await
+            self.build_agent_summaries(
+                &app,
+                &agents,
+                &snapshot,
+                active_agents,
+                provider_status.as_ref(),
+            )
+            .await
         } else {
             Vec::new()
         };
@@ -2226,12 +2336,19 @@ impl SyncService {
         agents: &[AgentRow],
         snapshot: &ScopeSnapshot,
         active_agents: &BTreeSet<String>,
+        provider_status: Option<&opensecond_api::agent_provider::AgentProvider>,
     ) -> Vec<SyncAgentSummary> {
-        let status = app.agent_provider().status().await.ok();
+        let fetched_status;
+        let status = if let Some(status) = provider_status {
+            Some(status)
+        } else {
+            fetched_status = app.agent_provider().status().await.ok();
+            fetched_status.as_ref()
+        };
         let default_provider = status
             .as_ref()
             .and_then(|s| s.provider.as_ref().map(|p| p.as_str().to_owned()));
-        let default_model = status.and_then(|s| s.model);
+        let default_model = status.and_then(|s| s.model.as_deref());
         let group_info = app.group_info();
         let agents_store = app.agents().store();
         let mut out = Vec::with_capacity(agents.len());
@@ -2251,7 +2368,7 @@ impl SyncService {
                 primary.map(|p| p.device.as_str()),
                 primary.map(|p| p.instance_id.as_str()),
                 default_provider.as_deref(),
-                default_model.as_deref(),
+                default_model,
             ));
             let mut caps = BTreeSet::new();
             if let Some(ref aid) = parsed_id {
@@ -2291,6 +2408,9 @@ impl SyncService {
                 capabilities: caps.into_iter().collect(),
                 pending_approvals: row.pending_approvals,
                 notification_mode,
+                avatar: core_agent.and_then(|a| a.avatar.clone()),
+                accent: core_agent.and_then(|a| a.accent.clone()),
+                last_active_at: row.last_active_at.clone(),
             });
         }
         out
@@ -2345,23 +2465,55 @@ impl SyncService {
             .unwrap_or_default()
             .into_iter()
             .any(|(id, _)| id == room_id);
-        let has_ops_target = crate::plugins::ops_host::has_ops_target_room(&self.db).await;
-        let family_rooms = self.db.family().all_room_ids().await.unwrap_or_default();
+        let has_ops_target = app.state().ops_host().has_target_room().await;
+        let family_rooms = app.state().ops_host().family_room_ids().await;
         let is_family = family_rooms.contains(&room.id)
             || room.parent.is_some_and(|p| family_rooms.contains(&p));
-        Ok(Some((
-            build_room_row(
-                &room,
-                &snapshot,
-                last.as_ref(),
-                notif.as_ref(),
-                starred,
-                has_ops_target,
-                is_family,
-                unread,
-            ),
-            space_id,
-        )))
+        let mut rows = vec![build_room_row(
+            &room,
+            &snapshot,
+            last.as_ref(),
+            notif.as_ref(),
+            starred,
+            has_ops_target,
+            is_family,
+            unread,
+            app.live(),
+        )];
+        let projects_of: BTreeMap<i64, opensecond_api::ids::ProjectId> = room
+            .project
+            .into_iter()
+            .map(|pid| {
+                (
+                    room.id.get(),
+                    opensecond_api::ids::ProjectId::new(pid.get()),
+                )
+            })
+            .collect();
+        let thread_opt = Box::pin(
+            app.canonical_threads()
+                .detail(&room_id.get().to_string(), None),
+        )
+        .await
+        .ok()
+        .map(|d| d.summary);
+        let threads_slice = thread_opt.as_slice();
+        let default_provider_driver = app
+            .agent_provider()
+            .status()
+            .await
+            .ok()
+            .and_then(|s| s.provider.map(|p| p.as_str().to_owned()));
+        fill_live_room_metadata(
+            &app,
+            &mut rows,
+            &projects_of,
+            threads_slice,
+            default_provider_driver.as_deref(),
+            self.clock.now(),
+        )
+        .await;
+        Ok(rows.pop().map(|row| (row, space_id)))
     }
 
     async fn hydrate_sync_messages_map(
@@ -2426,6 +2578,7 @@ impl SyncService {
             &pinned_ids,
             now,
         );
+        fill_recalled_from(&messages_store, &mut lines).await;
         if let Err(error) =
             crate::services::message_blocks::fill(&self.db.message_blocks(), &mut lines).await
         {
@@ -2436,12 +2589,19 @@ impl SyncService {
         {
             tracing::warn!(%error, "sync suggested_replies enrichment failed");
         }
-        if let Err(error) =
-            crate::services::proposals::fill(&self.db.message_proposals(), &mut lines).await
-        {
-            tracing::warn!(%error, "sync message_proposals enrichment failed");
+        if let Some(app) = self.app() {
+            app.plugins()
+                .state_registry()
+                .decorate_messages(&mut lines)
+                .await;
         }
         if lines.iter().any(|l| l.mine) {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct QueuedEntry {
+                #[serde(alias = "message_id")]
+                message_id: i64,
+            }
             let room_ids: BTreeSet<i64> = messages.iter().map(|m| m.room.get()).collect();
             let mut queued_ids = BTreeSet::new();
             if let Ok(rows) = self.db.settings().list_prefix("threadQueued:").await {
@@ -2450,9 +2610,7 @@ impl SyncService {
                         .strip_prefix("threadQueued:")
                         .and_then(|s| s.parse::<i64>().ok())
                         .is_some_and(|rid| room_ids.contains(&rid))
-                        && let Ok(entries) = serde_json::from_str::<
-                            Vec<crate::services::task_threads::QueuedThreadTurn>,
-                        >(&raw_json)
+                        && let Ok(entries) = serde_json::from_str::<Vec<QueuedEntry>>(&raw_json)
                     {
                         queued_ids.extend(entries.into_iter().map(|e| e.message_id));
                     }
@@ -2720,9 +2878,103 @@ fn space_to_view(space: &Space) -> SpaceView {
     }
 }
 
+async fn fill_live_room_metadata(
+    app: &AppState,
+    rooms: &mut [RoomRow],
+    _projects_of: &BTreeMap<i64, opensecond_api::ids::ProjectId>,
+    threads: &[ThreadSummary],
+    default_provider_driver: Option<&str>,
+    now: Timestamp,
+) {
+    if rooms.is_empty() {
+        return;
+    }
+    let room_overrides: BTreeMap<RoomId, opensecond_core::compute::RoomComputeOverride> =
+        if let [single] = rooms {
+            match app
+                .compute()
+                .get_room_override(RoomId::new(single.id.get()))
+                .await
+            {
+                Ok(Some(ov)) => BTreeMap::from([(ov.room_id, ov)]),
+                Ok(None) => BTreeMap::new(),
+                Err(error) => {
+                    tracing::debug!(%error, "sync: failed to read room compute override");
+                    BTreeMap::new()
+                }
+            }
+        } else {
+            match app.compute().list_room_overrides().await {
+                Ok(list) => list.into_iter().map(|ov| (ov.room_id, ov)).collect(),
+                Err(error) => {
+                    tracing::debug!(%error, "sync: failed to read room compute overrides");
+                    BTreeMap::new()
+                }
+            }
+        };
+    crate::services::room_meta::enrich_room_rows(
+        rooms,
+        &crate::services::room_meta::RoomMetaContext {
+            live: app.live(),
+            room_targets: app.room_targets(),
+            runners: app.runners(),
+            threads,
+            room_overrides: &room_overrides,
+            default_provider_driver,
+            now,
+        },
+    )
+    .await;
+}
+
+fn populate_agents_last_active_at(
+    agents: &mut [AgentRow],
+    room_last_at: &BTreeMap<i64, opensecond_api::time::Timestamp>,
+    threads: &[ThreadSummary],
+) {
+    let mut thread_last_by_agent: BTreeMap<String, opensecond_api::time::Timestamp> =
+        BTreeMap::new();
+    for thread in threads {
+        let Some(agent_id) = thread
+            .assignee_agent_id
+            .as_ref()
+            .map(ConfiguredAgentId::as_str)
+            .or(thread.agent_id.as_deref())
+        else {
+            continue;
+        };
+        let ts = match thread.last_at.as_ref() {
+            Some(last_at) if last_at > &thread.updated_at => last_at,
+            _ => &thread.updated_at,
+        };
+        if let Some(existing) = thread_last_by_agent.get_mut(agent_id) {
+            if ts > existing {
+                existing.clone_from(ts);
+            }
+        } else {
+            thread_last_by_agent.insert(agent_id.to_owned(), ts.clone());
+        }
+    }
+    for agent in agents {
+        let mut best = agent.last_active_at.clone();
+        if let Some(dm_id) = agent.dm_room_id.or(agent.room)
+            && let Some(ts) = room_last_at.get(&dm_id.get())
+            && best.as_ref().is_none_or(|cur| ts > cur)
+        {
+            best = Some(ts.clone());
+        }
+        if let Some(ts) = thread_last_by_agent.get(agent.id.as_str())
+            && best.as_ref().is_none_or(|cur| ts > cur)
+        {
+            best = Some(ts.clone());
+        }
+        agent.last_active_at = best;
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "assembles a RoomRow from pre-fetched room metadata, unread count, and scope snapshot"
+    reason = "assembles a RoomRow from pre-fetched room metadata, unread count, live turns, and scope snapshot"
 )]
 fn build_room_row(
     room: &Room,
@@ -2733,8 +2985,15 @@ fn build_room_row(
     has_ops_target: bool,
     is_family: bool,
     unread: u64,
+    live_hub: &crate::services::live::LiveHub,
 ) -> RoomRow {
     let archived = room.is_archived() && !room.is_main();
+    let live = live_hub.now(room.id);
+    let working: Vec<String> = live
+        .iter()
+        .chain(live_hub.lanes(room.id).iter())
+        .filter_map(|entry| entry.agent_id.clone())
+        .collect();
     let meta = snapshot.metas.get(&room.id);
     let roster_agents = snapshot
         .stored
@@ -2786,9 +3045,9 @@ fn build_room_row(
         needs: 0,
         ask: None,
         ask_id: None,
-        busy: false,
-        doing: None,
-        working: Vec::new(),
+        busy: live.is_some() || !working.is_empty(),
+        doing: live.and_then(|entry| entry.doing),
+        working,
         last: last.map(|m| preview(&one_line(&m.text), ROOM_LAST_PREVIEW_CHARS)),
         last_at: last.map(|m| timestamp_to_api(m.created_at)),
         last_mine: last.is_some_and(|m| m.author == Author::User),
@@ -2811,6 +3070,21 @@ fn build_room_row(
             .as_ref()
             .map(|id| ConfiguredAgentId::new(id.as_str())),
         can_report: has_ops_target && !archived && !is_family,
+        assigned_agent_id: None,
+        provider_driver: None,
+        project_name: None,
+        device_name: None,
+        device_online: None,
+        device_last_seen: None,
+        device_is_cloud: false,
+        branch: None,
+        worktree: false,
+        diff_added: None,
+        diff_removed: None,
+        diff_files: None,
+        pr_number: None,
+        pr_state: None,
+        settled: false,
     }
 }
 
@@ -2898,6 +3172,35 @@ fn select_bootstrap_message_rooms(
 fn strip_weak_tag(raw: &str) -> &str {
     let trimmed = raw.trim();
     trimmed.strip_prefix("W/").unwrap_or(trimmed)
+}
+
+pub(crate) async fn fill_recalled_from(
+    messages_store: &opensecond_db::MessageStore,
+    lines: &mut [ChatMessage],
+) {
+    if lines.is_empty() {
+        return;
+    }
+    let ids: Vec<MessageId> = lines
+        .iter()
+        .map(|line| MessageId::new(line.id.get()))
+        .collect();
+    let map = match messages_store.recalled_from_for_messages(&ids).await {
+        Ok(map) => map,
+        Err(error) => {
+            tracing::warn!(%error, "failed to load message memory attributions");
+            return;
+        }
+    };
+    if map.is_empty() {
+        return;
+    }
+    for line in lines {
+        let id = MessageId::new(line.id.get());
+        if let Some(json) = map.get(&id) {
+            line.recalled_from = crate::services::chat::parse_recalled_from(Some(json.as_str()));
+        }
+    }
 }
 
 #[cfg(test)]

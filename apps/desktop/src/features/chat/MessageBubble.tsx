@@ -1,4 +1,6 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
+import type { MemoryAttributionItem } from "@opensecond/client-sync/mentionsAndActions";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { AnchorThread, ChatFile, ChatMsg, IncidentReportBlock, MessageRef } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
 import {
@@ -27,13 +29,11 @@ import { GmailGuideButton, isGmailAlert } from "@/features/connections/GmailSetu
 import { CHAT_PROSE, recapLabel } from "./agent/agentSurfaces.ts";
 import { RecapLine, WorkedRecap } from "./agent/ThreadMarks.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
-import { ProposalCards } from "./ProposalCards.tsx";
 import { QuickReplies } from "./QuickReplies.tsx";
 import { EventBatch } from "./EventBatch.tsx";
 import { GroupEventPill } from "./GroupEventPill.tsx";
 import { getGroupEventBlock } from "./groupInfoModel.ts";
 import { isRollup } from "./eventRows.ts";
-import { isThreadUpdate } from "./threadUpdateDetect.ts";
 import { openRoomSidebarAgentInfo } from "./sidebar/roomSidebarStore.ts";
 import { buildExtraMessageMenuEntries, formatForPasting } from "./messageExtraActions.ts";
 import { QuoteCard } from "./QuoteCard.tsx";
@@ -43,12 +43,17 @@ import { canQuoteMessage, readDomMessageSelection } from "./quoteSelection.ts";
 import { messageQuotesOf } from "./quoteTargets.ts";
 import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks.ts";
 import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
-import { IssueEmblem } from "@/features/issues/IssueIcons.tsx";
-import { linkedIssueIdOf } from "@/features/issues/issuesChannel.ts";
+import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
+import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import {
+  safeContributionCall,
+  safeContributionMatch,
+  useMessageDecorators,
+  type DesktopMessageDecoratorContext,
+} from "@/plugins/contributionSockets.tsx";
 
 const LazyMessageBlocks = lazy(() => import("./MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
 const LazyOpsReportReceiptPill = lazy(() => import("./OpsReportReceiptPill.tsx").then((m) => ({ default: m.OpsReportReceiptPill })));
-const LazyThreadUpdateRow = lazy(() => import("./ThreadUpdateRow.tsx").then((m) => ({ default: m.ThreadUpdateRow })));
 
 export function isHtmlReportTarget(href: string): boolean {
   const clean = href.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
@@ -104,6 +109,8 @@ export interface MessageBubbleProps {
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   /** Tracks this message as an issue in `# issues` (or opens its linked issue). */
   onTrackAsIssue?: (message: ChatMsg) => void;
+  /** Recalls an unreplied user message back into the composer for editing. */
+  onPullBack?: (message: ChatMsg) => void;
 }
 
 /** A chat turn: the assistant's 14/22 prose under a quiet mark · name · time header (with its "Worked for" recap inline), an r18 bubble for the user. */
@@ -130,7 +137,6 @@ export function MessageBubble({
   authorRole = "lead",
   authorTitle,
   isDirectDm = false,
-  isLatestAskForThread,
   justArrived = false,
   canReport = false,
   localOpsReport = null,
@@ -138,12 +144,13 @@ export function MessageBubble({
   onReportToOps,
   onRetryOpsReport,
   onReportAgainFromCard,
-  onTrackAsIssue,
+  onPullBack,
 }: MessageBubbleProps) {
   const store = useWorkspaceStoreApi();
   const issues = useWorkspace((s) => s.state?.issues);
   const { pushToast } = useToast();
   const [copied, setCopied] = useState(false);
+  const [showRecall, setShowRecall] = useState(false);
   const [happy, setHappy] = useState(Boolean(justArrived));
   useEffect(() => {
     if (!justArrived) {
@@ -217,6 +224,67 @@ export function MessageBubble({
     return agent ? castRoleFor(agent) : authorRole;
   };
 
+  const messageDecorators = useMessageDecorators();
+  const { decoratedEventRow, decoratedFooterNode } = useMemo(() => {
+    if (messageDecorators.length === 0) return { decoratedEventRow: null, decoratedFooterNode: null };
+    const ctx: DesktopMessageDecoratorContext = { message, roomId, isPinned, isHighlighted, authorLabel, isDirectDm };
+    const matched = messageDecorators.filter((e) => safeContributionMatch(e.value, ctx));
+    if (matched.length === 0) return { decoratedEventRow: null, decoratedFooterNode: null };
+    for (const entry of matched) {
+      if (!entry.value.renderRow) continue;
+      const node = safeContributionCall(() => entry.value.renderRow!(ctx));
+      if (node !== null && node !== false) return { decoratedEventRow: { entry, node }, decoratedFooterNode: null };
+    }
+    const items: React.ReactNode[] = [];
+    for (const entry of matched) {
+      if (!entry.value.renderFooter) continue;
+      const node = safeContributionCall(() => entry.value.renderFooter!(ctx));
+      if (node !== null && node !== false) {
+        items.push(
+          <PluginErrorBoundary
+            key={`${entry.pluginId}:${entry.id}`}
+            pluginId={entry.pluginId}
+            pluginName={entry.pluginId}
+            slotId={`message-footer:${entry.id}`}
+          >
+            {node}
+          </PluginErrorBoundary>,
+        );
+      }
+    }
+    const footer =
+      items.length > 0 ? (
+        <div
+          data-testid={`message-decorator-footer-${message.id}`}
+          className={cn("flex flex-col gap-1 pt-0.5", message.mine && "items-end")}
+        >
+          {items}
+        </div>
+      ) : null;
+    return { decoratedEventRow: null, decoratedFooterNode: footer };
+  }, [authorLabel, isDirectDm, isHighlighted, isPinned, message, messageDecorators, roomId]);
+
+  if (decoratedEventRow) {
+    return (
+      <div
+        data-message-id={message.id}
+        data-testid={`message-decorator-row-${message.id}`}
+        className={cn(
+          "flex w-full items-center justify-center rounded-[var(--eh-radius-md)]",
+          isHighlighted && "bg-[var(--eh-selected-bg)] px-2 ring-2 ring-[var(--eh-text)]",
+        )}
+      >
+        <PluginErrorBoundary
+          pluginId={decoratedEventRow.entry.pluginId}
+          pluginName={decoratedEventRow.entry.pluginId}
+          slotId={`message-row:${decoratedEventRow.entry.id}`}
+        >
+          {decoratedEventRow.node}
+        </PluginErrorBoundary>
+      </div>
+    );
+  }
+
   const groupBlock = getGroupEventBlock(message);
   if (groupBlock) {
     return <GroupEventPill block={groupBlock} fallbackText={message.text} id={message.id} isHighlighted={isHighlighted} />;
@@ -224,36 +292,6 @@ export function MessageBubble({
 
   if (message.event && !isRollup(message)) {
     return <EventBatch text={message.text} noticer={authorLabel} ids={[message.id]} isHighlighted={isHighlighted} />;
-  }
-
-  if (isThreadUpdate(message)) {
-    return (
-      <Suspense fallback={null}>
-        <LazyThreadUpdateRow
-          message={message}
-          roomId={roomId}
-          isDirectDm={isDirectDm}
-          isHighlighted={isHighlighted}
-          isLatestAskForThread={isLatestAskForThread}
-          onOpenThread={onOpenThread}
-          onOpenReport={onOpenReport}
-          onOpenExternal={onOpenExternal}
-          onOpenLink={(href) => {
-            if (isHtmlReportTarget(href)) {
-              const label = href.split("/").pop()?.split("?")[0] ?? "HTML Report";
-              onOpenReport(label, href);
-              return;
-            }
-            if (href.startsWith("opensecond://")) {
-              openOpensecondHref(store, href, roomId, onNavigate);
-              return;
-            }
-            onOpenExternal(href);
-          }}
-          resolveTaskTitle={resolveTaskTitle}
-        />
-      </Suspense>
-    );
   }
 
   const handleLink = (href: string) => {
@@ -389,17 +427,8 @@ export function MessageBubble({
     });
     entries.push(...extraEntries);
     const hasTrailingSep = extraEntries.some((entry) => entry.kind === "separator");
-    if ((canTrackIssue || canReportMessage) && !hasTrailingSep) {
+    if (canReportMessage && !hasTrailingSep) {
       entries.push({ kind: "separator", id: "issue-ops-sep" });
-    }
-    if (canTrackIssue) {
-      entries.push({
-        id: "track-issue",
-        label: linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue",
-        subtitle: linkedIssueId != null ? "Tracked for your team" : "Something for your team to do",
-        icon: <IssueEmblem size={14} />,
-        onSelect: () => onTrackAsIssue?.(message),
-      });
     }
     if (canReportMessage) {
       const desc = buildOpsMenuDescriptor(opsReceipt, localOpsReport);
@@ -455,8 +484,15 @@ export function MessageBubble({
     </div>
   );
 
+  const isUploadingImages = message.id < 0 && Boolean(message.files?.some((f) => f.kind === "image"));
   const sharedAttachments = (
-    <MessageAttachments files={message.files} mine={message.mine} onOpenFile={handleFileClick} onOpenExternal={onOpenExternal} />
+    <MessageAttachments
+      files={message.files}
+      mine={message.mine}
+      uploading={isUploadingImages}
+      onOpenFile={handleFileClick}
+      onOpenExternal={onOpenExternal}
+    />
   );
 
   const sharedRefs = message.refs && message.refs.length > 0 && (
@@ -507,8 +543,6 @@ export function MessageBubble({
 
   const isIncidentCard = hasIncidentReportBlock(message.blocks);
   const opsReceipt = getOpsReportReceiptBlock(message.blocks);
-  const linkedIssueId = linkedIssueIdOf(message);
-  const canTrackIssue = Boolean(onTrackAsIssue && !message.event && message.id > 0 && !isIncidentCard);
   const canReportMessage = Boolean(canReport && onReportToOps && !message.event && message.id > 0 && !isIncidentCard);
   const opsReceiptPill =
     localOpsReport || opsReceipt ? (
@@ -548,17 +582,19 @@ export function MessageBubble({
         icon={<Icon name="quote" className="h-4 w-4" />}
         onClick={replyWhole}
       />
-      {canTrackIssue && (
-        <IconButton
-          size="sm"
-          variant="ghost"
-          data-testid={`track-issue-btn-${message.id}`}
-          aria-label={linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue"}
-          tooltip={linkedIssueId != null ? `Open T-${linkedIssueId}` : "Track as issue"}
-          icon={<IssueEmblem size={16} />}
-          onClick={() => onTrackAsIssue?.(message)}
-        />
+      {message.mine && !message.event && message.id > 0 && onPullBack && (
+        <button
+          type="button"
+          data-testid="pull-back-message-btn"
+          aria-label="Pull back message"
+          onClick={() => onPullBack(message)}
+          className="inline-flex h-6 items-center gap-1 rounded-[var(--eh-radius-sm)] px-2 text-micro font-medium text-[var(--eh-text-muted)] hover:bg-[var(--eh-hover)] hover:text-[var(--eh-text)]"
+        >
+          <Icon name="undo" className="h-3 w-3" aria-hidden="true" />
+          <span>Pull back</span>
+        </button>
       )}
+      <PluginSlot slot="chat_message_action" inline context={{ message, roomId, isPinned }} />
       <DropdownMenu
         align={message.mine ? "end" : "start"}
         items={buildMenuItems()}
@@ -633,6 +669,7 @@ export function MessageBubble({
             </div>
           )}
           {opsReceiptPill}
+          {decoratedFooterNode}
           {statusBadges}
 
           {quietActions}
@@ -686,31 +723,49 @@ export function MessageBubble({
         />
         <div className="relative flex min-w-0 flex-1 flex-col items-start gap-0.5">
           {message.trace ? (
-            <WorkedRecap lead={turnHead} label={recapLabel(workedMs ?? null, message.trace.steps)}>
-              <RecapLine icon="list-checks">
-                {message.trace.steps} {message.trace.steps === 1 ? "step" : "steps"}
-              </RecapLine>
-              {message.trace.files > 0 && (
-                <RecapLine icon="file-text">
-                  Touched {message.trace.files} {message.trace.files === 1 ? "file" : "files"} (+{message.trace.added} −
-                  {message.trace.removed})
+            <>
+              <WorkedRecap lead={turnHead} label={recapLabel(workedMs ?? null, message.trace.steps)}>
+                <RecapLine icon="list-checks">
+                  {message.trace.steps} {message.trace.steps === 1 ? "step" : "steps"}
                 </RecapLine>
-              )}
-              {message.trace.commands > 0 && (
-                <RecapLine icon="terminal">
-                  Ran {message.trace.commands} {message.trace.commands === 1 ? "command" : "commands"}
-                </RecapLine>
-              )}
-              <button
-                type="button"
-                data-testid={`message-trace-${message.id}`}
-                onClick={() => onOpenTrace(message.id)}
-                className="inline-flex items-center gap-2 self-start text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
-              >
-                <Icon name="activity" className="h-3.5 w-3.5" />
-                Inspect the trace
-              </button>
-            </WorkedRecap>
+                {message.trace.files > 0 && (
+                  <RecapLine icon="file-text">
+                    Touched {message.trace.files} {message.trace.files === 1 ? "file" : "files"} (+{message.trace.added} −
+                    {message.trace.removed})
+                  </RecapLine>
+                )}
+                {message.trace.commands > 0 && (
+                  <RecapLine icon="terminal">
+                    Ran {message.trace.commands} {message.trace.commands === 1 ? "command" : "commands"}
+                  </RecapLine>
+                )}
+                <button
+                  type="button"
+                  data-testid={`message-trace-${message.id}`}
+                  onClick={() => onOpenTrace(message.id)}
+                  className="inline-flex items-center gap-2 self-start text-[var(--eh-text-muted)] transition-colors hover:text-[var(--eh-text)]"
+                >
+                  <Icon name="activity" className="h-3.5 w-3.5" />
+                  Inspect the trace
+                </button>
+              </WorkedRecap>
+              {(() => {
+                const folded = formatFoldedWorkSummary({
+                  durationMs: workedMs ?? null,
+                  ...message.trace,
+                });
+                return folded ? (
+                  <button
+                    type="button"
+                    data-testid="folded-work-summary"
+                    onClick={() => onOpenTrace(message.id)}
+                    className="rounded-full border border-[var(--eh-border-subtle)] px-2 py-0.5 text-caption text-[var(--eh-text-muted)] tabular-nums hover:text-[var(--eh-text)]"
+                  >
+                    {folded}
+                  </button>
+                ) : null;
+              })()}
+            </>
           ) : (
             turnHead
           )}
@@ -739,9 +794,6 @@ export function MessageBubble({
             {sharedAttachments}
             {sharedRefs}
             {sharedThreads}
-            {roomId !== undefined && message.proposals?.length ? (
-              <ProposalCards message={message} roomId={roomId} onNavigate={onNavigate} />
-            ) : null}
             {message.blocks?.length ? (
               <Suspense fallback={null}>
                 <LazyMessageBlocks
@@ -755,10 +807,42 @@ export function MessageBubble({
                 />
               </Suspense>
             ) : null}
+            {(() => {
+              const raw = (message as { recalledFrom?: MemoryAttributionItem[] }).recalledFrom;
+              const items = Array.isArray(raw) ? raw.filter((i) => i && typeof i.label === "string" && i.label.trim()) : [];
+              if (items.length === 0) return null;
+              const first = items[0]!;
+              const text = items.length === 1 ? `Remembered from ${first.label}` : `Remembered from ${first.label} +${items.length - 1}`;
+              const snippet = items.find((i) => i.snippet?.trim())?.snippet?.trim();
+              return (
+                <div className="flex flex-col gap-1 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="memory-attribution-line"
+                    onClick={() =>
+                      first.roomId && first.roomId > 0 ? onNavigate({ kind: "room", roomId: first.roomId }) : setShowRecall((v) => !v)
+                    }
+                    className="inline-flex w-fit items-center gap-1 text-caption text-[var(--eh-text-faint)] hover:text-[var(--eh-text-muted)]"
+                  >
+                    <Icon name="history" className="h-3 w-3 shrink-0" />
+                    <span>{text}</span>
+                  </button>
+                  {showRecall && snippet && (
+                    <div
+                      data-testid="memory-attribution-preview"
+                      className="rounded-[var(--eh-radius-sm)] border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-2.5 py-1.5 text-caption text-[var(--eh-text-muted)]"
+                    >
+                      {snippet}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             {onQuickReply && message.suggestedReplies?.length ? (
               <QuickReplies replies={message.suggestedReplies} onPick={onQuickReply} />
             ) : null}
             {opsReceiptPill}
+            {decoratedFooterNode}
           </div>
 
           <div className="-ml-1.5 contents">{quietActions}</div>

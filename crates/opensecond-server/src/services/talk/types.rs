@@ -11,23 +11,22 @@ use opensecond_api::talk::BusySendMode;
 use opensecond_core::message::Message;
 use opensecond_core::{Clock, MessageId, QueuedId, RoomId, Token};
 use opensecond_db::{
-    AgentStore, DbError, EventStore, FileStore, MessageBlockStore, MessageProposalStore,
-    MessageRefStore, MessageStore, MessageTraceStore, QueuedMessageStore, RoomStore, SettingKey,
-    SettingStore, SuggestedReplyStore, TaskStore,
+    AgentStore, DbError, EventStore, FileStore, MessageBlockStore, MessageRefStore, MessageStore,
+    MessageTraceStore, QueuedMessageStore, RoomStore, SettingKey, SettingStore,
+    SuggestedReplyStore,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::activity::ActivityLog;
-use crate::services::learning::LearningService;
 use crate::services::live::LiveHub;
 use crate::services::live_steps::RecordedTrace;
-use crate::services::notes::NoteService;
 use crate::services::private::PrivatePaths;
 use crate::services::push::PushService;
 use crate::services::quiet::QuietService;
 use crate::services::turn_timing::TurnTiming;
 use crate::services::uploads::{Attachment, UploadService};
+use opensecond_plugin_memory::LearningService;
 
 /// Turns a room may have at once, the running one included; one more message is refused.
 pub const MAX_WAITING: usize = 8;
@@ -436,6 +435,14 @@ pub trait Assistant: fmt::Debug + Send + Sync {
 
     /// Binds [`crate::services::room_context::RoomContextService`].
     fn use_room_context(&self, _context: crate::services::room_context::RoomContextService) {}
+
+    /// Binds [`ActivityLog`].
+    fn use_activity(&self, _activity: ActivityLog) {}
+
+    /// Running and recently finished background jobs reported by the assistant runtime.
+    fn background_tasks(&self) -> Vec<opensecond_api::background::BackgroundTask> {
+        Vec::new()
+    }
 }
 
 /// The assistant until the agent runtime lands: it answers nothing.
@@ -539,24 +546,20 @@ pub struct TalkParts {
     pub refs: MessageRefStore,
     /// The answers' tool traces.
     pub traces: MessageTraceStore,
-    /// The tasks the assistant proposed with its answers.
-    pub proposals: MessageProposalStore,
     /// The one-tap answers offered with the latest answers.
     pub suggested_replies: SuggestedReplyStore,
     /// Structured interactive cards kept with the assistant's answers.
     pub blocks: MessageBlockStore,
     /// The settings, where each room's last stopped message is kept.
     pub settings: SettingStore,
-    /// The owner's quick notes.
-    pub notes: NoteService,
+    /// The owner's quick notes plugin handle (when enabled).
+    pub notes: Option<opensecond_plugin_notes::NotesPlugin>,
     /// The rooms' events.
     pub events: EventStore,
     /// The corrections.
     pub learning: LearningService,
     /// The configured agents.
     pub agents: AgentStore,
-    /// Task store used to resolve authoritative persisted `thread_work.fence_token`.
-    pub tasks: TaskStore,
     /// Which files each message came with.
     pub files: FileStore,
     /// The person's messages held back behind a running turn.

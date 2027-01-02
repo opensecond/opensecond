@@ -1,30 +1,30 @@
 import { FlashList } from "@shopify/flash-list";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { Alert, Pressable, StyleSheet, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import type { AgentRow, RoomRow } from "@/api";
-import { AgentConfigSheet } from "@/features/agents/AgentConfigSheet";
 import { useEmberTint } from "@/features/ember/useEmberTint";
 import { isRoomMuted } from "@/features/notifications/model";
 import { RoomIconBadge } from "@/features/notifications/RoomIconBadge";
 import { inBackground } from "@/log";
 import { openChat } from "@/navigation/openChat";
 import type { RootScreenProps } from "@/navigation/types";
+import { usePluginEnabled } from "@/plugins/contributions";
+import { LazyAgentsConfigSheet } from "@/plugins/agents/mentionsBridge";
 import { api, prefsStore } from "@/services";
-import { needsRows, needsSummary } from "@/features/needsYou/model";
 import { formatDraftPreview, selectServerDrafts } from "@/state/drafts";
-import { useActions, useDraftStore, usePrefs, useRoomNotificationsStore, useServerKey } from "@/state/hooks";
+import { useDraftStore, usePrefs, useRoomNotificationsStore, useServerKey } from "@/state/hooks";
 import { runOptimisticRoomStatus } from "@/state/optimisticMutations";
 import { useOpenSecondState, useDeleteRoom, usePrioritizeVisibleRooms } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { minTap, useTheme } from "@/theme";
 import { ActionSheet, Face, Icon, Loading, Screen, Text, TextField, type IconName } from "@/ui";
-import { ActivityRing } from "./AgentMarks";
 import { AddExternalSheet, CreateChannelSheet, RosterSheet, ScopeMark, confirmDeleteChannel } from "./ChannelSheets";
-import { workingAgentsAnywhere } from "./liveAgents";
+import { workingAgentsAnywhere } from "./turnHelpers";
+import { ActivityRing } from "./turnMarks";
 import {
   assistantName,
   canDeleteChannel,
@@ -106,7 +106,8 @@ export const getRoomsListItemType = (item: RoomsListItem): string =>
 export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const { spacing } = useTheme();
   const room = usePrefs((s) => s.room);
-  const showAgents = usePrefs((s) => s.showAgents);
+  const agentsEnabled = usePluginEnabled("agents");
+  const showAgents = usePrefs((s) => s.showAgents) && agentsEnabled;
   const agentsPlace = usePrefs((s) => s.agentsPlace);
   const state = useOpenSecondState(room);
   const [folded, setFolded] = useState<Record<RoomsSectionKey, boolean>>({
@@ -155,7 +156,6 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   });
   const deleteRoom = useDeleteRoom();
 
-  const gone = useActions((s) => s.gone);
   const activeServerKey = useServerKey();
   const serverDrafts = useDraftStore(useMemo(() => selectServerDrafts(activeServerKey), [activeServerKey]));
   const notifState = useRoomNotificationsStore((s) => s);
@@ -166,12 +166,14 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
   const workingAgents = useMemo(() => workingAgentsAnywhere(all), [all]);
   const split = useMemo(() => splitAgentRooms(all, state.data?.agents), [all, state.data?.agents]);
   const agentOf = useMemo(() => new Map(split.agents.map((a) => [a.room.id, a.agent])), [split.agents]);
-  // From what the Needs you tab counts, so the rows' counts add up to its badge (the server's one count when it sends it).
+  // Core room waiting counts from room.needs + pending approvals waiting on the owner.
   const needs = useMemo(() => {
-    const byRoom = roomNeeds(all, needsRows(state.data, gone), undefined, state.data?.approvals ?? [], state.data?.agents ?? []);
-    const total = state.data?.needs ? needsSummary(state.data, gone).total : null;
-    return roomNeedsTo(byRoom, total, mainRoomOf(all, state.data?.agents ?? []));
-  }, [all, state.data, gone]);
+    const byRoom = roomNeeds(all, [], undefined, state.data?.approvals ?? [], state.data?.agents ?? []);
+    for (const r of all) {
+      if (r.needs > 0) byRoom.set(r.id, Math.max(byRoom.get(r.id) ?? 0, r.needs));
+    }
+    return roomNeedsTo(byRoom, null, mainRoomOf(all, state.data?.agents ?? []));
+  }, [all, state.data]);
   if (state.data === undefined) return <Loading label="Reaching OpenSecond" />;
 
   const assistant = assistantName(state.data);
@@ -224,7 +226,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
             ? [{ key, title: `Paused · ${paused.length}`, data: folded.paused ? [] : paused.map(roomLine) }]
             : [];
         case "agents":
-          return [{ key, title: "Agents", data: folded.agents ? [] : agentLines }];
+          return agentsEnabled ? [{ key, title: "Agents", data: folded.agents ? [] : agentLines }] : [];
       }
     }),
   ];
@@ -272,7 +274,7 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
                             },
                             { icon: "ellipsis-vertical", label: "Channel options", onPress: () => setChannelsMenu(true) },
                           ]
-                        : item.sectionKey === "agents"
+                        : item.sectionKey === "agents" && agentsEnabled
                           ? [
                               { icon: "add", label: "Add an agent", onPress: () => navigation.navigate("Agents") },
                               { icon: "ellipsis-vertical", label: "Manage agents", onPress: () => navigation.navigate("Agents") },
@@ -372,7 +374,9 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
           { label: "Sort by recent activity", icon: check(sort === "recent"), onPress: () => setSort("recent") },
           { label: "Show all", icon: check(show === "all"), onPress: () => setShow("all") },
           { label: "Show unread only", icon: check(show === "unread"), onPress: () => setShow("unread") },
-          { label: "Manage agents", icon: "people-outline", onPress: () => navigation.navigate("Agents") },
+          ...(agentsEnabled
+            ? [{ label: "Manage agents", icon: "people-outline" as const, onPress: () => navigation.navigate("Agents") }]
+            : []),
         ]}
         onClose={() => setChannelsMenu(false)}
       />
@@ -409,14 +413,19 @@ export function RoomsScreen({ navigation }: RootScreenProps<"Rooms">) {
           setInviting(id);
         }}
       />
-      <AgentConfigSheet
-        visible={configAgent !== null}
-        agentId={configAgent?.id ?? "main"}
-        agentName={configAgent?.name ?? assistant}
-        room={configAgent?.room ?? room}
-        onClose={() => setConfigAgent(null)}
-        onOpenDetails={(a) => navigation.navigate("AgentDetail", { id: a.id, name: a.name })}
-      />
+      {agentsEnabled && configAgent !== null ? (
+        <Suspense fallback={null}>
+          <LazyAgentsConfigSheet
+            visible
+            agentId={configAgent.id}
+            agentName={configAgent.name}
+            room={configAgent.room}
+            onClose={() => setConfigAgent(null)}
+            onOpenDetails={(a) => navigation.navigate("AgentDetail", { id: a.id, name: a.name })}
+            navigation={navigation}
+          />
+        </Suspense>
+      ) : null}
     </Screen>
   );
 }

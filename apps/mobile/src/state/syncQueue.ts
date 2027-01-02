@@ -7,11 +7,11 @@ import type { MirrorDb } from "@/mirror";
 import {
   createOutboxProcessor,
   type CreateNoteMutationPayload,
-  type CreateTaskMutationPayload,
   type DurableMutationEntry,
   type OutboxKind,
   type OutboxProcessor,
 } from "@opensecond/client-sync/outbox";
+import { CREATE_TASK_OUTBOX_KIND, type CreateTaskMutationPayload } from "@/sync/outbox";
 
 export type QueuedItemKind = "note" | "task";
 export type QueuedItemStatus = "pending" | "syncing" | "failed";
@@ -20,7 +20,7 @@ export const SYNC_QUEUE_STORAGE_KEY = "opensecond.syncQueue";
 export const LOCAL_UNPAIRED_SERVER_ID = "__local_unpaired__";
 export const MOBILE_QUEUE_PARTITION_PREFIX = "mobile-queue:";
 
-const CAPTURE_OUTBOX_KINDS: readonly OutboxKind[] = ["create_note", "create_task"];
+const CAPTURE_OUTBOX_KINDS: readonly OutboxKind[] = ["create_note", CREATE_TASK_OUTBOX_KIND];
 
 /**
  * Resolves the SQLite `outbox` partition key for mobile local-queue mutations.

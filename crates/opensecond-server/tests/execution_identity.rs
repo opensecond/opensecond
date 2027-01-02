@@ -33,16 +33,16 @@ use opensecond_core::scope::{
     Audience, Participant, ScopeLifetime, ScopeMeta, ScopeNode, ScopePermission, ScopeRole,
     Visibility, agent_scope_subject,
 };
-use opensecond_core::task::{ThreadAssignee, Who};
+use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{Clock as _, DeviceDetails, ManualClock, OsRandom, RoomId, SpaceId};
-use opensecond_db::{Database, DatabaseUrl, NewChannel, NewTask};
+use opensecond_db::{Database, DatabaseUrl, NewBoundedThread, NewChannel};
+use opensecond_server::app::PersonalDependencies;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::mcp::execution_tokens::ExecutionTokenRegistry;
 use opensecond_server::plugins::builtin_plugins;
 use opensecond_server::services::agent_turns::direct_dm_lane;
 use opensecond_server::services::execution_gate::LeaseRevoker;
-use opensecond_server::services::personal::PersonalDependencies;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};
@@ -386,19 +386,21 @@ async fn runner_header_binding_legacy_spoof_block_and_durable_lease_survive_rest
     let created = h.create_specialist("runner-bot", true).await;
     let agent_id = AgentId::parse("runner-bot").unwrap();
     let _ = created;
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Runner leased task".to_owned(),
-                ..NewTask::default()
+    let thread_room = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::MAIN,
+                anchor: None,
+                name: "Runner leased task".to_owned(),
+                assignee: ThreadAssignee::Agent(agent_id.clone()),
+                root_thread_id: None,
             },
-            Who::Person,
             now,
         )
         .await
-        .unwrap();
-    let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+        .unwrap()
+        .id;
     db.scopes()
         .put_agent(
             thread_room,
@@ -439,7 +441,7 @@ async fn runner_header_binding_legacy_spoof_block_and_durable_lease_survive_rest
                 is_guest: false,
             },
             EndpointKind::Runner,
-            Some(task.id),
+            None,
             Some("box".to_owned()),
             None,
         )
@@ -608,22 +610,24 @@ async fn stale_fence_rejected_without_header_on_worker_gate_and_runner() {
     let db = h.db().await;
     let now = h.clock.now();
 
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Fenced execution".to_owned(),
-                ..NewTask::default()
+    let thread_room = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::MAIN,
+                anchor: None,
+                name: "Fenced execution".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             now,
         )
         .await
-        .unwrap();
-    let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+        .unwrap()
+        .id;
     let old_fence = db
-        .tasks()
-        .fence_token_of_task(task.id)
+        .rooms()
+        .fence_token_of(thread_room)
         .await
         .unwrap()
         .unwrap();
@@ -651,7 +655,7 @@ async fn stale_fence_rejected_without_header_on_worker_gate_and_runner() {
                 is_guest: false,
             },
             EndpointKind::Worker,
-            Some(task.id),
+            None,
             None,
         )
         .unwrap();
@@ -677,7 +681,7 @@ async fn stale_fence_rejected_without_header_on_worker_gate_and_runner() {
                 is_guest: false,
             },
             EndpointKind::Runner,
-            Some(task.id),
+            None,
             Some("box".to_owned()),
             None,
         )
@@ -686,9 +690,9 @@ async fn stale_fence_rejected_without_header_on_worker_gate_and_runner() {
 
     // Advance persisted fence directly without revoking tokens yet, proving ExecutionGate rejects
     // stale fence tokens even with X-Opensecond-Fence omitted.
-    let (_, new_fence) = db
-        .tasks()
-        .bump_fence_token_for_task(task.id)
+    let new_fence = db
+        .rooms()
+        .bump_fence_token(thread_room)
         .await
         .unwrap()
         .unwrap();
@@ -728,39 +732,36 @@ async fn thread_assign_bumps_fence_withdraws_approvals_revokes_tokens_and_blocks
     h.create_specialist("lead-b", false).await;
     let lead_a = AgentId::parse("lead-a").unwrap();
 
-    let parent_task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Parent thread".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Person,
-            now,
-        )
-        .await
-        .unwrap();
     let parent_room = db
         .rooms()
-        .of_task(parent_task.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .id;
-    let child_task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Child thread".to_owned(),
-                parent: Some(parent_task.id),
-                ..NewTask::default()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::MAIN,
+                anchor: None,
+                name: "Parent thread".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             now,
         )
         .await
-        .unwrap();
-    let child_room = db.rooms().of_task(child_task.id).await.unwrap().unwrap().id;
+        .unwrap()
+        .id;
+    let child_room = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: parent_room,
+                anchor: None,
+                name: "Child thread".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: Some(parent_room),
+            },
+            now,
+        )
+        .await
+        .unwrap()
+        .id;
 
     // Assign parent thread to lead-a.
     let (st, body) = h
@@ -788,8 +789,8 @@ async fn thread_assign_bumps_fence_withdraws_approvals_revokes_tokens_and_blocks
 
     // Issue a token & open approval bound to child_room's current fence.
     let old_child_fence = db
-        .tasks()
-        .fence_token_of_task(child_task.id)
+        .rooms()
+        .fence_token_of(child_room)
         .await
         .unwrap()
         .unwrap();
@@ -815,7 +816,7 @@ async fn thread_assign_bumps_fence_withdraws_approvals_revokes_tokens_and_blocks
                 is_guest: false,
             },
             EndpointKind::Worker,
-            Some(child_task.id),
+            None,
             None,
         )
         .unwrap();
@@ -831,7 +832,7 @@ async fn thread_assign_bumps_fence_withdraws_approvals_revokes_tokens_and_blocks
                 files: Vec::new(),
                 approver: Approver::Owner,
                 amount_cents: None,
-                task: Some(child_task.id),
+                task: Some(opensecond_core::task::TaskId::new(child_room.get())),
                 guest_routed: false,
             },
             now,
@@ -1196,19 +1197,12 @@ async fn space_with_only_direct_dm_cannot_be_deleted_and_lazy_dm_and_agent_dm_fa
             .map(ConfiguredAgentId::as_str),
         Some("ops-bot")
     );
-    let ops_room_task = db
-        .rooms()
-        .get(RoomId::new(spun_thread_id.get()))
-        .await
-        .unwrap()
-        .and_then(|r| r.task)
-        .unwrap();
     assert_eq!(
-        db.tasks().assignee_of_task(ops_room_task).await.unwrap(),
-        Some((
-            RoomId::new(spun_thread_id.get()),
-            ThreadAssignee::Agent(AgentId::parse("ops-bot").unwrap())
-        ))
+        db.rooms()
+            .assignee_of_room(RoomId::new(spun_thread_id.get()))
+            .await
+            .unwrap(),
+        Some(ThreadAssignee::Agent(AgentId::parse("ops-bot").unwrap()))
     );
 
     // 10. DELETE /api/spaces/{id} refuses to delete a Space containing only a direct DM room

@@ -289,19 +289,7 @@ pub(crate) async fn only_the_agents_channels_reach_it_and_only_what_is_for_it_is
 #[tokio::test]
 async fn a_task_key_in_a_channel_message_brings_no_other_rooms_words() {
     let desk = AgentDesk::new(&[]).await;
-    let owners = desk
-        .app
-        .state
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "The other client's contract".to_owned(),
-                ..opensecond_db::NewTask::default()
-            },
-            opensecond_core::task::Who::Person,
-        )
-        .await
-        .unwrap();
+    let key = format!("{}1", opensecond_core::task::wire::KEY_PREFIX);
     // The owner talks about that task in Main.
     let session = desk.app.sign_in().await;
     let said = desk
@@ -309,7 +297,7 @@ async fn a_task_key_in_a_channel_message_brings_no_other_rooms_words() {
         .call(
             Call::post(opensecond_api::paths::TALK)
                 .token(&session)
-                .json(&json!({ "text": format!("{} is about the private fee", owners.key()) })),
+                .json(&json!({ "text": format!("{key} is about the private fee") })),
         )
         .await;
     assert_eq!(said.status, 200, "{}", said.text);
@@ -320,7 +308,7 @@ async fn a_task_key_in_a_channel_message_brings_no_other_rooms_words() {
         Some(INBOUND),
         &message(
             CHANNEL,
-            &json!({ "mention": true, "text": format!("what's the latest on {}?", owners.key()) }),
+            &json!({ "mention": true, "text": format!("what's the latest on {key}?") }),
         ),
     )
     .await;

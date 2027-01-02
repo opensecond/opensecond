@@ -4,6 +4,7 @@ import { ChatRoomView } from "@/features/chat/ChatRoomView.tsx";
 import { renderPhase3Route } from "@/features/phase3Routes.tsx";
 import { renderPhase4Route } from "@/features/phase4Routes.tsx";
 import { PhasePlaceholderView } from "@/features/shell/PhasePlaceholderView.tsx";
+import { navigateToOnboardingRoute } from "@/plugins/onboarding/onboardingRouteIds.ts";
 import type { HutStatusSnapshot, SessionTokens } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
@@ -12,10 +13,9 @@ const LazyDesignSystemGallery = import.meta.env.DEV
   ? lazy(() => import("@/features/gallery/DesignSystemGallery.tsx").then((m) => ({ default: m.DesignSystemGallery })))
   : null;
 const LazyConnectScreen = lazy(() => import("./ConnectScreen.tsx").then((m) => ({ default: m.ConnectScreen })));
-// Developer Mode's Lab: its own chunk (and stylesheet), never loaded unless opened.
-// A strip's New tab: its own chunk (and stylesheet), loaded the first time one opens.
-const LazyNewTabPage = lazy(() => import("@/features/workStrip/NewTabPage.tsx").then((m) => ({ default: m.NewTabPage })));
-const LazyLabPage = lazy(() => import("@/features/lab/LabPage.tsx").then((m) => ({ default: m.LabPage })));
+// New thread screen: lazy-loaded so entry JS stays lean.
+const LazyNewThreadView = lazy(() => import("@/features/chat/NewThreadView.tsx").then((m) => ({ default: m.NewThreadView })));
+const LazyPluginRouteView = lazy(() => import("@/plugins/PluginRouteView.tsx").then((m) => ({ default: m.PluginRouteView })));
 
 function RouteLoadingFallback() {
   return (
@@ -47,7 +47,6 @@ export function RouteOutlet({
 }: RouteOutletProps) {
   const store = useWorkspaceStoreApi();
   const hutStatus = useWorkspace((s) => s.hutStatus);
-  const developerMode = useWorkspace((s) => s.developerMode);
 
   if (route.kind === "room") {
     return <ChatRoomView roomId={route.roomId} isMac={isMac} onOpenExternal={onOpenExternal} />;
@@ -68,7 +67,11 @@ export function RouteOutlet({
           onStopHut={onStopHut}
           onMintLocalPairCode={onMintLocalPairCode}
           onSaveSession={onSaveSession}
-          onStartOnboarding={() => store.getState().navigate({ kind: "onboarding" })}
+          onStartOnboarding={() => {
+            if (!navigateToOnboardingRoute(store.getState().navigate)) {
+              store.getState().navigate({ kind: "room", roomId: 1 });
+            }
+          }}
           onConnected={(url, nextSession) => {
             store
               .getState()
@@ -90,21 +93,17 @@ export function RouteOutlet({
       );
       break;
 
-    case "newTab":
-      view = <LazyNewTabPage roomId={route.roomId} isMac={isMac} />;
+    case "newThread":
+      view = <LazyNewThreadView spaceId={route.spaceId} agentId={route.agentId} isMac={isMac} />;
       break;
 
-    case "lab":
-      view = developerMode ? <LazyLabPage /> : <PhasePlaceholderView route={route} />;
+    case "extension":
+      view = <LazyPluginRouteView routeId={route.routeId} params={route.params} />;
       break;
 
-    case "needs":
-    case "tasks":
-    case "task":
-    case "session":
     case "approvals":
     case "approval":
-      view = renderPhase3Route(route, { isMac, onOpenExternal });
+      view = renderPhase3Route(route);
       break;
 
     default:

@@ -4,7 +4,6 @@ import { formatMachineLastSeen, isLoopbackServerUrl } from "@/api/account.ts";
 import type { ChatMsg, OpenSecondState, TaskArtifact } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { AccountSignInPanel } from "@/features/account/AccountSignInPanel.tsx";
-import { BranchTaskDialog } from "@/features/chat/BranchTaskDialog.tsx";
 import {
   fitVideoDimensions,
   formatVideoClock,
@@ -477,32 +476,6 @@ describe("BranchTaskDialog & messageExtraActions", () => {
     });
     expect(mineEntries.some((e) => e.id === "explain-simply")).toBe(false);
     expect(mineEntries.some((e) => e.id === "branch-as-task")).toBe(true);
-  });
-
-  it("validates empty title in BranchTaskDialog and submits cleanly", async () => {
-    const onBranched = vi.fn();
-    const onClose = vi.fn();
-    const msg: ChatMsg = {
-      id: 42,
-      mine: false,
-      time: "12:00",
-      at: "2026-12-03T12:00:00Z",
-      text: "# Audit deploy checklist\nMore details",
-    };
-
-    renderWithApp(<BranchTaskDialog message={msg} onClose={onClose} onBranched={onBranched} />);
-    const input = screen.getByLabelText<HTMLInputElement>("Thread title");
-    expect(input.value).toBe("Audit deploy checklist");
-
-    fireEvent.change(input, { target: { value: "   " } });
-    fireEvent.click(screen.getByTestId("branch-task-submit"));
-    expect(await screen.findByTestId("branch-task-error")).toHaveTextContent("Give the thread a title.");
-
-    fireEvent.change(input, { target: { value: "Verify deploy gate" } });
-    fireEvent.click(screen.getByTestId("branch-task-submit"));
-    await waitFor(() => expect(onBranched).toHaveBeenCalledTimes(1));
-    expect(onBranched.mock.calls[0]?.[0]).toMatchObject({ anchor: 42, ok: true });
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

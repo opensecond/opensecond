@@ -677,24 +677,13 @@ async fn quote_comments_are_kept_trimmed_per_quote_and_blank_ones_dropped() {
 
 #[tokio::test]
 async fn owner_room_crud_enforces_unique_names_project_links_and_archiving() {
-    use opensecond_core::task::board::ProjectChange;
+    use opensecond_core::task::ProjectId;
     use opensecond_db::RoomStoreError;
 
     let (_dir, db) = database().await;
     let rooms = db.rooms();
 
-    let proj = db
-        .projects()
-        .set(
-            None,
-            ProjectChange {
-                name: Some("WebApp".to_owned()),
-                ..Default::default()
-            },
-            at(0),
-        )
-        .await
-        .unwrap();
+    let proj = ProjectId::new(7);
 
     // Create with trimmed name and optional project link.
     let frontend = rooms
@@ -783,8 +772,7 @@ async fn owner_room_crud_enforces_unique_names_project_links_and_archiving() {
 async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
     use opensecond_core::agents::{Agent, AgentId};
     use opensecond_core::scope::{AgentMode, LanePolicy, RosterEntry, ScopeRole};
-    use opensecond_core::task::{TaskId, Who};
-    use opensecond_db::{NewTask, NewThreadRoom, RoomStoreError, SettingKey};
+    use opensecond_db::{RoomStoreError, SettingKey};
 
     let (_dir, db) = database().await;
     let rooms = db.rooms();
@@ -820,12 +808,6 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
     assert!(matches!(
         rooms.delete_channel(agent_room).await,
         Err(RoomStoreError::AgentRoomProtected)
-    ));
-
-    let family = db.family().home_room("sam", at(2)).await.unwrap();
-    assert!(matches!(
-        rooms.delete_channel(family.id).await,
-        Err(RoomStoreError::FamilyRoomProtected)
     ));
 
     // Create channel, sibling channel, messages, task, bounded thread, and metadata.
@@ -906,45 +888,27 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
         .await
         .unwrap();
 
-    let outside_task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Kept outside channel".to_owned(),
-                thread: Some(opensecond_db::NewTaskThread {
-                    parent: sibling.id,
-                    anchor: None,
-                    name: Some("Kept outside channel".to_owned()),
-                }),
-                room: Some(chan.id),
-                ..NewTask::default()
+    let outside_thread = rooms
+        .create_bounded_thread(
+            opensecond_db::NewBoundedThread {
+                parent: sibling.id,
+                anchor: None,
+                name: "Kept outside channel".to_owned(),
+                assignee: opensecond_core::task::ThreadAssignee::Human,
+                root_thread_id: None,
             },
-            Who::Person,
-            at(14),
-        )
-        .await
-        .unwrap();
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Ship release".to_owned(),
-                room: Some(chan.id),
-                ..NewTask::default()
-            },
-            Who::Person,
             at(14),
         )
         .await
         .unwrap();
     let thread = rooms
-        .create_thread(
-            NewThreadRoom {
+        .create_bounded_thread(
+            opensecond_db::NewBoundedThread {
                 parent: chan.id,
-                task: TaskId::new(task.id.get()),
                 anchor: Some(msg1.id),
                 name: "Ship release".to_owned(),
-                project: None,
+                assignee: opensecond_core::task::ThreadAssignee::Human,
+                root_thread_id: None,
             },
             at(15),
         )
@@ -1013,11 +977,8 @@ async fn delete_channel_cascades_cleanly_and_protects_special_rooms() {
     assert!(db.settings().get(&lane_key).await.unwrap().is_none());
     assert!(db.settings().get(&stopped_key).await.unwrap().is_none());
 
-    // Bounded child thread and its thread_work cascade with the deleted channel; unrelated work
-    // thread outside the channel survives with its origin_room pointer cleared.
-    assert!(db.tasks().get(task.id).await.unwrap().is_none());
-    let preserved = db.tasks().get(outside_task.id).await.unwrap().unwrap();
-    assert_eq!(preserved.room, None);
+    // Unrelated bounded thread outside the deleted channel survives intact.
+    assert!(rooms.get(outside_thread.id).await.unwrap().is_some());
 }
 
 #[tokio::test]
@@ -1173,27 +1134,26 @@ async fn append_attributed_with_files_is_atomic_and_clears_non_assistant() {
 #[tokio::test]
 async fn room_card_clear_and_update_owner_fields_space_cascade() {
     use opensecond_core::SpaceId;
-    use opensecond_core::task::Who;
-    use opensecond_db::{NewSpace, NewTask, RoomOwnerUpdate};
+    use opensecond_core::task::ThreadAssignee;
+    use opensecond_db::{NewBoundedThread, NewSpace, RoomOwnerUpdate};
 
     let (_dir, db) = database().await;
     let rooms = db.rooms();
 
     let chan = rooms.create_owner("platform", None, at(1)).await.unwrap();
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Subtask".to_owned(),
-                room: Some(chan.id),
-                ..NewTask::default()
+    let thread = rooms
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: chan.id,
+                anchor: None,
+                name: "Subtask".to_owned(),
+                assignee: ThreadAssignee::Human,
+                root_thread_id: None,
             },
-            Who::Person,
             at(2),
         )
         .await
         .unwrap();
-    let thread = rooms.of_task(task.id).await.unwrap().unwrap();
     let nested = db
         .scopes()
         .create_thread(thread.id, "Nested", at(3))
@@ -1257,72 +1217,47 @@ async fn room_card_clear_and_update_owner_fields_space_cascade() {
 }
 
 #[tokio::test]
-async fn open_thread_rooms_and_filter_active_thread_ids_newest_first() {
-    use opensecond_core::task::{Status, TaskChange, Who};
-    use opensecond_db::NewTask;
+async fn open_thread_rooms_lists_unarchived_bounded_threads_newest_first() {
+    use opensecond_core::task::ThreadAssignee;
+    use opensecond_db::NewBoundedThread;
 
     let (_dir, db) = database().await;
     let rooms = db.rooms();
-    let tasks = db.tasks();
 
-    let make = |title: &str, status: Status, ts: i64| {
-        let tasks = tasks.clone();
+    let make = |title: &str, ts: i64| {
+        let rooms = rooms.clone();
         let title = title.to_owned();
         async move {
-            let (task, room) = tasks
-                .create_with_thread(
-                    NewTask {
-                        title,
-                        room: Some(RoomId::MAIN),
-                        ..NewTask::default()
+            rooms
+                .create_bounded_thread(
+                    NewBoundedThread {
+                        parent: RoomId::MAIN,
+                        anchor: None,
+                        name: title,
+                        assignee: ThreadAssignee::Human,
+                        root_thread_id: None,
                     },
-                    Who::Person,
                     at(ts),
                 )
                 .await
-                .unwrap();
-            if status != Status::Todo {
-                tasks
-                    .update(
-                        task.id,
-                        TaskChange {
-                            status: Some(status),
-                            action: (status == Status::Waiting)
-                                .then(|| Some("Review update".to_owned())),
-                            ..TaskChange::default()
-                        },
-                        Who::Person,
-                        None,
-                        at(ts),
-                    )
-                    .await
-                    .unwrap();
-            }
-            room.unwrap().id
+                .unwrap()
+                .id
         }
     };
 
-    let todo = make("Todo task", Status::Todo, 10).await;
-    let done = make("Done task", Status::Done, 20).await;
-    let canceled = make("Canceled task", Status::Canceled, 30).await;
-    let working_old = make("Working old", Status::Working, 40).await;
-    let waiting_mid = make("Waiting mid", Status::Waiting, 50).await;
-    let archived_active = make("Archived working", Status::Working, 60).await;
-    rooms
-        .set_archived(archived_active, Some(at(65)))
-        .await
-        .unwrap();
-    let working_new = make("Working new", Status::Working, 70).await;
+    let first = make("First thread", 10).await;
+    let second = make("Second thread", 20).await;
+    let third = make("Third thread", 30).await;
+    let archived = make("Archived thread", 40).await;
+    rooms.set_archived(archived, Some(at(45))).await.unwrap();
+    let newest = make("Newest thread", 50).await;
 
     let open = rooms.open_thread_rooms().await.unwrap();
     let open_ids = rooms.open_thread_ids().await.unwrap();
-    let expected_open = vec![working_new, waiting_mid, working_old, canceled, done, todo];
+    let expected_open = vec![newest, third, second, first];
     assert_eq!(open_ids, expected_open);
     assert_eq!(
         open.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         expected_open
     );
-
-    let active = tasks.filter_active_thread_ids(&open).await.unwrap();
-    assert_eq!(active, vec![working_new, waiting_mid, working_old]);
 }

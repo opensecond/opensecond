@@ -1,12 +1,20 @@
-import { isValidElement, memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { ClientKernel } from "@opensecond/client-kernel";
+import { isValidElement, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { formatFoldedWorkSummary } from "@opensecond/client-sync/chatMotions";
+import type { PullBackCheckMessage } from "@opensecond/client-sync/scheduledAndGestures";
+import {
+  type ActionPromptBlockData,
+  type BotHatchedBlockData,
+  type MemoryAttributionItem,
+} from "@opensecond/client-sync/mentionsAndActions";
 import type {
   AgentRow,
   AnchorThread,
   ChatFile,
+  ChatMsg,
   ChatQuote,
   DecisionCardBlock,
-  DelegationGroupBlock,
   IncidentReportBlock,
   MessageBlock,
   MessageRef,
@@ -15,36 +23,44 @@ import type {
   TraceSummary,
 } from "@/api";
 import type { LocalOpsReportEntry } from "@/sync/outbox";
-import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { CHAT_THUMB_WIDTH_SINGLE } from "@/features/files/serverImageLoader";
 import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary";
+import { PluginSlot } from "@/plugins/PluginSlot";
+import {
+  matchMessageDecorators,
+  renderIsolatedContribution,
+  useMessageDecorators,
+  type MobileMessageDecoratorContext,
+  type MobileMessageDecoratorEntry,
+} from "@/plugins/contributions";
 import { resolveMobileKernelMessageBlockRenderer } from "@/plugins/kernel";
 import { useTheme, type CastRole } from "@/theme";
-import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
+import { Face, Icon, Markdown, TeammateAvatar, Text, avatarTileBg, type MentionMeta } from "@/ui";
 import { buildMarkdownCacheKey, getCachedBlocks, type Block } from "@/ui/markdownParse";
 import { AnchorThreadLine } from "./AnchorThreadLine";
 import { Attachments } from "./Attachments";
-import { userBubbleSurface } from "./agentSurfaces";
 import { chatInk } from "./chatCard";
 import { assistantSurfaceStyle, bubbleRadii, warmAssistantSurface, warmUserBubble } from "./chatSurface";
-import { DelegationGroupCard } from "./DelegationGroupCard";
 import { IncidentReportCard } from "./IncidentReportCard";
+import { userBubbleSurface } from "./turnHelpers";
 import { InlineDecisionCard } from "./InlineDecisionCard";
 import { OpsReportReceiptPill } from "./OpsReportReceiptPill";
 import { getIncidentReportBlock, getOpsReportReceiptBlock } from "./opsBlocks";
 import {
-  IssueCardBlockView,
-  IssueDuplicateBlockView,
-  IssueListBlockView,
-  type IssueCardBlockData,
-  type IssueDuplicateBlockData,
-  type IssueListBlockData,
-} from "./IssueBlocks";
+  ActionPromptBlockView,
+  BotHatchedBlockView,
+  MemoryAttributionLine,
+  SpawnedThreadBlockView,
+  parseActionPromptBlock,
+  parseBotHatchedBlock,
+  parseMemoryAttributions,
+  parseSpawnedThreadBlock,
+} from "./Phase3Blocks";
 import { QuoteView } from "./QuoteView";
+import { PullBackAction } from "./PullBackAction";
 import { messageQuotesOf } from "./quoteSelection";
 import { RefChips } from "./RefChips";
-import { ThreadUpdateRow } from "./ThreadUpdateRow";
 import { TraceRow } from "./TraceRow";
 import { useWarmChat } from "./warmChat";
 
@@ -96,33 +112,11 @@ registerMobileMessageBlockRenderer("incident_report", ({ block, onJumpToRoomMess
     onReportAgain={onReportAgainFromCard}
   />
 ));
-registerMobileMessageBlockRenderer("issue_card", ({ block, index, onOpenIssueThread, onPickIssueDecision }) => {
-  const payload = block.payload as IssueCardBlockData;
-  return (
-    <IssueCardBlockView
-      key={`${block.kind}-${payload.taskId}-${index}`}
-      block={payload}
-      onOpen={onOpenIssueThread}
-      onPickOption={onPickIssueDecision}
-    />
-  );
-});
-registerMobileMessageBlockRenderer("issue_list", ({ block, index, onOpenIssueThread }) => (
-  <IssueListBlockView key={`${block.kind}-${index}`} block={block.payload as IssueListBlockData} onOpen={onOpenIssueThread} />
-));
-registerMobileMessageBlockRenderer("issue_duplicate", ({ block, index, messageId, onResolveDuplicate }) =>
-  messageId !== undefined ? (
-    <IssueDuplicateBlockView
-      key={`${block.kind}-${messageId}-${index}`}
-      messageId={messageId}
-      block={block.payload as IssueDuplicateBlockData}
-      onResolve={onResolveDuplicate}
-    />
-  ) : null,
-);
 
 export interface BubbleProps {
   messageId?: number;
+  /** Optional full message object forwarded to `messageDecorators` plugins (e.g. proposal cards, thread updates). */
+  message?: ChatMsg;
   at?: string | null;
   updatedAt?: string | null;
   text: string;
@@ -157,6 +151,45 @@ export interface BubbleProps {
   onRetryOpsReport?: () => void;
   /** Opens the Report to Ops sheet from a resolved incident card. */
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+  /** Full message list used to decide whether this own message can still be pulled back. */
+  allMessages?: readonly PullBackCheckMessage[];
+  /** Recalls an own message before the assistant replies, restoring its text to the composer. */
+  onPullBack?: (messageId: number) => void | Promise<void>;
+  /** Current room id forwarded to `messageDecorators` and `chat_message_action` slot plugins. */
+  roomId?: number;
+  /** Pre-resolved `messageDecorators` passed from `MessageList` to avoid per-bubble kernel subscriptions. */
+  messageDecorators?: readonly MobileMessageDecoratorEntry[];
+  /** Optional client kernel override for testing. */
+  kernel?: ClientKernel;
+}
+
+function MessageDecoratorFooters({
+  context,
+  messageDecorators,
+  kernel,
+}: {
+  context: MobileMessageDecoratorContext;
+  messageDecorators?: readonly MobileMessageDecoratorEntry[];
+  kernel?: ClientKernel;
+}) {
+  const subscribed = useMessageDecorators(kernel);
+  const decorators = messageDecorators ?? subscribed;
+  if (decorators.length === 0) return null;
+  const matched = matchMessageDecorators(decorators, context);
+  if (matched.length === 0) return null;
+  const rendered: ReactNode[] = [];
+  for (const entry of matched) {
+    if (!entry.value.renderFooter) continue;
+    const node = renderIsolatedContribution(
+      entry.pluginId,
+      `message-decorator-footer:${entry.id}`,
+      () => entry.value.renderFooter!(context),
+      true,
+    );
+    if (node !== null) rendered.push(node);
+  }
+  if (rendered.length === 0) return null;
+  return <>{rendered}</>;
 }
 
 function PinBadge() {
@@ -173,16 +206,35 @@ function PinBadge() {
 
 const EMPTY_BLOCKS: readonly Block[] = [];
 
-function inlineImage(url: string, alt: string): ReactNode {
+function InlineCrossfadeImage({ path, alt }: { path: string; alt: string }) {
+  const { colors } = useTheme();
+  const [loaded, setLoaded] = useState(false);
+  const handleImageSize = useCallback(() => {
+    setLoaded(true);
+  }, []);
   return (
-    <ServerImage
-      path={url}
-      thumbWidth={CHAT_THUMB_WIDTH_SINGLE}
-      style={styles.inlineImage}
-      resizeMode="contain"
-      accessibilityLabel={alt || "Picture"}
-    />
+    <View style={styles.inlineImageFrame}>
+      <ServerImage
+        path={path}
+        thumbWidth={CHAT_THUMB_WIDTH_SINGLE}
+        style={styles.inlineImage}
+        resizeMode="contain"
+        accessibilityLabel={alt || "Picture"}
+        onImageSize={handleImageSize}
+      />
+      {!loaded ? (
+        <View
+          testID="mobile-inline-image-veil"
+          pointerEvents="none"
+          style={[styles.inlineImageVeil, { backgroundColor: colors.surfaceRaised }]}
+        />
+      ) : null}
+    </View>
   );
+}
+
+function inlineImage(url: string, alt: string): ReactNode {
+  return <InlineCrossfadeImage path={url} alt={alt} />;
 }
 
 function BubbleQuotesStrip({
@@ -254,6 +306,7 @@ function BubbleQuotesStrip({
  */
 export const UserBubble = memo(function UserBubble({
   messageId,
+  message,
   at,
   updatedAt,
   text,
@@ -276,6 +329,11 @@ export const UserBubble = memo(function UserBubble({
   onOpenOpsReview,
   onRetryOpsReport,
   onReportAgainFromCard,
+  allMessages,
+  onPullBack,
+  roomId,
+  messageDecorators,
+  kernel,
 }: BubbleProps) {
   const { colors, radius, spacing, warm } = useTheme();
   const warmLook = useWarmChat();
@@ -290,6 +348,14 @@ export const UserBubble = memo(function UserBubble({
   const parsedBlocks = useMemo(() => (words ? getCachedBlocks(text, cacheKey, { breaks: true }) : EMPTY_BLOCKS), [words, text, cacheKey]);
   const rich = useMemo(() => parsedBlocks.some((block) => block.kind !== "para"), [parsedBlocks]);
   const attachmentOnly = !words && !hasQuotes && !incidentBlock && files && files.length > 0;
+  const decoratorContext = useMemo<MobileMessageDecoratorContext>(
+    () => ({ roomId, messageId, message, text, mine: true, at, blocks, onLink, onOpenThread }),
+    [roomId, messageId, message, text, at, blocks, onLink, onOpenThread],
+  );
+  const messageActionContext = useMemo(
+    () => ({ roomId, messageId, message, text, mine: true, at, blocks }),
+    [roomId, messageId, message, text, at, blocks],
+  );
   return (
     <View
       style={[
@@ -359,6 +425,9 @@ export const UserBubble = memo(function UserBubble({
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="right" onOpen={onOpenThread} />)
         : null}
+      <MessageDecoratorFooters context={decoratorContext} messageDecorators={messageDecorators} kernel={kernel} />
+      <PluginSlot slot="chat_message_action" kernel={kernel} context={messageActionContext} inline bare />
+      {onPullBack ? <PullBackAction messageId={messageId} allMessages={allMessages} onPullBack={onPullBack} /> : null}
     </View>
   );
 });
@@ -382,6 +451,13 @@ export interface AssistantBubbleProps extends BubbleProps {
   onOpenIssueThread?: (taskId: number, key: string, threadRoom: number | null) => void;
   onPickIssueDecision?: (taskId: number, threadRoom: number | null, choice: string) => void;
   onResolveDuplicate?: (messageId: number, action: "merge" | "create_new") => void;
+  /** Optional memory attributions rendered as a subtle `"Remembered from <label>"` line beneath the reply. */
+  recalledFrom?: readonly MemoryAttributionItem[] | null;
+  onPressMemoryAttribution?: (items: readonly MemoryAttributionItem[]) => void;
+  onActionPrompt?: (block: ActionPromptBlockData, actionId: string, label: string, messageId?: number) => Promise<void> | void;
+  onConnectHatchedBot?: (block: BotHatchedBlockData) => void;
+  onOpenHatchedBotChat?: (block: BotHatchedBlockData) => void;
+  onDismissHatchedBot?: (block: BotHatchedBlockData) => void;
   /** Who `@mention`ed the Agent this reply answers ("you"), for its `replying to @…` line. */
   replyingTo?: string | null;
   /** True right after this reply finishes handing off so the character settles with happy `^ ^` eyes. */
@@ -402,6 +478,7 @@ function clockOf(at: string | null | undefined): string | null {
  */
 export const AssistantBubble = memo(function AssistantBubble({
   messageId,
+  message,
   at,
   updatedAt,
   text,
@@ -439,8 +516,17 @@ export const AssistantBubble = memo(function AssistantBubble({
   onOpenIssueThread,
   onPickIssueDecision,
   onResolveDuplicate,
+  recalledFrom,
+  onPressMemoryAttribution,
+  onActionPrompt,
+  onConnectHatchedBot,
+  onOpenHatchedBotChat,
+  onDismissHatchedBot,
   replyingTo,
   justArrived = false,
+  roomId,
+  messageDecorators,
+  kernel,
 }: AssistantBubbleProps) {
   const theme = useTheme();
   const { colors, radius, spacing, scheme } = theme;
@@ -466,51 +552,81 @@ export const AssistantBubble = memo(function AssistantBubble({
   const incidentBlock = useMemo(() => getIncidentReportBlock(blocks), [blocks]);
   const incidentRenderer = getMobileMessageBlockRenderer("incident_report");
   const opsReceipt = useMemo(() => getOpsReportReceiptBlock(blocks), [blocks]);
-  const hasIssueBlocks = useMemo(
+  const memoryAttributions = useMemo(() => parseMemoryAttributions(recalledFrom), [recalledFrom]);
+  const hasKernelBlocks = useMemo(
     () =>
       (blocks ?? []).some(
         (b) =>
-          (b.kind === "issue_card" || b.kind === "issue_list" || b.kind === "issue_duplicate") &&
+          b.kind !== "decision" &&
+          b.kind !== "incident_report" &&
           Boolean(getMobileMessageBlockRenderer(b.kind) ?? resolveMobileKernelMessageBlockRenderer(b.kind)),
       ),
     [blocks],
   );
   const rich = useMemo(
-    () => parsedBlocks.some((block) => block.kind !== "para") || decisionBlocks.length > 0 || hasIssueBlocks,
-    [parsedBlocks, decisionBlocks.length, hasIssueBlocks],
+    () => parsedBlocks.some((block) => block.kind !== "para") || decisionBlocks.length > 0 || hasKernelBlocks,
+    [parsedBlocks, decisionBlocks.length, hasKernelBlocks],
   );
   const hasTrace = messageId !== undefined && trace !== null && trace !== undefined && trace.steps > 0;
+  const foldedWorkSummary = useMemo(
+    () =>
+      hasTrace
+        ? formatFoldedWorkSummary({
+            durationMs: workedMs,
+            steps: trace.steps,
+            files: trace.files,
+            added: trace.added,
+            removed: trace.removed,
+            commands: trace.commands,
+          })
+        : null,
+    [hasTrace, workedMs, trace],
+  );
   const attachmentOnly = !words && quoteItems.length === 0 && files && files.length > 0;
   const warmLook = useWarmChat();
   const surface = warmLook ? warmAssistantSurface(chatInk(theme), rich || hasTrace) : assistantSurfaceStyle(theme, rich || hasTrace);
   const { outer } = bubbleRadii(radius);
   const showHead = Boolean(author) && (showAuthorHeader ?? (!warmLook || Boolean(replyingTo)));
-  if (rollup) {
-    return (
-      <ThreadUpdateRow
-        message={{
-          id: messageId ?? 0,
-          mine: false,
-          event: true,
-          text,
-          time: clockOf(at) ?? "",
-          at: (at ?? "") as string,
-          files: files ? [...files] : undefined,
-          refs: refs ? [...refs] : undefined,
-          rollup,
-          threads: threads ? [...threads] : undefined,
-          blocks: blocks ? [...blocks] : undefined,
-          authorAgentId,
-        }}
-        agents={agents}
-        mentions={mentions}
-        onMentionPress={onMentionPress}
-        onLink={onLink}
-        onOpenThread={onOpenThread}
-        onOpenIssueThread={onOpenIssueThread}
-        onPickDecision={onPickDecision}
-      />
-    );
+  const decoratorContext = useMemo<MobileMessageDecoratorContext>(
+    () => ({ roomId, messageId, message, text, mine: false, at, blocks, onLink, onOpenThread }),
+    [roomId, messageId, message, text, at, blocks, onLink, onOpenThread],
+  );
+  const messageActionContext = useMemo(
+    () => ({ roomId, messageId, message, text, mine: false, at, blocks }),
+    [roomId, messageId, message, text, at, blocks],
+  );
+  const subscribedDecorators = useMessageDecorators(kernel);
+  const resolvedDecorators = messageDecorators ?? subscribedDecorators;
+  if (rollup && resolvedDecorators.length > 0) {
+    const rollupMessage: ChatMsg = message ?? {
+      id: messageId ?? 0,
+      mine: false,
+      event: true,
+      text,
+      time: clockOf(at) ?? "",
+      at: (at ?? "") as string,
+      files: files ? [...files] : undefined,
+      refs: refs ? [...refs] : undefined,
+      rollup,
+      threads: threads ? [...threads] : undefined,
+      blocks: blocks ? [...blocks] : undefined,
+      authorAgentId,
+    };
+    const rollupCtx: MobileMessageDecoratorContext = {
+      ...decoratorContext,
+      message: rollupMessage,
+      event: true,
+    };
+    const matched = matchMessageDecorators(resolvedDecorators, rollupCtx);
+    const rows = matched
+      .filter((entry) => typeof entry.value.renderRow === "function")
+      .map((entry) =>
+        renderIsolatedContribution(entry.pluginId, `message-decorator-row:${entry.id}`, () => entry.value.renderRow!(rollupCtx)),
+      )
+      .filter((node) => node !== null);
+    if (rows.length > 0) {
+      return <>{rows}</>;
+    }
   }
   return (
     <View
@@ -600,7 +716,16 @@ export const AssistantBubble = memo(function AssistantBubble({
           })}
         </Pressable>
       )}
-      {hasTrace ? <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} /> : null}
+      {hasTrace ? (
+        <View style={styles.traceGroup}>
+          {foldedWorkSummary ? (
+            <Text testID="mobile-folded-work-summary" variant="caption" tone="tertiary" numberOfLines={1}>
+              {foldedWorkSummary}
+            </Text>
+          ) : null}
+          <TraceRow messageId={messageId} summary={trace} workedMs={workedMs} />
+        </View>
+      ) : null}
       {incidentBlock && incidentRenderer
         ? incidentRenderer({
             block: { kind: "incident_report", payload: incidentBlock },
@@ -649,16 +774,30 @@ export const AssistantBubble = memo(function AssistantBubble({
                 return null;
               }
             }
-            if (block.kind === "delegation_group") {
-              return (
-                <DelegationGroupCard
-                  key={`${block.kind}-${idx}`}
-                  block={block.payload as DelegationGroupBlock}
-                  agents={agents}
-                  onOpenThread={onOpenThread}
-                  onCancelGroup={onCancelDelegation}
+            const blockKind: string = block.kind;
+            if (blockKind === "action_prompt") {
+              const parsed = parseActionPromptBlock(block);
+              return parsed ? (
+                <ActionPromptBlockView key={`${blockKind}-${idx}`} block={parsed} messageId={messageId} onAction={onActionPrompt} />
+              ) : null;
+            }
+            if (blockKind === "spawned_thread") {
+              const parsed = parseSpawnedThreadBlock(block);
+              return parsed ? (
+                <SpawnedThreadBlockView key={`${blockKind}-${parsed.threadId}-${idx}`} block={parsed} onOpenThread={onOpenThread} />
+              ) : null;
+            }
+            if (blockKind === "bot_hatched") {
+              const parsed = parseBotHatchedBlock(block);
+              return parsed ? (
+                <BotHatchedBlockView
+                  key={`${blockKind}-${parsed.agentId}-${idx}`}
+                  block={parsed}
+                  onConnect={onConnectHatchedBot}
+                  onOpenChat={onOpenHatchedBotChat}
+                  onLater={onDismissHatchedBot}
                 />
-              );
+              ) : null;
             }
             return null;
           })
@@ -675,9 +814,12 @@ export const AssistantBubble = memo(function AssistantBubble({
         />
       ) : null}
       {refs && refs.length > 0 && <RefChips refs={refs} taskStatus={taskStatus} />}
+      {memoryAttributions.length > 0 ? <MemoryAttributionLine items={memoryAttributions} onPress={onPressMemoryAttribution} /> : null}
       {threads && threads.length > 0 && onOpenThread
         ? threads.map((t) => <AnchorThreadLine key={t.room} thread={t} align="left" onOpen={onOpenThread} />)
         : null}
+      <MessageDecoratorFooters context={decoratorContext} messageDecorators={messageDecorators} kernel={kernel} />
+      <PluginSlot slot="chat_message_action" kernel={kernel} context={messageActionContext} inline bare />
     </View>
   );
 });
@@ -717,7 +859,10 @@ const styles = StyleSheet.create({
   mineWideWarm: { width: "80%", alignItems: "stretch" },
   mineIncident: { width: "100%", maxWidth: "100%", alignItems: "stretch" },
   stamp: { paddingTop: 10, paddingBottom: 2 },
+  inlineImageFrame: { width: 240, height: 180, borderRadius: 12, overflow: "hidden", position: "relative" },
   inlineImage: { width: 240, height: 180, borderRadius: 12 },
+  inlineImageVeil: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0.2 },
+  traceGroup: { gap: 2 },
   pinBadge: { flexDirection: "row", alignItems: "center", gap: 4 },
   singleQuote: { alignSelf: "flex-start" },
 });

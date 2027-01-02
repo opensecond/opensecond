@@ -2,12 +2,12 @@ import type { HostNavigation, HostSettingsTarget } from "@opensecond/client-kern
 import type { BrowserMobileUiKit, BrowserPickedFile, BrowserWebViewProps, WebViewHandle } from "@opensecond/ext-browser/mobile";
 import type { CloudVmMobileUiKit } from "@opensecond/ext-cloud-vm/mobile";
 import type { DiaryMobileUiKit } from "@opensecond/ext-diary/mobile";
-import type { FocusMobileUiKit } from "@opensecond/ext-focus/mobile";
+import type { MemoryMobileUiKit } from "@opensecond/ext-memory/mobile";
 import type { OpsMobileUiKit } from "@opensecond/ext-ops/mobile";
 import { createElement, useMemo, type ComponentType, type ReactNode, type RefObject } from "react";
 import * as RN from "react-native";
 import type { EdgeInsets } from "react-native-safe-area-context";
-import { useTheme } from "@/theme";
+import { minTap, useTheme } from "@/theme";
 import * as UI from "@/ui";
 
 const ZERO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -115,14 +115,9 @@ function loadUseSafeAreaInsets(): () => EdgeInsets {
 let cachedPillButton: BrowserMobileUiKit["PillButton"] | null = null;
 function loadPillButton(): BrowserMobileUiKit["PillButton"] {
   if (cachedPillButton !== null) return cachedPillButton;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy feature dep keeps unrelated plugin tests decoupled
-    const mod = require("@/features/needsYou/WaitingParts") as { PillButton: BrowserMobileUiKit["PillButton"] };
-    cachedPillButton = mod.PillButton;
-  } catch {
-    cachedPillButton = ({ label, onPress, disabled, accessibilityLabel }) =>
-      createElement(UI.Button, { label, onPress, disabled, accessibilityLabel });
-  }
+  cachedPillButton =
+    (UI.PillButton as unknown as BrowserMobileUiKit["PillButton"] | undefined) ??
+    (({ label, onPress, disabled, accessibilityLabel }) => createElement(UI.Button, { label, onPress, disabled, accessibilityLabel }));
   return cachedPillButton;
 }
 
@@ -164,34 +159,6 @@ function announceAccessibility(text: string): void {
 
 function withOptionalTestId(testID: string | undefined, element: ReactNode): ReactNode {
   return testID ? createElement(RN.View, { testID }, element) : element;
-}
-
-/** Builds the native UI kit injected into `@opensecond/ext-focus/mobile` views. */
-export function useFocusMobileUiKit(): FocusMobileUiKit {
-  const { scheme, colors, spacing, radius } = useTheme();
-  return useMemo<FocusMobileUiKit>(
-    () => ({
-      View: RN.View as unknown as FocusMobileUiKit["View"],
-      Text: UI.Text as unknown as FocusMobileUiKit["Text"],
-      Pressable: RN.Pressable as unknown as FocusMobileUiKit["Pressable"],
-      Screen: UI.Screen as unknown as FocusMobileUiKit["Screen"],
-      Section: ({ title, footer, children }) =>
-        createElement(
-          UI.Section as ComponentType<{ title?: string; footer?: string; children?: ReactNode }>,
-          { title, footer },
-          children ?? null,
-        ),
-      ListRow: UI.ListRow as unknown as FocusMobileUiKit["ListRow"],
-      Toggle: UI.Toggle,
-      Button: UI.Button,
-      Chip: UI.Chip,
-      Loading: UI.Loading,
-      ErrorState: UI.ErrorState,
-      usePullRefresh: UI.usePullRefresh,
-      theme: { scheme, colors, spacing, radius },
-    }),
-    [scheme, colors, spacing, radius],
-  );
 }
 
 /** Builds the native UI kit injected into `@opensecond/ext-cloud-vm/mobile` views. */
@@ -378,4 +345,100 @@ export function useBrowserMobileUiKit(): BrowserMobileUiKit {
       ...(WebView ? { WebView } : {}),
     };
   }, [scheme, colors, spacing, radius, type.callout.fontSize, warm, insets]);
+}
+
+/** Builds the native UI kit injected into `@opensecond/ext-memory/mobile` views. */
+export function useMemoryMobileUiKit(): MemoryMobileUiKit {
+  const { colors, radius, spacing } = useTheme();
+  return useMemo<MemoryMobileUiKit>(
+    () => ({
+      theme: { colors, radius, spacing, minTap },
+      minTap,
+      View: RN.View as unknown as MemoryMobileUiKit["View"],
+      Pressable: RN.Pressable as unknown as MemoryMobileUiKit["Pressable"],
+      ScrollView: RN.ScrollView as unknown as MemoryMobileUiKit["ScrollView"],
+      Screen: UI.Screen as unknown as MemoryMobileUiKit["Screen"],
+      Section: ({ title, count, footer, children }) =>
+        createElement(
+          UI.Section as ComponentType<{ title?: string; count?: number; footer?: string; children?: ReactNode }>,
+          { title, count, footer },
+          children ?? null,
+        ),
+      Text: UI.Text as unknown as MemoryMobileUiKit["Text"],
+      TextField: UI.TextField as unknown as MemoryMobileUiKit["TextField"],
+      Button: UI.Button as unknown as MemoryMobileUiKit["Button"],
+      Toggle: UI.Toggle as unknown as MemoryMobileUiKit["Toggle"],
+      ListRow: UI.ListRow as unknown as MemoryMobileUiKit["ListRow"],
+      Icon: UI.Icon as unknown as MemoryMobileUiKit["Icon"],
+      EmptyState: UI.EmptyState as unknown as MemoryMobileUiKit["EmptyState"],
+      ErrorState: UI.ErrorState as unknown as MemoryMobileUiKit["ErrorState"],
+      Loading: UI.Loading as unknown as MemoryMobileUiKit["Loading"],
+    }),
+    [colors, radius, spacing],
+  );
+}
+
+/** Shared generic native Mobile UI primitives injected into extensions so they need zero `apps/mobile/src/` imports. */
+export interface MobileHostUiPrimitives {
+  readonly HoldToConfirmButton: typeof UI.HoldToConfirmButton;
+  readonly MintUndoStrip: typeof UI.MintUndoStrip;
+  readonly NeedsYouHeader: typeof UI.NeedsYouHeader;
+  readonly ActionSheet: typeof UI.ActionSheet;
+  readonly Sheet: typeof UI.Sheet;
+  readonly Chip: typeof UI.Chip;
+  readonly StageTag: typeof UI.StageTag;
+  readonly Button: typeof UI.Button;
+  readonly Card: typeof UI.Card;
+  readonly Text: typeof UI.Text;
+  readonly Icon: typeof UI.Icon;
+  readonly Segmented: typeof UI.Segmented;
+}
+
+/** Returns the shared generic Mobile UI primitives exposed to extension views (lazy to keep partial `@/ui` test mocks clean). */
+export function getMobileHostUiPrimitives(): MobileHostUiPrimitives {
+  return {
+    HoldToConfirmButton: UI.HoldToConfirmButton,
+    MintUndoStrip: UI.MintUndoStrip,
+    NeedsYouHeader: UI.NeedsYouHeader,
+    ActionSheet: UI.ActionSheet,
+    Sheet: UI.Sheet,
+    Chip: UI.Chip,
+    StageTag: UI.StageTag,
+    Button: UI.Button,
+    Card: UI.Card,
+    Text: UI.Text,
+    Icon: UI.Icon,
+    Segmented: UI.Segmented,
+  };
+}
+
+/** Full theme-aware Mobile host UI kit combining shared generic primitives with core React Native building blocks. */
+export interface MobileHostUiKit extends MobileHostUiPrimitives {
+  readonly theme: ReturnType<typeof useTheme>;
+  readonly hairlineWidth: number;
+  readonly announce: (text: string) => void;
+  readonly View: typeof RN.View;
+  readonly Pressable: typeof RN.Pressable;
+  readonly ScrollView: typeof RN.ScrollView;
+  readonly TextInput: typeof RN.TextInput;
+  readonly ActivityIndicator: typeof RN.ActivityIndicator;
+}
+
+/** Builds the shared theme-aware Mobile host UI kit for client extensions. */
+export function useMobileHostUiKit(): MobileHostUiKit {
+  const theme = useTheme();
+  return useMemo<MobileHostUiKit>(
+    () => ({
+      ...getMobileHostUiPrimitives(),
+      theme,
+      hairlineWidth: RN.StyleSheet.hairlineWidth,
+      announce: announceAccessibility,
+      View: RN.View,
+      Pressable: RN.Pressable,
+      ScrollView: RN.ScrollView,
+      TextInput: RN.TextInput,
+      ActivityIndicator: RN.ActivityIndicator,
+    }),
+    [theme],
+  );
 }

@@ -1,12 +1,12 @@
 //! Thin server adapter around zero-I/O [`opensecond_core::execution_gate::evaluate_execution_gate`].
 //!
-//! Fetches only the current agent enable flag, authoritative persisted `thread_work.fence_token`,
+//! Fetches only the current agent enable flag, authoritative persisted `room_threads.fence_token`,
 //! configured tool names, and USD budget snapshot from SQLite, then enforces the pure gate verdict.
 //! Also coordinates token revocation and [`LeaseRevoker`] hooks when an Agent is disabled or a
 //! Thread's fence token advances.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use futures_util::future::BoxFuture;
 use opensecond_core::RoomId;
@@ -15,7 +15,7 @@ use opensecond_core::approvals::ActionKind;
 use opensecond_core::execution_gate::{
     BudgetSnapshot, GateInput, GateRefusal, GateVerdict, evaluate_execution_gate, policy_tools,
 };
-use opensecond_db::{AgentStore, BudgetLedgerStore, DbError, TaskStore};
+use opensecond_db::{AgentStore, BudgetLedgerStore, DbError, RoomStore};
 
 use crate::execution_tokens::{ExecutionTokenRegistry, RegisteredGrant};
 
@@ -47,7 +47,7 @@ pub enum ExecutionGateError {
     /// Agent has been disabled (HTTP 403 `agent_disabled`).
     #[error("{0}")]
     AgentDisabled(String),
-    /// Token fence does not match persisted `thread_work.fence_token` (HTTP 409 `stale_fence`).
+    /// Token fence does not match persisted `room_threads.fence_token` (HTTP 409 `stale_fence`).
     #[error("{0}")]
     StaleFence(String),
     /// Tool denied by monotonic policy narrowing (HTTP 403 `tool_denied`).
@@ -75,28 +75,48 @@ impl ExecutionGateError {
     }
 }
 
+type DynamicAgentToolsProvider = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// Thin microkernel execution gate wiring pure policy evaluation to SQLite and revokers.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ExecutionGateService {
     agents: AgentStore,
-    tasks: TaskStore,
+    rooms: RoomStore,
     budget_ledger: Option<BudgetLedgerStore>,
     tokens: ExecutionTokenRegistry,
     revokers: Arc<Mutex<Vec<Arc<dyn LeaseRevoker>>>>,
     agent_base_tools: fn() -> &'static [String],
+    dynamic_agent_tools: Arc<RwLock<Option<DynamicAgentToolsProvider>>>,
+}
+
+impl std::fmt::Debug for ExecutionGateService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExecutionGateService")
+            .field("has_budget_ledger", &self.budget_ledger.is_some())
+            .field(
+                "has_dynamic_agent_tools",
+                &self
+                    .dynamic_agent_tools
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_some(),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl ExecutionGateService {
     /// Constructs a new execution gate adapter.
     #[must_use]
-    pub fn new(agents: AgentStore, tasks: TaskStore, tokens: ExecutionTokenRegistry) -> Self {
+    pub fn new(agents: AgentStore, rooms: RoomStore, tokens: ExecutionTokenRegistry) -> Self {
         Self {
             agents,
-            tasks,
+            rooms,
             budget_ledger: None,
             tokens,
             revokers: Arc::default(),
             agent_base_tools: empty_agent_base_tools,
+            dynamic_agent_tools: Arc::default(),
         }
     }
 
@@ -113,6 +133,23 @@ impl ExecutionGateService {
     pub fn with_agent_base_tools(mut self, provider: fn() -> &'static [String]) -> Self {
         self.agent_base_tools = provider;
         self
+    }
+
+    /// Attaches a live dynamic provider returning currently active plugin-registered `Agent`
+    /// scope tool names (for example from `opensecond-plugin-agents`).
+    pub fn set_dynamic_agent_tools(&self, provider: DynamicAgentToolsProvider) {
+        *self
+            .dynamic_agent_tools
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(provider);
+    }
+
+    fn dynamic_agent_tool_names(&self) -> Vec<String> {
+        self.dynamic_agent_tools
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map_or_else(Vec::new, |provider| provider())
     }
 
     /// Registers a [`LeaseRevoker`] hook invoked on agent disable and thread fence bumps.
@@ -144,13 +181,11 @@ impl ExecutionGateService {
         };
         let agent_enabled = agent.as_ref().is_some_and(|a| a.enabled);
 
-        let persisted_fence_token = if let Some(task_id) = registered.task_id {
-            self.tasks.fence_token_of_task(task_id).await?
-        } else if let Some(thread_room) = identity.thread_id {
-            match self.tasks.fence_token_of(thread_room).await? {
-                Some(fence) => Some(fence),
-                None => Some(identity.fence_token),
-            }
+        let persisted_fence_token = if let Some(thread_room) = identity.thread_id {
+            self.rooms
+                .fence_token_of(thread_room)
+                .await?
+                .or(Some(identity.fence_token))
         } else {
             Some(identity.fence_token)
         };
@@ -163,6 +198,7 @@ impl ExecutionGateService {
             set
         } else {
             let mut set: BTreeSet<String> = (self.agent_base_tools)().iter().cloned().collect();
+            set.extend(self.dynamic_agent_tool_names());
             for baseline in policy_tools(identity.policy, identity.runtime_kind) {
                 set.insert(baseline);
             }
@@ -257,7 +293,7 @@ impl ExecutionGateService {
     /// fence token when persisted, and notifies all registered [`LeaseRevoker`]s.
     pub async fn on_member_removed(&self, room: RoomId, agent_id: &AgentId) {
         self.tokens.revoke_agent_in_scope(room, agent_id).await;
-        if let Ok(Some(new_fence)) = self.tasks.bump_fence_token(room).await {
+        if let Ok(Some(new_fence)) = self.rooms.bump_fence_token(room).await {
             self.tokens
                 .revoke_thread_fence(room, new_fence.saturating_sub(1))
                 .await;

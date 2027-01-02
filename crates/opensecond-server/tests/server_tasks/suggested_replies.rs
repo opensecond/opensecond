@@ -5,7 +5,6 @@
 use opensecond_api::chat::{ChatPage, SuggestedReply};
 use opensecond_api::paths;
 use opensecond_core::RoomId;
-use opensecond_db::Database;
 use serde_json::{Value, json};
 
 use crate::common::{Call, TestApp, text};
@@ -13,8 +12,6 @@ use crate::common::{Call, TestApp, text};
 #[tokio::test]
 pub(crate) async fn suggested_replies_ride_on_the_reply_until_the_person_writes() {
     let app = TestApp::new().await;
-    let db = Database::connect(&app.url).await.unwrap();
-    let tasks_before = db.tasks().open().await.unwrap().len();
 
     // Five are too many, and a label past 40 characters too long.
     for options in [
@@ -82,11 +79,6 @@ pub(crate) async fn suggested_replies_ride_on_the_reply_until_the_person_writes(
             .iter()
             .filter(|m| m.mine)
             .all(|m| m.suggested_replies.is_empty())
-    );
-    assert_eq!(db.tasks().open().await.unwrap().len(), tasks_before);
-    assert!(
-        db.tasks().asking().await.unwrap().is_empty(),
-        "nothing under Needs you"
     );
 
     // A silent turn's offer goes nowhere, and the person's message drops the old ones.

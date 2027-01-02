@@ -11,13 +11,19 @@ use jiff::Timestamp;
 use opensecond_core::memory::recall::{Filter, Found, base_reference};
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::messaging::voice::{SeenNote, VoiceSource};
-use opensecond_core::task::Who;
+use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{ManualClock, RoomId};
-use opensecond_db::messaging::Outcome;
-use opensecond_db::{Database, NewTask, OwnerNote};
-use opensecond_server::services::facts::{
-    FactService, ProjectChange, SetFact, SetPerson, build_fact_service,
+use opensecond_db::{Database, NewBoundedThread, PluginMigrationInput};
+use opensecond_plugin_memory::FactService;
+use opensecond_plugin_memory::facts::{ProjectChange, SetFact, SetPerson};
+use opensecond_plugin_messaging::{
+    MESSAGING_PLUGIN_ID, MessagingPlugin, PluginVoiceNoteStorage, VoiceNoteOutcome,
+    VoiceNoteStorage as _,
 };
+use opensecond_plugin_notes::{MemoryNoteStorage, NoteService, NoteStorage as _, OwnerNoteSave};
+use opensecond_plugin_sdk::{OpenSecondPlugin as _, PluginStoreHandle};
+use opensecond_server::app::build_fact_service;
+use opensecond_server::plugins::DbPluginStorage;
 use opensecond_server::services::recall::{
     Embedder, KernelRecallParts, RecallService, build_recall_service,
 };
@@ -77,14 +83,36 @@ impl Hut {
             build_fact_service(dir.path().join("context"), clock.clone(), db.events(), None);
         let transcripts = dir.path().join("transcripts");
         std::fs::create_dir_all(&transcripts).unwrap();
+        let notes_storage = Arc::new(MemoryNoteStorage::new());
+        let notes_service = NoteService::new(
+            notes_storage.clone(),
+            clock.clone(),
+            jiff::tz::TimeZone::UTC,
+        );
+        let msg_db_store = db.plugin_store(MESSAGING_PLUGIN_ID).unwrap();
+        let msg_migrations: Vec<PluginMigrationInput> = MessagingPlugin::new()
+            .migrations()
+            .into_iter()
+            .map(|m| PluginMigrationInput {
+                version: m.version,
+                name: m.name,
+                sql: m.sql,
+            })
+            .collect();
+        msg_db_store
+            .apply_migrations(&msg_migrations, at("2026-09-01T00:00:00Z"))
+            .await
+            .unwrap();
+        let voice_store = PluginVoiceNoteStorage::new(PluginStoreHandle::new(Arc::new(
+            DbPluginStorage::new(msg_db_store),
+        )));
         let mut recall = build_recall_service(
             KernelRecallParts {
                 store: db.recall(),
                 conversation: db.conversation(),
-                notes: db.notes(),
+                notes: Some(Arc::new(notes_service)),
                 facts: facts.clone(),
-                tasks: db.tasks(),
-                voice: db.voice_notes(),
+                voice: Some(Arc::new(voice_store.clone())),
                 scopes: None,
                 embedder,
                 transcripts: Some(transcripts.clone()),
@@ -177,33 +205,58 @@ impl Hut {
             write_transcript(&path, &agent.lines, &mut refs);
         }
 
-        let tasks = db.tasks();
-        let mut line_keys: HashMap<(String, String), String> = HashMap::new();
         for task in &corpus.tasks {
-            let made = tasks
-                .create(
-                    NewTask {
-                        title: task.title.clone(),
-                        body: Some(task.body.clone()),
-                        ..NewTask::default()
+            let room = db
+                .rooms()
+                .create_bounded_thread(
+                    NewBoundedThread {
+                        parent: RoomId::MAIN,
+                        anchor: None,
+                        name: task.title.clone(),
+                        assignee: ThreadAssignee::Human,
+                        root_thread_id: None,
                     },
-                    Who::Person,
                     at(&task.created),
                 )
                 .await
                 .unwrap();
-            refs.insert(task.key.clone(), made.key());
+            let opening_text = if task.body.trim().is_empty() {
+                task.title.clone()
+            } else {
+                format!("{}\n{}", task.title, task.body)
+            };
+            let opening = db
+                .messages()
+                .append(
+                    NewMessage {
+                        room: room.id,
+                        author: Author::User,
+                        text: opening_text,
+                        reply_to: None,
+                    },
+                    at(&task.created),
+                )
+                .await
+                .unwrap();
+            refs.insert(task.key.clone(), format!("chat:{}", opening.id.get()));
             for line in &task.lines {
-                tasks
-                    .note(made.id, Who::Worker, &line.text, at(&line.at))
+                let msg = db
+                    .messages()
+                    .append_attributed(
+                        NewMessage {
+                            room: room.id,
+                            author: Author::Assistant,
+                            text: line.text.clone(),
+                            reply_to: None,
+                        },
+                        Some(&opensecond_core::agents::AgentId::MAIN),
+                        0,
+                        None,
+                        at(&line.at),
+                    )
                     .await
                     .unwrap();
-                line_keys.insert((made.key(), line.text.clone()), line.key.clone());
-            }
-        }
-        for line in tasks.lines_after(0, 100_000).await.unwrap() {
-            if let Some(key) = line_keys.get(&(line.task.key(), line.line.text.clone())) {
-                refs.insert(key.clone(), format!("{}@{}", line.task.key(), line.id));
+                refs.insert(line.key.clone(), format!("chat:{}", msg.id.get()));
             }
         }
 
@@ -224,11 +277,11 @@ impl Hut {
                 msg_at: Some(at(&voice.at)),
                 msg: None,
             };
-            db.voice_notes().seen(&seen, at(&voice.at)).await.unwrap();
-            db.voice_notes()
+            voice_store.seen(&seen, at(&voice.at)).await.unwrap();
+            voice_store
                 .finish(
                     &voice.key,
-                    &Outcome::Done {
+                    &VoiceNoteOutcome::Done {
                         text: voice.text.clone(),
                         seconds: None,
                     },
@@ -243,21 +296,21 @@ impl Hut {
             let when = at(&note.at);
             let day = note.at.get(..10).unwrap().to_owned();
             let kept = if note.who == "owner" {
-                db.notes()
+                notes_storage
                     .save_owners(
-                        &OwnerNote {
-                            uid: &note.key,
-                            text: &note.text,
+                        OwnerNoteSave {
+                            uid: note.key.clone(),
+                            text: note.text.clone(),
                             at: when,
-                            day: &day,
+                            day: day.clone(),
                         },
                         when,
                     )
                     .await
                     .unwrap()
             } else {
-                db.notes()
-                    .write_assistants(&day, &note.text, when)
+                notes_storage
+                    .write_assistants(day.clone(), note.text.clone(), when)
                     .await
                     .unwrap()
             };

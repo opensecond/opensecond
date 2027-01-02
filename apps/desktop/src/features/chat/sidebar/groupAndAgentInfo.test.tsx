@@ -1,11 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
-import type { AgentInfoResponse, GroupInfoResponse, MentionCandidatesResponse } from "@/api/types.ts";
+import type { GroupInfoResponse, MentionCandidatesResponse } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { AgentInfoInspector } from "./AgentInfoInspector.tsx";
 import { GroupInfoInspector } from "./GroupInfoInspector.tsx";
 
 afterEach(() => {
@@ -89,58 +88,6 @@ const CANDIDATES: MentionCandidatesResponse = {
   ],
 };
 
-const AGENT_INFO: AgentInfoResponse = {
-  id: "theo",
-  name: "Theo",
-  role: "Architect",
-  instructions: "Design clean APIs.",
-  active: true,
-  availabilityStatus: "active",
-  homeSpaceId: 2,
-  homeSpaceName: "Product",
-  dmRoomId: 9,
-  principal: "owner",
-  principalKind: "internal_specialist",
-  notifications: "all",
-  counts: { threads: 12, media: 48, memory: 142, starred: 4 },
-  appsTools: { count: 5, items: [{ kind: "mcp", name: "GitHub", connected: true }] },
-  approvalsLimits: {
-    summary: "Ask outward",
-    pendingApprovals: 0,
-    escalationPolicy: "one_hop",
-    maxConcurrentThreads: 4,
-    workerShell: false,
-    exemptionsCount: 0,
-  },
-  modelCompute: { label: "Auto" },
-  monthlyLimit: { brake: "ok", limitCents: 2500, spentCents: 500, reservedCents: 0, periodMonth: "2026-12", utilizationPct: 20 },
-  groupsInCommon: [
-    {
-      room: 2,
-      name: "Product Launch",
-      spaceId: 2,
-      spaceName: "Product",
-      isGuest: false,
-      isLead: false,
-      joinedAt: "2026-12-01T00:00:00Z",
-      memberCount: 3,
-      mode: "listen",
-      sharePastMessages: true,
-    },
-  ],
-  availableGroups: [
-    {
-      room: 8,
-      name: "Ops Sync",
-      spaceId: 3,
-      spaceName: "Operations",
-      memberCount: 3,
-      defaultSharePastMessages: false,
-      wouldJoinAsGuest: true,
-    },
-  ],
-};
-
 describe("Desktop W13.5 & W13.8 Inspectors", () => {
   it("renders GroupInfoInspector with dynamic Space name, brief edit, AddMembersPopover defaults, and MemberParticipationPopover", async () => {
     const patchRoom = vi.fn().mockResolvedValue({
@@ -208,46 +155,5 @@ describe("Desktop W13.5 & W13.8 Inspectors", () => {
     const leadToggle = await screen.findByRole("switch", { name: "Eli group lead" });
     fireEvent.click(leadToggle);
     await waitFor(() => expect(updateGroupMember).toHaveBeenCalledWith(2, "eli", { isLead: true }));
-  });
-
-  it("renders AgentInfoInspector in dark scheme with Voice/Threads/Search, counts, Groups in Common, and Add to group", async () => {
-    const addAgentToGroup = vi.fn().mockResolvedValue(AGENT_INFO);
-    const store = createWorkspaceStore({ demoMode: "preview" });
-    const mockClient = {
-      getAgentInfo: vi.fn().mockResolvedValue(AGENT_INFO),
-      updateAgentInfo: vi.fn().mockResolvedValue(AGENT_INFO),
-      addAgentToGroup,
-      updateGroupMember: vi.fn().mockResolvedValue({ group: GROUP_INFO, events: [] }),
-    } as unknown as OpenSecondApiClient;
-    store.setState({
-      connectionMode: "live",
-      getClient: () => mockClient,
-    });
-
-    render(
-      <ThemeProvider initialAppearance="dark">
-        <ToastProvider>
-          <WorkspaceStoreProvider value={store}>
-            <AgentInfoInspector roomId={9} agentId="theo" />
-          </WorkspaceStoreProvider>
-        </ToastProvider>
-      </ThemeProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByTestId("desktop-agent-counts")).toHaveTextContent("142 notes"));
-    expect(screen.getByTestId("desktop-agent-quick-actions")).toHaveTextContent("Voice");
-    expect(screen.getByTestId("desktop-agent-quick-actions")).toHaveTextContent("Threads");
-    expect(screen.getByTestId("desktop-agent-quick-actions")).toHaveTextContent("Search");
-    expect(screen.getByTestId("desktop-agent-groups")).toHaveTextContent("Product Launch");
-
-    fireEvent.click(screen.getByTestId("desktop-agent-add-group-btn"));
-    fireEvent.click(await screen.findByTestId("desktop-agent-add-group-opt-8"));
-    await waitFor(() =>
-      expect(addAgentToGroup).toHaveBeenCalledWith("theo", {
-        room: 8,
-        mode: "listen",
-        sharePastMessages: false,
-      }),
-    );
   });
 });

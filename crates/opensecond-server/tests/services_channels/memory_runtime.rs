@@ -3,7 +3,6 @@
 //! rules are in each session's prompt, and recall indexes the tasks and the voice notes.
 
 use opensecond_api::paths;
-use opensecond_core::task::Who;
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
@@ -116,33 +115,21 @@ async fn the_owner_s_rules_are_in_each_session_s_boot_envelope() {
 }
 
 #[tokio::test]
-async fn recall_indexes_the_tasks_their_history_and_the_voice_notes() {
+async fn recall_indexes_the_voice_notes() {
+    use std::sync::Arc;
+
     use opensecond_core::messaging::voice::{SeenNote, VoiceSource};
+    use opensecond_plugin_messaging::{
+        MESSAGING_PLUGIN_ID, PluginVoiceNoteStorage, VoiceNoteOutcome, VoiceNoteStorage as _,
+    };
+    use opensecond_plugin_sdk::PluginStoreHandle;
+    use opensecond_server::plugins::DbPluginStorage;
 
     let app = TestApp::new().await;
-    let tasks = app.state.tasks();
-    let task = tasks
-        .create(
-            opensecond_db::NewTask {
-                title: "Renew the passport".to_owned(),
-                body: Some("The form is at the consulate".to_owned()),
-                ..opensecond_db::NewTask::default()
-            },
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
-    tasks
-        .note(
-            task.id,
-            Who::Assistant,
-            "Booked the appointment for Tuesday",
-            false,
-        )
-        .await
-        .unwrap();
     let db = opensecond_db::Database::connect(&app.url).await.unwrap();
-    let voice = db.voice_notes();
+    let voice = PluginVoiceNoteStorage::new(PluginStoreHandle::new(Arc::new(
+        DbPluginStorage::new(db.plugin_store(MESSAGING_PLUGIN_ID).unwrap()),
+    )));
     let now = app.clock_now();
     voice
         .seen(
@@ -165,7 +152,7 @@ async fn recall_indexes_the_tasks_their_history_and_the_voice_notes() {
     voice
         .finish(
             "wa:voice-1",
-            &opensecond_db::messaging::Outcome::Done {
+            &VoiceNoteOutcome::Done {
                 text: "Bring the lanterns on Friday".to_owned(),
                 seconds: Some(12.0),
             },
@@ -176,30 +163,11 @@ async fn recall_indexes_the_tasks_their_history_and_the_voice_notes() {
 
     app.state.recall().unwrap().sync().await.unwrap();
     let recall = db.recall();
-    assert!(
-        recall.count_of("task").await.unwrap() >= 2,
-        "the task and its line"
-    );
     assert_eq!(recall.count_of("voice").await.unwrap(), 1);
     let personal = opensecond_core::memory::recall::ReadableScope::Space {
         space: opensecond_core::SpaceId::PERSONAL,
         room_cutoff: None,
     };
-    let found = recall
-        .search_words("passport", 10, &personal)
-        .await
-        .unwrap();
-    assert!(
-        found
-            .iter()
-            .any(|doc| doc.source == "task" && doc.title.contains("Renew the passport")),
-        "{found:?}"
-    );
-    let appointment = recall
-        .search_words("appointment", 10, &personal)
-        .await
-        .unwrap();
-    assert!(appointment.iter().any(|doc| doc.source == "task"));
     let lanterns = recall
         .search_words("lanterns", 10, &personal)
         .await

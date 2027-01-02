@@ -1,4 +1,15 @@
-import { Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { checkCompatibility } from "@/api/compat.ts";
 import { Icon, IconButton, SplitPane, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
@@ -7,11 +18,13 @@ import { useLiteTokenForwarding } from "@/features/account/useLiteTokenForwardin
 import { RoomSidebarHostContext, useRoomSidebar } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { UnifiedSidebar } from "@/features/shell/UnifiedSidebar.tsx";
 import { useSpaces, useWorkspaceSpaces } from "@/features/shell/spaces.ts";
-import { TaskLauncherHost } from "@/features/tasks/TaskLauncherHost.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
 import { CompatibilityBanner } from "@/features/shell/CompatibilityBanner.tsx";
 import { UpdateBanner } from "@/features/shell/UpdateBanner.tsx";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
+import { isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
+import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import type { HutStatusSnapshot, PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { RouteErrorBoundary } from "./RouteErrorBoundary.tsx";
@@ -19,10 +32,6 @@ import { RouteOutlet } from "./RouteOutlet.tsx";
 import { useEscapeLeavesSettings } from "./useEscapeLeavesSettings.ts";
 import { routeKey, routeTitle } from "./routes.ts";
 
-// The Import teammate window loads the first time it opens (from a website link or the workspace menu).
-const LazyImportTeammateDialog = lazy(() =>
-  import("@/features/teammates/ImportTeammateDialog.tsx").then((m) => ({ default: m.ImportTeammateDialog })),
-);
 // The folded sidebar's rail and its Peek (W5.2) load the first time the sidebar folds away.
 const LazyCollapsedSidebarRail = lazy(() =>
   import("@/features/shell/CollapsedSidebarRail.tsx").then((m) => ({ default: m.CollapsedSidebarRail })),
@@ -41,6 +50,7 @@ function MountOnFirstOpen({ open, children }: { open: boolean; children: ReactNo
 const LazyRoomRightSidebarSplit = lazy(() =>
   import("@/features/chat/sidebar/RoomRightSidebar.tsx").then((m) => ({ default: m.RoomRightSidebarSplit })),
 );
+const LazyAnswerPeekBanner = lazy(() => import("@/features/chat/AnswerPeekBanner.tsx").then((m) => ({ default: m.AnswerPeekBanner })));
 const LazyFileViewerPanel = lazy(() => import("@/features/fileViewer/FileViewerModal.tsx").then((m) => ({ default: m.FileViewerPanel })));
 
 function WorkspaceFileViewerHost({ children }: { children: ReactNode }) {
@@ -122,7 +132,8 @@ export function WorkspaceShell({
   const store = useWorkspaceStoreApi();
   const route = useWorkspace((s) => s.route);
   useEscapeLeavesSettings(route.kind === "settings");
-  const teammateImportOpen = useWorkspace((s) => s.teammateImport !== null);
+  const teammateImport = useWorkspace((s) => s.teammateImport);
+  const agentsRuntime = useAgentsRuntime();
   const state = useWorkspace((s) => s.state);
   const sidebarOpen = useWorkspace((s) => s.sidebarOpen);
   const sidebarWidth = useWorkspace((s) => s.sidebarWidth);
@@ -130,6 +141,11 @@ export function WorkspaceShell({
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const spotlightOpen = useWorkspace((s) => s.spotlightOpen);
   const quickNoteOpen = useWorkspace((s) => s.quickNoteOpen);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const diaryEnabled = useMemo(() => {
+    void kernelVersion;
+    return isDiaryPluginEnabled();
+  }, [kernelVersion]);
   useLiteTokenForwarding();
 
   useEffect(() => {
@@ -286,15 +302,18 @@ export function WorkspaceShell({
       <MountOnFirstOpen open={spotlightOpen}>
         <LazySpotlightDialog isMac={isMac} devToolsEnabled={devToolsEnabled} />
       </MountOnFirstOpen>
-      <MountOnFirstOpen open={quickNoteOpen}>
+      <MountOnFirstOpen open={quickNoteOpen && diaryEnabled}>
         <LazyQuickNoteModal />
       </MountOnFirstOpen>
-      {teammateImportOpen && (
-        <Suspense fallback={null}>
-          <LazyImportTeammateDialog />
-        </Suspense>
+      {teammateImport && agentsRuntime && (
+        <agentsRuntime.ImportTeammateDialog
+          initialCode={teammateImport.code || undefined}
+          onClose={() => store.getState().closeTeammateImport()}
+        />
       )}
-      <TaskLauncherHost />
+      <Suspense fallback={null}>
+        <LazyAnswerPeekBanner />
+      </Suspense>
     </div>
   );
 }

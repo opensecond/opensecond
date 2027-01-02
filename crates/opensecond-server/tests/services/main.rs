@@ -3,12 +3,15 @@
 //! `tests/services_tasks`) while sharing the test harness so every test binary stays comfortably
 //! below the macOS linker's `__eh_frame` limit.
 
+mod claude_session;
 #[expect(
     dead_code,
     reason = "shared harness across server and services test binaries"
 )]
 #[path = "../server/common.rs"]
 mod common;
+mod contract;
+mod failover;
 #[expect(
     dead_code,
     reason = "shared harness across server and services test binaries"
@@ -43,12 +46,6 @@ mod fake_mac;
     dead_code,
     reason = "shared harness across server and services test binaries"
 )]
-#[path = "../server/fake_model.rs"]
-mod fake_model;
-#[expect(
-    dead_code,
-    reason = "shared harness across server and services test binaries"
-)]
 #[path = "../server/fake_personal.rs"]
 mod fake_personal;
 #[expect(
@@ -57,16 +54,6 @@ mod fake_personal;
 )]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
-#[expect(
-    dead_code,
-    reason = "shared harness across server and services test binaries"
-)]
-#[path = "../server/fake_workers.rs"]
-mod fake_workers;
-
-mod claude_session;
-mod contract;
-mod failover;
 mod hands;
 mod http;
 mod pairing;
@@ -78,5 +65,4 @@ mod sessions;
 mod stale_runs;
 mod static_prefix;
 mod transfer;
-mod waits_to_think;
 mod wire_paths;

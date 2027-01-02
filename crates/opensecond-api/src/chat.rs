@@ -149,6 +149,24 @@ pub struct Quote {
     pub comment: Option<String>,
 }
 
+/// Structured provenance showing where a recalled memory originated (`"Remembered from <label>"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MemoryAttribution {
+    /// Source room or thread id where the recalled memory originated, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<RoomId>,
+    /// Concise display label shown in `"Remembered from <label>"`.
+    pub label: String,
+    /// Optional recalled memory or episode identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_id: Option<String>,
+    /// Optional short excerpt shown when inspecting the attribution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+}
+
 /// One chat message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,6 +230,9 @@ pub struct ChatMessage {
     /// Structured interactive cards attached to this message. Sent only when there are some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<MessageBlock>,
+    /// Structured memory provenance shown as a subtle tappable `"Remembered from <label>"` line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalled_from: Vec<MemoryAttribution>,
     /// Whether this message is queued waiting for the agent to finish its current turn
     /// (or held unread after a stop). Omitted when false.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -259,6 +280,12 @@ pub enum MessageBlock {
     IssueList(Box<crate::issues::IssueListBlock>),
     /// Inline duplicate-check prompt rendered in `# issues`.
     IssueDuplicate(Box<crate::issues::IssueDuplicateBlock>),
+    /// Lightweight inline prompt card offering one or more tappable actions.
+    ActionPrompt(Box<ActionPromptBlock>),
+    /// Lightweight inline card pointing to a thread spawned from the conversation.
+    SpawnedThread(Box<SpawnedThreadBlock>),
+    /// Lightweight inline card confirming a newly hatched bot.
+    BotHatched(Box<BotHatchedBlock>),
     /// Forward-compatible fallback for block kinds unknown to this client version.
     Unknown {
         /// Wire kind discriminator.
@@ -290,6 +317,9 @@ impl MessageBlock {
             Self::IssueCard(_) => "issue_card",
             Self::IssueList(_) => "issue_list",
             Self::IssueDuplicate(_) => "issue_duplicate",
+            Self::ActionPrompt(_) => "action_prompt",
+            Self::SpawnedThread(_) => "spawned_thread",
+            Self::BotHatched(_) => "bot_hatched",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -318,6 +348,9 @@ impl MessageBlock {
             Self::IssueCard(payload) => serde_json::to_string(payload),
             Self::IssueList(payload) => serde_json::to_string(payload),
             Self::IssueDuplicate(payload) => serde_json::to_string(payload),
+            Self::ActionPrompt(payload) => serde_json::to_string(payload),
+            Self::SpawnedThread(payload) => serde_json::to_string(payload),
+            Self::BotHatched(payload) => serde_json::to_string(payload),
             Self::Unknown { payload, .. } => serde_json::to_string(payload),
         }
     }
@@ -362,6 +395,9 @@ impl MessageBlock {
             "issue_card" => Ok(Self::IssueCard(serde_json::from_value(payload)?)),
             "issue_list" => Ok(Self::IssueList(serde_json::from_value(payload)?)),
             "issue_duplicate" => Ok(Self::IssueDuplicate(serde_json::from_value(payload)?)),
+            "action_prompt" => Ok(Self::ActionPrompt(serde_json::from_value(payload)?)),
+            "spawned_thread" => Ok(Self::SpawnedThread(serde_json::from_value(payload)?)),
+            "bot_hatched" => Ok(Self::BotHatched(serde_json::from_value(payload)?)),
             _ => Ok(Self::Unknown { kind, payload }),
         }
     }
@@ -375,93 +411,36 @@ impl Serialize for MessageBlock {
             payload: &'a T,
         }
 
+        fn env<'a, S: serde::Serializer, T: Serialize + ?Sized>(
+            kind: &'a str,
+            payload: &'a T,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            Envelope { kind, payload }.serialize(serializer)
+        }
+
         match self {
-            Self::FirstSteps(payload) => Envelope {
-                kind: "first_steps",
-                payload,
-            }
-            .serialize(serializer),
-            Self::ConnectApps(payload) => Envelope {
-                kind: "connect_apps",
-                payload,
-            }
-            .serialize(serializer),
-            Self::AgentsIntro(payload) => Envelope {
-                kind: "agents_intro",
-                payload,
-            }
-            .serialize(serializer),
-            Self::MemoryIntro(payload) => Envelope {
-                kind: "memory_intro",
-                payload,
-            }
-            .serialize(serializer),
-            Self::HostingChoices(payload) => Envelope {
-                kind: "hosting_choices",
-                payload,
-            }
-            .serialize(serializer),
-            Self::PhonePairQr(payload) => Envelope {
-                kind: "phone_pair_qr",
-                payload,
-            }
-            .serialize(serializer),
-            Self::HowTasksWork(payload) => Envelope {
-                kind: "how_tasks_work",
-                payload,
-            }
-            .serialize(serializer),
-            Self::AccountPicker(payload) => Envelope {
-                kind: "account_picker",
-                payload,
-            }
-            .serialize(serializer),
-            Self::Decision(payload) => Envelope {
-                kind: "decision",
-                payload,
-            }
-            .serialize(serializer),
-            Self::DelegationGroup(payload) => Envelope {
-                kind: "delegation_group",
-                payload,
-            }
-            .serialize(serializer),
-            Self::NeedsYouDigest(payload) => Envelope {
-                kind: "needs_you_digest",
-                payload,
-            }
-            .serialize(serializer),
-            Self::GroupEvent(payload) => Envelope {
-                kind: "group_event",
-                payload,
-            }
-            .serialize(serializer),
-            Self::IncidentReport(payload) => Envelope {
-                kind: "incident_report",
-                payload,
-            }
-            .serialize(serializer),
-            Self::OpsReportReceipt(payload) => Envelope {
-                kind: "ops_report_receipt",
-                payload,
-            }
-            .serialize(serializer),
-            Self::IssueCard(payload) => Envelope {
-                kind: "issue_card",
-                payload,
-            }
-            .serialize(serializer),
-            Self::IssueList(payload) => Envelope {
-                kind: "issue_list",
-                payload,
-            }
-            .serialize(serializer),
-            Self::IssueDuplicate(payload) => Envelope {
-                kind: "issue_duplicate",
-                payload,
-            }
-            .serialize(serializer),
-            Self::Unknown { kind, payload } => Envelope { kind, payload }.serialize(serializer),
+            Self::FirstSteps(p) => env("first_steps", p, serializer),
+            Self::ConnectApps(p) => env("connect_apps", p, serializer),
+            Self::AgentsIntro(p) => env("agents_intro", p, serializer),
+            Self::MemoryIntro(p) => env("memory_intro", p, serializer),
+            Self::HostingChoices(p) => env("hosting_choices", p, serializer),
+            Self::PhonePairQr(p) => env("phone_pair_qr", p, serializer),
+            Self::HowTasksWork(p) => env("how_tasks_work", p, serializer),
+            Self::AccountPicker(p) => env("account_picker", p, serializer),
+            Self::Decision(p) => env("decision", p, serializer),
+            Self::DelegationGroup(p) => env("delegation_group", p, serializer),
+            Self::NeedsYouDigest(p) => env("needs_you_digest", p, serializer),
+            Self::GroupEvent(p) => env("group_event", p, serializer),
+            Self::IncidentReport(p) => env("incident_report", p, serializer),
+            Self::OpsReportReceipt(p) => env("ops_report_receipt", p, serializer),
+            Self::IssueCard(p) => env("issue_card", p, serializer),
+            Self::IssueList(p) => env("issue_list", p, serializer),
+            Self::IssueDuplicate(p) => env("issue_duplicate", p, serializer),
+            Self::ActionPrompt(p) => env("action_prompt", p, serializer),
+            Self::SpawnedThread(p) => env("spawned_thread", p, serializer),
+            Self::BotHatched(p) => env("bot_hatched", p, serializer),
+            Self::Unknown { kind, payload } => env(kind, payload, serializer),
         }
     }
 }
@@ -531,6 +510,9 @@ impl utoipa::PartialSchema for MessageBlock {
                 .item(typed_variant("issue_card", "IssueCardBlock"))
                 .item(typed_variant("issue_list", "IssueListBlock"))
                 .item(typed_variant("issue_duplicate", "IssueDuplicateBlock"))
+                .item(typed_variant("action_prompt", "ActionPromptBlock"))
+                .item(typed_variant("spawned_thread", "SpawnedThreadBlock"))
+                .item(typed_variant("bot_hatched", "BotHatchedBlock"))
                 .item(unknown_variant)
                 .description(Some(
                     "Typed interactive card attached to a chat message (plus unknown fallback)",
@@ -583,7 +565,122 @@ impl utoipa::ToSchema for MessageBlock {
         push::<crate::issues::IssueListItem>(schemas);
         push::<crate::issues::IssueListBlock>(schemas);
         push::<crate::issues::IssueDuplicateBlock>(schemas);
+        push::<ActionPromptButton>(schemas);
+        push::<ActionPromptBlock>(schemas);
+        push::<SpawnedThreadBlock>(schemas);
+        push::<BotHatchedBlock>(schemas);
     }
+}
+
+/// One tappable button inside an inline [`ActionPromptBlock`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ActionPromptButton {
+    /// Stable action identifier sent to `POST /api/messages/{id}/actions/{action_id}`.
+    pub id: String,
+    /// Short button label shown in chat.
+    pub label: String,
+    /// Optional visual emphasis (`"primary"`, `"secondary"`, or `"danger"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    /// Optional reply text posted back into the room when tapped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_text: Option<String>,
+}
+
+/// Lightweight inline prompt card offering one or more tappable actions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ActionPromptBlock {
+    /// Concise prompt sentence shown above the buttons.
+    pub prompt: String,
+    /// Tappable action buttons.
+    #[serde(default)]
+    pub actions: Vec<ActionPromptButton>,
+    /// Action id chosen once resolved, when answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_action_id: Option<String>,
+    /// Display label of the chosen action once resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_label: Option<String>,
+}
+
+/// Lightweight inline card pointing to a thread spawned from the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SpawnedThreadBlock {
+    /// The spawned bounded thread's room id.
+    pub thread_id: RoomId,
+    /// Short display title of the spawned thread.
+    pub title: String,
+    /// Concise live status word (`"running"`, `"done"`, `"blocked"`, etc.).
+    pub status: String,
+    /// Optional assigned bot id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Optional assigned bot display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    /// Optional single-line summary shown under the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
+/// Lightweight inline card confirming a newly hatched bot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BotHatchedBlock {
+    /// Newly created bot's agent id.
+    pub agent_id: String,
+    /// Display name of the new bot.
+    pub name: String,
+    /// Optional avatar slug or emoji.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// Optional accent color token or hex string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// Concise one-line description of what the bot does.
+    pub purpose: String,
+    /// Optional 1:1 DM room id for the newly hatched bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_room_id: Option<RoomId>,
+    /// Optional connector id suggested to connect next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_connector: Option<String>,
+}
+
+/// `POST /api/messages/{id}/actions/{action_id}`: resolves an inline [`ActionPromptBlock`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "validate", derive(garde::Validate))]
+pub struct ResolveActionPromptRequest {
+    /// Optional resolved button label override echoed onto the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 120)))]
+    pub label: Option<String>,
+    /// Optional short user note captured when resolving the prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "validate", garde(length(chars, max = 2_000)))]
+    pub note: Option<String>,
+}
+
+/// Response body for `POST /api/messages/{id}/actions/{action_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ResolveActionPromptResponse {
+    /// The message holding the resolved action prompt block.
+    pub message_id: MessageId,
+    /// The action button identifier that was resolved.
+    pub action_id: String,
+    /// The updated action prompt block payload.
+    pub block: ActionPromptBlock,
 }
 
 /// Kind of centered in-chat system event pill emitted on group channel changes.
@@ -914,6 +1011,7 @@ mod tests {
             author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            recalled_from: Vec::new(),
             queued: false,
         }
     }
@@ -1064,5 +1162,127 @@ mod tests {
         });
         let decoded: Quote = serde_json::from_value(old_client).unwrap();
         assert_eq!(decoded.comment, None);
+    }
+
+    #[test]
+    fn memory_attribution_omits_when_empty_and_round_trips() {
+        let bare = message(10);
+        let bare_json = serde_json::to_value(&bare).unwrap();
+        assert!(bare_json.get("recalledFrom").is_none());
+
+        let mut attributed = bare;
+        attributed.recalled_from.push(MemoryAttribution {
+            room_id: Some(RoomId::new(7)),
+            label: "Launch thread".to_owned(),
+            memory_id: Some("mem-42".to_owned()),
+            snippet: Some("Ship on Friday.".to_owned()),
+        });
+        let json = serde_json::to_value(&attributed).unwrap();
+        assert_eq!(json["recalledFrom"][0]["roomId"], 7);
+        assert_eq!(json["recalledFrom"][0]["label"], "Launch thread");
+        assert_eq!(json["recalledFrom"][0]["memoryId"], "mem-42");
+        assert_eq!(json["recalledFrom"][0]["snippet"], "Ship on Friday.");
+        assert_eq!(
+            serde_json::from_value::<ChatMessage>(json).unwrap(),
+            attributed
+        );
+    }
+
+    #[test]
+    fn inline_phase3a_message_blocks_round_trip() {
+        let action_block = MessageBlock::ActionPrompt(Box::new(ActionPromptBlock {
+            prompt: "Run the deploy check?".to_owned(),
+            actions: vec![ActionPromptButton {
+                id: "approve".to_owned(),
+                label: "Run it".to_owned(),
+                style: Some("primary".to_owned()),
+                reply_text: Some("Go ahead and run it".to_owned()),
+            }],
+            resolved_action_id: None,
+            resolved_label: None,
+        }));
+        let spawned_block = MessageBlock::SpawnedThread(Box::new(SpawnedThreadBlock {
+            thread_id: RoomId::new(55),
+            title: "Audit CI flakes".to_owned(),
+            status: "running".to_owned(),
+            agent_id: Some("ci-bot".to_owned()),
+            agent_name: Some("CI Bot".to_owned()),
+            summary: Some("Scanning recent runs".to_owned()),
+        }));
+        let hatched_block = MessageBlock::BotHatched(Box::new(BotHatchedBlock {
+            agent_id: "release-bot".to_owned(),
+            name: "Release".to_owned(),
+            avatar: Some("rocket".to_owned()),
+            accent: Some("#4f46e5".to_owned()),
+            purpose: "Handles release notes and tags".to_owned(),
+            dm_room_id: Some(RoomId::new(88)),
+            suggested_connector: Some("github".to_owned()),
+        }));
+
+        for (block, expected_kind) in [
+            (&action_block, "action_prompt"),
+            (&spawned_block, "spawned_thread"),
+            (&hatched_block, "bot_hatched"),
+        ] {
+            assert_eq!(block.kind(), expected_kind);
+            let stored = block.payload_json().unwrap();
+            let restored = MessageBlock::from_stored(expected_kind, &stored).unwrap();
+            assert_eq!(&restored, block);
+            let encoded = serde_json::to_value(block).unwrap();
+            assert_eq!(encoded["kind"], expected_kind);
+            assert_eq!(
+                serde_json::from_value::<MessageBlock>(encoded).unwrap(),
+                *block
+            );
+        }
+
+        let resp = ResolveActionPromptResponse {
+            message_id: MessageId::new(12),
+            action_id: "approve".to_owned(),
+            block: ActionPromptBlock {
+                prompt: "Run the deploy check?".to_owned(),
+                actions: Vec::new(),
+                resolved_action_id: Some("approve".to_owned()),
+                resolved_label: Some("Run it".to_owned()),
+            },
+        };
+        let encoded = serde_json::to_value(&resp).unwrap();
+        assert_eq!(encoded["messageId"], 12);
+        assert_eq!(encoded["actionId"], "approve");
+        assert_eq!(
+            serde_json::from_value::<ResolveActionPromptResponse>(encoded).unwrap(),
+            resp
+        );
+    }
+
+    #[cfg(feature = "validate")]
+    #[test]
+    fn resolve_action_prompt_request_validates_bounds() {
+        use garde::Validate as _;
+
+        let empty = ResolveActionPromptRequest::default();
+        assert!(empty.validate().is_ok());
+        assert_eq!(
+            serde_json::from_str::<ResolveActionPromptRequest>("{}").unwrap(),
+            empty
+        );
+
+        let valid = ResolveActionPromptRequest {
+            label: Some("Approve".to_owned()),
+            note: Some("Looks good".to_owned()),
+        };
+        assert!(valid.validate().is_ok());
+
+        let too_long_label = ResolveActionPromptRequest {
+            label: Some("x".repeat(121)),
+            note: None,
+        };
+        assert!(too_long_label.validate().is_err());
+
+        let too_long_note = ResolveActionPromptRequest {
+            label: None,
+            note: Some("n".repeat(2_001)),
+        };
+        assert!(too_long_note.validate().is_err());
     }
 }

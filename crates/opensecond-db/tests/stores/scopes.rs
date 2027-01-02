@@ -6,22 +6,17 @@ use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::scope::{
     AgentMode, LanePolicy, RosterEntry, ScopeLifetime, ScopeRefusal, ScopeRole, Visibility,
 };
-use opensecond_core::task::{ProjectId, Who};
+use opensecond_core::task::ThreadAssignee;
 use opensecond_core::{MessageId, RoomId, SpaceId};
-use opensecond_db::{Database, NewChannel, NewExternal, NewSpace, NewTask, ScopeStoreError};
+use opensecond_db::{
+    Database, NewBoundedThread, NewChannel, NewExternal, NewSpace, ScopeStoreError,
+};
 
 use crate::common::{at, database};
 
 #[expect(clippy::unwrap_used, reason = "a test's fixed ids")]
 fn agent(id: &str) -> AgentId {
     AgentId::parse(id).unwrap()
-}
-
-fn task(title: &str) -> NewTask {
-    NewTask {
-        title: title.to_owned(),
-        ..NewTask::default()
-    }
 }
 
 #[tokio::test]
@@ -207,15 +202,23 @@ async fn stars_list_in_the_order_they_were_made() {
 }
 
 #[tokio::test]
-async fn a_guest_goes_into_a_task_scope_only_and_can_be_revoked() {
+async fn a_guest_goes_into_a_bounded_scope_only_and_can_be_revoked() {
     let (_dir, db) = database().await;
     let scopes = db.scopes();
-    let made = db
-        .tasks()
-        .create(task("Ship it"), Who::Person, at(1))
+    let thread = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::MAIN,
+                anchor: None,
+                name: "Ship it".to_owned(),
+                assignee: ThreadAssignee::Human,
+                root_thread_id: None,
+            },
+            at(1),
+        )
         .await
         .unwrap();
-    let thread = db.rooms().of_task(made.id).await.unwrap().unwrap();
     let guest = NewExternal {
         scope: thread.id,
         address: "dana@example.com".to_owned(),
@@ -244,112 +247,62 @@ async fn a_guest_goes_into_a_task_scope_only_and_can_be_revoked() {
 }
 
 #[tokio::test]
-async fn every_task_owns_a_bounded_scope_under_its_home() {
+async fn bounded_threads_inherit_their_parents_audience_and_nest_cleanly() {
     let (_dir, db) = database().await;
     let rooms = db.rooms();
-    let tasks = db.tasks();
     let scopes = db.scopes();
 
-    // No project and no room: under Main.
-    let plain = tasks
-        .create(task("Plain"), Who::Person, at(1))
+    // Under Main: private bounded scope.
+    let plain_room = rooms
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::MAIN,
+                anchor: None,
+                name: "Plain".to_owned(),
+                assignee: ThreadAssignee::Human,
+                root_thread_id: None,
+            },
+            at(1),
+        )
         .await
         .unwrap();
-    let plain_room = rooms.of_task(plain.id).await.unwrap().unwrap();
     assert_eq!(plain_room.parent, Some(RoomId::MAIN));
     let meta = scopes.meta(plain_room.id).await.unwrap().unwrap();
     assert_eq!(meta.lifetime, ScopeLifetime::Bounded);
-    assert_eq!(meta.task, Some(plain.id));
     assert_eq!(meta.visibility, Visibility::Private, "Main's audience");
 
-    // Made in a room: under it.
+    // Under a channel: inherits channel's parent & audience.
     let api = rooms.create("api", at(2)).await.unwrap();
-    let made_in = tasks
-        .create(
-            NewTask {
-                room: Some(api.id),
-                ..task("In api")
+    let in_api = rooms
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: api.id,
+                anchor: None,
+                name: "In api".to_owned(),
+                assignee: ThreadAssignee::Human,
+                root_thread_id: None,
             },
-            Who::Person,
             at(3),
         )
         .await
         .unwrap();
-    assert_eq!(
-        rooms.of_task(made_in.id).await.unwrap().unwrap().parent,
-        Some(api.id)
-    );
+    assert_eq!(in_api.parent, Some(api.id));
 
-    // A subtask: under its parent's thread.
-    let sub = tasks
-        .create(
-            NewTask {
-                parent: Some(made_in.id),
-                ..task("Sub")
+    // Nested under parent bounded thread.
+    let sub = rooms
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: in_api.id,
+                anchor: None,
+                name: "Sub".to_owned(),
+                assignee: ThreadAssignee::Human,
+                root_thread_id: Some(in_api.id),
             },
-            Who::Person,
             at(4),
         )
         .await
         .unwrap();
-    let parent_thread = rooms.of_task(made_in.id).await.unwrap().unwrap();
-    assert_eq!(
-        rooms.of_task(sub.id).await.unwrap().unwrap().parent,
-        Some(parent_thread.id)
-    );
-
-    // Its project's room.
-    let project = ProjectId::new(7);
-    let web = rooms.create("web", at(5)).await.unwrap();
-    rooms.set_project(web.id, Some(project)).await.unwrap();
-    let in_project = tasks
-        .create(
-            NewTask {
-                pid: Some(project),
-                ..task("In web")
-            },
-            Who::Person,
-            at(6),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        rooms.of_task(in_project.id).await.unwrap().unwrap().parent,
-        Some(web.id)
-    );
-}
-
-#[tokio::test]
-async fn a_legacy_task_gets_its_scope_on_demand() {
-    let (dir, db) = database().await;
-    let tasks = db.tasks();
-    let made = tasks.create(task("Old"), Who::Person, at(1)).await.unwrap();
-    let room = db.rooms().of_task(made.id).await.unwrap().unwrap();
-    // Phase 4: every task is 1:1 keyed on its thread room (`ON DELETE CASCADE`), so no orphan
-    // task can exist without a Scope, and deleting the room cascades the task.
-    assert_eq!(tasks.ensure_all_threads(at(2)).await.unwrap(), 0);
-    assert_eq!(
-        tasks.ensure_thread(made.id, at(3)).await.unwrap(),
-        Some(room.id)
-    );
-    assert!(
-        tasks
-            .ensure_thread(opensecond_core::task::TaskId::new(999), at(4))
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
-    let conn = sea_orm::Database::connect(url.as_str()).await.unwrap();
-    sea_orm::ConnectionTrait::execute_unprepared(
-        &conn,
-        &format!("DELETE FROM rooms WHERE id = {}", room.id.get()),
-    )
-    .await
-    .unwrap();
-    conn.close().await.unwrap();
-    assert!(db.rooms().of_task(made.id).await.unwrap().is_none());
-    assert!(tasks.get(made.id).await.unwrap().is_none());
+    assert_eq!(sub.parent, Some(in_api.id));
 }
 
 #[tokio::test]

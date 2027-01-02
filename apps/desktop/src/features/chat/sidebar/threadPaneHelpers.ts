@@ -1,5 +1,5 @@
 import type { CloudVmSnapshot, OpenSecondState, TaskArtifact, TaskLink, TaskPage } from "@/api/types.ts";
-import { splitOutputs } from "@/features/tasks/threadState.ts";
+import { splitOutputs } from "./threadHelpers.ts";
 import type { ChannelThreadItem } from "./threadModel.ts";
 
 export type DesktopLiveScreenTarget =
@@ -14,19 +14,30 @@ export interface ThreadOutputsBundle {
   totalCount: number;
 }
 
+export interface ResolveDesktopLiveScreenOptions {
+  browserEnabled?: boolean;
+  cloudVmEnabled?: boolean;
+}
+
 /** Resolves the active Live Screen target for the Desktop ThreadPane header pill. */
-export function resolveDesktopLiveScreen(state: OpenSecondState | null | undefined): DesktopLiveScreenTarget {
-  if (state?.browser?.connected) {
+export function resolveDesktopLiveScreen(
+  state: OpenSecondState | null | undefined,
+  options?: ResolveDesktopLiveScreenOptions,
+): DesktopLiveScreenTarget {
+  if (options?.browserEnabled !== false && state?.browser?.connected) {
     return { kind: "browser", label: state.browser.control === "owner" ? "Live screen · yours" : "Live screen" };
   }
-  const vms = state?.cloudVms?.vms ?? [];
-  const activeScreen = state?.liveScreen?.sessions?.find((s) => s.sidecarState === "running");
-  if (activeScreen) {
-    const host = vms.find((v) => v.id === activeScreen.vmId)?.hostname ?? activeScreen.vmId;
-    return { kind: "cloudVm", vmId: activeScreen.vmId, hostname: host, label: "Live screen" };
+  if (options?.cloudVmEnabled !== false) {
+    const vms = state?.cloudVms?.vms ?? [];
+    const activeScreen = state?.liveScreen?.sessions?.find((s) => s.sidecarState === "running");
+    if (activeScreen) {
+      const host = vms.find((v) => v.id === activeScreen.vmId)?.hostname ?? activeScreen.vmId;
+      return { kind: "cloudVm", vmId: activeScreen.vmId, hostname: host, label: "Live screen" };
+    }
+    const vm = vms.find((v) => v.hasDisplay && (v.state === "running" || v.activeViewers > 0));
+    if (vm) return { kind: "cloudVm", vmId: vm.id, hostname: vm.hostname, label: "Live screen" };
   }
-  const vm = vms.find((v) => v.hasDisplay && (v.state === "running" || v.activeViewers > 0));
-  return vm ? { kind: "cloudVm", vmId: vm.id, hostname: vm.hostname, label: "Live screen" } : null;
+  return null;
 }
 
 /** Builds a minimal `CloudVmSnapshot` fallback if `/api/cloud/vms` hasn't hydrated yet. */

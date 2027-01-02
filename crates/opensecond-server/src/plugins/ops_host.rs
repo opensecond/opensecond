@@ -22,6 +22,7 @@ use opensecond_plugin_sdk::{
     CollectedMessageForensics, OpsHostError, OpsReportHost, OpsTargetRoom, PostIncidentRequest,
     PostedIncidentResult, UpdateIncidentStatusRequest, timestamp_to_api,
 };
+use opensecond_server_foundation::family_lookup::{FamilyMembership, NoFamilyMembership};
 use serde_json::Value;
 
 use crate::app::{AppState, Inner};
@@ -29,7 +30,7 @@ use crate::convert::{message_to_api, room_to_api};
 
 /// Returns `true` when an unarchived, non-family `#ops` destination room is configured or
 /// auto-discoverable (`lead_agent_id == "ops"` or lowercase `name == "ops"`).
-pub(crate) async fn has_ops_target_room(db: &Database) -> bool {
+pub(crate) async fn has_ops_target_room(db: &Database, family: &dyn FamilyMembership) -> bool {
     if let Ok(store) = db.plugin_store(opensecond_plugin_ops::OPS_PLUGIN_ID)
         && let Ok(rows) = store
             .query(
@@ -45,7 +46,7 @@ pub(crate) async fn has_ops_target_room(db: &Database) -> bool {
             .filter(|id| *id > 0)
             .map(RoomId::new)
     {
-        let is_family = db.family().person_of(id).await.ok().flatten().is_some();
+        let is_family = family.person_of(id).await.ok().flatten().is_some();
         if !is_family
             && let Ok(Some(room)) = db.rooms().get(id).await
             && !room.is_archived()
@@ -56,9 +57,11 @@ pub(crate) async fn has_ops_target_room(db: &Database) -> bool {
     let Ok(rooms) = db.rooms().owners().await else {
         return false;
     };
+    let family_rooms = family.all_room_ids().await.unwrap_or_default();
     rooms.iter().any(|room| {
         !room.is_archived()
             && !room.is_thread()
+            && !family_rooms.contains(&room.id)
             && (room
                 .lead_agent_id
                 .as_ref()
@@ -124,6 +127,7 @@ impl OpsReportHost for EmptyOpsReportHost {
 #[derive(Clone, Debug)]
 pub struct KernelOpsHost {
     db: Database,
+    family: Arc<dyn FamilyMembership>,
     owner_name: Option<String>,
     app: Arc<OnceLock<Weak<Inner>>>,
 }
@@ -134,9 +138,17 @@ impl KernelOpsHost {
     pub fn new(db: Database) -> Self {
         Self {
             db,
+            family: Arc::new(NoFamilyMembership),
             owner_name: None,
             app: Arc::default(),
         }
+    }
+
+    /// Attaches a [`FamilyMembership`] port for family-room isolation checks.
+    #[must_use]
+    pub fn with_family(mut self, family: Arc<dyn FamilyMembership>) -> Self {
+        self.family = family;
+        self
     }
 
     /// Configures a fallback owner display name (e.g. from `--owner-name` / `OPENSECOND_OWNER_NAME`).
@@ -155,12 +167,12 @@ impl KernelOpsHost {
 
     /// Returns `true` when an unarchived, non-family `#ops` destination room is available.
     pub(crate) async fn has_target_room(&self) -> bool {
-        has_ops_target_room(&self.db).await
+        has_ops_target_room(&self.db, self.family.as_ref()).await
     }
 
     /// Returns all family room ids so sync/state/threads can consistently hide `canReport`.
     pub(crate) async fn family_room_ids(&self) -> BTreeSet<RoomId> {
-        self.db.family().all_room_ids().await.unwrap_or_default()
+        self.family.all_room_ids().await.unwrap_or_default()
     }
 
     /// Returns whether `room` may advertise `canReport: true`.
@@ -303,11 +315,10 @@ impl OpsReportHost for KernelOpsHost {
         Box::pin(async move {
             if let Some(id) = explicit {
                 let is_family = self
-                    .db
-                    .family()
+                    .family
                     .person_of(id)
                     .await
-                    .map_err(|err| OpsHostError::Internal(err.to_string()))?
+                    .map_err(OpsHostError::Internal)?
                     .is_some();
                 if is_family {
                     return Err(OpsHostError::Forbidden(
@@ -335,11 +346,10 @@ impl OpsReportHost for KernelOpsHost {
 
             if let Some(id) = configured {
                 let is_family = self
-                    .db
-                    .family()
+                    .family
                     .person_of(id)
                     .await
-                    .map_err(|err| OpsHostError::Internal(err.to_string()))?
+                    .map_err(OpsHostError::Internal)?
                     .is_some();
                 if !is_family
                     && let Some(room) = self
@@ -419,11 +429,10 @@ impl OpsReportHost for KernelOpsHost {
                 return Ok(None);
             };
             let is_family = self
-                .db
-                .family()
+                .family
                 .person_of(msg.room)
                 .await
-                .map_err(|err| OpsHostError::Internal(err.to_string()))?
+                .map_err(OpsHostError::Internal)?
                 .is_some();
             if is_family {
                 return Err(OpsHostError::Forbidden(
@@ -441,11 +450,10 @@ impl OpsReportHost for KernelOpsHost {
             };
             if let Some(parent_id) = room.parent
                 && self
-                    .db
-                    .family()
+                    .family
                     .person_of(parent_id)
                     .await
-                    .map_err(|err| OpsHostError::Internal(err.to_string()))?
+                    .map_err(OpsHostError::Internal)?
                     .is_some()
             {
                 return Err(OpsHostError::Forbidden(
@@ -589,10 +597,6 @@ impl OpsReportHost for KernelOpsHost {
             let task_id = room
                 .task
                 .or_else(|| run_forensics.as_ref().and_then(|r| r.task));
-            let task = match task_id {
-                Some(tid) => self.db.tasks().get(tid).await.ok().flatten(),
-                None => None,
-            };
             let anchored_child = self
                 .db
                 .rooms()
@@ -609,16 +613,12 @@ impl OpsReportHost for KernelOpsHost {
             } else {
                 anchored_child.map(|child| room_to_api(child.id))
             };
-            let linked = if task.is_some()
-                || task_id.is_some()
-                || thread_room_id.is_some()
-                || parent_room.is_some()
-            {
+            let linked = if task_id.is_some() || thread_room_id.is_some() || parent_room.is_some() {
                 Some(IncidentLinkedWork {
                     task_id: task_id.map(|t| ApiTaskId::new(t.get())),
-                    task_key: task.as_ref().map(opensecond_core::task::Task::key),
-                    task_title: task.as_ref().map(|t| t.title.clone()),
-                    task_status: task.as_ref().map(|t| t.status.as_str().to_owned()),
+                    task_key: None,
+                    task_title: None,
+                    task_status: None,
                     thread_room_id,
                     parent_room_id: parent_room.as_ref().map(|p| room_to_api(p.id)),
                     parent_room_name: parent_room.map(|p| p.name),

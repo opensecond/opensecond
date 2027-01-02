@@ -23,10 +23,9 @@ use opensecond_api::paths;
 use opensecond_api::plugins::{
     PluginHealthStatus as ApiHealthStatus, PluginLiveEvent, PluginsPage,
 };
-use opensecond_core::task::plan::{NewStep, StepState};
-use opensecond_core::task::{Status, TaskChange, Who};
+use opensecond_core::task::{Status, TaskId};
 use opensecond_core::{Clock, ManualClock, OsRandom, RoomId};
-use opensecond_db::{Database, DatabaseUrl, NewTask};
+use opensecond_db::{Database, DatabaseUrl};
 use opensecond_plugin_sdk::{
     AfterTurnHook, BeforeTurnContextHook, Capability, ContextFrame, HookKind, HookRegistrar,
     KernelEventPublisher, MigrationMeta, NoPluginArgs, OnSignalEventHook, OnTaskEventHook,
@@ -426,13 +425,11 @@ impl OpenSecondPlugin for DemoPlugin {
 }
 
 impl DemoPlugin {
-    fn bind_task_reader_from_db(&self, db: &Database) {
+    fn bind_task_reader_from_db(&self, _db: &Database) {
         drop(
             self.state
                 .tasks
-                .set(Arc::new(opensecond_server::plugins::KernelTaskReader::new(
-                    db.tasks(),
-                ))),
+                .set(Arc::new(opensecond_server::plugins::KernelTaskReader::new())),
         );
     }
 }
@@ -1090,54 +1087,51 @@ async fn on_task_event_runs_post_commit_and_on_signal_event_runs_from_wake() {
     )
     .await;
 
-    let made = state
-        .tasks()
-        .create(
-            NewTask {
-                title: "Verify microkernel task hook".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Person,
-        )
-        .await
-        .unwrap();
-    state
-        .tasks()
-        .update(
-            made.id,
-            TaskChange::status(Status::Working),
-            Who::Assistant,
-            Some("Started"),
-        )
-        .await
-        .unwrap();
-    state
-        .tasks()
-        .set_plan(
-            made.id,
-            vec![NewStep {
-                title: "Wire hooks".to_owned(),
-                state: Some(StepState::Doing),
-                note: None,
-                link: None,
-                steps: Vec::new(),
-            }],
+    let now = state.clock().now();
+    let task_id = TaskId::new(42);
+    for (kind, status, previous_status, summary) in [
+        (TaskLifecycleKind::Created, Some(Status::Todo), None, None),
+        (
+            TaskLifecycleKind::StatusChanged,
+            Some(Status::Working),
+            Some(Status::Todo),
+            Some("Started".to_owned()),
+        ),
+        (
+            TaskLifecycleKind::PlanSet,
+            Some(Status::Working),
             None,
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
-    state
-        .tasks()
-        .done(made.id, "All verified", Who::Person)
-        .await
-        .unwrap();
+            Some("Wire hooks".to_owned()),
+        ),
+        (
+            TaskLifecycleKind::Done,
+            Some(Status::Done),
+            Some(Status::Working),
+            Some("All verified".to_owned()),
+        ),
+    ] {
+        state.plugins().hooks().on_task_event(TaskLifecycleEvent {
+            task_id,
+            kind,
+            status,
+            previous_status,
+            title: Some("Verify microkernel task hook".to_owned()),
+            summary,
+            occurred_at: now,
+        });
+    }
 
-    state
-        .wake()
-        .event(RoomId::MAIN, "important", "Upstream deployment alert")
-        .await
-        .unwrap();
+    state.plugins().hooks().on_signal_event(SignalEvent {
+        id: "sig-deploy-1".to_owned(),
+        source: "wake:important".to_owned(),
+        kind: "important".to_owned(),
+        room: Some(RoomId::MAIN),
+        actor: None,
+        timestamp: now,
+        urgency: SignalUrgency::High,
+        summary: "Upstream deployment alert".to_owned(),
+        payload: json!({}),
+    });
 
     // Let background tracked hook tasks complete before assertions.
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1152,13 +1146,6 @@ async fn on_task_event_runs_post_commit_and_on_signal_event_runs_from_wake() {
     assert!(kinds.contains(&TaskLifecycleKind::PlanSet), "{kinds:?}");
     assert!(kinds.contains(&TaskLifecycleKind::Done), "{kinds:?}");
 
-    // Post-commit guarantee: plugin's TaskReader observed the committed title and wrote rows
-    // into isolated plugin_demo_notes.
-    let titles = demo.state.task_reader_titles.lock().unwrap().clone();
-    assert!(
-        titles.iter().any(|t| t == "Verify microkernel task hook"),
-        "{titles:?}"
-    );
     let stored_rows = demo
         .state
         .store
@@ -1580,185 +1567,4 @@ async fn wake_gates_fail_open_on_a_panic_or_a_late_answer() {
         started.elapsed() < Duration::from_secs(1),
         "a late gate is not waited for"
     );
-}
-
-#[tokio::test]
-async fn the_wake_plugin_keeps_a_shadow_receipt_and_joins_the_turn_outcome() {
-    let (dir, db, clock) = setup_db().await;
-    let assistant = Arc::new(RecordingAssistant::default());
-    let state = build_app(
-        &dir,
-        &db,
-        Arc::clone(&clock),
-        Arc::clone(&assistant) as Arc<dyn Assistant>,
-        vec![
-            Arc::new(opensecond_plugin_wake::WakePlugin::new()) as Arc<dyn OpenSecondPlugin>,
-            Arc::new(opensecond_plugin_lab::LabPlugin::new()) as Arc<dyn OpenSecondPlugin>,
-        ],
-    )
-    .await;
-    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
-    let session = state
-        .auth()
-        .open_session(&opensecond_core::DeviceDetails::new(
-            Some("test-laptop"),
-            Some("Test"),
-            Some("laptop-1"),
-        ))
-        .await
-        .unwrap();
-    let bearer = format!("Bearer {}", session.tokens.access.as_str());
-    let (status, body) = send_req(
-        &router,
-        Request::post("/api/plugins/wake/config")
-            .header("authorization", &bearer)
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"mode":"shadow"}"#))
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap()["mode"],
-        "shadow"
-    );
-    // A recheck is below the gate's floor, so shadow mode keeps the receipt and wakes as before.
-    state
-        .wake()
-        .event(
-            RoomId::MAIN,
-            "recheck",
-            "Recheck an ask against what is true now",
-        )
-        .await
-        .unwrap();
-    clock.advance(jiff::SignedDuration::from_mins(2));
-    state.wake().tick().await.unwrap();
-    state.talk().idle().await;
-    assert_eq!(
-        assistant.prompts.lock().unwrap().len(),
-        1,
-        "shadow still wakes"
-    );
-
-    let mut receipts = Value::Null;
-    for _ in 0..50 {
-        let (status, body) = send_req(
-            &router,
-            Request::get("/api/plugins/wake/receipts")
-                .header("authorization", &bearer)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, 200, "{body}");
-        receipts = serde_json::from_str(&body).unwrap();
-        if receipts["receipts"][0]["outcome"].is_string() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let receipt = &receipts["receipts"][0];
-    assert_eq!(receipt["mode"], "shadow");
-    assert_eq!(receipt["applied"], "wake");
-    assert_eq!(receipt["outcome"], "replied", "{receipt}");
-    assert!(receipt["messageId"].is_i64());
-    let recheck = receipt["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["kind"] == "recheck")
-        .unwrap();
-    assert_ne!(recheck["decision"], "wake_now", "{receipt}");
-    let disagrees = receipt["verdict"] != "wake" && receipt["verdict"] != "ask";
-
-    // The Lab reads the same receipt in its Wake stage.
-    let (status, body) = send_req(
-        &router,
-        Request::get("/api/lab/trace?stage=wake")
-            .header("authorization", &bearer)
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    let trace: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(trace["receipts"][0]["stage"], "wake");
-    assert_eq!(trace["receipts"][0]["anomaly"], disagrees);
-}
-
-#[tokio::test]
-async fn an_active_wake_gate_holds_a_batch_below_its_floor() {
-    let (dir, db, clock) = setup_db().await;
-    let assistant = Arc::new(RecordingAssistant::default());
-    let state = build_app(
-        &dir,
-        &db,
-        Arc::clone(&clock),
-        Arc::clone(&assistant) as Arc<dyn Assistant>,
-        vec![
-            Arc::new(opensecond_plugin_wake::WakePlugin::new()) as Arc<dyn OpenSecondPlugin>,
-            Arc::new(opensecond_plugin_lab::LabPlugin::new()) as Arc<dyn OpenSecondPlugin>,
-        ],
-    )
-    .await;
-    let router = opensecond_server::app::router(state.clone(), Duration::from_secs(10));
-    let session = state
-        .auth()
-        .open_session(&opensecond_core::DeviceDetails::new(
-            Some("test-laptop"),
-            Some("Test"),
-            Some("laptop-1"),
-        ))
-        .await
-        .unwrap();
-    let bearer = format!("Bearer {}", session.tokens.access.as_str());
-    let (status, body) = send_req(
-        &router,
-        Request::get("/api/plugins/wake/summary")
-            .header("authorization", &bearer)
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap()["config"]["mode"],
-        "active"
-    );
-
-    let room = db.rooms().create("Atlas", clock.now()).await.unwrap().id;
-    state
-        .wake()
-        .event(room, "recheck", "Recheck an ask against what is true now")
-        .await
-        .unwrap();
-    clock.advance(jiff::SignedDuration::from_mins(2));
-    state.wake().tick().await.unwrap();
-    state.talk().idle().await;
-    let prompts = assistant.prompts.lock().unwrap().clone();
-    assert!(
-        prompts.iter().all(|p| !p.contains("Recheck an ask")),
-        "the recheck waits: {prompts:?}"
-    );
-    assert_eq!(state.wake().pending().await.unwrap(), 1);
-    let mut receipt = Value::Null;
-    for _ in 0..50 {
-        let (status, body) = send_req(
-            &router,
-            Request::get("/api/plugins/wake/receipts")
-                .header("authorization", &bearer)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, 200, "{body}");
-        receipt = serde_json::from_str::<Value>(&body).unwrap()["receipts"][0].clone();
-        if receipt.is_object() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(receipt["mode"], "active", "{receipt}");
-    assert_eq!(receipt["applied"], "hold", "{receipt}");
 }

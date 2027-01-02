@@ -5,9 +5,9 @@ import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { RoomIsland } from "@/features/chat/RoomIsland.tsx";
 import { islandVisible, resetIslands } from "@/features/chat/roomIslandStore.ts";
 import { resetRoomSidebar, roomSidebarStore } from "@/features/chat/sidebar/roomSidebarStore.ts";
+import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { LiveAgentPill, formatRunningFor } from "./LiveAgentPill.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 afterEach(() => {
@@ -15,6 +15,7 @@ afterEach(() => {
   localStorage.clear();
   resetIslands();
   resetRoomSidebar();
+  resetTasksState();
 });
 
 function renderWith(ui: ReactNode, store = createWorkspaceStore({ demoMode: null })) {
@@ -27,47 +28,6 @@ function renderWith(ui: ReactNode, store = createWorkspaceStore({ demoMode: null
   );
   return store;
 }
-
-describe("Ambient live agent pill", () => {
-  it("shows what runs across rooms, jumps into a thread, and links to all activity", () => {
-    const store = renderWith(<LiveAgentPill />);
-
-    // Preview Mode runs one assistant task, and a device run that works on another task: that run shows once, as its task.
-    const pill = screen.getByTestId("live-agent-pill");
-    expect(pill).toHaveTextContent("2 working");
-    fireEvent.click(pill);
-    const popover = screen.getByTestId("live-work-popover");
-    expect(within(popover).getByTestId("live-work-task:301")).toHaveTextContent("Design System");
-    expect(within(popover).getByTestId("live-work-task:301")).toHaveTextContent("3/7");
-    expect(within(popover).getByTestId("live-work-task:301")).toHaveTextContent("Write component tests");
-    expect(within(popover).getByTestId("live-work-task:204")).toHaveTextContent("Verify SSE v3 authoritative turn handoff");
-    expect(within(popover).getByTestId("live-work-task:204")).toHaveTextContent("Testing quoting & message queue");
-    expect(within(popover).queryByTestId("live-work-session:r-demo01")).not.toBeInTheDocument();
-
-    fireEvent.click(within(popover).getByTestId("live-work-task:301"));
-    expect(roomSidebarStore.getState().open).toBe(true);
-    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("task:301");
-    expect(store.getState().route).toEqual({ kind: "room", roomId: 3 });
-
-    fireEvent.click(screen.getByTestId("live-agent-pill"));
-    fireEvent.click(screen.getByTestId("live-work-all-activity"));
-    expect(store.getState().route).toEqual({ kind: "settings", pane: "activity" });
-  });
-
-  it("is gone entirely when nothing runs", () => {
-    const idle = createWorkspaceStore({ demoMode: "idle" });
-    renderWith(<LiveAgentPill />, idle);
-    expect(screen.queryByTestId("live-agent-pill")).not.toBeInTheDocument();
-  });
-
-  it("says how long work has run in a few calm words", () => {
-    const now = Date.parse("2026-12-09T12:00:00Z");
-    expect(formatRunningFor("2026-12-09T11:59:40Z", now)).toBe("now");
-    expect(formatRunningFor("2026-12-09T11:46:00Z", now)).toBe("14m");
-    expect(formatRunningFor("2026-12-09T10:56:00Z", now)).toBe("1h 4m");
-    expect(formatRunningFor(null, now)).toBe("");
-  });
-});
 
 describe("Room-scoped agent work", () => {
   it("floats a compact island of live work only, opening into rows with their own Stop and Review", () => {
@@ -181,15 +141,9 @@ describe("Room-scoped agent work", () => {
     expect(islandVisible([], new Set())).toBe(false);
   });
 
-  it("shows a worker, a coding session on a task and your own session alike, each once, on the island and the pill", () => {
+  it("shows a worker, a coding session on a task and your own session alike, each once, on the island", () => {
     const store = createWorkspaceStore({ demoMode: "sessions" });
-    renderWith(
-      <>
-        <LiveAgentPill />
-        <RoomIsland roomId={3} roomName="Design System" />
-      </>,
-      store,
-    );
+    renderWith(<RoomIsland roomId={3} roomName="Design System" />, store);
     fireEvent.click(screen.getByTestId("room-island-pill"));
     const island = screen.getByTestId("room-island");
     // The worker's task, the task a coding session on the workstation runs (once, as its task), your own session.
@@ -199,18 +153,6 @@ describe("Room-scoped agent work", () => {
     expect(within(island).getByTestId("room-thread-r-demo02")).toHaveTextContent("Editing tokens.css · MacBook Pro");
     expect(within(island).queryByTestId("room-thread-r-demo03")).not.toBeInTheDocument();
     expect(within(island).getByTestId("room-thread-stop-r-demo02")).toBeInTheDocument();
-
-    // The sidebar's pill counts the same work: 301, 306 and your session here, and E-204's run elsewhere.
-    expect(screen.getByTestId("live-agent-pill")).toHaveTextContent("4 working");
-    fireEvent.click(screen.getByTestId("live-agent-pill"));
-    const popover = screen.getByTestId("live-work-popover");
-    expect(within(popover).getByTestId("live-work-task:306")).toHaveTextContent("Design System");
-    expect(within(popover).getByTestId("live-work-session:r-demo02")).toHaveTextContent("Design System");
-    expect(within(popover).queryByTestId("live-work-session:r-demo03")).not.toBeInTheDocument();
-    fireEvent.click(within(popover).getByTestId("live-work-session:r-demo02"));
-    expect(roomSidebarStore.getState().open).toBe(true);
-    expect(roomSidebarStore.getState().rooms[3]?.activeThreadId).toBe("session:r-demo02");
-    expect(store.getState().route).toEqual({ kind: "room", roomId: 3 });
   });
 
   it("draws nothing in a room with no agent threads", () => {
@@ -224,6 +166,6 @@ describe("Room-scoped agent work", () => {
     renderWith(<WorkspaceHeader isMac={false} />, store);
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
     fireEvent.click(screen.getByRole("menuitem", { name: /Run on device/ }));
-    expect(store.getState().taskLauncher).toEqual({ mode: "run" });
+    expect(tasksStateStore.getState().taskLauncher).toEqual({ mode: "run" });
   });
 });

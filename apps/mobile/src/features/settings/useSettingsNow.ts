@@ -2,6 +2,7 @@ import { accountConfig } from "@/config/account";
 import { savedLine } from "@/features/ember/credentials";
 import { customEmberName } from "@/features/ember/name";
 import { defaultLine } from "@/features/ember/picker";
+import { usePluginEnabled } from "@/plugins";
 import { usePrefs, useSession } from "@/state/hooks";
 import {
   useAgentProvider,
@@ -9,6 +10,7 @@ import {
   useEnvironments,
   useFacts,
   usePicker,
+  usePlugins,
   usePools,
   useProviderPreferences,
   useProviders,
@@ -28,8 +30,10 @@ export function useSettingsNow(): Now {
   const pools = usePools(signedIn);
   const picker = usePicker(1, signedIn);
   const preferences = useProviderPreferences(signedIn);
-  const facts = useFacts();
+  const memoryEnabled = usePluginEnabled("memory");
+  const facts = useFacts(memoryEnabled);
   const switches = useSwitches();
+  const plugins = usePlugins();
   const environments = useEnvironments();
   const { scheme } = useTheme();
   const cache = usePrefs((s) => s.themeCache);
@@ -50,6 +54,9 @@ export function useSettingsNow(): Now {
         : `${poolCount} failover ${poolCount === 1 ? "pool" : "pools"} · ${activePoolCount} active`;
   const providerCount = providers.data?.instances.length;
   const savedProvider = provider.data ? savedLine(provider.data) : undefined;
+  const builtinPlugins = (plugins.data?.plugins ?? []).filter((plugin) => (plugin.source ?? "builtin") === "builtin");
+  const pluginsTotal = plugins.data ? builtinPlugins.length : undefined;
+  const pluginsEnabled = plugins.data ? builtinPlugins.filter((plugin) => plugin.enabled).length : undefined;
   return {
     onDuty: state.data?.on ?? false,
     emberName: customEmberName(state.data),
@@ -70,6 +77,8 @@ export function useSettingsNow(): Now {
     failingTools: (switches.data?.mcp ?? []).filter((m) => m.on && m.state === "failed").map((m) => m.name),
     sourcesToFix: sources.filter((e) => e.state === "warn" || e.state === "down").map((e) => e.name),
     sourcesOn: sources.filter((e) => e.state === "ok").length,
+    pluginsEnabled,
+    pluginsTotal,
     hasAccount: accountConfig !== null,
     showAgents,
     agentsPlace,

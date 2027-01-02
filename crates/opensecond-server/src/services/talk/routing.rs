@@ -34,35 +34,6 @@ impl TalkService {
         mode: BusySendMode,
         mark_seen: bool,
     ) -> Result<Said, TalkError> {
-        if let Some(issues) = self.inner.issues.get() {
-            match issues.is_issues_room(room).await {
-                Ok(true) => {
-                    drop(slot);
-                    self.mark(&[said.id], None).await;
-                    self.push_chat_message(
-                        room,
-                        None,
-                        &said,
-                        resolved_quotes,
-                        stored_files,
-                        Vec::new(),
-                        None,
-                    )
-                    .await;
-                    if mark_seen {
-                        self.mark_seen_and_publish_room(room).await;
-                    }
-                    if let Err(error) = Box::pin(issues.handle_channel_message(room, &said)).await {
-                        tracing::warn!(%room, message = %said.id, %error, "# issues reply failed");
-                    }
-                    return Ok(Said::Posted(said));
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(%room, %error, "could not check # issues room");
-                }
-            }
-        }
         let mut routed = self.route(room, &said).await;
         if !routed.own_answers {
             drop(slot);
@@ -137,11 +108,21 @@ impl TalkService {
         own
     }
 
+    fn is_agents_routing_enabled(&self) -> bool {
+        self.inner
+            .decorators
+            .get()
+            .is_none_or(|registry| registry.is_plugin_enabled("agents"))
+    }
+
     pub(super) async fn route(
         &self,
         room: RoomId,
         said: &Message,
     ) -> crate::services::agent_turns::Routed {
+        if !self.is_agents_routing_enabled() {
+            return crate::services::agent_turns::Routed::own_only();
+        }
         let Some(turns) = self.inner.agent_turns.get() else {
             return crate::services::agent_turns::Routed::own_only();
         };
@@ -240,7 +221,7 @@ impl TalkService {
         turns: &crate::services::agent_turns::AgentTurns,
         start: &crate::services::agent_turns::LaneStart,
         run_plugin_context: bool,
-    ) -> (Turn, bool) {
+    ) -> (Turn, bool, Vec<opensecond_api::chat::MemoryAttribution>) {
         let room = start.room;
         let scope_snapshot = turns.scopes().snapshot().await.ok().map(Arc::new);
         let prompt = self
@@ -249,7 +230,7 @@ impl TalkService {
         let is_guest = scope_snapshot
             .as_deref()
             .is_none_or(|snap| snap.agent_is_guest_in(room, &start.agent));
-        let prompt = if run_plugin_context && !is_guest {
+        let (prompt, attributions) = if run_plugin_context && !is_guest {
             let input = self
                 .turn_context_input_with_scope(
                     room,
@@ -265,7 +246,7 @@ impl TalkService {
             self.with_plugin_context_input(&input, prompt, space_memory)
                 .await
         } else {
-            prompt
+            (prompt, Vec::new())
         };
         let (space_id, thread_id, fence_token) = self.execution_scope_for(room).await;
         let lane_identity = ExecutionTokenRegistry::chat_identity(
@@ -304,7 +285,7 @@ impl TalkService {
             lane: start.lane.clone(),
             scope_snapshot,
         };
-        (turn, is_guest)
+        (turn, is_guest, attributions)
     }
 
     async fn lane_turn(
@@ -318,7 +299,7 @@ impl TalkService {
             return;
         };
         let room = start.room;
-        let (turn, is_guest) = self
+        let (turn, is_guest, attributions) = self
             .build_lane_turn(&turns, &start, run_plugin_context)
             .await;
         let _cancel_guard =
@@ -342,7 +323,7 @@ impl TalkService {
             .spawn(async move { assistant.respond(turn, sink).await })
             .await;
         let (outcome, replied, reply_meta) = self
-            .settle_lane_answer(&turns, &start, lane_turn, answered)
+            .settle_lane_answer(&turns, &start, lane_turn, &attributions, answered)
             .await;
         let reason = match outcome {
             TurnOutcome::Replied => TurnEndReason::Replied,
@@ -369,6 +350,7 @@ impl TalkService {
         turns: &crate::services::agent_turns::AgentTurns,
         start: &crate::services::agent_turns::LaneStart,
         lane_turn: u64,
+        attributions: &[opensecond_api::chat::MemoryAttribution],
         answered: Result<
             Result<Option<String>, super::types::AssistantError>,
             tokio::task::JoinError,
@@ -386,7 +368,7 @@ impl TalkService {
                     && !opensecond_core::agents::turn_taking::is_no_reply(&text) =>
             {
                 match self
-                    .commit_lane_reply(turns, start, lane_turn, text.trim())
+                    .commit_lane_reply(turns, start, lane_turn, text.trim(), attributions)
                     .await
                 {
                     Ok(reply) => (
@@ -489,6 +471,7 @@ impl TalkService {
         start: &crate::services::agent_turns::LaneStart,
         lane_turn: u64,
         text: &str,
+        attributions: &[opensecond_api::chat::MemoryAttribution],
     ) -> Result<MessageId, TalkError> {
         let room = start.room;
         let masked = opensecond_core::guard::key_mask::mask(text, &[], None);
@@ -508,11 +491,31 @@ impl TalkService {
                 self.inner.clock.now(),
             )
             .await?;
+        if !attributions.is_empty()
+            && let Ok(json) = serde_json::to_string(attributions)
+            && let Err(error) = self
+                .inner
+                .messages
+                .set_recalled_from(reply.id, Some(&json))
+                .await
+        {
+            tracing::warn!(%room, id = %reply.id, %error, "failed to persist lane memory attributions");
+        }
         turns
             .record_hop(reply.id, &start.agent, start.reply_hop)
             .await?;
-        self.push_chat_message(room, Some(lane_turn), &reply, &[], &[], Vec::new(), None)
-            .await;
+        self.push_committed_reply_message(
+            room,
+            Some(lane_turn),
+            &reply,
+            &[],
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            attributions.to_vec(),
+        )
+        .await;
         let mut routed = self.route(room, &reply).await;
         if routed.own_answers {
             let own_slice = routed.own_slice.take();
@@ -600,6 +603,9 @@ impl TalkService {
         trigger: MessageId,
         outcome: opensecond_agent_turn::TurnOutcome,
     ) {
+        if !self.is_agents_routing_enabled() {
+            return;
+        }
         let Some(turns) = self.inner.agent_turns.get() else {
             return;
         };
@@ -609,6 +615,9 @@ impl TalkService {
     }
 
     pub(super) fn route_own_reply(&self, room: RoomId, trigger: MessageId, reply: MessageId) {
+        if !self.is_agents_routing_enabled() {
+            return;
+        }
         let Some(turns) = self.inner.agent_turns.get().cloned() else {
             return;
         };
@@ -644,6 +653,9 @@ impl TalkService {
         start: &Start,
         scope_snapshot: Option<&crate::services::scopes::ScopeSnapshot>,
     ) -> (String, bool) {
+        if !self.is_agents_routing_enabled() {
+            return (start.prompt.clone(), false);
+        }
         let Some(turns) = self.inner.agent_turns.get() else {
             return (start.prompt.clone(), false);
         };

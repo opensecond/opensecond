@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use jiff::Timestamp;
 use opensecond_core::agents::AgentId;
-use opensecond_core::room::Room;
+use opensecond_core::delegation::{DelegationState, RollupPolicy};
+use opensecond_core::room::{Room, RoomThreadMeta};
 use opensecond_core::scope::ScopeLifetime;
-use opensecond_core::task::{ProjectId, TaskId};
+use opensecond_core::task::{Owner, ProjectId, TaskId, ThreadAssignee};
 use opensecond_core::tree::{RoomTree, TreeNode, TreeRefusal};
 use opensecond_core::{MessageId, RoomId, SpaceId};
 use sea_orm::sea_query::Expr;
@@ -16,8 +17,8 @@ use sea_orm::{
 };
 
 use crate::entity::{
-    call, configured_agent, failover_event, family_room, live_activity, message, prefix_ledger,
-    room, setting, space, wa_chat, wa_sent,
+    approval_request, configured_agent, failover_event, live_activity, message, prefix_ledger,
+    room, room_thread, scope_agent, setting, space,
 };
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
@@ -98,6 +99,21 @@ impl From<DbErr> for RoomStoreError {
     fn from(error: DbErr) -> Self {
         Self::Db(DbError::Query(error))
     }
+}
+
+/// Parameters for creating a task-free Core bounded thread room (`kind = "bounded"`, `task = None`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewBoundedThread {
+    /// The parent channel or parent bounded thread.
+    pub parent: RoomId,
+    /// The message in `parent` this thread branched from, if anchored.
+    pub anchor: Option<MessageId>,
+    /// The thread's display title.
+    pub name: String,
+    /// Explicit DRI assignee (`human` or `agent`; defaults to `Agent(Main)`).
+    pub assignee: ThreadAssignee,
+    /// Optional explicit root bounded thread id (defaults to the newly created room id).
+    pub root_thread_id: Option<RoomId>,
 }
 
 /// Parameters for creating a task thread room.
@@ -202,14 +218,18 @@ impl RoomStore {
             .collect()
     }
 
-    /// Every task thread room, oldest first.
+    /// Every bounded thread room (`kind = 'bounded'`), oldest first.
     ///
     /// # Errors
     ///
     /// [`DbError::Query`], or [`DbError::InstantOutOfRange`] for a corrupt row.
     pub async fn threads(&self) -> Result<Vec<Room>, DbError> {
         room::Entity::find()
-            .filter(room::Column::Task.is_not_null())
+            .filter(
+                Condition::any()
+                    .add(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
+                    .add(room::Column::Task.is_not_null()),
+            )
             .order_by_asc(room::Column::Id)
             .all(&self.read_conn)
             .await?
@@ -218,7 +238,7 @@ impl RoomStore {
             .collect()
     }
 
-    /// Room ids of unarchived task threads, newest room creation first.
+    /// Room ids of unarchived bounded threads, newest room creation first.
     ///
     /// # Errors
     ///
@@ -232,7 +252,7 @@ impl RoomStore {
             .collect())
     }
 
-    /// `(room_id, created_at_ms)` pairs of unarchived task threads, newest room creation first.
+    /// `(room_id, created_at_ms)` pairs of unarchived bounded threads, newest room creation first.
     ///
     /// # Errors
     ///
@@ -240,7 +260,7 @@ impl RoomStore {
     pub async fn open_thread_rooms(&self) -> Result<Vec<(RoomId, i64)>, DbError> {
         let sql = "SELECT id, created_at \
                    FROM rooms \
-                   WHERE task IS NOT NULL \
+                   WHERE (kind = 'bounded' OR task IS NOT NULL) \
                      AND archived_at IS NULL \
                    ORDER BY created_at DESC, id DESC";
         let rows = self
@@ -296,7 +316,7 @@ impl RoomStore {
         Ok(out)
     }
 
-    /// Task thread rooms anchored to any of `messages`, oldest first.
+    /// Bounded thread rooms anchored to any of `messages`, oldest first.
     ///
     /// # Errors
     ///
@@ -307,7 +327,11 @@ impl RoomStore {
         }
         room::Entity::find()
             .filter(room::Column::Anchor.is_in(messages.iter().map(|id| id.get())))
-            .filter(room::Column::Task.is_not_null())
+            .filter(
+                Condition::any()
+                    .add(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
+                    .add(room::Column::Task.is_not_null()),
+            )
             .order_by_asc(room::Column::Id)
             .all(&self.read_conn)
             .await?
@@ -396,8 +420,8 @@ impl RoomStore {
         Ok(stats)
     }
 
-    /// Reply count, unread assistant replies, and latest activity timestamp across every task
-    /// thread room (`rooms.task IS NOT NULL`) in a single SQL aggregate query.
+    /// Reply count, unread assistant replies, and latest activity timestamp across every bounded
+    /// thread room (`rooms.kind = 'bounded'`) in a single SQL aggregate query.
     ///
     /// # Errors
     ///
@@ -418,7 +442,7 @@ impl RoomStore {
                         ) AS last_at \
                  FROM rooms r \
                  JOIN messages m ON m.room_id = r.id \
-                 WHERE r.task IS NOT NULL \
+                 WHERE (r.kind = 'bounded' OR r.task IS NOT NULL) \
                    AND (m.event_kind IS NULL OR m.event_kind != 'trace') \
                  GROUP BY r.id",
             ))
@@ -738,6 +762,107 @@ impl RoomStore {
         Ok(from_row(updated)?)
     }
 
+    /// Returns the room's sticky `active_speaker_agent_id` for follow-up turns, if set.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn active_speaker(&self, id: RoomId) -> Result<Option<String>, DbError> {
+        let row = room::Entity::find_by_id(id.get())
+            .select_only()
+            .column(room::Column::ActiveSpeakerAgentId)
+            .into_tuple::<Option<String>>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row.flatten())
+    }
+
+    /// Returns whether a durable device handover is pending for `id`, along with its optional note.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn handover(&self, id: RoomId) -> Result<(bool, Option<String>), DbError> {
+        let row = room::Entity::find_by_id(id.get())
+            .select_only()
+            .column(room::Column::HandoverPending)
+            .column(room::Column::HandoverNote)
+            .into_tuple::<(bool, Option<String>)>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row.unwrap_or((false, None)))
+    }
+
+    /// Sets or clears a room's sticky `active_speaker_agent_id` for follow-up turns.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] or [`RoomStoreError::Db`].
+    pub async fn set_active_speaker(
+        &self,
+        id: RoomId,
+        agent_id: Option<&str>,
+    ) -> Result<Room, RoomStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let space_id = SpaceId::new(row.space_id);
+        let mut active = row.into_active_model();
+        active.active_speaker_agent_id = Set(agent_id.map(str::to_owned));
+        let updated = active.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                id.get().to_string(),
+                Some(id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(from_row(updated)?)
+    }
+
+    /// Sets or clears a room's durable device handover flag and optional note.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::NotFound`] or [`RoomStoreError::Db`].
+    pub async fn set_handover(
+        &self,
+        id: RoomId,
+        pending: bool,
+        note: Option<&str>,
+    ) -> Result<Room, RoomStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
+            return Err(RoomStoreError::NotFound(id));
+        };
+        let space_id = SpaceId::new(row.space_id);
+        let mut active = row.into_active_model();
+        active.handover_pending = Set(pending);
+        active.handover_note = Set(note.map(str::to_owned));
+        let updated = active.update(&txn).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                id.get().to_string(),
+                Some(id),
+                Some(space_id),
+                opensecond_core::sync::SyncOp::Upsert,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(from_row(updated)?)
+    }
+
     /// Counts non-archived bounded child Threads directly nested under `parent`.
     ///
     /// # Errors
@@ -997,29 +1122,13 @@ impl RoomStore {
             .exec(&txn)
             .await?;
 
-        // Clear non-FK room references on messaging and failover logs.
-        wa_chat::Entity::update_many()
-            .col_expr(wa_chat::Column::Room, Expr::value(Option::<i64>::None))
-            .filter(wa_chat::Column::Room.is_in(removed_ids.clone()))
-            .exec(&txn)
-            .await?;
-        wa_sent::Entity::update_many()
-            .col_expr(wa_sent::Column::Room, Expr::value(Option::<i64>::None))
-            .filter(wa_sent::Column::Room.is_in(removed_ids.clone()))
-            .exec(&txn)
-            .await?;
+        // Clear non-FK room references on failover logs.
         failover_event::Entity::update_many()
             .col_expr(
                 failover_event::Column::RoomId,
                 Expr::value(Option::<i64>::None),
             )
             .filter(failover_event::Column::RoomId.is_in(removed_ids.clone()))
-            .exec(&txn)
-            .await?;
-
-        // Remove call rows linked to deleted rooms (call_lines and call_hints cascade via FK).
-        call::Entity::delete_many()
-            .filter(call::Column::RoomId.is_in(removed_ids.clone()))
             .exec(&txn)
             .await?;
 
@@ -1170,6 +1279,615 @@ impl RoomStore {
         txn.commit().await?;
         Ok(room)
     }
+
+    /// Creates a task-free Core bounded thread room (`kind = 'bounded'`, `task = NULL`) together
+    /// with its 1:1 `room_threads` metadata row in one `BEGIN IMMEDIATE` transaction.
+    ///
+    /// # Errors
+    ///
+    /// [`RoomStoreError::Tree`] when parent/anchor/depth invariants fail, or
+    /// [`RoomStoreError::Db`] on SQLite failures.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "creates bounded room, room_threads metadata, scope_agents, and sync change in one txn"
+    )]
+    pub async fn create_bounded_thread(
+        &self,
+        new: NewBoundedThread,
+        now: Timestamp,
+    ) -> Result<Room, RoomStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(parent_row) = room::Entity::find_by_id(new.parent.get()).one(&txn).await? else {
+            return Err(TreeRefusal::MissingParent(new.parent).into());
+        };
+        if let Some(anchor) = new.anchor {
+            let Some(msg) = message::Entity::find_by_id(anchor.get()).one(&txn).await? else {
+                return Err(TreeRefusal::MissingAnchor(anchor).into());
+            };
+            if msg.room_id != new.parent.get() {
+                return Err(TreeRefusal::AnchorRoomMismatch {
+                    anchor,
+                    expected: new.parent,
+                    actual: RoomId::new(msg.room_id),
+                }
+                .into());
+            }
+        }
+        let tree = load_tree(&txn).await?;
+        tree.validate_new_bounded_thread(new.parent)?;
+
+        let ts = millis(now);
+        let inserted = room::ActiveModel {
+            name: Set(new.name.trim().to_owned()),
+            created_at: Set(ts),
+            project_id: Set(parent_row.project_id),
+            parent: Set(Some(new.parent.get())),
+            task: Set(None),
+            anchor: Set(new.anchor.map(MessageId::get)),
+            archived_at: Set(None),
+            space_id: Set(parent_row.space_id),
+            visibility: Set(parent_row.visibility.clone()),
+            kind: Set(ScopeLifetime::Bounded.as_str().to_owned()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+        let room_id = RoomId::new(inserted.id);
+
+        let assignee_agent_id = match &new.assignee {
+            ThreadAssignee::Human => None,
+            ThreadAssignee::Agent(id) => {
+                let exists = configured_agent::Entity::find_by_id(id.as_str())
+                    .one(&txn)
+                    .await?
+                    .is_some();
+                exists.then(|| id.as_str().to_owned())
+            }
+        };
+        let root_thread_id = new.root_thread_id.map_or(inserted.id, RoomId::get);
+        room_thread::ActiveModel {
+            room_id: Set(inserted.id),
+            assignee_kind: Set(new.assignee.kind_str().to_owned()),
+            assignee_agent_id: Set(assignee_agent_id),
+            fence_token: Set(1),
+            settled_at: Set(None),
+            delegated_by_agent_id: Set(None),
+            root_thread_id: Set(Some(root_thread_id)),
+            delegation_depth: Set(0),
+            delegation_state: Set(None),
+            fanout_group_id: Set(None),
+            rollup_policy: Set(RollupPolicy::OnAllSiblingsTerminal.as_str().to_owned()),
+            child_rollup_notified_at: Set(None),
+            budget_allocated_cents: Set(None),
+            budget_spent_cents: Set(0),
+            updated_at: Set(ts),
+        }
+        .insert(&txn)
+        .await?;
+
+        if let ThreadAssignee::Agent(agent_id) = &new.assignee
+            && !agent_id.is_main()
+        {
+            let existing =
+                scope_agent::Entity::find_by_id((inserted.id, agent_id.as_str().to_owned()))
+                    .one(&txn)
+                    .await?;
+            if existing.is_none() {
+                scope_agent::ActiveModel {
+                    scope_id: Set(inserted.id),
+                    agent: Set(agent_id.as_str().to_owned()),
+                    mode: Set(opensecond_core::scope::AgentMode::Mention
+                        .as_str()
+                        .to_owned()),
+                    lane_policy: Set(opensecond_core::scope::LanePolicy::PerChannel
+                        .as_str()
+                        .to_owned()),
+                    role: Set(opensecond_core::scope::ScopeRole::Member
+                        .as_str()
+                        .to_owned()),
+                    added_at: Set(ts),
+                    added_by: Set(Some("owner".to_owned())),
+                    share_past_messages: Set(true),
+                    history_cutoff_message_id: Set(None),
+                }
+                .insert(&txn)
+                .await?;
+            }
+        }
+
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Room,
+                inserted.id.to_string(),
+                Some(room_id),
+                Some(SpaceId::new(inserted.space_id)),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Thread,
+                inserted.id.to_string(),
+                Some(room_id),
+                Some(SpaceId::new(inserted.space_id)),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(from_row(inserted)?)
+    }
+
+    /// Returns whether `room` is a bounded thread (`rooms.kind == "bounded"` or legacy `task` set).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn is_bounded(&self, id: RoomId) -> Result<bool, DbError> {
+        let row = room::Entity::find_by_id(id.get())
+            .select_only()
+            .columns([room::Column::Kind, room::Column::Task])
+            .into_tuple::<(String, Option<i64>)>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row
+            .is_some_and(|(kind, task)| kind == ScopeLifetime::Bounded.as_str() || task.is_some()))
+    }
+
+    /// Reads Core bounded-thread metadata (`room_threads`) for `room`, if present.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn thread_meta(&self, id: RoomId) -> Result<Option<RoomThreadMeta>, DbError> {
+        room_thread::Entity::find_by_id(id.get())
+            .one(&self.read_conn)
+            .await?
+            .map(thread_meta_from_row)
+            .transpose()
+    }
+
+    /// Batch-reads Core bounded-thread metadata (`room_threads`) for `ids`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn thread_metas(
+        &self,
+        ids: &[RoomId],
+    ) -> Result<BTreeMap<RoomId, RoomThreadMeta>, DbError> {
+        let mut out = BTreeMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        for chunk in ids.chunks(500) {
+            let rows = room_thread::Entity::find()
+                .filter(room_thread::Column::RoomId.is_in(chunk.iter().map(|r| r.get())))
+                .all(&self.read_conn)
+                .await?;
+            for row in rows {
+                let meta = thread_meta_from_row(row)?;
+                out.insert(meta.room_id, meta);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads all Core bounded-thread metadata rows (`room_threads`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn all_thread_metas(&self) -> Result<BTreeMap<RoomId, RoomThreadMeta>, DbError> {
+        let rows = room_thread::Entity::find().all(&self.read_conn).await?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let meta = thread_meta_from_row(row)?;
+            out.insert(meta.room_id, meta);
+        }
+        Ok(out)
+    }
+
+    /// Reads the authoritative Core monotonic `fence_token` for bounded thread `room`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn fence_token_of(&self, id: RoomId) -> Result<Option<u64>, DbError> {
+        let row = room_thread::Entity::find_by_id(id.get())
+            .select_only()
+            .column(room_thread::Column::FenceToken)
+            .into_tuple::<i64>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row.and_then(|v| u64::try_from(v).ok()))
+    }
+
+    /// Atomically increments `room_threads.fence_token` and returns the new fence value.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn bump_fence_token(&self, id: RoomId) -> Result<Option<u64>, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let row = txn
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                "UPDATE room_threads SET fence_token = fence_token + 1 WHERE room_id = ? RETURNING fence_token",
+                vec![id.get().into()],
+            ))
+            .await?;
+        let next = row
+            .map(|r| r.try_get_by_index::<i64>(0))
+            .transpose()?
+            .and_then(|v| u64::try_from(v).ok());
+        txn.commit().await?;
+        Ok(next)
+    }
+
+    /// Reads the explicit [`ThreadAssignee`] for bounded thread `room` from `room_threads`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn assignee_of_room(&self, id: RoomId) -> Result<Option<ThreadAssignee>, DbError> {
+        let Some(row) = room_thread::Entity::find_by_id(id.get())
+            .select_only()
+            .columns([
+                room_thread::Column::AssigneeKind,
+                room_thread::Column::AssigneeAgentId,
+            ])
+            .into_tuple::<(String, Option<String>)>()
+            .one(&self.read_conn)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let fallback_owner = if row.0 == "human" {
+            Owner::Person
+        } else {
+            Owner::Assistant
+        };
+        let parsed =
+            ThreadAssignee::parse(&row.0, row.1.as_deref(), fallback_owner).map_err(|_| {
+                DbError::CorruptValue {
+                    column: "room_threads.assignee_agent_id",
+                    value: row.1.unwrap_or_default(),
+                }
+            })?;
+        Ok(Some(parsed))
+    }
+
+    /// Lists up to `limit` bounded thread room ids currently assigned to `agent_id`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn bounded_rooms_for_assignee(
+        &self,
+        agent_id: &AgentId,
+        limit: u64,
+    ) -> Result<Vec<RoomId>, DbError> {
+        let rows: Vec<i64> = room_thread::Entity::find()
+            .select_only()
+            .column(room_thread::Column::RoomId)
+            .filter(room_thread::Column::AssigneeAgentId.eq(agent_id.as_str()))
+            .order_by_desc(room_thread::Column::UpdatedAt)
+            .limit(limit)
+            .into_tuple()
+            .all(&self.read_conn)
+            .await?;
+        Ok(rows.into_iter().map(RoomId::new).collect())
+    }
+
+    /// Sets or clears `room_threads.settled_at` and optional `delegation_state` for bounded thread
+    /// `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn set_thread_state(
+        &self,
+        id: RoomId,
+        settled_at: Option<Timestamp>,
+        delegation_state: Option<DelegationState>,
+        now: Timestamp,
+    ) -> Result<bool, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let ts = millis(now);
+        let updated = room_thread::Entity::update_many()
+            .col_expr(
+                room_thread::Column::SettledAt,
+                Expr::value(settled_at.map(millis)),
+            )
+            .col_expr(
+                room_thread::Column::DelegationState,
+                Expr::value(delegation_state.map(|s| s.as_str().to_owned())),
+            )
+            .col_expr(room_thread::Column::UpdatedAt, Expr::value(ts))
+            .filter(room_thread::Column::RoomId.eq(id.get()))
+            .exec(&txn)
+            .await?;
+        if updated.rows_affected > 0 {
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, id).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Thread,
+                    id.get().to_string(),
+                    Some(id),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    now,
+                ),
+            )
+            .await?;
+        }
+        txn.commit().await?;
+        Ok(updated.rows_affected > 0)
+    }
+
+    /// Sets or clears `room_threads.settled_at` for bounded thread `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub async fn set_settled_at(
+        &self,
+        id: RoomId,
+        settled_at: Option<Timestamp>,
+        now: Timestamp,
+    ) -> Result<bool, DbError> {
+        self.set_thread_state(id, settled_at, None, now).await
+    }
+
+    /// Atomically reassigns Core bounded thread `id` to `assignee`, bumps `fence_token` on
+    /// `room_threads`, withdraws open `approval_requests` bound to `(id, old_fence)`, ensures
+    /// `scope_agents` membership, and returns
+    /// `(previous_agent_id, old_fence, new_fence, withdrawn_approvals)`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "thread reassignment, fence bump, approval withdrawal, and scope membership run in one txn"
+    )]
+    pub async fn assign_bounded_thread(
+        &self,
+        id: RoomId,
+        assignee: &ThreadAssignee,
+        now: Timestamp,
+    ) -> Result<Option<(Option<AgentId>, u64, u64, u64)>, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let ts = millis(now);
+        let rt_row = if let Some(row) = room_thread::Entity::find_by_id(id.get()).one(&txn).await? {
+            row
+        } else {
+            let Some(room_row) = room::Entity::find_by_id(id.get()).one(&txn).await? else {
+                return Ok(None);
+            };
+            if room_row.kind != ScopeLifetime::Bounded.as_str() && room_row.task.is_none() {
+                return Ok(None);
+            }
+            room_thread::ActiveModel {
+                room_id: Set(id.get()),
+                assignee_kind: Set("agent".to_owned()),
+                assignee_agent_id: Set(None),
+                fence_token: Set(1),
+                settled_at: Set(None),
+                delegated_by_agent_id: Set(None),
+                root_thread_id: Set(Some(id.get())),
+                delegation_depth: Set(0),
+                delegation_state: Set(None),
+                fanout_group_id: Set(None),
+                rollup_policy: Set(RollupPolicy::OnAllSiblingsTerminal.as_str().to_owned()),
+                child_rollup_notified_at: Set(None),
+                budget_allocated_cents: Set(None),
+                budget_spent_cents: Set(0),
+                updated_at: Set(ts),
+            }
+            .insert(&txn)
+            .await?
+        };
+
+        let previous = rt_row
+            .assignee_agent_id
+            .as_deref()
+            .and_then(|aid| AgentId::parse(aid).ok());
+        let old_fence = u64::try_from(rt_row.fence_token).unwrap_or(1);
+        let new_fence_i64 = rt_row.fence_token.saturating_add(1);
+        let new_fence = u64::try_from(new_fence_i64).unwrap_or(old_fence.saturating_add(1));
+
+        let next_agent_id = match assignee {
+            ThreadAssignee::Human => None,
+            ThreadAssignee::Agent(aid) => {
+                let exists = configured_agent::Entity::find_by_id(aid.as_str())
+                    .one(&txn)
+                    .await?
+                    .is_some();
+                exists.then(|| aid.as_str().to_owned())
+            }
+        };
+
+        let mut active = rt_row.into_active_model();
+        active.assignee_kind = Set(assignee.kind_str().to_owned());
+        active.assignee_agent_id = Set(next_agent_id);
+        active.fence_token = Set(new_fence_i64);
+        active.updated_at = Set(ts);
+        active.update(&txn).await?;
+
+        // Atomically withdraw open approvals bound to (thread_id, old_fence).
+        let withdrawn = approval_request::Entity::update_many()
+            .col_expr(approval_request::Column::State, Expr::value("withdrawn"))
+            .col_expr(
+                approval_request::Column::StateReason,
+                Expr::value("thread_reassigned_or_canceled"),
+            )
+            .col_expr(approval_request::Column::ClosedAt, Expr::value(ts))
+            .filter(approval_request::Column::ThreadId.eq(id.get()))
+            .filter(
+                approval_request::Column::FenceToken
+                    .eq(i64::try_from(old_fence).unwrap_or(i64::MAX)),
+            )
+            .filter(approval_request::Column::State.is_in(["pending", "approved"]))
+            .exec(&txn)
+            .await?;
+
+        // Ensure an assigned Agent appears in scope_agents (INSERT OR IGNORE).
+        if let ThreadAssignee::Agent(agent_id) = assignee {
+            let existing =
+                scope_agent::Entity::find_by_id((id.get(), agent_id.as_str().to_owned()))
+                    .one(&txn)
+                    .await?;
+            if existing.is_none() {
+                scope_agent::ActiveModel {
+                    scope_id: Set(id.get()),
+                    agent: Set(agent_id.as_str().to_owned()),
+                    mode: Set(opensecond_core::scope::AgentMode::Mention
+                        .as_str()
+                        .to_owned()),
+                    lane_policy: Set(opensecond_core::scope::LanePolicy::PerChannel
+                        .as_str()
+                        .to_owned()),
+                    role: Set(opensecond_core::scope::ScopeRole::Member
+                        .as_str()
+                        .to_owned()),
+                    added_at: Set(ts),
+                    added_by: Set(Some("owner".to_owned())),
+                    share_past_messages: Set(true),
+                    history_cutoff_message_id: Set(None),
+                }
+                .insert(&txn)
+                .await?;
+            }
+        }
+
+        let space_id = crate::sync_changes::room_space_in_tx(&txn, id).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Thread,
+                id.get().to_string(),
+                Some(id),
+                space_id,
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+
+        txn.commit().await?;
+        Ok(Some((
+            previous,
+            old_fence,
+            new_fence,
+            withdrawn.rows_affected,
+        )))
+    }
+}
+
+pub(crate) fn thread_meta_from_row(row: room_thread::Model) -> Result<RoomThreadMeta, DbError> {
+    let fallback_owner = if row.assignee_kind == "human" {
+        Owner::Person
+    } else {
+        Owner::Assistant
+    };
+    let assignee = ThreadAssignee::parse(
+        &row.assignee_kind,
+        row.assignee_agent_id.as_deref(),
+        fallback_owner,
+    )
+    .map_err(|_| DbError::CorruptValue {
+        column: "room_threads.assignee_agent_id",
+        value: row.assignee_agent_id.clone().unwrap_or_default(),
+    })?;
+    Ok(RoomThreadMeta {
+        room_id: RoomId::new(row.room_id),
+        assignee,
+        fence_token: u64::try_from(row.fence_token).unwrap_or(1).max(1),
+        settled_at: row.settled_at.map(instant).transpose()?,
+        delegated_by_agent_id: row
+            .delegated_by_agent_id
+            .as_deref()
+            .and_then(|s| AgentId::parse(s).ok()),
+        root_thread_id: row.root_thread_id.map(RoomId::new),
+        delegation_depth: u8::try_from(row.delegation_depth).unwrap_or(0),
+        delegation_state: row
+            .delegation_state
+            .as_deref()
+            .and_then(DelegationState::parse),
+        fanout_group_id: row.fanout_group_id,
+        rollup_policy: RollupPolicy::parse(&row.rollup_policy)
+            .unwrap_or(RollupPolicy::OnAllSiblingsTerminal),
+        child_rollup_notified_at: row.child_rollup_notified_at.map(instant).transpose()?,
+        budget_allocated_cents: row
+            .budget_allocated_cents
+            .and_then(|v| u64::try_from(v).ok()),
+        budget_spent_cents: u64::try_from(row.budget_spent_cents).unwrap_or(0),
+        updated_at: instant(row.updated_at)?,
+    })
+}
+
+pub(crate) async fn ensure_room_thread_in_tx<C: ConnectionTrait>(
+    conn: &C,
+    room_id: RoomId,
+    assignee: &ThreadAssignee,
+    fence_token: i64,
+    root_thread_id: Option<RoomId>,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let ts = millis(now);
+    let agent_id = match assignee {
+        ThreadAssignee::Human => None,
+        ThreadAssignee::Agent(id) => {
+            let exists = configured_agent::Entity::find_by_id(id.as_str())
+                .one(conn)
+                .await?
+                .is_some();
+            exists.then(|| id.as_str().to_owned())
+        }
+    };
+    if let Some(existing) = room_thread::Entity::find_by_id(room_id.get())
+        .one(conn)
+        .await?
+    {
+        let mut active = existing.into_active_model();
+        active.assignee_kind = Set(assignee.kind_str().to_owned());
+        active.assignee_agent_id = Set(agent_id);
+        active.fence_token = Set(fence_token.max(1));
+        if let Some(root) = root_thread_id {
+            active.root_thread_id = Set(Some(root.get()));
+        }
+        active.updated_at = Set(ts);
+        active.update(conn).await?;
+    } else {
+        room_thread::ActiveModel {
+            room_id: Set(room_id.get()),
+            assignee_kind: Set(assignee.kind_str().to_owned()),
+            assignee_agent_id: Set(agent_id),
+            fence_token: Set(fence_token.max(1)),
+            settled_at: Set(None),
+            delegated_by_agent_id: Set(None),
+            root_thread_id: Set(Some(root_thread_id.map_or(room_id.get(), RoomId::get))),
+            delegation_depth: Set(0),
+            delegation_state: Set(None),
+            fanout_group_id: Set(None),
+            rollup_policy: Set(RollupPolicy::OnAllSiblingsTerminal.as_str().to_owned()),
+            child_rollup_notified_at: Set(None),
+            budget_allocated_cents: Set(None),
+            budget_spent_cents: Set(0),
+            updated_at: Set(ts),
+        }
+        .insert(conn)
+        .await?;
+    }
+    Ok(())
 }
 
 const fn room_id_val(id: i64) -> i64 {
@@ -1214,13 +1932,6 @@ pub(crate) async fn insert_thread<C: ConnectionTrait>(
     let Some(parent_row) = room::Entity::find_by_id(new.parent.get()).one(conn).await? else {
         return Err(TreeRefusal::MissingParent(new.parent).into());
     };
-    if family_room::Entity::find_by_id(new.parent.get())
-        .one(conn)
-        .await?
-        .is_some()
-    {
-        return Err(TreeRefusal::FamilyRoom(new.parent).into());
-    }
     // The task owns an empty bounded Scope already (made with it, before anyone wrote there):
     // it is moved where this thread is asked for instead of refused.
     if let Some(existing) = thread_of_task(conn, new.task).await?
@@ -1418,14 +2129,6 @@ async fn check_delete_guards<C: ConnectionTrait>(
     {
         return Err(RoomStoreError::AgentRoomProtected);
     }
-    if family_room::Entity::find()
-        .filter(family_room::Column::RoomId.eq(id.get()))
-        .one(conn)
-        .await?
-        .is_some()
-    {
-        return Err(RoomStoreError::FamilyRoomProtected);
-    }
     if row.task.is_some() || row.kind == "bounded" {
         return Err(RoomStoreError::TaskThreadNotChannel);
     }
@@ -1448,14 +2151,6 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
         .into_iter()
         .flatten()
         .collect();
-    let family_rooms: BTreeSet<i64> = family_room::Entity::find()
-        .select_only()
-        .column(family_room::Column::RoomId)
-        .into_tuple::<i64>()
-        .all(conn)
-        .await?
-        .into_iter()
-        .collect();
 
     let mut visited = BTreeSet::from([root_id]);
     let mut queue = VecDeque::from([root_id]);
@@ -1472,11 +2167,7 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
             }
             let is_bounded = child.task.is_some() || child.kind == "bounded";
             let is_direct = child.kind == ScopeLifetime::Direct.as_str();
-            if !is_bounded
-                || is_direct
-                || agent_rooms.contains(&child.id)
-                || family_rooms.contains(&child.id)
-            {
+            if !is_bounded || is_direct || agent_rooms.contains(&child.id) {
                 continue;
             }
             out.push(child.id);
@@ -1486,17 +2177,9 @@ async fn collect_bounded_descendants<C: ConnectionTrait>(
     Ok(out)
 }
 
-/// The rows of the owner's top-level rooms (every non-thread room except family members' own),
-/// oldest first.
+/// The rows of the owner's top-level rooms (every non-thread room), oldest first.
 pub(crate) async fn owners_rows<C: ConnectionTrait>(conn: &C) -> Result<Vec<room::Model>, DbError> {
-    let family: Vec<i64> = family_room::Entity::find()
-        .select_only()
-        .column(family_room::Column::RoomId)
-        .into_tuple()
-        .all(conn)
-        .await?;
     Ok(room::Entity::find()
-        .filter(room::Column::Id.is_not_in(family))
         .filter(room::Column::Task.is_null())
         .filter(room::Column::Kind.ne("bounded"))
         .order_by_asc(room::Column::Id)

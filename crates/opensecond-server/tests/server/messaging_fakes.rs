@@ -17,19 +17,17 @@ use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use opensecond_core::RoomId;
 use opensecond_plugin_hands::mac::MacError;
-use opensecond_server::config::AuthMode;
-use opensecond_server::services::messaging::MessagingDeps;
-use opensecond_server::services::messaging::gmail::{GoogleAnswer, GoogleApi};
-use opensecond_server::services::messaging::hooks::{
+use opensecond_plugin_messaging::MessagingDeps;
+use opensecond_plugin_messaging::gmail::{GoogleAnswer, GoogleApi};
+use opensecond_plugin_messaging::hooks::{
     Answers, Ask, AskId, ChatOk, Chosen, HookError, NoTasks, SendOks, TaskId, Tasks, TextOk,
 };
-use opensecond_server::services::messaging::mac::{MacAnswer, MacMessages};
-use opensecond_server::services::messaging::slack::{Download, SlackAnswer, SlackApi, SlackError};
-use opensecond_server::services::messaging::voice_notes::Transcriber;
-use opensecond_server::services::messaging::whatsapp::{DaemonError, WaDaemon};
-use opensecond_server::services::messaging::whatsapp_web::{
-    Contact, Tick, WebSendError, WhatsAppWeb,
-};
+use opensecond_plugin_messaging::mac::{MacAnswer, MacMessages};
+use opensecond_plugin_messaging::slack::{Download, SlackAnswer, SlackApi, SlackError};
+use opensecond_plugin_messaging::voice_notes::Transcriber;
+use opensecond_plugin_messaging::whatsapp::{DaemonError, WaDaemon};
+use opensecond_plugin_messaging::whatsapp_web::{Contact, Tick, WebSendError, WhatsAppWeb};
+use opensecond_server::config::AuthMode;
 use serde_json::{Value, json};
 
 use crate::common::TestApp;

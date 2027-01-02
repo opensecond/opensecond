@@ -688,7 +688,7 @@ fn onboarding_and_message_block_schemas_use_the_wire_names() {
     let block_any_of = document["components"]["schemas"]["MessageBlock"]["anyOf"]
         .as_array()
         .unwrap();
-    assert_eq!(block_any_of.len(), 18);
+    assert_eq!(block_any_of.len(), 21);
     for key in [
         "stage",
         "doneCount",

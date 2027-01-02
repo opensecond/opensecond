@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { WorkspaceHeader, type WorkspaceHeaderProps } from "./WorkspaceHeader.tsx";
@@ -9,6 +12,8 @@ import { SidebarFooter } from "./sidebarParts.tsx";
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetTasksState();
+  resetDesktopKernelForTests();
 });
 
 function renderHeader(props: Partial<WorkspaceHeaderProps> = {}, customize?: (store: ReturnType<typeof createWorkspaceStore>) => void) {
@@ -27,7 +32,8 @@ function renderHeader(props: Partial<WorkspaceHeaderProps> = {}, customize?: (st
 }
 
 describe("WorkspaceHeader calm channel layout", () => {
-  it("shows the channel title as its actions menu, the cast stack, and only Threads, Context and the look switch on the right", () => {
+  it("shows the channel title as its actions menu, the cast stack, and only Threads, Context and the look switch on the right", async () => {
+    await enableAgentsPluginForTest();
     renderHeader({}, (store) => store.getState().selectRoom(3));
 
     const header = screen.getByRole("banner");
@@ -73,7 +79,7 @@ describe("WorkspaceHeader calm channel layout", () => {
 
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
     fireEvent.click(screen.getByRole("menuitem", { name: /Run on device/ }));
-    expect(store.getState().taskLauncher).toEqual({ mode: "run" });
+    expect(tasksStateStore.getState().taskLauncher).toEqual({ mode: "run" });
 
     fireEvent.click(screen.getByTestId("room-actions-trigger"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Node card & links" }));
@@ -111,7 +117,7 @@ describe("WorkspaceHeader calm channel layout", () => {
     expect(localStorage.getItem("opensecond:appearance")).toBe("dark");
 
     // Away from a room the calm header keeps only the switch.
-    act(() => store.getState().navigate({ kind: "projects" }));
+    act(() => store.getState().navigate({ kind: "approvals" }));
     expect(within(screen.getByTestId("workspace-header-actions")).getByRole("switch", { name: "Evening" })).toBeInTheDocument();
     expect(within(screen.getByTestId("workspace-header-actions")).queryAllByRole("button")).toHaveLength(0);
   });

@@ -8,7 +8,7 @@
 //! - [`outward`]: a push, merge or deploy held until the owner's words cover it.
 //! - [`go_ahead`]: the Go ahead cards of a job's final steps (the browser's and the Mac's).
 //! - [`desk`]: [`desk::GuardHeard`], handing each of the owner's messages to these rails
-//!   (the browser and Mac tools' `GuardDesk` / `GuardGate` live in `crate::services::browser`).
+//!   (the browser and Mac tools' `GuardDesk` / `GuardGate` live in `app::plugin_bridges_w23`).
 //! - [`ask_guard`]: an ask the owner's words already cover comes back "do it".
 //! - [`agents`]: a task made in a configured agent's room, decided by the agent's policies.
 //! - [`send_tap`]: the owner's Send it on a message's card sends it there and then, and the
@@ -23,15 +23,13 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use opensecond_core::task::{Task, TaskId};
+use opensecond_core::task::{Owner, Status, Task, TaskId};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{
-    Database, DbError, EventStore, MessageStore, RoomStore, SettingStore, TaskStore, WorkerStore,
-};
+use opensecond_db::{Database, DbError, EventStore, MessageStore, RoomStore, SettingStore};
+
+use opensecond_plugin_messaging::Messaging;
 
 use crate::convert::timestamp_to_api;
-use crate::services::messaging::Messaging;
-use crate::services::tasks::{TaskError, TaskService};
 
 mod agent_files;
 pub mod agents;
@@ -43,8 +41,32 @@ pub mod grants;
 pub mod outward;
 pub mod send_tap;
 
-pub use opensecond_server_tasks::tasks::{Judge, NoJudge};
 pub use outward::{GitRemotes, RepoRemotes};
+
+/// The judge model: one turn, no tools, its instructions and the prompt in, its text out.
+pub trait Judge: std::fmt::Debug + Send + Sync {
+    /// Whether there is a judge to ask: without one the guard is off.
+    fn on(&self) -> bool {
+        true
+    }
+
+    /// The judge's answer to `prompt` under `rules`; none when it couldn't answer.
+    fn judge<'a>(&'a self, rules: &'a str, prompt: &'a str) -> BoxFuture<'a, Option<String>>;
+}
+
+/// No judge: the guard is off, and every ask reaches the owner.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoJudge;
+
+impl Judge for NoJudge {
+    fn on(&self) -> bool {
+        false
+    }
+
+    fn judge<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+}
 
 /// Why a guard rail could not answer.
 #[derive(Debug, thiserror::Error)]
@@ -53,9 +75,6 @@ pub enum GuardError {
     /// The database failed.
     #[error("the guard rails could not read or write their OKs")]
     Db(#[from] DbError),
-    /// The tasks refused or failed.
-    #[error(transparent)]
-    Task(#[from] TaskError),
     /// An agent's approval could not be asked for or used.
     #[error(transparent)]
     Approvals(#[from] crate::services::approvals::ApprovalError),
@@ -86,10 +105,7 @@ struct Inner {
     messages: MessageStore,
     rooms: RoomStore,
     scopes: opensecond_db::ScopeStore,
-    store: TaskStore,
-    workers: WorkerStore,
     events: EventStore,
-    tasks: TaskService,
     clock: Arc<dyn Clock>,
     zone: TimeZone,
     config: GuardConfig,
@@ -98,9 +114,9 @@ struct Inner {
     /// Messaging, for a card's Send it, once it is built (it is built after the guard).
     messaging: OnceLock<Messaging>,
     /// The owner's standing rules, for the ask guard, once set.
-    learning: OnceLock<crate::services::learning::LearningService>,
+    learning: OnceLock<opensecond_plugin_memory::LearningService>,
     /// The facts the owner set, for the ask guard, once set.
-    facts: OnceLock<crate::services::facts::FactService>,
+    facts: OnceLock<opensecond_plugin_memory::FactService>,
     /// The approvals and agents, for the tasks made in an agent's room, once set.
     agents: OnceLock<agents::AgentHook>,
     /// The cards whose send answer the owner just tapped: `(task, asked)`, read once by the
@@ -116,8 +132,6 @@ struct Inner {
 pub struct GuardParts {
     /// The database.
     pub db: Database,
-    /// The tasks.
-    pub tasks: TaskService,
     /// What time it is.
     pub clock: Arc<dyn Clock>,
     /// The server's time zone (the times of day an OK names).
@@ -143,7 +157,6 @@ impl Guard {
     pub fn new(parts: GuardParts) -> Self {
         let GuardParts {
             db,
-            tasks,
             clock,
             zone,
             config,
@@ -156,10 +169,7 @@ impl Guard {
                 messages: db.messages(),
                 rooms: db.rooms(),
                 scopes: db.scopes(),
-                store: db.tasks(),
-                workers: db.workers(),
                 events: db.events(),
-                tasks,
                 clock,
                 zone,
                 config,
@@ -185,16 +195,12 @@ impl Guard {
     /// Hands the ask guard the owner's standing rules and facts, which the judge reads.
     pub fn use_memory(
         &self,
-        learning: crate::services::learning::LearningService,
-        facts: crate::services::facts::FactService,
+        learning: opensecond_plugin_memory::LearningService,
+        facts: opensecond_plugin_memory::FactService,
     ) {
         if self.inner.learning.set(learning).is_err() || self.inner.facts.set(facts).is_err() {
             tracing::warn!("the guard rails have their memory already");
         }
-    }
-
-    pub(crate) fn tasks(&self) -> &TaskService {
-        &self.inner.tasks
     }
 
     pub(crate) fn events(&self) -> &EventStore {
@@ -232,14 +238,94 @@ impl Guard {
     }
 
     pub(crate) async fn task(&self, id: TaskId) -> Result<Option<Task>, DbError> {
-        self.inner.store.get(id).await
+        if id.get() <= 0 {
+            return Ok(None);
+        }
+        let room = match self.inner.rooms.of_task(id).await? {
+            Some(room) => Some(room),
+            None => self
+                .inner
+                .rooms
+                .get(RoomId::new(id.get()))
+                .await?
+                .filter(|r| r.parent.is_some()),
+        };
+        let (title, status, created, room_id) = if let Some(room) = room {
+            let settled = self
+                .inner
+                .rooms
+                .thread_meta(room.id)
+                .await?
+                .is_some_and(|meta| meta.settled_at.is_some());
+            let status = if room.is_archived() {
+                Status::Canceled
+            } else if settled {
+                Status::Done
+            } else {
+                Status::Todo
+            };
+            (room.name, status, room.created_at, Some(room.id))
+        } else {
+            let now = self.now();
+            (id.key(), Status::Todo, now, None)
+        };
+        Ok(Some(Task {
+            id,
+            title,
+            body: None,
+            owner: Owner::Assistant,
+            status,
+            goal: None,
+            project: None,
+            pid: None,
+            hard: false,
+            size: None,
+            priority: 0,
+            due: None,
+            today: false,
+            parked_until: None,
+            decide_by: None,
+            decision: None,
+            action: None,
+            created,
+            updated: created,
+            done_at: (status == Status::Done).then_some(created),
+            last: None,
+            parent: None,
+            progress: None,
+            total: None,
+            unit: None,
+            tracked: false,
+            eta: None,
+            ultra: false,
+            model: None,
+            area: None,
+            finding: false,
+            landed: None,
+            fixed_by: None,
+            runner: None,
+            next: None,
+            worker: None,
+            session: None,
+            requested: None,
+            requested_by: None,
+            verified_requester: None,
+            space: None,
+            room: room_id,
+            assignee_agent_id: None,
+            fence_token: 1,
+        }))
     }
 
-    /// Resolves the room for `task` (its thread room, the room it was made in, or its
-    /// project's room), falling back to [`RoomId::MAIN`] when no task or non-Main room exists.
+    /// Resolves the room for `task` via Core `rooms`, falling back to [`RoomId::MAIN`] when no
+    /// linked room exists.
     pub async fn room_of(&self, task: TaskId) -> RoomId {
-        match self.inner.tasks.alert_room(task).await {
-            Ok(room) => room,
+        match self.inner.rooms.of_task(task).await {
+            Ok(Some(room)) => room.id,
+            Ok(None) => match self.inner.rooms.get(RoomId::new(task.get())).await {
+                Ok(Some(room)) if room.parent.is_some() => room.id,
+                _ => RoomId::MAIN,
+            },
             Err(error) => {
                 tracing::warn!(
                     %error,

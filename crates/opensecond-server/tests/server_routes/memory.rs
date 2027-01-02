@@ -19,9 +19,10 @@ use opensecond_core::memory::recall::Filter;
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::{ManualClock, RoomId};
 use opensecond_db::Database;
+use opensecond_plugin_memory::FactService;
+use opensecond_plugin_memory::facts::SetFact;
 use opensecond_plugin_sdk::EpisodeQuery;
 use opensecond_server::services::context::{Awareness, CONTEXT};
-use opensecond_server::services::facts::{FactService, SetFact};
 use opensecond_server::services::recall::{
     EmbedError, Embedder, NoEmbedder, RecallService, SLICE_BYTES,
 };
@@ -691,7 +692,7 @@ async fn recall(dir: &Path, embedder: Arc<dyn Embedder>) -> (Database, RecallSer
     let url = opensecond_db::DatabaseUrl::from_path(&dir.join("opensecond.db")).unwrap();
     let db = Database::connect(&url).await.unwrap();
     let clock = Arc::new(ManualClock::new("2026-11-24T10:00:00Z".parse().unwrap()));
-    let facts = opensecond_server::services::facts::build_fact_service(
+    let facts = opensecond_server::app::build_fact_service(
         dir.join("context"),
         clock.clone(),
         db.events(),
@@ -701,10 +702,9 @@ async fn recall(dir: &Path, embedder: Arc<dyn Embedder>) -> (Database, RecallSer
         opensecond_server::services::recall::KernelRecallParts {
             store: db.recall(),
             conversation: db.conversation(),
-            notes: db.notes(),
+            notes: None,
             facts: facts.clone(),
-            tasks: db.tasks(),
-            voice: db.voice_notes(),
+            voice: None,
             scopes: None,
             embedder,
             transcripts: Some(dir.join("transcripts")),
@@ -1019,15 +1019,14 @@ async fn another_embedding_model_embeds_every_piece_again() {
         opensecond_server::services::recall::KernelRecallParts {
             store: db.recall(),
             conversation: db.conversation(),
-            notes: db.notes(),
-            facts: opensecond_server::services::facts::build_fact_service(
+            notes: None,
+            facts: opensecond_server::app::build_fact_service(
                 dir.path().join("context"),
                 clock.clone(),
                 db.events(),
                 None,
             ),
-            tasks: db.tasks(),
-            voice: db.voice_notes(),
+            voice: None,
             scopes: None,
             embedder: Arc::new(Named {
                 name: "large",
@@ -1098,7 +1097,7 @@ async fn sub_agents_transcripts_are_not_indexed() {
 #[tokio::test]
 async fn facts_are_written_whole_and_stamped_on_every_change() {
     let dir = tempfile::tempdir().unwrap();
-    let (db, _service, facts) = recall(dir.path(), Arc::new(NoEmbedder)).await;
+    let (_db, _service, facts) = recall(dir.path(), Arc::new(NoEmbedder)).await;
     let empty = facts.stamp().await.unwrap();
     let id = facts
         .set_fact(SetFact {
@@ -1137,16 +1136,20 @@ async fn facts_are_written_whole_and_stamped_on_every_change() {
     facts.drop_fact(&id).await.unwrap();
     assert_ne!(facts.stamp().await.unwrap(), edited);
 
-    let notes = db.notes().stamp().await.unwrap();
-    db.notes()
-        .write_assistants(
-            "2026-11-24",
-            "Quiet day",
-            "2026-11-24T20:00:00Z".parse().unwrap(),
-        )
+    let notes_storage = Arc::new(opensecond_plugin_notes::MemoryNoteStorage::new());
+    let notes_svc = opensecond_plugin_notes::NoteService::new(
+        notes_storage,
+        Arc::new(ManualClock::new(
+            jiff::Timestamp::from_second(1_795_500_000).unwrap(),
+        )),
+        jiff::tz::TimeZone::UTC,
+    );
+    let notes = notes_svc.stamp().await.unwrap();
+    notes_svc
+        .write("Quiet day", Some("2026-11-24"))
         .await
         .unwrap();
-    assert_ne!(db.notes().stamp().await.unwrap(), notes);
+    assert_ne!(notes_svc.stamp().await.unwrap(), notes);
 }
 
 /// [`FakeEmbedder`] that, once told, answers too late for a turn.
@@ -1291,62 +1294,6 @@ async fn a_turn_searches_episodes_within_its_budget_and_by_words_when_the_model_
         .await
         .unwrap();
     assert_eq!(found.hits.len(), 0, "{:?}", found.hits);
-}
-
-#[tokio::test]
-async fn task_history_sync_skips_bookkeeping_lines_and_advances_mark() {
-    let dir = tempfile::tempdir().unwrap();
-    let (db, service, _facts) = recall(dir.path(), Arc::new(NoEmbedder)).await;
-    let task = db
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "Verify parser".to_owned(),
-                body: Some("Initial brief".to_owned()),
-                ..opensecond_db::NewTask::default()
-            },
-            opensecond_core::task::Who::Person,
-            "2026-11-24T10:00:00Z".parse().unwrap(),
-        )
-        .await
-        .unwrap();
-    db.tasks()
-        .note(
-            task.id,
-            opensecond_core::task::Who::Worker,
-            "   ",
-            "2026-11-24T10:01:00Z".parse().unwrap(),
-        )
-        .await
-        .unwrap();
-    db.tasks()
-        .note(
-            task.id,
-            opensecond_core::task::Who::Worker,
-            "Real finding recorded",
-            "2026-11-24T10:02:00Z".parse().unwrap(),
-        )
-        .await
-        .unwrap();
-
-    service.sync().await.unwrap();
-    // Summary + real note indexed; creation bookkeeping and blank line skipped.
-    assert_eq!(db.recall().count_of("task").await.unwrap(), 2);
-    assert!(db.recall().mark("events").await.unwrap().is_some());
-    let found = service
-        .search(
-            "Real finding recorded",
-            8,
-            &Filter::default(),
-            &opensecond_core::memory::recall::ReadableScope::Space {
-                space: opensecond_core::SpaceId::PERSONAL,
-                room_cutoff: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(found.hits.len(), 1);
-    assert_eq!(found.hits[0].text, "Real finding recorded");
 }
 
 #[tokio::test]

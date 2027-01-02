@@ -25,6 +25,7 @@ function box(tag: "div" | "span") {
 vi.mock("react-native", () => ({
   StyleSheet: { create: <T,>(s: T) => s, hairlineWidth: 0.5 },
   View: box("div"),
+  ScrollView: box("div"),
   Pressable: box("div"),
   Text: box("span"),
 }));
@@ -76,12 +77,12 @@ vi.mock("@/ui", () => ({
     human: { light: { fill: "#F4EFE6", ink: "#3F3A34" }, dark: { fill: "#262420", ink: "#E5E0D8" } },
   },
   MentionAvatar: ({ name }: { name: string }) => <span data-avatar={name} />,
+  mentionTagColor: () => "#8A5200",
   Text: box("span"),
   castRoleFor: ({ id }: { id: string }) => (id === "maya" ? "lead" : id === "theo" ? "coder" : id === "eli" ? "everyday" : "scout"),
 }));
 
 const { GroupEventPill } = await import("./GroupEventPill");
-const { MentionList } = await import("./MentionList");
 
 describe("Mobile W13 group events and @mention-to-add", () => {
   it("extracts group_event blocks and never folds them into EventBatch rows", () => {
@@ -121,48 +122,12 @@ describe("Mobile W13 group events and @mention-to-add", () => {
     expect(rows.map((r) => r.kind)).toEqual(["events", "groupEvent", "events"]);
   });
 
-  it("renders centered GroupEventPill without noticed prefix and groups MentionList into In this group / Add to group", () => {
+  it("renders centered GroupEventPill without noticed prefix", () => {
     const pill = renderToStaticMarkup(
       <GroupEventPill block={{ kind: "mode_changed", text: "Sam switched to @only", agentId: "sam", mode: "mention" }} />,
     );
     expect(pill).toContain('data-testid="group-event-pill"');
     expect(pill).toContain("Sam switched to @only");
     expect(pill).not.toContain("noticed");
-
-    const mentions = renderToStaticMarkup(
-      <MentionList
-        items={[
-          {
-            id: "maya",
-            name: "Maya",
-            kind: "agent",
-            here: true,
-            handle: "Maya",
-            mode: "listen",
-            isLead: true,
-            role: "Chief of Staff",
-          },
-          {
-            id: "eli",
-            name: "Eli",
-            kind: "agent",
-            here: false,
-            handle: "Eli",
-            mode: "listen",
-            isGuest: true,
-            homeSpaceName: "Personal",
-            role: "Research",
-            defaultSharePastMessages: false,
-          },
-        ]}
-        onPick={vi.fn()}
-      />,
-    );
-    expect(mentions).toContain("IN THIS GROUP");
-    expect(mentions).toContain("ADD TO GROUP");
-    expect(mentions).toContain("Lead");
-    expect(mentions).toContain("Smart");
-    expect(mentions).toContain("Guest");
-    expect(mentions).toContain("+ Add");
   });
 });

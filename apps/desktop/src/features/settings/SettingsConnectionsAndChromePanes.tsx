@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
   ChromePairing,
   ChromeProfile,
@@ -35,9 +35,10 @@ import {
 } from "@/features/phase4PreviewData.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
 const LazyExternalPluginsPanel = lazy(() => import("@/plugins/external/ExternalPluginsPanel.tsx"));
-const LazyWakeSettingsPanel = lazy(() => import("@/plugins/wake/WakeSettingsPanel.tsx"));
 import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled, navigateToCalendarRoute } from "@/plugins/calendar/index.ts";
+import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import {
   buildConnectionsHubItems,
@@ -118,6 +119,11 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
   const primaryUrl = useWorkspace((s) => s.primaryUrl);
   const hutStatus = useWorkspace((s) => s.hutStatus);
   const deepLinkSeq = useWorkspace((s) => s.deepLinkSeq);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const calendarEnabled = useMemo(() => {
+    void kernelVersion;
+    return isCalendarPluginEnabled();
+  }, [kernelVersion]);
   const isPreview = connectionMode === "preview";
 
   const hubBaseUrl = (activeUrl ?? primaryUrl ?? hutStatus?.url ?? "http://127.0.0.1:18990").replace(/\/+$/, "");
@@ -666,14 +672,16 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
               Calendar syncs macOS Calendars &amp; Reminders via OpenSecond Hands alongside your workspace deadlines and check-ins.
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="primary"
-                iconLeft={<Icon name="calendar" className="h-3.5 w-3.5" />}
-                onClick={() => store.getState().navigate({ kind: "calendar" })}
-              >
-                Open Calendar
-              </Button>
+              {calendarEnabled && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  iconLeft={<Icon name="calendar" className="h-3.5 w-3.5" />}
+                  onClick={() => navigateToCalendarRoute(store.getState().navigate, CALENDAR_PAGE_ROUTE_ID)}
+                >
+                  Open Calendar
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -1410,15 +1418,6 @@ export function SettingsConnectionsPane({ initialPluginId }: SettingsConnections
         )}
 
       <PluginSlot slot="settings.panel" context={{ pane: "connections" }} />
-
-      {(category === "all" || category === "builtin") &&
-        (!hasQuery || "wake active shadow gate voc".includes(searchQuery.trim().toLowerCase())) && (
-          <PluginErrorBoundary pluginId="wake" pluginName="Wake" slotId="wake-settings">
-            <Suspense fallback={null}>
-              <LazyWakeSettingsPanel />
-            </Suspense>
-          </PluginErrorBoundary>
-        )}
 
       <WhatsAppSetupModal
         open={waModalOpen}

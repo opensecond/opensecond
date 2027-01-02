@@ -1,7 +1,7 @@
 import React, { type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer";
-import { FSI, NBSP, PDI, type MentionCandidate } from "./mentions";
+import { FSI, NBSP, PDI, type MentionCandidate } from "@/plugins/agents/mentionsBridge";
 
 type Lane = "sync" | "default";
 
@@ -340,12 +340,16 @@ vi.mock("./QuoteView", () => ({
   QuoteView: () => null,
 }));
 
-vi.mock("./MentionList", () => ({
-  MentionList: function MockMentionList(props: Record<string, unknown>) {
-    harness.setLastMentionListProps(props);
-    return null;
-  },
-}));
+vi.mock("@/plugins/agents/mentionsBridge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/plugins/agents/mentionsBridge")>();
+  return {
+    ...actual,
+    LazyAgentsMentionList: function MockMentionList(props: Record<string, unknown>) {
+      harness.setLastMentionListProps(props);
+      return null;
+    },
+  };
+});
 
 vi.mock("react-native-reanimated", () => ({
   default: {
@@ -380,8 +384,8 @@ vi.mock("react-native-svg", () => {
 });
 
 vi.mock("@/ui", async () => {
-  const actual = await vi.importActual<typeof import("@/ui/AgentMentionChip")>("@/ui/AgentMentionChip");
-  const cast = await vi.importActual<typeof import("@/ui/cast")>("@/ui/cast");
+  const actual = await vi.importActual<typeof import("@/ui/MentionBadge")>("@/ui/MentionBadge");
+  const cast = await vi.importActual<typeof import("@/ui/coreCast")>("@/ui/coreCast");
   return {
     ...actual,
     ...cast,

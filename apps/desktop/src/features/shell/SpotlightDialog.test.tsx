@@ -162,4 +162,41 @@ describe("SpotlightDialog FTS5 offline message search", () => {
     expect(store.getState().activeRoom).toBe(2);
     expect(store.getState().spotlightOpen).toBe(false);
   });
+
+  it("matches rooms by deviceName, projectName, branch, and #prNumber", () => {
+    const store = createWorkspaceStore({ demoMode: null });
+    const baseState = store.getState().state!;
+    store.setState({
+      spotlightOpen: true,
+      state: {
+        ...baseState,
+        rooms: [
+          ...baseState.rooms,
+          {
+            id: 42,
+            name: "Fix webhook retry",
+            unread: 0,
+            needs: 0,
+            busy: false,
+            active: true,
+            projectName: "acme-billing",
+            deviceName: "Office PC",
+            branch: "fix/webhook-backoff",
+            prNumber: 412,
+          },
+        ],
+      },
+    });
+    renderSpotlight(store);
+
+    const input = screen.getByTestId("spotlight-input");
+    for (const q of ["office", "acme-billing", "webhook-backoff", "#412"]) {
+      fireEvent.change(input, { target: { value: q } });
+      const opt = screen.getByRole("option", { name: /Fix webhook retry/i });
+      expect(opt).toHaveTextContent("acme-billing · Office PC · fix/webhook-backoff · #412");
+    }
+    fireEvent.click(screen.getByRole("option", { name: /Fix webhook retry/i }));
+    expect(store.getState().activeRoom).toBe(42);
+    expect(store.getState().spotlightOpen).toBe(false);
+  });
 });

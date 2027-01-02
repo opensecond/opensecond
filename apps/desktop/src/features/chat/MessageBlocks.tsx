@@ -1,17 +1,12 @@
-import { Suspense, isValidElement, lazy, useState, type ReactNode } from "react";
+import { Suspense, isValidElement, lazy, useState, useSyncExternalStore, type ReactNode } from "react";
 import type {
   AccountPickerBlock,
   AgentsIntroBlock,
   ConnectAppsBlock,
   DecisionCardBlock,
-  DelegationGroupBlock,
   FirstStepsBlock,
   HostingChoicesBlock,
-  HowTasksWorkBlock,
   IncidentReportBlock,
-  IssueCardBlock,
-  IssueDuplicateBlock,
-  IssueListBlock,
   MemoryIntroBlock,
   MessageBlock,
   OnboardingStepId,
@@ -22,21 +17,14 @@ import type { DesktopRoute } from "@/app/routes.ts";
 import { Badge, Button, Icon, LogoTile, cn, useToast } from "@/design-system/index.ts";
 import { AccountPickerCard } from "./AccountPickerCard.tsx";
 import { DecisionBlockCard } from "./DecisionBlockCard.tsx";
-import { DelegationGroupCard } from "./DelegationGroupCard.tsx";
-import { SecondOpinionCard, type SecondOpinionBlock } from "./multiAgent/SecondOpinionBlock.tsx";
+import { ActionPromptCard, SpawnedThreadCard } from "./Phase3InlineBlocks.tsx";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
 import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
-import { resolveDesktopKernelMessageBlockRenderer } from "@/plugins/kernelRef.ts";
+import { getDesktopKernelVersion, resolveDesktopKernelMessageBlockRenderer, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
-import { openThreadInPane } from "./sidebar/openThread.ts";
 
 const LazyIncidentReportCard = lazy(() => import("./IncidentReportCard.tsx").then((m) => ({ default: m.IncidentReportCard })));
-const LazyIssueCardBlockView = lazy(() => import("@/features/issues/IssueBlocks.tsx").then((m) => ({ default: m.IssueCardBlockView })));
-const LazyIssueListBlockView = lazy(() => import("@/features/issues/IssueBlocks.tsx").then((m) => ({ default: m.IssueListBlockView })));
-const LazyIssueDuplicateBlockView = lazy(() =>
-  import("@/features/issues/IssueBlocks.tsx").then((m) => ({ default: m.IssueDuplicateBlockView })),
-);
 
 const CARD = "overflow-hidden rounded-[var(--eh-radius-lg)] border border-[var(--eh-border)] bg-[var(--eh-card-bg)]";
 const PILL_BTN =
@@ -604,33 +592,6 @@ function PhonePairQrCard({
   );
 }
 
-function HowTasksWorkCard({ block, roomId }: { block: HowTasksWorkBlock; roomId: number }) {
-  const store = useWorkspaceStoreApi();
-  return (
-    <div data-testid="message-block-how-tasks-work" className={CARD}>
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--eh-border-subtle)] px-4 py-3">
-        <b className="text-list font-semibold text-[var(--eh-text)]">How threads work</b>
-        {typeof block.taskId === "number" && (
-          <button
-            type="button"
-            onClick={() => openThreadInPane(store, { kind: "task", taskId: block.taskId!, roomId })}
-            className="text-caption text-[var(--eh-text-muted)] underline hover:text-[var(--eh-text)]"
-          >
-            {block.taskTitle || `Thread #${block.taskId}`}
-          </button>
-        )}
-      </div>
-      <ul className="flex flex-col gap-2 px-4 py-3.5 text-caption leading-[1.55] text-[var(--eh-text-muted)]">
-        {block.pillars.map((p) => (
-          <li key={p.title}>
-            <b className="text-[var(--eh-text)]">{p.title}:</b> {p.summary}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export interface DesktopMessageBlockRendererContext {
   readonly block: MessageBlock;
   readonly index: number;
@@ -685,27 +646,9 @@ registerDesktopMessageBlockRenderer("hosting_choices", ({ block, index, onNaviga
 registerDesktopMessageBlockRenderer("phone_pair_qr", ({ block, index, roomId, onNavigate }) => (
   <PhonePairQrCard key={`${block.kind}-${index}`} block={block.payload as PhonePairQrBlock} roomId={roomId} onNavigate={onNavigate} />
 ));
-registerDesktopMessageBlockRenderer("how_tasks_work", ({ block, index, roomId }) => (
-  <HowTasksWorkCard key={`${block.kind}-${index}`} block={block.payload as HowTasksWorkBlock} roomId={roomId} />
-));
 registerDesktopMessageBlockRenderer("incident_report", ({ block, onReportAgain }) => (
   <Suspense key={`${block.kind}-${(block.payload as IncidentReportBlock).reportId}`} fallback={null}>
     <LazyIncidentReportCard block={block.payload as IncidentReportBlock} onReportAgain={onReportAgain} />
-  </Suspense>
-));
-registerDesktopMessageBlockRenderer("issue_card", ({ block, index, roomId }) => (
-  <Suspense key={`${block.kind}-${(block.payload as IssueCardBlock).taskId}-${index}`} fallback={null}>
-    <LazyIssueCardBlockView block={block.payload as IssueCardBlock} roomId={roomId} />
-  </Suspense>
-));
-registerDesktopMessageBlockRenderer("issue_list", ({ block, index, roomId }) => (
-  <Suspense key={`${block.kind}-${index}`} fallback={null}>
-    <LazyIssueListBlockView block={block.payload as IssueListBlock} roomId={roomId} />
-  </Suspense>
-));
-registerDesktopMessageBlockRenderer("issue_duplicate", ({ block, index, messageId, roomId }) => (
-  <Suspense key={`${block.kind}-${messageId ?? index}`} fallback={null}>
-    <LazyIssueDuplicateBlockView messageId={messageId ?? 0} block={block.payload as IssueDuplicateBlock} roomId={roomId} />
   </Suspense>
 ));
 
@@ -739,6 +682,8 @@ export function MessageBlocks({
   onNavigate,
   onOpenExternal,
 }: MessageBlocksProps) {
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  void kernelVersion;
   return (
     <div data-testid="message-blocks" className="flex flex-col gap-2.5 pt-1">
       {blocks.map((block, idx) => {
@@ -789,10 +734,10 @@ export function MessageBlocks({
                 onDecisionAnswered={onDecisionAnswered}
               />
             );
-          case "delegation_group":
-            return <DelegationGroupCard key={`${block.kind}-${idx}`} block={block.payload as DelegationGroupBlock} roomId={roomId} />;
-          case "second_opinion":
-            return <SecondOpinionCard key={`${block.kind}-${idx}`} block={block.payload as SecondOpinionBlock} roomId={roomId} />;
+          case "action_prompt":
+            return <ActionPromptCard key={`${block.kind}-${idx}`} payload={block.payload} messageId={messageId} />;
+          case "spawned_thread":
+            return <SpawnedThreadCard key={`${block.kind}-${idx}`} payload={block.payload} onNavigate={onNavigate} />;
           case "ops_report_receipt":
             return null;
           default:

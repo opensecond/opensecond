@@ -249,12 +249,12 @@ describe("PluginSlot", () => {
     expect([...html.matchAll(/data-testid="slot-([^"]+)"/g)].map((m) => m[1])).toEqual(["first", "second"]);
   });
 
-  it("renders empty markup with zero errors when focus and health extensions are omitted or unregistered", async () => {
+  it("renders empty markup with zero errors when proactive and health extensions are omitted or unregistered", async () => {
     const strippedKernel = createMobileKernel({
-      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "focus" && p.manifest.id !== "health"),
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "proactive" && p.manifest.id !== "health"),
     });
     const unregisteredKernel = createMobileKernel();
-    unregisteredKernel.unregisterPlugin("focus");
+    unregisteredKernel.unregisterPlugin("proactive");
     unregisteredKernel.unregisterPlugin("health");
 
     for (const kernel of [strippedKernel, unregisteredKernel]) {
@@ -279,12 +279,13 @@ describe("PluginSlot", () => {
     }
   });
 
-  it("renders empty markup with zero errors when ops and cloud-vm extensions are omitted or unregistered", async () => {
+  it("renders empty markup with zero errors when ops, tasks, and cloud-vm extensions are omitted or unregistered", async () => {
     const strippedKernel = createMobileKernel({
-      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "ops" && p.manifest.id !== "cloud-vm"),
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "ops" && p.manifest.id !== "tasks" && p.manifest.id !== "cloud-vm"),
     });
     const unregisteredKernel = createMobileKernel();
     unregisteredKernel.unregisterPlugin("ops");
+    unregisteredKernel.unregisterPlugin("tasks");
     unregisteredKernel.unregisterPlugin("cloud-vm");
 
     for (const kernel of [strippedKernel, unregisteredKernel]) {
@@ -323,18 +324,18 @@ describe("PluginSlot", () => {
 });
 
 describe("PluginRouteScreen", () => {
-  it("renders a calm unavailable state when Focus is omitted or unregistered", () => {
+  it("renders a calm unavailable state when an extension route is omitted or unregistered", () => {
     const strippedKernel = createMobileKernel({
-      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "focus" && p.manifest.id !== "health"),
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "proactive" && p.manifest.id !== "health"),
     });
-    const html = reactDomServer.renderToStaticMarkup(<PluginRouteScreen routeId="Focus" kernel={strippedKernel} />);
-    expect(html).toContain('data-testid="plugin-route-unavailable-Focus"');
+    const html = reactDomServer.renderToStaticMarkup(<PluginRouteScreen routeId="proactive.page" kernel={strippedKernel} />);
+    expect(html).toContain('data-testid="plugin-route-unavailable-proactive.page"');
     expect(html).toContain('role="summary"');
-    expect(html).toContain("Focus is unavailable");
+    expect(html).toContain("proactive.page is unavailable");
     expect(html).toContain("No enabled extension currently provides this screen.");
 
     const custom = reactDomServer.renderToStaticMarkup(
-      <PluginRouteScreen routeId="Focus" kernel={strippedKernel} fallbackTitle="Custom unavailable" />,
+      <PluginRouteScreen routeId="proactive.page" kernel={strippedKernel} fallbackTitle="Custom unavailable" />,
     );
     expect(custom).toContain("Custom unavailable");
   });

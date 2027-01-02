@@ -27,33 +27,31 @@ use opensecond_core::memory::facts::origin;
 use opensecond_core::memory::forget::distinctive;
 use opensecond_core::message::{Author, NewMessage};
 use opensecond_core::scope::Visibility;
-use opensecond_core::task::Who;
-use opensecond_core::task::board::ProjectChange as BoardProjectChange;
+use opensecond_core::task::{ProjectId, Status, TaskId};
 use opensecond_core::{
     Clock as _, DeviceDetails, ManualClock, MessageId, OsRandom, RoomId, SpaceId,
 };
-use opensecond_db::{Database, DatabaseUrl, NewChannel, NewSpace, NewTask};
+use opensecond_db::{Database, DatabaseUrl, NewChannel, NewSpace};
 use opensecond_plugin_beliefs::BeliefsPlugin;
 use opensecond_plugin_beliefs::dto::BeliefsSummary;
+use opensecond_plugin_calendar::{CalendarError, CalendarProvider};
 use opensecond_plugin_memory::dto::{
     MemoryConceptLinkView, MemoryConfigView, MemoryGraphResponse, MemoryGroundingResponse,
     MemoryObservationsResponse, MemoryProfileResponse, MemoryRecallSearchResponse,
     MemoryRetentionResponse, MemoryRetentionReviewResponse, MemoryRevisionReceiptView,
     MemoryRevisionsResponse, MemorySummaryResponse,
 };
-use opensecond_plugin_memory::{MEMORY_PLUGIN_ID, MemoryPlugin};
+use opensecond_plugin_memory::facts::{ProjectChange, SetFact, SpaceChange};
+use opensecond_plugin_memory::{LogCorrection, MEMORY_PLUGIN_ID, MemoryPlugin};
 use opensecond_plugin_sdk::{
     GroundingClaim, GroundingKey, GroundingMention, GroundingPacket, GroundingPolarity,
     GroundingSource, SignalEvent, SignalUrgency, Speaker, TurnCompletedEvent, TurnContextInput,
     TurnOutcome,
 };
+use opensecond_server::app::PersonalDependencies;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
-use opensecond_server::services::calendar::{CalendarError, CalendarProvider};
-use opensecond_server::services::facts::{ProjectChange, SetFact, SpaceChange};
-use opensecond_server::services::learning::LogCorrection;
-use opensecond_server::services::personal::PersonalDependencies;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -720,23 +718,32 @@ async fn after_turn_task_event_signal_event_without_duplicate_corrections() {
         "kernel logs one candidate; MemoryPlugin::after_turn must not add duplicates"
     );
 
-    // 3) Create and complete a task -> task_event observations.
-    let task = state
-        .tasks()
-        .create(
-            NewTask {
-                title: "Verify backup checksums".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Person,
-        )
-        .await
-        .unwrap();
+    // 3) Emit task lifecycle hooks -> task_event observations.
+    let task_id = TaskId::new(101);
     state
-        .tasks()
-        .done(task.id, "Checksums matched", Who::Person)
-        .await
-        .unwrap();
+        .plugins()
+        .hooks()
+        .on_task_event(opensecond_plugin_sdk::TaskLifecycleEvent {
+            task_id,
+            kind: opensecond_plugin_sdk::TaskLifecycleKind::Created,
+            status: Some(Status::Todo),
+            previous_status: None,
+            title: Some("Verify backup checksums".to_owned()),
+            summary: None,
+            occurred_at: clock.now(),
+        });
+    state
+        .plugins()
+        .hooks()
+        .on_task_event(opensecond_plugin_sdk::TaskLifecycleEvent {
+            task_id,
+            kind: opensecond_plugin_sdk::TaskLifecycleKind::Done,
+            status: Some(Status::Done),
+            previous_status: Some(Status::Todo),
+            title: Some("Verify backup checksums".to_owned()),
+            summary: Some("Checksums matched".to_owned()),
+            occurred_at: clock.now(),
+        });
 
     // 4) Dispatch high-urgency signal vs low-urgency noise -> only high-urgency / noteworthy stored.
     state.plugins().hooks().on_signal_event(SignalEvent {
@@ -1088,18 +1095,6 @@ async fn mcp_tools_register_without_collision_and_filter_worker_notes() {
     .unwrap();
     assert_ne!(room_search.is_error, Some(true));
     assert!(format!("{:?}", room_search.content).contains("Private diary reminder"));
-
-    let _task = state
-        .tasks()
-        .create(
-            NewTask {
-                title: "Worker recall scope check".to_owned(),
-                ..NewTask::default()
-            },
-            Who::Person,
-        )
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -1666,18 +1661,7 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
     let db = Database::connect(&url).await.unwrap();
     let now = clock.now();
 
-    let lantern = db
-        .projects()
-        .set(
-            None,
-            BoardProjectChange {
-                name: Some("Lantern".to_owned()),
-                ..Default::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
+    let lantern = ProjectId::new(1);
     let room_a = db.rooms().create("Architecture", now).await.unwrap().id;
     let room_b = db.rooms().create("Lantern planning", now).await.unwrap().id;
     assert!(db.rooms().set_project(room_b, Some(lantern)).await.unwrap());
@@ -1754,9 +1738,11 @@ async fn before_turn_context_recalls_a_decision_from_another_room_of_the_project
     }
     state.recall().unwrap().index().await.unwrap();
 
-    // Room B, linked to the project, today: no "microservice", no "database", no "Lantern".
-    let ask = "Can you put together a proactive plan for the harness with the team? Not sure if \
-               you remember the context.";
+    // Room B, in the same Space today: mentions "Lantern" and "harness" without repeating
+    // "microservice" or "database"; Core has no `projects` table so Space-scoped cross-room
+    // recall surfaces Room A's decision directly from the prompt terms.
+    let ask = "Can you put together a proactive plan for the Lantern harness with the team? Not \
+               sure if you remember the context.";
     let input = TurnContextInput {
         room: room_b,
         message_id: MessageId::new(10_000),

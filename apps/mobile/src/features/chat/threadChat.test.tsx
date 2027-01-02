@@ -1,8 +1,11 @@
+import { CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES, type RoomViewOverrideContribution } from "@opensecond/client-kernel";
 import { createRequire } from "node:module";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import type { Issue, OpenSecondState, PinnedMessage, ThreadMeta } from "@/api";
+import type { MobileRoomViewOverrideContext } from "@/plugins/contributions";
+import { mobileKernel } from "@/plugins/kernel";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
@@ -98,7 +101,18 @@ vi.mock("@/state/hooks", async () => {
     useTalk: holding({ pending: {} }),
   };
 });
-vi.mock("@/state/query", () => ({ queryKeys: { allStates: ["states"], state: (room: number) => ["state", room] } }));
+vi.mock("@/state/query", () => ({
+  queryKeys: {
+    allStates: ["states"],
+    state: (room: number) => ["state", room],
+    folders: (machine: string) => ["folders", machine],
+    roomScheduled: (room: number) => ["rooms", room, "scheduled"],
+  },
+}));
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => undefined) },
+}));
+vi.mock("@/state/answerPeek", () => ({ setActiveAnswerPeekRoom: vi.fn() }));
 vi.mock("@/state/roomNotifications", () => ({ selectRoomNotificationPrefs: vi.fn() }));
 vi.mock("@/features/notifications/model", () => ({ isDefaultRoomNotificationPrefs: () => true, isRoomMuted: () => false }));
 vi.mock("@/state/queries", () => {
@@ -107,6 +121,7 @@ vi.mock("@/state/queries", () => {
   return {
     useApplySettings: change,
     useDeleteRoom: change,
+    useMachineSummary: nothing,
     useOpenSecondState: () => ({ data: shown.state, isError: false, refetch: vi.fn() }),
     useMessagePin: () => ({ pin: change(), unpin: change() }),
     usePicker: nothing,
@@ -148,14 +163,16 @@ vi.mock("@/services", () => ({
   prefsStore: { getState: () => ({ room: 40, setRoom: vi.fn() }) },
   roomSyncStore: { getState: () => ({ clearJumpToMessage: vi.fn(), requestJumpToMessage: vi.fn() }) },
 }));
-vi.mock("@/features/browser/browserDevice", () => ({ useBrowserDevice: () => null }));
-vi.mock("@/features/browser/useBrowserInput", () => ({ useBrowserInput: () => ({ mutate: vi.fn(), isPending: false }) }));
+vi.mock("@/plugins/browser/browserDevice", () => ({ useBrowserDevice: () => null }));
+vi.mock("@/plugins/browser/useBrowserInput", () => ({ useBrowserInput: () => ({ mutate: vi.fn(), isPending: false }) }));
 vi.mock("@/features/ember/RuntimeSheet", () => ({ RuntimeSheet: () => null }));
 vi.mock("@/features/ember/TargetSheet", () => ({ TargetSheet: () => null }));
 vi.mock("@/features/connection/ConnectionPill", () => ({ ConnectionPill: piece("ConnectionPill"), useConnectionStatus: () => null }));
 vi.mock("@/features/lite/EmberLiteView", () => ({ EmberLiteView: piece("EmberLiteView"), LiteRepliesTray: piece("LiteRepliesTray") }));
 vi.mock("./Banners", () => ({ HandoffBanner: piece("HandoffBanner"), PausedBanner: piece("PausedBanner") }));
 vi.mock("./BranchSheet", () => ({ BranchSheet: () => null }));
+vi.mock("./HatchBotSheet", () => ({ HatchBotSheet: () => null }));
+vi.mock("./MoveDeviceSheet", () => ({ MoveDeviceSheet: () => null }));
 vi.mock("./ReportToOpsSheet", () => ({ ReportToOpsSheet: () => null }));
 vi.mock("@/features/agents/AgentConfigSheet", () => ({ AgentConfigSheet: () => null }));
 vi.mock("./ChannelSheets", () => ({ AddExternalSheet: () => null, RosterSheet: () => null }));
@@ -205,12 +222,14 @@ function open({
   threadValue = thread,
   routeParams = { room: 40 },
   nav = {},
+  browser,
 }: {
   asks?: boolean;
   pinned?: PinnedMessage[];
   threadValue?: ThreadMeta | null;
   routeParams?: { room?: number };
   nav?: NavOverrides;
+  browser?: OpenSecondState["browser"];
 } = {}) {
   shown.state = {
     room: 40,
@@ -218,6 +237,7 @@ function open({
     rooms: [],
     pinned,
     issues: [asks ? { ...issue, status: "waiting" } : issue],
+    ...(browser ? { browser } : {}),
   } as unknown as OpenSecondState;
   const props = {
     route: { params: routeParams },
@@ -451,5 +471,97 @@ describe("an open thread's conversation", () => {
     (topBar().right as unknown as { onPress: () => void }).onPress();
     expect(setParams).toHaveBeenCalledWith({ room: 40 });
     expect(navigate).toHaveBeenCalledWith("Threads", { room: 40 });
+  });
+
+  it("mounts roomViewOverrides alternate body and header toggle on ChatScreen and passes slot contexts", () => {
+    const pluginId = "test-room-override";
+    mobileKernel.registerPlugin({
+      manifest: {
+        id: pluginId,
+        name: "Test Room Override",
+        version: "0.1.0",
+        description: "Supplies an alternate room body and header toggle",
+        platforms: ["mobile"],
+        capabilities: ["ui_slots"],
+      },
+      setup(ctx) {
+        const override: RoomViewOverrideContribution<MobileRoomViewOverrideContext, ReactNode> = {
+          id: "board-view",
+          defaultMode: "board",
+          modes: [
+            { id: "board", label: "Board" },
+            { id: "chat", label: "Chat" },
+          ],
+          matches: (c) => c.roomId === 40,
+          renderBody: (c, mode) => <section data-testid={`ext-room-body-${c.roomId}-${mode}`}>Extension Room Body</section>,
+          renderHeaderToggle: (_c, mode) => <button data-testid={`ext-room-toggle-${mode}`}>Toggle</button>,
+        };
+        ctx.registerContribution(CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES, "board-view", override, 100);
+      },
+    });
+    try {
+      const { html, pieces } = open({ threadValue: null, routeParams: { room: 40 } });
+      expect(html).toContain('data-testid="ext-room-body-40-board"');
+      expect(pieces).not.toContain("MessageList");
+      const bar = drawn<{ right: { kind: string; element?: ReactElement }; headerSlotContext?: Record<string, unknown> }>("ChatTopBar");
+      expect(bar.right.kind).toBe("custom");
+      expect(renderToStaticMarkup(bar.right.element!)).toContain('data-testid="ext-room-toggle-board"');
+      expect(bar.headerSlotContext).toMatchObject({ roomId: 40, isThread: false, isNewThread: false });
+      const composer = drawn<{ slotContext?: Record<string, unknown> }>("Composer");
+      expect(composer.slotContext).toMatchObject({ roomId: 40, isThread: false, isNewThread: false });
+    } finally {
+      mobileKernel.unregisterPlugin(pluginId);
+    }
+
+    // After unregistering, ChatScreen cleanly falls back to MessageList with standard Threads header button.
+    const { pieces: plainPieces } = open({ threadValue: null, routeParams: { room: 40 } });
+    expect(plainPieces).toContain("MessageList");
+    expect((topBar().right as unknown as { kind: string }).kind).toBe("threads");
+  });
+
+  it("gates Composer onQuickNote on whether the diary plugin is enabled", () => {
+    const wasEnabled = mobileKernel.isPluginEnabled("diary");
+    try {
+      mobileKernel.enablePlugin("diary");
+      open({ threadValue: null, routeParams: { room: 40 } });
+      const enabledComposer = drawn<{ onQuickNote?: () => void }>("Composer");
+      expect(enabledComposer.onQuickNote).toBeTypeOf("function");
+      enabledComposer.onQuickNote!();
+      expect(navigate).toHaveBeenCalledWith("QuickNote");
+
+      navigate.mockClear();
+      mobileKernel.disablePlugin("diary");
+      open({ threadValue: null, routeParams: { room: 40 } });
+      const disabledComposer = drawn<{ onQuickNote?: () => void }>("Composer");
+      expect(disabledComposer.onQuickNote).toBeUndefined();
+      expect(navigate).not.toHaveBeenCalled();
+    } finally {
+      if (wasEnabled) mobileKernel.enablePlugin("diary");
+      else mobileKernel.disablePlugin("diary");
+    }
+  });
+
+  it("gates HandoffBanner on whether the browser plugin is enabled", () => {
+    const wasEnabled = mobileKernel.isPluginEnabled("browser");
+    const browser: OpenSecondState["browser"] = {
+      connected: true,
+      url: "https://example.com",
+      title: "Bank",
+      control: "owner",
+      device: "",
+      handoff: "Sign in",
+    };
+    try {
+      mobileKernel.enablePlugin("browser");
+      const enabled = open({ threadValue: null, routeParams: { room: 40 }, browser });
+      expect(enabled.pieces).toContain("HandoffBanner");
+
+      mobileKernel.disablePlugin("browser");
+      const disabled = open({ threadValue: null, routeParams: { room: 40 }, browser });
+      expect(disabled.pieces).not.toContain("HandoffBanner");
+    } finally {
+      if (wasEnabled) mobileKernel.enablePlugin("browser");
+      else mobileKernel.disablePlugin("browser");
+    }
   });
 });

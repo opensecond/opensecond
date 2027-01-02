@@ -14,8 +14,8 @@ use opensecond_connector_core::ConnectorError;
 use opensecond_connector_imap::{DEFAULT_PASSWORD_SECRET_KEY, MockMailTransport};
 use opensecond_core::RoomId;
 use opensecond_core::scope::Visibility;
-use opensecond_core::task::{Owner, Who};
-use opensecond_db::{Database, NewChannel, NewTask};
+use opensecond_core::task::TaskId;
+use opensecond_db::{Database, NewChannel};
 use serde_json::json;
 
 use crate::common::{Call, TestApp};
@@ -218,21 +218,8 @@ pub(crate) async fn imap_connections_seal_passwords_discover_folders_and_gate_ma
         .await;
     assert_eq!(fixed_core.status, 409, "{}", fixed_core.text);
 
-    // Create a task so gated IMAP read records a dependency link.
-    let task = app
-        .state
-        .tasks()
-        .create(
-            NewTask {
-                title: "Check receipts".to_owned(),
-                owner: Some(Owner::Assistant),
-                ..NewTask::default()
-            },
-            Who::Person,
-        )
-        .await
-        .unwrap()
-        .id;
+    // Synthetic task id so gated IMAP read records a dependency link.
+    let task = TaskId::new(1);
 
     // Scoped read in bound Space works and records dependency link.
     let (list_text, list_err) = said(

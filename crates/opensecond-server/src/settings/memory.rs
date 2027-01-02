@@ -8,10 +8,11 @@
 
 use opensecond_core::memory::facts::origin;
 use opensecond_core::memory::learning::TrialJudge;
+use opensecond_plugin_memory::facts::{ProjectChange, SetFact, SetPerson};
+use opensecond_plugin_memory::{FactError, FactService, LearningService};
 use serde_json::Value;
 
 use super::{Action, ActionContext, ActionError, Body};
-use crate::services::facts::{FactError, ProjectChange, SetFact, SetPerson};
 
 /// A fact change refused (a category that isn't one, an id that isn't a fact) or failed.
 fn fact_error(error: FactError) -> ActionError {
@@ -21,15 +22,13 @@ fn fact_error(error: FactError) -> ActionError {
     }
 }
 
-fn require_facts(ctx: &ActionContext) -> Result<&crate::services::facts::FactService, ActionError> {
+fn require_facts(ctx: &ActionContext) -> Result<&FactService, ActionError> {
     ctx.app
         .facts()
         .ok_or_else(|| ActionError::refused("Memory plugin is not available."))
 }
 
-fn require_learning(
-    ctx: &ActionContext,
-) -> Result<&crate::services::learning::LearningService, ActionError> {
+fn require_learning(ctx: &ActionContext) -> Result<&LearningService, ActionError> {
     ctx.app
         .learning()
         .ok_or_else(|| ActionError::refused("Memory plugin is not available."))
@@ -41,14 +40,6 @@ fn require_recall(
     ctx.app
         .recall()
         .ok_or_else(|| ActionError::refused("Memory plugin is not available."))
-}
-
-fn require_nightly(
-    ctx: &ActionContext,
-) -> Result<&crate::services::nightly::NightlyService, ActionError> {
-    ctx.app
-        .nightly()
-        .ok_or_else(|| ActionError::refused("Briefings plugin is not available."))
 }
 
 /// The text of `value`: a string as it is,
@@ -269,14 +260,17 @@ impl Action for MemoryNightly {
         "memoryNightly"
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some(on) = body.get("memoryNightly").and_then(Value::as_bool) else {
-            return Ok(());
+    fn apply(
+        &self,
+        _ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> + Send {
+        let Some(_on) = body.get("memoryNightly").and_then(Value::as_bool) else {
+            return std::future::ready(Ok(()));
         };
-        require_nightly(ctx)?
-            .set_on(on)
-            .await
-            .map_err(ActionError::failed)
+        std::future::ready(Err(ActionError::refused(
+            "Nightly reviews are managed by the proactive extension.",
+        )))
     }
 }
 

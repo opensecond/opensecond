@@ -17,6 +17,10 @@ interface MockProps {
   destructive?: boolean;
 }
 
+const pluginMocks = vi.hoisted(() => ({
+  memoryEnabled: true,
+}));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   Alert: { alert: vi.fn() },
@@ -25,11 +29,13 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: { version: "0.1.0", ios: { buildNumber: "1" } } } }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
-vi.mock("@/features/aboutYou/facts", () => ({ aboutYouTitle: "About you" }));
 vi.mock("@/features/ember/name", () => ({ emberCalled: () => "Ember" }));
 vi.mock("@/features/ember/LookPicker", () => ({ LookPicker: () => null }));
 vi.mock("@/log", () => ({ inBackground: vi.fn() }));
-vi.mock("@/plugins", () => ({ PluginSlot: () => null }));
+vi.mock("@/plugins", () => ({
+  PluginSlot: () => null,
+  usePluginEnabled: (id: string) => (id === "memory" ? pluginMocks.memoryEnabled : true),
+}));
 vi.mock("@/services", () => ({ sessionStore: { getState: () => ({ signOut: vi.fn(() => Promise.resolve()) }) } }));
 vi.mock("@/state/connection", () => ({ connectionDiagnosis: () => "online", offlineReason: () => null }));
 vi.mock("@/state/hooks", () => ({
@@ -71,6 +77,7 @@ vi.mock("./Devices", () => ({ Devices: () => null, PairAnother: () => null }));
 vi.mock("./EmberHero", () => ({ EmberHero: () => null }));
 vi.mock("./entries", () => ({ calledIn: () => "Ember", groupStatus: () => "" }));
 vi.mock("./Environments", () => ({ Environments: () => null }));
+vi.mock("./ExtensionsSection", () => ({ ExtensionsSection: () => null }));
 vi.mock("./FallbackServer", () => ({ FallbackServer: () => null }));
 vi.mock("./PushRow", () => ({ PushRow: () => null }));
 vi.mock("./Switches", () => ({ Switches: () => null }));
@@ -195,5 +202,31 @@ describe("SettingsGroupScreen client performance diagnostics", () => {
     expect(html).toContain("3 spans recorded · buffer 3/256");
     expect(html).toContain("Refresh metrics");
     expect(html).toContain('data-row="Clear metrics" data-destructive="true"');
+  });
+});
+
+describe("SettingsGroupScreen memory plugin gating", () => {
+  afterEach(() => {
+    pluginMocks.memoryEnabled = true;
+  });
+
+  function renderGroup(group: "ember" | "privacy"): string {
+    const props = { route: { key: `SettingsGroup-${group}`, name: "SettingsGroup", params: { group } } };
+    return renderToStaticMarkup(createElement(SettingsGroupScreen, props as unknown as Parameters<typeof SettingsGroupScreen>[0]));
+  }
+
+  it("hides About you rows in Assistant and Privacy groups when the memory plugin is disabled", () => {
+    pluginMocks.memoryEnabled = true;
+    expect(renderGroup("ember")).toContain('data-row="About you"');
+    expect(renderGroup("privacy")).toContain('data-row="What your assistant knows about you"');
+
+    pluginMocks.memoryEnabled = false;
+    const emberDisabled = renderGroup("ember");
+    expect(emberDisabled).not.toContain('data-row="About you"');
+    expect(emberDisabled).not.toContain('data-section="What Ember knows"');
+
+    const privacyDisabled = renderGroup("privacy");
+    expect(privacyDisabled).not.toContain('data-row="What your assistant knows about you"');
+    expect(privacyDisabled).toContain("Gmail and Slack are read from their own servers.");
   });
 });

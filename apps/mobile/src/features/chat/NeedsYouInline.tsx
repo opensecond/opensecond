@@ -5,14 +5,10 @@ import type { AgentRow, Approval } from "@/api";
 import { decideOn } from "@/features/approvals/decision";
 import { agentName, decisionFailure, visible } from "@/features/approvals/model";
 import { useDecision } from "@/features/approvals/useDecision";
-import { HoldToConfirmButton } from "@/features/needsYou/HoldToConfirmButton";
-import { MintUndoStrip, UNDO_WINDOW_MS } from "@/features/needsYou/MintUndoStrip";
-import { NeedsYouHeader } from "@/features/needsYou/NeedsYouHeader";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { Icon, Text } from "@/ui";
-import { castRoleFor } from "@/ui/cast";
-import { approvalNeedsFullReview } from "./agentSurfaces";
+import { HoldToConfirmButton, Icon, MintUndoStrip, NeedsYouHeader, Text, UNDO_WINDOW_MS, castRoleFor } from "@/ui";
+import { approvalNeedsFullReview } from "./turnHelpers";
 import { chatInk } from "./chatCard";
 import { warmAssistantSurface } from "./chatSurface";
 

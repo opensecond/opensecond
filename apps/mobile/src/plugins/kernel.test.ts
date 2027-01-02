@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   HOST_HTTP_TOKEN,
   HOST_MESSAGE_BLOCKS_TOKEN,
@@ -15,10 +18,11 @@ import {
   type HostUiBridge,
 } from "@opensecond/client-kernel";
 import type { AlertButton, AlertOptions } from "react-native";
+import { AGENTS_MOBILE_ROUTE_IDS } from "@opensecond/ext-agents/manifest";
 import { BROWSER_ROUTE_ID } from "@opensecond/ext-browser";
 import { LIVE_SCREEN_ROUTE_ID } from "@opensecond/ext-cloud-vm";
 import { DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID } from "@opensecond/ext-diary";
-import { FOCUS_ROUTE_ID, FOCUS_WORK_STRIP_CONTRIBUTION_POINT } from "@opensecond/ext-focus";
+import { PROACTIVE_PAGE_ROUTE_ID } from "@opensecond/ext-proactive/manifest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
 import type { OpenSecondApi } from "@/api";
@@ -26,6 +30,7 @@ import type { OpenSecondHttp } from "@/api/http";
 import type { NetworkLinkKind } from "@/connect/networkMonitor";
 import { foregroundEvery, type HealthState } from "@/health/sharing";
 import { setLogSink, type LogSink } from "@/log";
+import { navDrawerGroups } from "@/navigation/navDrawer";
 import type { PushState } from "@/push/registration";
 import { createConnectionStore } from "@/state/connection";
 import type { FallbackState } from "@/state/fallback";
@@ -44,8 +49,10 @@ import {
   dispatchMobileLifecycle,
   initMobileKernel,
   mobileKernel,
+  normalizeServerPluginsForMobile,
   resetMobileKernelForTests,
   resolveMobileKernelMessageBlockRenderer,
+  syncMobileServerPlugins,
   toClientNetworkLink,
 } from "./kernel";
 import {
@@ -67,26 +74,20 @@ const EXPECTED_PLUGIN_IDS = [
   "rooms",
   "chat",
   "threads",
-  "needs-you",
+  "tasks",
   "diary",
   "health",
-  "focus",
   "ops",
   "cloud-vm",
   "browser",
   "agents",
-  "briefings",
+  "proactive",
   "calendar",
   "compact",
   "jisr",
-  "dark",
   "memory",
   "onboarding",
-  "perceive",
-  "routines",
-  "tasks",
   "theme",
-  "wake",
 ] as const;
 
 function makeMockServices() {
@@ -178,7 +179,7 @@ afterEach(() => {
 });
 
 describe("mobile microkernel plugin host", () => {
-  it("registers all 12 built-in plugins plus 12 lazy declarative extensions with valid unique mobile manifests", () => {
+  it("registers all 12 built-in plugins plus 6 lazy declarative extensions with valid unique mobile manifests", () => {
     expect(BUILT_IN_MOBILE_PLUGINS).toHaveLength(12);
     const records = mobileKernel.listPlugins();
     expect(records.map((r) => r.manifest.id)).toEqual([...EXPECTED_PLUGIN_IDS]);
@@ -189,7 +190,13 @@ describe("mobile microkernel plugin host", () => {
       expect(seenIds.has(record.manifest.id)).toBe(false);
       seenIds.add(record.manifest.id);
       expect(record.manifest.platforms).toContain("mobile");
-      expect(record.enabled).toBe(true);
+      if (record.manifest.id === "agents" || record.manifest.id === "proactive") {
+        expect(record.manifest.serverManaged).toBe(true);
+        expect(record.manifest.defaultEnabled).toBe(false);
+        expect(record.enabled).toBe(false);
+      } else {
+        expect(record.enabled).toBe(true);
+      }
     }
   });
 
@@ -346,22 +353,22 @@ describe("mobile microkernel plugin host", () => {
     const unsub = mobileKernel.subscribe(listener);
     const v0 = mobileKernel.getVersion();
 
-    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health", "focus"]);
-    expect(mobileKernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["rooms", "agents", "diary"]);
-    expect(mobileKernel.resolveSlots("chat_header_action").map((s) => s.pluginId)).toEqual(["threads", "browser"]);
+    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health"]);
+    expect(mobileKernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["rooms", "diary"]);
+    expect(mobileKernel.resolveSlots("chat_header_action").map((s) => s.pluginId)).toEqual(["threads", "browser", "tasks"]);
 
     expect(mobileKernel.disablePlugin("health")).toBe(true);
     expect(mobileKernel.getVersion()).toBe(v0 + 1);
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "focus"]);
+    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
 
     expect(mobileKernel.enablePlugin("health")).toBe(true);
     expect(mobileKernel.getVersion()).toBe(v0 + 2);
     expect(listener).toHaveBeenCalledTimes(2);
-    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health", "focus"]);
+    expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health"]);
 
     unsub();
-    mobileKernel.disablePlugin("focus");
+    mobileKernel.disablePlugin("health");
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
@@ -578,24 +585,19 @@ describe("mobile microkernel plugin host", () => {
     expect(logged).toEqual([{ where: "plugin:failing-events:event:focus.updated", cause: boom }]);
   });
 
-  it("registers Focus and Health Host SDK routes, slots, and contributions", () => {
-    const focusRoute = mobileKernel.resolveRoute(FOCUS_ROUTE_ID);
-    expect(focusRoute?.pluginId).toBe("focus");
-    expect(focusRoute?.declaration).toEqual({ routeId: "Focus", title: "Focus", presentation: "screen" });
-
-    const focusContrib = mobileKernel.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT);
-    expect(focusContrib).toHaveLength(1);
-    expect(focusContrib[0]?.pluginId).toBe("focus");
+  it("registers Proactive and Health Host SDK manifests and slots", () => {
+    const proactiveRecord = mobileKernel.listPlugins().find((r) => r.manifest.id === "proactive");
+    expect(proactiveRecord?.enabled).toBe(false);
+    expect(proactiveRecord?.manifest.routes?.some((r) => r.routeId === PROACTIVE_PAGE_ROUTE_ID)).toBe(true);
 
     const settingsSlots = mobileKernel.resolveSlots("settings_panel");
     expect(settingsSlots.map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "settings:settings-main:100",
       "health:health-settings-row:60",
-      "focus:focus-settings-row:50",
     ]);
   });
 
-  it("satisfies the Delete-One-Extension invariant when focus and health are omitted or unregistered", async () => {
+  it("satisfies the Delete-One-Extension invariant when proactive and health are omitted or unregistered", async () => {
     const events: ClientLifecycleEvent[] = [
       { type: "boot", serverId: "srv-a" },
       { type: "foreground" },
@@ -606,24 +608,22 @@ describe("mobile microkernel plugin host", () => {
     ];
 
     const stripped = createMobileKernel({
-      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "focus" && p.manifest.id !== "health"),
+      plugins: BUILT_IN_MOBILE_PLUGINS.filter((p) => p.manifest.id !== "proactive" && p.manifest.id !== "health"),
     });
     expect(stripped.listPlugins()).toHaveLength(10);
     expect(stripped.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
-    expect(stripped.resolveRoute(FOCUS_ROUTE_ID)).toBeUndefined();
-    expect(stripped.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT)).toEqual([]);
+    expect(stripped.resolveRoute(PROACTIVE_PAGE_ROUTE_ID)).toBeUndefined();
     for (const event of events) {
       const result = await stripped.dispatchLifecycle(event);
       expect(result.failed).toEqual([]);
     }
 
     const runtime = createMobileKernel();
-    expect(runtime.unregisterPlugin("focus")).toBe(true);
+    expect(runtime.unregisterPlugin("proactive")).toBe(true);
     expect(runtime.unregisterPlugin("health")).toBe(true);
-    expect(runtime.listPlugins()).toHaveLength(22);
+    expect(runtime.listPlugins()).toHaveLength(16);
     expect(runtime.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings"]);
-    expect(runtime.resolveRoute(FOCUS_ROUTE_ID)).toBeUndefined();
-    expect(runtime.resolveContributions(FOCUS_WORK_STRIP_CONTRIBUTION_POINT)).toEqual([]);
+    expect(runtime.resolveRoute(PROACTIVE_PAGE_ROUTE_ID)).toBeUndefined();
     for (const event of events) {
       const result = await runtime.dispatchLifecycle(event);
       expect(result.failed).toEqual([]);
@@ -658,16 +658,16 @@ describe("mobile microkernel plugin host", () => {
 
     expect(
       mobileKernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
-    ).toEqual(["rooms:rooms-list:100", "agents:agents-roster:85", "diary:diary-notes:70"]);
+    ).toEqual(["rooms:rooms-list:100", "diary:diary-notes:70"]);
     expect(
       mobileKernel.resolveSlots("chat_message_action").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
-    ).toEqual(["ops:ops-report-action:80"]);
+    ).toEqual(["ops:ops-report-action:80", "tasks:tasks-chat-message-action:70"]);
     expect(mobileKernel.resolveSlots("right_rail").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "cloud-vm:cloud-vm-live-screen:70",
     ]);
     expect(
       mobileKernel.resolveSlots("chat_header_action").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
-    ).toEqual(["threads:threads-header:90", "browser:browser-live-view:80"]);
+    ).toEqual(["threads:threads-header:90", "browser:browser-live-view:80", "tasks:tasks-chat-header-action:70"]);
 
     const records = new Map(mobileKernel.listPlugins().map((r) => [r.manifest.id, r.manifest]));
     expect(records.get("diary")?.dependsOn).toEqual(["settings"]);
@@ -695,10 +695,10 @@ describe("mobile microkernel plugin host", () => {
     ];
 
     const targets = [
-      { id: "diary", slot: "sidebar_section", remainingSlotPlugins: ["rooms", "agents"], routes: [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID] },
-      { id: "ops", slot: "chat_message_action", remainingSlotPlugins: [], routes: [] },
+      { id: "diary", slot: "sidebar_section", remainingSlotPlugins: ["rooms"], routes: [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID] },
+      { id: "ops", slot: "chat_message_action", remainingSlotPlugins: ["tasks"], routes: [] },
       { id: "cloud-vm", slot: "right_rail", remainingSlotPlugins: [], routes: [LIVE_SCREEN_ROUTE_ID] },
-      { id: "browser", slot: "chat_header_action", remainingSlotPlugins: ["threads"], routes: [BROWSER_ROUTE_ID] },
+      { id: "browser", slot: "chat_header_action", remainingSlotPlugins: ["threads", "tasks"], routes: [BROWSER_ROUTE_ID] },
     ] as const;
 
     const allRoutes = [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID, LIVE_SCREEN_ROUTE_ID, BROWSER_ROUTE_ID] as const;
@@ -711,7 +711,7 @@ describe("mobile microkernel plugin host", () => {
       expect(runtime.unregisterPlugin(target.id)).toBe(true);
 
       for (const kernel of [omitted, runtime]) {
-        expect(kernel.listPlugins()).toHaveLength(kernel === omitted ? 11 : 23);
+        expect(kernel.listPlugins()).toHaveLength(kernel === omitted ? 11 : 17);
         expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
         for (const routeId of allRoutes) {
           if ((target.routes as readonly string[]).includes(routeId)) {
@@ -738,7 +738,7 @@ describe("mobile microkernel plugin host", () => {
     }
 
     for (const kernel of [omittedAll, runtimeAll]) {
-      expect(kernel.listPlugins()).toHaveLength(kernel === omittedAll ? 8 : 20);
+      expect(kernel.listPlugins()).toHaveLength(kernel === omittedAll ? 8 : 14);
       for (const target of targets) {
         expect(kernel.resolveSlots(target.slot).map((s) => s.pluginId)).toEqual([...target.remainingSlotPlugins]);
         expect(kernel.emitEvent({ topic: `${target.id}.updated`, pluginId: target.id })).toBe(0);
@@ -1075,5 +1075,124 @@ describe("mobile microkernel plugin host", () => {
     expect(resolveMobileKernelMessageBlockRenderer("demo.mobile_owned")).toBeUndefined();
 
     resetMobileKernelForTests();
+  });
+
+  it("syncs server plugin aliases notes -> diary, hands -> browser, and provisioning -> cloud-vm onto mobileKernel", () => {
+    const kernel = createMobileKernel();
+    expect(kernel.isPluginEnabled("diary")).toBe(true);
+    expect(kernel.isPluginEnabled("browser")).toBe(true);
+    expect(kernel.isPluginEnabled("cloud-vm")).toBe(true);
+
+    syncMobileServerPlugins(
+      [
+        { id: "notes", enabled: false },
+        { id: "hands", enabled: false },
+        { id: "provisioning", enabled: false },
+      ],
+      kernel,
+    );
+    expect(kernel.isPluginEnabled("diary")).toBe(false);
+    expect(kernel.isPluginEnabled("browser")).toBe(false);
+    expect(kernel.isPluginEnabled("cloud-vm")).toBe(false);
+
+    syncMobileServerPlugins(
+      [
+        { id: "notes", enabled: true },
+        { id: "hands", enabled: true },
+        { id: "provisioning", enabled: false },
+      ],
+      kernel,
+    );
+    expect(kernel.isPluginEnabled("diary")).toBe(true);
+    expect(kernel.isPluginEnabled("browser")).toBe(true);
+    expect(kernel.isPluginEnabled("cloud-vm")).toBe(false);
+
+    // Explicit client IDs take precedence over server aliases.
+    const normalized = normalizeServerPluginsForMobile([
+      { id: "hands", enabled: false },
+      { id: "browser", enabled: true },
+      { id: "provisioning", enabled: true },
+    ]);
+    expect(normalized).toEqual([
+      { id: "hands", enabled: false },
+      { id: "browser", enabled: true },
+      { id: "provisioning", enabled: true },
+      { id: "cloud-vm", enabled: true },
+    ]);
+  });
+
+  it("syncs server enablement toggles onto the lazy memory extension", () => {
+    const kernel = createMobileKernel();
+    expect(kernel.isPluginEnabled("memory")).toBe(true);
+
+    syncMobileServerPlugins([{ id: "memory", enabled: false }], kernel);
+    expect(kernel.isPluginEnabled("memory")).toBe(false);
+
+    syncMobileServerPlugins([{ id: "memory", enabled: true }], kernel);
+    expect(kernel.isPluginEnabled("memory")).toBe(true);
+  });
+});
+
+describe("mobile empty-core boundary assertions", () => {
+  it("static navDrawerGroups() contains zero vertical items and no Tools group", () => {
+    const { groups, footer } = navDrawerGroups();
+    expect(groups.map((g) => g.id)).toEqual(["primary"]);
+    expect(groups.find((g) => g.id === "tools" || g.title === "Tools")).toBeUndefined();
+
+    const labels = [...groups.flatMap((g) => g.items), footer].map((item) => item.label);
+    expect(labels).toEqual(["Home", "Chat", "Channels", "Apps", "Settings"]);
+    for (const vertical of ["Diary", "Browser", "Tasks", "Today", "Needs you", "Waiting", "Focus", "Memory", "About you"]) {
+      expect(labels).not.toContain(vertical);
+    }
+  });
+
+  it("keeps extracted vertical feature directories deleted from apps/mobile/src/features/", () => {
+    for (const extracted of ["agents", "diary", "browser", "aboutYou", "focus", "cloudVm", "tasks", "issues", "needsYou", "liveWork"]) {
+      const featurePath = fileURLToPath(new URL(`../features/${extracted}`, import.meta.url));
+      expect(existsSync(featurePath), `apps/mobile/src/features/${extracted} must not exist`).toBe(false);
+    }
+  });
+
+  it("keeps @opensecond/bot-icons completely removed from apps/mobile/src/", () => {
+    const srcRoot = fileURLToPath(new URL("..", import.meta.url));
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(entry.name)) {
+          const text = readFileSync(full, "utf8");
+          if (/["']@opensecond\/bot-icons(?:\/[^"']*)?["']/.test(text)) {
+            offenders.push(full);
+          }
+        }
+      }
+    };
+    walk(srcRoot);
+    expect(offenders).toEqual([]);
+  });
+
+  it("registers agents as optional (defaultEnabled: false) and hides all agents routes, slots, and blocks when disabled", () => {
+    const kernel = createMobileKernel();
+    expect(kernel.isPluginEnabled("agents")).toBe(false);
+    expect(kernel.resolveSlots("settings_panel").map((s) => s.pluginId)).not.toContain("agents");
+    for (const routeId of Object.values(AGENTS_MOBILE_ROUTE_IDS)) {
+      expect(kernel.resolveRoute(routeId)).toBeUndefined();
+    }
+
+    syncMobileServerPlugins([{ id: "agents", enabled: true }], kernel);
+    expect(kernel.isPluginEnabled("agents")).toBe(true);
+    expect(kernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toContain("agents");
+    for (const routeId of Object.values(AGENTS_MOBILE_ROUTE_IDS)) {
+      expect(kernel.resolveRoute(routeId)?.pluginId).toBe("agents");
+    }
+
+    syncMobileServerPlugins([{ id: "agents", enabled: false }], kernel);
+    expect(kernel.isPluginEnabled("agents")).toBe(false);
+    expect(kernel.resolveSlots("settings_panel").map((s) => s.pluginId)).not.toContain("agents");
+    for (const routeId of Object.values(AGENTS_MOBILE_ROUTE_IDS)) {
+      expect(kernel.resolveRoute(routeId)).toBeUndefined();
+    }
   });
 });

@@ -48,15 +48,15 @@ use opensecond_api::time::Timestamp;
 use opensecond_core::agents::VerifiedIdentity;
 use opensecond_core::{Clock, MessageId, QueuedId, RoomId};
 use opensecond_db::{
-    AgentStore, EventStore, FileStore, MessageBlockStore, MessageProposalStore, MessageRefStore,
-    MessageStore, MessageTraceStore, QueuedMessageStore, RoomStore, SettingStore,
-    SuggestedReplyStore, TaskStore,
+    AgentStore, EventStore, FileStore, MessageBlockStore, MessageRefStore, MessageStore,
+    MessageTraceStore, QueuedMessageStore, RoomStore, SettingStore, SuggestedReplyStore,
 };
+use opensecond_plugin_memory::LearningService;
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-pub(crate) use quotes::{any_comment, normalize_quotes, replying_to_quotes, resolve_quotes};
+pub(crate) use quotes::normalize_quotes;
 pub(crate) use types::ExecutedTarget;
 pub use types::{
     Assistant, AssistantError, LiveSink, MAX_WAITING, NO_REPLY, OwnerHeard, QUIET_TURN_LINE, Said,
@@ -65,9 +65,7 @@ pub use types::{
 
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
 use crate::services::activity::ActivityLog;
-use crate::services::learning::LearningService;
 use crate::services::live::LiveHub;
-use crate::services::notes::NoteService;
 use crate::services::private::PrivatePaths;
 use crate::services::push::PushService;
 use crate::services::quiet::QuietService;
@@ -98,15 +96,13 @@ pub(super) struct Inner {
     pub(super) activity: ActivityLog,
     pub(super) refs: MessageRefStore,
     pub(super) traces: MessageTraceStore,
-    pub(super) proposals: MessageProposalStore,
     pub(super) suggested_replies: SuggestedReplyStore,
     pub(super) blocks: MessageBlockStore,
     pub(super) settings: SettingStore,
-    pub(super) notes: NoteService,
+    pub(super) notes: Option<opensecond_plugin_notes::NotesPlugin>,
     pub(super) events: EventStore,
     pub(super) learning: LearningService,
     pub(super) agents: AgentStore,
-    pub(super) tasks: TaskStore,
     pub(super) files: FileStore,
     pub(super) held: QueuedMessageStore,
     pub(super) uploads: UploadService,
@@ -117,9 +113,9 @@ pub(super) struct Inner {
     pub(super) turn_usage: OnceLock<crate::services::room_context::RoomContextService>,
     pub(super) heard: OnceLock<Arc<dyn OwnerHeard>>,
     pub(super) agent_turns: OnceLock<crate::services::agent_turns::AgentTurns>,
-    pub(super) browser: OnceLock<crate::services::browser::BrowserService>,
+    pub(super) browser: OnceLock<opensecond_plugin_hands::BrowserService>,
     pub(super) sync: OnceLock<crate::services::sync::SyncService>,
-    pub(super) issues: OnceLock<crate::services::issues::IssuesService>,
+    pub(super) decorators: OnceLock<crate::plugins::PluginStateRegistry>,
     pub(super) redelivered: Mutex<std::collections::HashSet<MessageId>>,
     pub(super) tracker: TaskTracker,
     pub(super) turns: Mutex<HashMap<(RoomId, TurnQueueKind), RoomTurns>>,
@@ -162,7 +158,6 @@ pub(super) struct RoomTurns {
     pub(super) count: usize,
     pub(super) running: Option<CancellationToken>,
     pub(super) outbox: Vec<crate::services::reply_files::AttachedFile>,
-    pub(super) proposals: Vec<crate::services::proposals::ProposalDraft>,
     pub(super) replies: Vec<SuggestedReply>,
     pub(super) blocks: Vec<MessageBlock>,
     pub(super) started: Option<TurnStart>,
@@ -179,7 +174,6 @@ impl Default for RoomTurns {
             count: 0,
             running: None,
             outbox: Vec::new(),
-            proposals: Vec::new(),
             replies: Vec::new(),
             blocks: Vec::new(),
             started: None,
@@ -251,14 +245,13 @@ impl Drop for QueueGuard {
 
 pub(super) struct Outgoing {
     pub(super) sent: Vec<crate::services::reply_files::AttachedFile>,
-    pub(super) proposed: Vec<crate::services::proposals::ProposalDraft>,
     pub(super) replies: Vec<SuggestedReply>,
     pub(super) blocks: Vec<MessageBlock>,
 }
 
 impl Outgoing {
     pub(super) fn is_empty(&self) -> bool {
-        self.sent.is_empty() && self.proposed.is_empty() && self.blocks.is_empty()
+        self.sent.is_empty() && self.blocks.is_empty()
     }
 }
 
@@ -388,7 +381,6 @@ impl TalkService {
             activity,
             refs,
             traces,
-            proposals,
             suggested_replies,
             blocks,
             settings,
@@ -396,12 +388,12 @@ impl TalkService {
             events,
             learning,
             agents,
-            tasks,
             files,
             held,
             uploads,
             private,
         } = parts;
+        assistant.use_activity(activity.clone());
         Self {
             inner: Arc::new(Inner {
                 messages,
@@ -417,7 +409,6 @@ impl TalkService {
                 activity,
                 refs,
                 traces,
-                proposals,
                 suggested_replies,
                 blocks,
                 settings,
@@ -425,7 +416,6 @@ impl TalkService {
                 events,
                 learning,
                 agents,
-                tasks,
                 files,
                 held,
                 uploads,
@@ -438,7 +428,7 @@ impl TalkService {
                 agent_turns: OnceLock::new(),
                 browser: OnceLock::new(),
                 sync: OnceLock::new(),
-                issues: OnceLock::new(),
+                decorators: OnceLock::new(),
                 redelivered: Mutex::default(),
                 tracker: TaskTracker::new(),
                 turns: Mutex::default(),
@@ -492,6 +482,12 @@ impl TalkService {
             }
         }
         self.inner.assistant.reset_agent_lane_session(room, agent);
+    }
+
+    /// Attaches the unified [`crate::plugins::PluginStateRegistry`] so message block decorators
+    /// run generically on pushed chat messages.
+    pub fn use_decorators(&self, registry: crate::plugins::PluginStateRegistry) {
+        drop(self.inner.decorators.set(registry));
     }
 
     /// Whether `room` has a turn running or waiting on either the interactive or background queue.
@@ -561,23 +557,6 @@ impl TalkService {
         );
     }
 
-    /// A task the assistant proposes in `room`.
-    pub(crate) fn propose(
-        &self,
-        room: RoomId,
-        draft: crate::services::proposals::ProposalDraft,
-        most: usize,
-    ) -> bool {
-        let mut turns = self.turns();
-        let kind = Self::active_queue_kind_locked(&turns, room);
-        let queued = &mut turns.entry((room, kind)).or_default().proposals;
-        if queued.len() >= most {
-            return false;
-        }
-        queued.push(draft);
-        true
-    }
-
     /// One-tap answers the assistant offers in `room`.
     pub(crate) fn suggest_replies(&self, room: RoomId, replies: Vec<SuggestedReply>) {
         let mut turns = self.turns();
@@ -595,6 +574,18 @@ impl TalkService {
     #[must_use]
     pub(crate) fn blocks(&self) -> &MessageBlockStore {
         &self.inner.blocks
+    }
+
+    /// Underlying settings store.
+    #[must_use]
+    pub(crate) fn settings(&self) -> &SettingStore {
+        &self.inner.settings
+    }
+
+    /// Shared server clock.
+    #[must_use]
+    pub(crate) fn clock_arc(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.inner.clock)
     }
 
     /// Weak reference to the underlying assistant.
@@ -637,8 +628,8 @@ impl TalkService {
         drop(self.inner.turn_usage.set(context));
     }
 
-    /// Binds [`crate::services::browser::BrowserService`].
-    pub fn use_browser(&self, browser: crate::services::browser::BrowserService) {
+    /// Binds [`opensecond_plugin_hands::BrowserService`].
+    pub fn use_browser(&self, browser: opensecond_plugin_hands::BrowserService) {
         drop(self.inner.browser.set(browser));
     }
 
@@ -646,12 +637,6 @@ impl TalkService {
     /// `chat_message` events with monotonic `seq`.
     pub fn use_sync(&self, sync: crate::services::sync::SyncService) {
         drop(self.inner.sync.set(sync));
-    }
-
-    /// Binds [`crate::services::issues::IssuesService`] so messages in `# issues` produce
-    /// structured replies without starting slow LLM turns.
-    pub fn use_issues(&self, issues: crate::services::issues::IssuesService) {
-        drop(self.inner.issues.set(issues));
     }
 
     /// Pushes `title` and `detail` to the phones as an alert from `room`.

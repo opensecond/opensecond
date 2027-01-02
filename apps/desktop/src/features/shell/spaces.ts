@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { SpaceView } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 import { agentTaskRoomId, navRoomOf, useLiveAgentWork, useLiveWorkInput } from "./liveAgentWork.ts";
 import { listSidebarRooms, roomAgent, type AgentRoom } from "./sidebarRooms.ts";
@@ -85,7 +86,8 @@ export function useSpaces(): Spaces {
 
     const agentIdOf = (route: DesktopRoute): string | null | undefined => {
       switch (route.kind) {
-        case "needs":
+        case "newThread":
+          return route.agentId;
         case "approvals":
           return route.agentId;
         case "approval":
@@ -93,6 +95,9 @@ export function useSpaces(): Spaces {
         case "room":
         case "nodeDetails":
           return roomAgent(route.roomId, rooms, agents)?.id;
+        case "extension":
+          if (route.routeId === TASKS_ROUTE_IDS.needsYou && route.params?.agentId) return route.params.agentId;
+          return roomAgent(navRoomOf(route, input), rooms, agents)?.id;
         default:
           return roomAgent(navRoomOf(route, input), rooms, agents)?.id;
       }

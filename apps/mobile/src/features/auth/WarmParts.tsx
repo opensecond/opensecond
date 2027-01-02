@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, TextInput, View, type TextInp
 import { prefsStore } from "@/services";
 import { monoFont, useTheme, type CastRole, type Theme } from "@/theme";
 import { GlassPill, Icon, LightSwitch, TeammateAvatar, Text, type IconName } from "@/ui";
-import { facePlacement } from "@/ui/cast";
+import { facePlacement } from "@/ui/coreCast";
 
 /**
  * The warm pairing and setup pages' shared pieces (welcome, scanner, pairing, the account's computers, the notification

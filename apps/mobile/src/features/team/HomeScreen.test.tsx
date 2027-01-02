@@ -148,6 +148,8 @@ vi.mock("./HomeParts", () => ({
   ChatsSearchBar: ({ placeholder }: { placeholder: string }) => <div data-testid="chats-search-row">{placeholder}</div>,
   SpaceChipsRow: () => <div data-testid="chats-space-chips" />,
   HomeRowView: () => null,
+  QuietBotsFold: ({ rows }: { rows: unknown[] }) => (rows.length > 0 ? <div data-testid="home-fold-quiet-bots">{rows.length}</div> : null),
+  FinishedFold: ({ rows }: { rows: unknown[] }) => (rows.length > 0 ? <div data-testid="home-fold-finished">{rows.length}</div> : null),
 }));
 vi.mock("./IssueStoryModal", () => ({ IssueStoryModal: () => null }));
 
@@ -294,6 +296,57 @@ describe("Chats screen before data arrives", () => {
     expect(world.flashListProps?.extraData).toBeDefined();
     expect(getHomeListItemType({ row: { kind: "teammate" }, matchedSnippet: null })).toBe("teammate:plain");
     expect(getHomeListItemType({ row: { kind: "channel" }, matchedSnippet: "match" })).toBe("channel:match");
+    expect(getHomeListItemType({ row: { kind: "channel", circleOwner: "model" }, matchedSnippet: null })).toBe("model:plain");
+    expect(getHomeListItemType({ row: { kind: "teammate", circleOwner: "bot" }, matchedSnippet: "match" })).toBe("bot:match");
+  });
+
+  it("renders bottom folds in ListFooterComponent when quiet bots or finished threads exist", () => {
+    world.state = {
+      rooms: [
+        { id: 1, name: "Main", active: true, busy: false, needs: 0, project: null, unread: 0, space: 1 },
+        { id: 12, name: "Fix billing", active: true, busy: false, needs: 0, kind: "bounded", task: 5, unread: 0, space: 1 },
+        {
+          id: 13,
+          name: "Old PR",
+          active: true,
+          busy: false,
+          needs: 0,
+          kind: "bounded",
+          task: 6,
+          settled: true,
+          unread: 0,
+          space: 1,
+        },
+        {
+          id: 14,
+          name: "Scout",
+          active: true,
+          busy: false,
+          needs: 0,
+          unread: 0,
+          space: 1,
+          lastAt: "2026-10-01T00:00:00Z",
+        },
+      ],
+      agents: [
+        {
+          id: "scout",
+          name: "Scout",
+          principal: "You",
+          room: 14,
+          enabled: true,
+          pendingApprovals: 0,
+          lastActiveAt: "2026-10-01T00:00:00Z",
+        },
+      ],
+    };
+    draw();
+    expect(world.flashListProps?.data).toHaveLength(1);
+    expect(world.flashListProps?.ListFooterComponent).toBeDefined();
+    const footerHtml = renderToStaticMarkup(world.flashListProps?.ListFooterComponent as ReactElement);
+    // Quiet bots fold is hidden on Minimal Core installs when `agents` plugin is disabled by default.
+    expect(footerHtml).not.toContain('data-testid="home-fold-quiet-bots"');
+    expect(footerHtml).toContain('data-testid="home-fold-finished"');
   });
   it("records passive fts_search spans for cached message searches and skips empty or missing searches", () => {
     const perf = createClientPerfBuffer({ capacity: 16 });

@@ -47,6 +47,7 @@ vi.mock("@/theme", () => ({
       sunFill: "#FFF6E4",
       sunLine: "rgba(224, 148, 30, 0.42)",
       waitingInk: "#1B1712",
+      work: "#2F7FCB",
       okDot: "#3BA56E",
       ringNeeds: "#FFB84D",
       ringMoving: "#3BA56E",
@@ -65,7 +66,7 @@ vi.mock("@/ui/Text", () => ({
   Text: box("span"),
 }));
 
-vi.mock("@/ui/TeammateAvatar", () => ({
+vi.mock("@/ui/AvatarBadge", () => ({
   TeammateAvatar: ({ role, state, name, frame }: { role: string; state: string; name?: string; frame?: string }) => (
     <b data-role={role} data-state={state} data-name={name} data-frame={frame} />
   ),
@@ -99,9 +100,10 @@ vi.mock("react-native-svg", () => ({
   Circle: ({ cx, cy, r, stroke }: { cx?: number; cy?: number; r?: number; stroke?: string }) => (
     <circle cx={cx} cy={cy} r={r} stroke={stroke} />
   ),
+  Path: ({ d, fill }: { d?: string; fill?: string }) => <path d={d} fill={fill} />,
 }));
 
-const { ChatsSearchBar, HomeRowView, SpaceChipsRow } = await import("./HomeParts");
+const { ChatsSearchBar, FinishedFold, HomeRowView, QuietBotsFold, SpaceChipsRow } = await import("./HomeParts");
 
 const row = (extra: Partial<HomeRow> = {}): HomeRow => ({
   key: "teammate:1",
@@ -340,5 +342,143 @@ describe("Chats UI parts", () => {
     );
     expect(active).toContain('data-testid="chats-search-cancel"');
     expect(active).toContain('data-testid="chats-search-clear"');
+  });
+
+  it("renders unified 3-line model rows with provider mark, inline status, location metadata, and PR pill", () => {
+    const needsThread = renderToStaticMarkup(
+      <HomeRowView
+        row={row({
+          room: 20,
+          name: "Fix Stripe webhook retry",
+          kind: "channel",
+          role: null,
+          circleOwner: "model",
+          circleProvider: "claude",
+          unifiedKind: "direct_thread",
+          unifiedStatus: "needs_you",
+          waiting: 1,
+          waitingPreview: "Should retries back off exponentially?",
+          projectName: "acme-billing",
+          deviceName: "Office PC",
+          prNumber: 412,
+          prState: "open",
+        })}
+        query="office"
+        onPress={() => undefined}
+      />,
+    );
+    expect(needsThread).toContain('data-testid="home-row-provider-20"');
+    expect(needsThread).toContain('fill="#D97757"');
+    expect(needsThread).toContain('data-testid="home-row-status-needs-20"');
+    expect(needsThread).toContain("Needs you");
+    expect(needsThread).toContain("Should retries back off exponentially?");
+    expect(needsThread).toContain('data-testid="home-row-meta-20"');
+    expect(needsThread).toContain("acme-billing");
+    expect(needsThread).toContain("Office PC");
+    expect(needsThread).toContain('data-icon="laptop-outline"');
+    expect(needsThread).toContain('data-testid="home-row-pr-20"');
+    expect(needsThread).toContain("412");
+    expect(needsThread).not.toContain("# Fix Stripe webhook retry");
+
+    const workingCloud = renderToStaticMarkup(
+      <HomeRowView
+        row={row({
+          room: 21,
+          name: "Refactor sync parser",
+          kind: "channel",
+          role: null,
+          circleOwner: "model",
+          circleProvider: "openai",
+          unifiedKind: "direct_thread",
+          unifiedStatus: "working",
+          state: "working",
+          preview: "Running vitest suite",
+          deviceIsCloud: true,
+          prNumber: 96,
+          prState: "merged",
+        })}
+        onPress={() => undefined}
+      />,
+    );
+    expect(workingCloud).toContain('data-testid="home-row-provider-21"');
+    expect(workingCloud).toContain('data-testid="home-row-status-working-21"');
+    expect(workingCloud).toContain("Working");
+    expect(workingCloud).toContain("Cloud");
+    expect(workingCloud).toContain('data-icon="cloud-outline"');
+    expect(workingCloud).toContain("96");
+
+    for (const provider of ["gemini", "openrouter", "ollama", "generic"] as const) {
+      const html = renderToStaticMarkup(
+        <HomeRowView
+          row={row({ room: 30, name: `Test ${provider}`, kind: "channel", role: null, circleOwner: "model", circleProvider: provider })}
+          onPress={() => undefined}
+        />,
+      );
+      expect(html).toContain('data-testid="home-row-provider-30"');
+    }
+  });
+
+  it("shares identical row container and body padding across bot, model, and group rows", () => {
+    const extractStyle = (html: string, testID: string): Record<string, unknown> => {
+      const escaped = testID.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = new RegExp(`data-testid="${escaped}"[^>]*data-style="([^"]+)"`).exec(html);
+      expect(match, `style for ${testID}`).not.toBeNull();
+      const parsed = JSON.parse(match![1]!.replace(/&quot;/g, '"')) as Record<string, unknown> | Record<string, unknown>[];
+      return Array.isArray(parsed) ? Object.assign({}, ...parsed) : parsed;
+    };
+
+    const botHtml = renderToStaticMarkup(
+      <HomeRowView row={row({ room: 1, circleOwner: "bot", role: "coder" })} onPress={() => undefined} />,
+    );
+    const modelHtml = renderToStaticMarkup(
+      <HomeRowView
+        row={row({ room: 2, kind: "channel", role: null, circleOwner: "model", circleProvider: "claude" })}
+        onPress={() => undefined}
+      />,
+    );
+    const groupHtml = renderToStaticMarkup(
+      <HomeRowView row={row({ room: 3, kind: "channel", role: null, circleOwner: "group", groupFaces: [] })} onPress={() => undefined} />,
+    );
+
+    expect(extractStyle(modelHtml, "home-row-container-2")).toEqual(extractStyle(botHtml, "home-row-container-1"));
+    expect(extractStyle(groupHtml, "home-row-container-3")).toEqual(extractStyle(botHtml, "home-row-container-1"));
+    expect(extractStyle(modelHtml, "home-row-2")).toEqual(extractStyle(botHtml, "home-row-1"));
+  });
+
+  it("renders collapsible QuietBotsFold and FinishedFold inline", () => {
+    const quietBots = [
+      row({ room: 40, name: "Scout", role: "scout", circleOwner: "bot" }),
+      row({ room: 41, name: "Guard", role: "guard", circleOwner: "bot" }),
+    ];
+    const quietClosed = renderToStaticMarkup(
+      <QuietBotsFold rows={quietBots} open={false} onToggle={() => undefined} renderRow={(r) => <div>{`BOT:${r.name}`}</div>} />,
+    );
+    expect(quietClosed).toContain('data-testid="home-fold-quiet-bots"');
+    expect(quietClosed).toContain("2 more bots");
+    expect(quietClosed).toContain('data-icon="chevron-down"');
+    expect(quietClosed).not.toContain("BOT:Scout");
+
+    const quietOpen = renderToStaticMarkup(
+      <QuietBotsFold rows={quietBots} open onToggle={() => undefined} renderRow={(r) => <div key={r.key}>{`BOT:${r.name}`}</div>} />,
+    );
+    expect(quietOpen).toContain('data-icon="chevron-up"');
+    expect(quietOpen).toContain("BOT:Scout");
+    expect(quietOpen).toContain("BOT:Guard");
+
+    const finished = [
+      row({ room: 50, name: "Old PR", kind: "channel", role: null, circleOwner: "model", circleProvider: "gemini", settled: true }),
+    ];
+    const finClosed = renderToStaticMarkup(
+      <FinishedFold rows={finished} open={false} onToggle={() => undefined} renderRow={(r) => <div>{`FIN:${r.name}`}</div>} />,
+    );
+    expect(finClosed).toContain('data-testid="home-fold-finished"');
+    expect(finClosed).toContain("Finished (1)");
+    expect(finClosed).not.toContain("FIN:Old PR");
+
+    const finOpen = renderToStaticMarkup(
+      <FinishedFold rows={finished} open onToggle={() => undefined} renderRow={(r) => <div key={r.key}>{`FIN:${r.name}`}</div>} />,
+    );
+    expect(finOpen).toContain('data-icon="chevron-up"');
+    expect(finOpen).toContain("FIN:Old PR");
   });
 });

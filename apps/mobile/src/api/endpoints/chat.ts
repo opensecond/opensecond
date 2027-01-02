@@ -1,4 +1,5 @@
 import { createChatClient, fileForSend } from "@opensecond/client-api/endpoints/chat";
+import { adaptClientHttpToTasksHttp, settleProposal, type RoomProposalAction } from "@opensecond/ext-tasks/api";
 import type { OpenSecondHttp } from "../http";
 import type { Reply } from "../types";
 
@@ -6,6 +7,7 @@ export { fileForSend };
 
 export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => string | null) {
   const client = createChatClient(http, liteToken ? { liteToken } : undefined);
+  const tasksHttp = adaptClientHttpToTasksHttp(http);
   return {
     /** The 60 messages before `before`, or the newest 60 after `after` (0: the newest page). */
     history: client.history,
@@ -14,7 +16,8 @@ export function chatEndpoints(http: OpenSecondHttp, liteToken?: () => string | n
     /** POST /api/messages/{id}/branch: branch a room message into a task and its anchored thread. */
     branchMessage: client.branchMessage,
     /** POST /api/rooms/{id}/proposals/{proposalId}/start or /dismiss: answer a task the assistant proposed. */
-    settleProposal: client.settleProposal,
+    settleProposal: (roomId: number, proposalId: number, action: RoomProposalAction) =>
+      settleProposal(tasksHttp, roomId, proposalId, action),
     /** POST /api/rooms/{id}/steer: send a steering message from a task thread's composer. */
     steerThread: client.steerThread,
     seen: client.seen,

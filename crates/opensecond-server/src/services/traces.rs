@@ -259,6 +259,7 @@ pub(crate) fn from_transcript_steps(
 
 /// Parses completed `data: <json>\n` SSE lines from a runner session's live stream buffer into
 /// `activity`, collecting any `"question"` steps for immediate Thread mirroring.
+#[cfg(test)]
 pub(crate) fn drain_runner_live_sse(
     buf: &mut Vec<u8>,
     turn_id: &str,
@@ -608,6 +609,7 @@ mod tests {
             author_agent_id: None,
             suggested_replies: Vec::new(),
             blocks: Vec::new(),
+            recalled_from: Vec::new(),
             queued: false,
         }];
         fill(&traces, &mut lines).await.unwrap();

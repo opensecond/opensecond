@@ -19,9 +19,10 @@ use opensecond_core::room_target::{
 use opensecond_core::tree::RoomTree;
 use opensecond_core::{Clock, RoomId, SpaceId};
 use opensecond_db::{
-    AgentStore, DbError, FamilyStore, MessageStore, RoomStore, SettingStore, SpaceStore, TurnMark,
+    AgentStore, DbError, MessageStore, RoomStore, SettingStore, SpaceStore, TurnMark,
     hut_unattended_key, room_target_key, space_target_key,
 };
+use opensecond_server_foundation::family_lookup::FamilyMembership;
 
 use crate::convert::room_to_api;
 use crate::mcp::execution_tokens::ExecutionTokenRegistry;
@@ -58,7 +59,7 @@ pub struct RoomTargetParts {
     /// Configured agents (their own rooms cannot be pinned).
     pub agents: AgentStore,
     /// Family member rooms (cannot be pinned).
-    pub family: FamilyStore,
+    pub family: Arc<dyn FamilyMembership>,
     /// Spaces store (for Space default runner target fallback).
     pub spaces: SpaceStore,
     /// Configured and paired runners, looks, and engine capabilities.
@@ -163,9 +164,32 @@ impl RoomTargetService {
         if room == RoomId::MAIN {
             return Ok(RoomKind::Main);
         }
-        if self.inner.parts.family.person_of(room).await?.is_some()
-            || (ancestor != room && self.inner.parts.family.person_of(ancestor).await?.is_some())
-        {
+        let is_family_room = match self.inner.parts.family.person_of(room).await {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(error) => {
+                tracing::warn!(%room, %error, "family lookup failed; treating room as family");
+                true
+            }
+        };
+        let is_family_ancestor = if ancestor == room {
+            false
+        } else {
+            match self.inner.parts.family.person_of(ancestor).await {
+                Ok(Some(_)) => true,
+                Ok(None) => false,
+                Err(error) => {
+                    tracing::warn!(
+                        %room,
+                        %ancestor,
+                        %error,
+                        "family lookup failed for ancestor; treating room as family"
+                    );
+                    true
+                }
+            }
+        };
+        if is_family_room || is_family_ancestor {
             return Ok(RoomKind::Family);
         }
         if self.inner.parts.agents.list().await?.iter().any(|agent| {
@@ -758,7 +782,6 @@ mod tests {
     use crate::services::ember_model::{Catalog, CatalogModel, Provider};
     use crate::services::runner_api::{ByteStream, RunnerApi, RunnerError, Verb};
     use crate::services::runners::RunnerParts;
-    use crate::services::tasks::{ArtifactFiles, NoWorkers, TaskParts, TaskService, Thumbnailer};
     use crate::services::threads::ThreadService;
     use crate::services::transfer::{Roots, TransferParts, TransferService};
 
@@ -767,19 +790,6 @@ mod tests {
     impl Clock for FixedClock {
         fn now(&self) -> Timestamp {
             self.0
-        }
-    }
-
-    #[derive(Debug)]
-    struct NoThumbs;
-    impl Thumbnailer for NoThumbs {
-        fn make<'a>(
-            &'a self,
-            _: &'a Path,
-            _: &'a Path,
-            _: bool,
-        ) -> BoxFuture<'a, Result<(), String>> {
-            Box::pin(async { Err("none".to_owned()) })
         }
     }
 
@@ -860,24 +870,6 @@ mod tests {
         let api: Arc<dyn RunnerApi> = Arc::new(StubRunner { reachable });
         let activity = ActivityLog::new(db.clone(), Arc::clone(&clock));
         let threads = ThreadService::new(db.threads(), Arc::clone(&clock), Arc::new(NoCodingApp));
-        let plan =
-            crate::services::plan::PlanService::new(db.settings(), db.log(), Arc::clone(&clock));
-        let tasks = TaskService::new(TaskParts {
-            db: db.clone(),
-            clock: Arc::clone(&clock),
-            zone: jiff::tz::TimeZone::UTC,
-            plan,
-            activity: activity.clone(),
-            files: ArtifactFiles::new(
-                None,
-                Path::new("/tmp"),
-                std::path::PathBuf::from("/tmp/thumbs"),
-                Arc::new(NoThumbs),
-            ),
-            workers: Arc::new(NoWorkers),
-            task_plans: false,
-            stall_after: jiff::SignedDuration::from_hours(1),
-        });
         let transfer = TransferService::new(TransferParts {
             api: Arc::clone(&api),
             pulls: db.pulls(),
@@ -898,7 +890,7 @@ mod tests {
             activity,
             transfer,
             clock: Arc::clone(&clock),
-            tasks,
+            task_plans: false,
         });
         if reachable {
             runners.tick_one("workstation").await;
@@ -937,7 +929,7 @@ mod tests {
             rooms: db.rooms(),
             messages: db.messages(),
             agents: db.agents(),
-            family: db.family(),
+            family: Arc::new(opensecond_server_foundation::family_lookup::NoFamilyMembership),
             spaces: db.spaces(),
             runners,
             links: RunnerLinks::new(),
@@ -1051,6 +1043,8 @@ mod tests {
         let agent = opensecond_core::agents::Agent {
             id: AgentId::parse("researcher").unwrap(),
             name: "Researcher".to_owned(),
+            avatar: None,
+            accent: None,
             persona: Some("Help".to_owned()),
             principal: "the owner".to_owned(),
             dm_room_id: Some(agent_room.id),
@@ -1255,25 +1249,20 @@ mod tests {
         .await
         .unwrap();
         let (service, room, _) = setup(&db, now).await;
-        let (_task, child) = db
-            .tasks()
-            .create_with_thread(
-                opensecond_db::NewTask {
-                    title: "child".to_owned(),
-                    room: Some(room),
-                    thread: Some(opensecond_db::NewTaskThread {
-                        parent: room,
-                        anchor: None,
-                        name: Some("child".to_owned()),
-                    }),
-                    ..Default::default()
+        let child = db
+            .rooms()
+            .create_bounded_thread(
+                opensecond_db::NewBoundedThread {
+                    parent: room,
+                    anchor: None,
+                    name: "child".to_owned(),
+                    assignee: opensecond_core::task::ThreadAssignee::Agent(AgentId::MAIN),
+                    root_thread_id: None,
                 },
-                opensecond_core::task::Who::Person,
                 now,
             )
             .await
             .unwrap();
-        let child = child.unwrap();
         let all = db.rooms().list().await.unwrap();
         let tree = RoomTree::from_rooms(&all);
         for check in [RoomId::MAIN, room, child.id] {

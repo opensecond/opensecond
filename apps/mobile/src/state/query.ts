@@ -65,6 +65,7 @@ export const queryKeys = {
   facts: ["facts"] as const,
   /** The diary as the server has it, read after what waits on this phone is sent. */
   notes: ["notes"] as const,
+  plugins: ["plugins"] as const,
   switches: ["switches"] as const,
   environments: ["environments"] as const,
   cloudVms: ["cloudVms"] as const,
@@ -84,14 +85,16 @@ export const queryKeys = {
   trustedRequesters: ["trustedRequesters"] as const,
   /** What the agent thinks with: the saved model provider, never its key. */
   agentProvider: ["agentProvider"] as const,
-  /** Whether Focus is on, and how it stands now. */
-  focusConfig: ["focusConfig"] as const,
-  /** How the built-in services (Focus, Memory, Guided Setup) run: Ember Lite, on this device, your own model, or off. */
+  /** How the built-in services (Memory, Guided Setup) run: Ember Lite, on this device, your own model, or off. */
   builtinAi: ["builtinAi"] as const,
   /** The execution target page for `room` (`GET /api/rooms/{id}/target`). */
   roomTarget: (room: number) => ["roomTarget", room] as const,
   /** Every room target query. */
   allRoomTargets: ["roomTarget"] as const,
+  /** Per-room model picker override page (`GET /api/rooms/{id}/picker`). */
+  roomPicker: (room: number) => ["rooms", room, "picker"] as const,
+  /** Pending scheduled messages for `room` (`GET /api/rooms/{id}/scheduled`). */
+  roomScheduled: (room: number) => ["rooms", room, "scheduled"] as const,
   /** Per-room notification preferences (`GET /api/rooms/{id}/notifications`). */
   roomNotifications: (room: number) => ["roomNotifications", room] as const,
   /** Every room notifications query. */

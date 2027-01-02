@@ -9,6 +9,7 @@ export {
   type PrefetchImageLoader,
 } from "./idlePrefetch";
 export {
+  CREATE_TASK_OUTBOX_KIND,
   createOutboxProcessor,
   generateClientId,
   type CreateNoteMutationPayload,
@@ -44,6 +45,7 @@ export {
   type SyncFetchResult,
 } from "./syncEndpoint";
 export {
+  createCreateTaskOutboxHandler,
   createOpsReportOutboxHandler,
   createReactQuerySyncBridge,
   createSyncEngine,

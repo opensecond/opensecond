@@ -207,7 +207,7 @@ export default defineConfig({
       output: {
         // Fold tiny chunks for gzip efficiency without folding lazy dialogs and secondary views back into the entry
         // chunk, and skip hoisting a lazy chunk's transitive imports into the entry.
-        experimentalMinChunkSize: 16_000,
+        experimentalMinChunkSize: 22_000,
         hoistTransitiveImports: false,
         onlyExplicitManualChunks: true,
         manualChunks(id) {
@@ -232,21 +232,49 @@ export default defineConfig({
           ) {
             return "ops-report-dialog";
           }
-          if (/[\\/]@opensecond[\\/]ext-focus[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-focus-desktop";
+          if (
+            /[\\/]@opensecond[\\/]ext-agents[\\/]dist[\\/](?:desktop|icons)[\\/]/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]agents[\\/]desktopHostBridge\.tsx$/.test(id)
+          ) {
+            return "ext-agents-desktop";
+          }
+          if (/[\\/]@opensecond[\\/]ext-proactive[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-proactive-desktop";
           if (/[\\/]@opensecond[\\/]ext-memory[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-memory-desktop";
           if (/[\\/]@opensecond[\\/]ext-calendar[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-calendar-desktop";
           if (/[\\/]@opensecond[\\/]ext-cloud-vm[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-cloud-vm-desktop";
           if (/[\\/]@opensecond[\\/]ext-diary[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-diary-desktop";
           if (/[\\/]@opensecond[\\/]ext-browser[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-browser-desktop";
+          if (/[\\/]@opensecond[\\/]ext-lab[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-lab-desktop";
           if (
-            /[\\/]src[\\/]features[\\/]issues[\\/](?:TeammateIssuesPopover\.tsx|IssueBlocks\.tsx|decideIssue\.ts|TrackIssueDialog\.tsx|IssueQuickChips\.tsx|localDuplicates\.ts)$/.test(
-              id,
-            )
+            /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]desktop[\\/]/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]tasks[\\/]desktopHostBridge\.tsx$/.test(id)
           ) {
-            return "issues-lazy";
+            return "ext-tasks-desktop";
           }
-          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:ThreadUpdateRow\.tsx|threadUpdates\.ts)$/.test(id)) {
-            return "thread-updates-lazy";
+          if (
+            /[\\/]src[\\/]features[\\/]providers[\\/](?:ModelPicker\.tsx|AddModelsDialog\.tsx)$/.test(id) ||
+            /[\\/]src[\\/]features[\\/]chat[\\/](?:NewThreadView\.tsx|agent[\\/]AskHomeTargetPills\.tsx)$/.test(id) ||
+            /[\\/]packages[\\/]client-sync[\\/]src[\\/]modelPicker\.ts$/.test(id)
+          ) {
+            return "model-picker-lazy";
+          }
+          if (/[\\/]src[\\/]features[\\/]chat[\\/]ComposerImageLightbox\.tsx$/.test(id)) {
+            return "chat-dialogs-lazy";
+          }
+          if (
+            /[\\/]src[\\/]features[\\/]chat[\\/](?:MoveDeviceDialog\.tsx|Phase3InlineBlocks\.tsx)$/.test(id) ||
+            /[\\/]packages[\\/]client-sync[\\/]src[\\/]mentionsAndActions\.ts$/.test(id)
+          ) {
+            return "phase3-chat-lazy";
+          }
+          if (/[\\/]src[\\/]features[\\/]chat[\\/](?:PhotoSlicesStrip\.tsx|AnswerPeekBanner\.tsx)$/.test(id)) {
+            return "chat-motions-lazy";
+          }
+          if (
+            /[\\/]src[\\/]features[\\/]chat[\\/](?:SendOptionsPopover\.tsx|ScheduledMessagesTray\.tsx|phase5Actions\.ts)$/.test(id) ||
+            /[\\/]packages[\\/]client-sync[\\/]src[\\/]scheduledAndGestures\.ts$/.test(id)
+          ) {
+            return "phase5-chat-lazy";
           }
           if (
             /[\\/]src[\\/]state[\\/](?:mirrorHydration\.ts|workspaceStore[\\/](?:mirrorPreload|deltaSyncLazy)\.ts)$/.test(id) ||
@@ -268,14 +296,23 @@ export default defineConfig({
           }
           if (
             /[\\/]src[\\/]plugins[\\/](?:kernel|hostHttp|hostUi|useExtensionSummaryStore)\.ts$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]PluginRouteView\.tsx$/.test(id) ||
             /[\\/]src[\\/]plugins[\\/]focus[\\/]roomFocusState\.ts$/.test(id) ||
             /[\\/]src[\\/]plugins[\\/](?:health|briefings|memory|perceive|jisr|dark)[\\/](?:healthSummaryCache|briefingsSummaryCache|memorySummaryCache|perceiveSummaryCache|jisrSummaryCache|darkSummaryCache)\.ts$/.test(
               id,
             ) ||
-            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui|runtimeExtensions|messageBlocks)\.ts$/.test(
+            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|lifecycle|host|ui|runtimeExtensions|messageBlocks|contributions)\.ts$/.test(
               id,
             ) ||
-            /[\\/]@opensecond[\\/]ext-[^\\/]+[\\/]dist[\\/][^\\/]+\.js$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/](?:agents|memory|proactive|lab|onboarding)[\\/]index\.ts$/.test(id) ||
+            /[\\/]src[\\/]api[\\/]client[\\/]agentsApiRuntime\.ts$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-agents[\\/]dist[\\/](?:api|store|plugin)\.js$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/]tasks[\\/](?:index|bindTasksState)\.ts$/.test(id) ||
+            /[\\/]src[\\/]api[\\/]client[\\/]tasksApiRuntime\.ts$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]api(?:[\\/][^\\/]+)?\.js$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-(?!tasks[\\/]dist[\\/](?:work-items|needs|model|mirror))[^\\/]+[\\/]dist[\\/](?!manifest\.js$)[^\\/]+\.js$/.test(
+              id,
+            ) ||
             /[\\/]packages[\\/]ext-[^\\/]+[\\/]src[\\/][^\\/]+\.ts$/.test(id)
           ) {
             return "desktop-kernel-lazy";

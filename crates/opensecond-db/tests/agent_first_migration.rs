@@ -413,6 +413,8 @@ async fn migration_preserves_all_12_tables_handles_orphans_is_idempotent_and_rev
         escalation_note: None,
         max_concurrent_threads: 4,
         role: None,
+        avatar: None,
+        accent: None,
         notification_mode: opensecond_core::room_notifications::NotificationMode::All,
     };
     db.agents().create(&headless, at(20)).await.unwrap();

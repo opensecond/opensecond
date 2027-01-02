@@ -4,6 +4,7 @@ import { View } from "react-native";
 import { isOlderServer } from "@/features/machines/machines";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
+import { usePluginEnabled } from "@/plugins";
 import { useAgents, useApprovals, useOpenSecondState } from "@/state/queries";
 import { useTheme } from "@/theme";
 import { EmptyState, ErrorState, Loading, Screen, SectionHeading, Text, usePullRefresh } from "@/ui";
@@ -24,7 +25,8 @@ export function ApprovalsScreen({ route, navigation }: RootScreenProps<"Approval
   const pull = usePullRefresh(page.refetch);
   const state = useOpenSecondState();
   const agents = useMemo(() => state.data?.agents ?? [], [state.data?.agents]);
-  const settings = useAgents();
+  const agentsEnabled = usePluginEnabled("agents");
+  const settings = useAgents(agentsEnabled);
   const currency = useMemo(() => new Map((settings.data ?? []).map((a) => [a.id, a.spendCurrency ?? null])), [settings.data]);
   const name = agent === undefined ? undefined : visible(agents.find((a) => a.id === agent)?.name ?? agent);
   const { refetch } = page;

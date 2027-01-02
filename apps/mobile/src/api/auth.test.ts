@@ -80,19 +80,19 @@ describe("AuthSession", () => {
       await gate;
       return json(200, tokens(++n, clock.now));
     });
-    server.on("GET", "/api/tasks/5", () => json(200, { id: 5 }));
+    server.on("GET", "/api/threads/5", () => json(200, { id: 5 }));
 
     const controller = new AbortController();
-    const abandoned = api.tasks.get(5, controller.signal).catch((e: unknown) => e);
+    const abandoned = api.threads.get(5, controller.signal).catch((e: unknown) => e);
     await new Promise((resolve) => setTimeout(resolve, 10));
     controller.abort();
     release();
     await abandoned;
 
     expect(storage.items.get("opensecond.refresh")).toBe("refresh-1");
-    await api.tasks.get(5);
+    await api.threads.get(5);
     expect(server.to("/api/auth/refresh")).toHaveLength(1);
-    expect(server.to("/api/tasks/5").at(-1)?.headers.authorization).toBe("Bearer access-1");
+    expect(server.to("/api/threads/5").at(-1)?.headers.authorization).toBe("Bearer access-1");
     clock.now += 60 * 60_000;
     await auth.accessToken();
     expect(server.to("/api/auth/refresh").map((r) => (r.body as { refresh: string }).refresh)).toEqual(["refresh-0", "refresh-1"]);

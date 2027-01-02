@@ -6,10 +6,8 @@
 use serde_json::Value;
 
 use super::{Action, ActionContext, ActionError, Body};
-use crate::services::wake::WakeScope;
 
-/// `{ on: bool }`: pause (`false`: every room's turn stops, nothing wakes the assistant) or
-/// resume.
+/// `{ on: bool }`: legacy wake toggle, now owned by the proactive extension.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct On;
 
@@ -18,11 +16,17 @@ impl Action for On {
         "on"
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some(on) = body.get("on").and_then(Value::as_bool) else {
-            return Ok(());
+    fn apply(
+        &self,
+        _ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> + Send {
+        let Some(_on) = body.get("on").and_then(Value::as_bool) else {
+            return std::future::ready(Ok(()));
         };
-        ctx.app.wake().set_on(on).await.map_err(ActionError::failed)
+        std::future::ready(Err(ActionError::refused(
+            "Proactive wake controls are managed by the proactive extension (/api/plugins/proactive/toggle).",
+        )))
     }
 }
 
@@ -37,15 +41,6 @@ impl Action for Interrupt {
 
     async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
         if body.get("interrupt") != Some(&Value::Bool(true)) {
-            return Ok(());
-        }
-        if ctx
-            .app
-            .task_threads()
-            .interrupt_thread(ctx.room)
-            .await
-            .map_err(ActionError::failed)?
-        {
             return Ok(());
         }
         ctx.app
@@ -86,16 +81,17 @@ impl Action for CancelCheckin {
         "cancelCheckin"
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some(at) = body.get("cancelCheckin").and_then(Value::as_str) else {
-            return Ok(());
+    fn apply(
+        &self,
+        _ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> + Send {
+        let Some(_at) = body.get("cancelCheckin").and_then(Value::as_str) else {
+            return std::future::ready(Ok(()));
         };
-        ctx.app
-            .wake()
-            .cancel_checkin(at, WakeScope::Every)
-            .await
-            .map(drop)
-            .map_err(ActionError::failed)
+        std::future::ready(Err(ActionError::refused(
+            "Proactive check-ins are managed by the proactive extension.",
+        )))
     }
 }
 
@@ -108,16 +104,17 @@ impl Action for StopWatch {
         "stopWatch"
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some(id) = body.get("stopWatch").and_then(whole_number) else {
-            return Ok(());
+    fn apply(
+        &self,
+        _ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> + Send {
+        let Some(_id) = body.get("stopWatch").and_then(whole_number) else {
+            return std::future::ready(Ok(()));
         };
-        ctx.app
-            .wake()
-            .stop_watch(id, WakeScope::Every)
-            .await
-            .map(drop)
-            .map_err(ActionError::failed)
+        std::future::ready(Err(ActionError::refused(
+            "Proactive watches are managed by the proactive extension.",
+        )))
     }
 }
 
@@ -228,30 +225,23 @@ impl Action for QueueRunNow {
         true
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some((room, message)) = parse_queue_target(body, "queueRunNow")? else {
-            return Ok(());
-        };
-        if matches!(
-            ctx.app.task_threads().route_for(room).await,
-            Ok(Some(crate::services::task_threads::ThreadRoute::Steer))
-        ) {
-            ctx.app
-                .task_threads()
-                .send_now(room, Some(opensecond_core::MessageId::new(message.get())))
-                .await
-                .map_err(ActionError::failed)?;
-            ctx.app.sync().publish_room(room, None, false).await;
-            return Ok(());
-        }
-        if !ctx.app.talk().run_queued_now(room, message) {
-            tracing::debug!(
-                room = room.get(),
-                message = message.get(),
-                "queueRunNow target was no longer queued"
-            );
-        }
-        Ok(())
+    fn apply(
+        &self,
+        ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> {
+        let result = parse_queue_target(body, "queueRunNow").map(|target| {
+            if let Some((room, message)) = target
+                && !ctx.app.talk().run_queued_now(room, message)
+            {
+                tracing::debug!(
+                    room = room.get(),
+                    message = message.get(),
+                    "queueRunNow target was no longer queued"
+                );
+            }
+        });
+        std::future::ready(result)
     }
 }
 

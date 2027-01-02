@@ -12,6 +12,7 @@ import {
   type ClientPlugin,
   type LifecycleDispatchResult,
   type MessageBlockRenderer,
+  type ServerPluginDescriptor,
 } from "@opensecond/client-kernel";
 import { createMemoryHostStorage, type ClientLiveEvent, type HostHttpClient } from "@opensecond/client-kernel/host";
 import type { StoreApi } from "zustand/vanilla";
@@ -33,13 +34,13 @@ import {
   syncMobileRuntimeExtensions,
 } from "./declarativeExtensions";
 import { diaryPlugin } from "./diary";
-import { focusPlugin } from "./focus";
 import { healthPlugin } from "./health";
 import { createMobileHostUi } from "./hostUi";
-import { needsYouPlugin } from "./needs-you";
 import { opsPlugin } from "./ops";
+import { proactivePlugin } from "./proactive";
 import { roomsPlugin } from "./rooms";
 import { settingsPlugin } from "./settings";
+import { tasksPlugin } from "./tasks";
 import { threadsPlugin } from "./threads";
 import {
   MOBILE_API_TOKEN,
@@ -60,15 +61,43 @@ export const BUILT_IN_MOBILE_PLUGINS: readonly ClientPlugin[] = [
   roomsPlugin,
   chatPlugin,
   threadsPlugin,
-  needsYouPlugin,
+  tasksPlugin,
   diaryPlugin,
   healthPlugin,
-  focusPlugin,
   opsPlugin,
   cloudVmPlugin,
   browserPlugin,
   agentsPlugin,
+  proactivePlugin,
 ];
+
+const MOBILE_SERVER_PLUGIN_ALIASES: readonly (readonly [serverId: string, clientId: string])[] = [
+  ["notes", "diary"],
+  ["hands", "browser"],
+  ["provisioning", "cloud-vm"],
+];
+
+/**
+ * Normalizes server `/api/plugins` descriptors onto Mobile client plugin IDs so server-side toggles for
+ * `notes`, `hands`, and `provisioning` mirror cleanly onto `diary`, `browser`, and `cloud-vm`.
+ */
+export function normalizeServerPluginsForMobile(descriptors: readonly ServerPluginDescriptor[]): readonly ServerPluginDescriptor[] {
+  const existingIds = new Set(descriptors.map((d) => d.id));
+  const extra: ServerPluginDescriptor[] = [];
+  for (const [serverId, clientId] of MOBILE_SERVER_PLUGIN_ALIASES) {
+    if (existingIds.has(clientId)) continue;
+    const match = descriptors.find((d) => d.id === serverId);
+    if (match) {
+      extra.push({ id: clientId, enabled: match.enabled });
+    }
+  }
+  return extra.length > 0 ? [...descriptors, ...extra] : descriptors;
+}
+
+/** Syncs server plugin enablement onto `kernel` (defaults to `mobileKernel`) with Mobile server-to-client ID aliases. */
+export function syncMobileServerPlugins(descriptors: readonly ServerPluginDescriptor[], kernel: ClientKernel = mobileKernel): void {
+  kernel.syncServerPlugins(normalizeServerPluginsForMobile(descriptors));
+}
 
 export interface CreateMobileKernelOptions {
   readonly services?: Partial<MobileServices>;

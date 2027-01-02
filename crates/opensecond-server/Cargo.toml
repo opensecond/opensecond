@@ -26,7 +26,6 @@ opensecond-server-chat = { workspace = true }
 opensecond-server-foundation = { workspace = true }
 opensecond-server-infra = { workspace = true }
 opensecond-server-security = { workspace = true }
-opensecond-server-tasks = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 form_urlencoded = { workspace = true }
 flate2 = { workspace = true, features = ["rust_backend"] }
@@ -46,7 +45,6 @@ opensecond-connector-outlook = { workspace = true }
 opensecond-connector-slack = { workspace = true }
 opensecond-rebac = { workspace = true }
 qrcode = { workspace = true, features = ["svg"] }
-regex = { workspace = true, features = ["perf", "std", "unicode"] }
 ring = { workspace = true }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 reqwest = { workspace = true, features = ["http2", "json", "rustls-no-provider", "stream"] }
@@ -97,16 +95,13 @@ opensecond-api = { workspace = true, features = ["openapi", "validate"] }
 # Provider instances: the owner's mode ceilings are kept as JSON.
 opensecond-core = { workspace = true, features = ["serde"] }
 opensecond-db = { workspace = true }
+opensecond-plugin-agents = { workspace = true }
 opensecond-plugin-beliefs = { workspace = true }
-opensecond-plugin-wake = { workspace = true }
-opensecond-plugin-briefings = { workspace = true }
 opensecond-plugin-calendar = { workspace = true }
 opensecond-plugin-calls = { workspace = true }
 opensecond-plugin-compact = { workspace = true }
 opensecond-plugin-connections = { workspace = true }
-opensecond-plugin-dark = { workspace = true }
 opensecond-plugin-family = { workspace = true }
-opensecond-plugin-focus = { workspace = true }
 opensecond-plugin-hands = { workspace = true }
 opensecond-plugin-health = { workspace = true }
 opensecond-plugin-lab = { workspace = true }
@@ -116,9 +111,8 @@ opensecond-plugin-messaging = { workspace = true }
 opensecond-plugin-notes = { workspace = true }
 opensecond-plugin-onboarding = { workspace = true }
 opensecond-plugin-ops = { workspace = true }
-opensecond-plugin-perceive = { workspace = true }
+opensecond-plugin-proactive = { workspace = true }
 opensecond-plugin-provisioning = { workspace = true }
-opensecond-plugin-routines = { workspace = true }
 opensecond-plugin-screen = { workspace = true }
 opensecond-plugin-sdk = { workspace = true }
 opensecond-plugin-tasks = { workspace = true }

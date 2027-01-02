@@ -10,15 +10,15 @@ const MAIN_BUNDLE = path.join(DIST_DIR, "main", "index.cjs");
 const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 
 const BUDGETS = {
-  // Tightened after colocating the 6 rich extension views into standalone lazy chunks (`ext-*-desktop`, `ops-report-dialog`), reducing Entry JS from 831.2/249.8 KiB to 726.6/218.2 KiB (+headroom for Ubuntu CI zlib delta).
-  entryJsRawBytes: 760_000,
-  entryJsGzipBytes: 232_000,
-  // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
-  entryCssRawBytes: 124_000,
-  entryCssGzipBytes: 21_500,
-  // All renderer assets including the standalone inline-styled colocated `@opensecond/ext-*/desktop` lazy chunks and the lazy Phase 5 drop-in runtime extension loader inside `desktop-kernel-lazy` (+~10 KiB gzip headroom for Ubuntu CI zlib delta).
-  totalRendererRawBytes: 4_245_000,
-  totalRendererGzipBytes: 1_510_000,
+  // Tightened after Phase 4 Empty Core extracted Bots & Teammates + Hair Bot icons into the lazy `@opensecond/ext-agents/desktop` chunk (`ext-agents-desktop`), reducing Entry JS from 461.1/135.8 KiB to 420.2/123.1 KiB (+~19 KiB raw / ~8 KiB gzip headroom for CI zlib delta).
+  entryJsRawBytes: 450_000,
+  entryJsGzipBytes: 134_000,
+  // Tightened after moving teammates.css + multiAgent.css into the lazy `ext-agents-desktop` CSS chunk (109.4/18.8 KiB).
+  entryCssRawBytes: 118_000,
+  entryCssGzipBytes: 20_500,
+  // All renderer assets including the standalone inline-styled colocated `@opensecond/ext-*/desktop` lazy chunks, lazy Phase 5 drop-in runtime extension loader, unified list / provider glyph, lazy ModelPicker + AddModelsDialog + NewThreadView, lazy chat dialogs, lazy chat motions / Slices, lazy Phase 3 mentions/blocks, lazy Phase 5 send-options/pull-back chunks, and client-kernel extension sockets (+headroom for Ubuntu CI zlib delta; tightened again after tasks UI extraction).
+  totalRendererRawBytes: 4_360_000,
+  totalRendererGzipBytes: 1_550_000,
   mainRawBytes: 140_000,
   preloadRawBytes: 16_000,
 };

@@ -42,6 +42,12 @@ pub(crate) struct Model {
     pub(crate) group_brief_updated_by: Option<String>,
     /// Optional designated group Lead agent id (separate from per-member mode).
     pub(crate) lead_agent_id: Option<String>,
+    /// Sticky active speaker agent id for follow-up turns in this room.
+    pub(crate) active_speaker_agent_id: Option<String>,
+    /// Whether a durable device handover is pending for the next turn in this room.
+    pub(crate) handover_pending: bool,
+    /// Optional note carried across a durable device handover.
+    pub(crate) handover_note: Option<String>,
     /// What was said in it.
     #[sea_orm(has_many)]
     pub(crate) messages: HasMany<super::message::Entity>,

@@ -8,17 +8,31 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use jiff::SignedDuration;
 use opensecond_core::RoomId;
 use opensecond_core::messaging::mail::MailMessage;
 use opensecond_core::messaging::slack::SlackMessage;
 use opensecond_core::scope::Visibility;
-use opensecond_core::task::board::ProjectChange;
-use opensecond_db::{Database, NewChannel, NewSpace, StoredConnectorRouting};
+use opensecond_db::{Database, NewChannel, NewSpace, SettingKey, StoredConnectorRouting};
+use opensecond_plugin_messaging::router::IntakePrivacyConfig;
+use opensecond_plugin_messaging::{
+    MESSAGING_PLUGIN_ID, MailStorage as _, PluginMailStorage, PluginSlackStorage, SlackStorage as _,
+};
+use opensecond_plugin_sdk::PluginStoreHandle;
+use opensecond_server::plugins::DbPluginStorage;
 use opensecond_server::services::connections::catalog::Source;
-use opensecond_server::services::messaging::router::{INTAKE_PRIVACY, IntakePrivacyConfig};
 use serde_json::{Value, json};
+
+const INTAKE_PRIVACY: SettingKey<IntakePrivacyConfig> =
+    SettingKey::new(opensecond_plugin_sdk::intake_privacy::INTAKE_PRIVACY_SETTING_KEY);
+
+fn msg_handle(db: &Database) -> PluginStoreHandle {
+    PluginStoreHandle::new(Arc::new(DbPluginStorage::new(
+        db.plugin_store(MESSAGING_PLUGIN_ID).unwrap(),
+    )))
+}
 
 use crate::common::text;
 use crate::messaging_fakes::Kit;
@@ -158,25 +172,9 @@ async fn space_bound_slack_and_connector_routed_gmail_skip_main() {
 
     let eng_room = seed_acme_eng_channel(&db, now).await;
 
-    let project_id = db
-        .projects()
-        .set(
-            None,
-            ProjectChange {
-                name: Some("q1-ops".to_owned()),
-                ..ProjectChange::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
-    let q1_room = db
-        .rooms()
-        .create_owner("Q1 Ops", Some(project_id), now)
-        .await
-        .unwrap();
+    let q1_room = db.rooms().create_owner("Q1 Ops", None, now).await.unwrap();
     let mut project_defaults = BTreeMap::new();
-    project_defaults.insert("q1-ops".to_owned(), "gmail:work".to_owned());
+    project_defaults.insert("Q1 Ops".to_owned(), "gmail:work".to_owned());
     db.connections()
         .put_connector_routing(
             &StoredConnectorRouting {
@@ -190,7 +188,8 @@ async fn space_bound_slack_and_connector_routed_gmail_skip_main() {
         .unwrap();
 
     let msg_at = now - SignedDuration::from_mins(5);
-    db.slack()
+    let msg_store = msg_handle(&db);
+    PluginSlackStorage::new(msg_store.clone())
         .add(&SlackMessage {
             id: "acme:C1:1.0".to_owned(),
             workspace: "acme".to_owned(),
@@ -203,7 +202,7 @@ async fn space_bound_slack_and_connector_routed_gmail_skip_main() {
         })
         .await
         .unwrap();
-    db.mail()
+    PluginMailStorage::new(msg_store)
         .add(&MailMessage {
             id: "work:m1".to_owned(),
             account: "work".to_owned(),
@@ -290,7 +289,7 @@ async fn mixed_batch_isolates_local_only_space_bound_and_unassigned_chats() {
             "text": "UNASSIGNED_LUNCH_NOTE"
         }]),
     );
-    db.slack()
+    PluginSlackStorage::new(msg_handle(&db))
         .add(&SlackMessage {
             id: "acme:C1:2.0".to_owned(),
             workspace: "acme".to_owned(),

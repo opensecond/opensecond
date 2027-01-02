@@ -4,7 +4,7 @@ import { Badge, Button, Card, CardBody, Icon, Input, Select, useToast } from "@/
 import { ClaudeSubscriptionCard } from "@/features/onboarding/ClaudeSubscriptionCard.tsx";
 import { PROVIDER_CATALOG, buildProviderRequest, getProviderMeta } from "@/features/onboarding/providerCatalog.ts";
 import { PREVIEW_PROVIDER } from "@/features/phase4PreviewData.ts";
-import { TeammateWorkspace } from "@/features/teammates/TeammateWorkspace.tsx";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 const PREVIEW_VERIFIED_MODELS = ["claude-opus-4-5", "claude-sonnet-4-5", "gemini-4-neon"];
@@ -290,9 +290,10 @@ export function SettingsCredentialsPane() {
   );
 }
 
-/** Settings pane: Space-native teammates reusing the calm shared TeammateWorkspace. */
+/** Settings pane: Space-native teammates reusing `@opensecond/ext-agents/desktop`'s TeammateWorkspace. */
 export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string }) {
   const store = useWorkspaceStoreApi();
+  const agentsRuntime = useAgentsRuntime();
   return (
     <div className="flex flex-col gap-4" data-testid="settings-pane-agents">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -321,7 +322,13 @@ export function SettingsAgentsPane({ initialAgentId }: { initialAgentId?: string
           </Button>
         </div>
       </div>
-      <TeammateWorkspace initialAgentId={initialAgentId} showSpacePills />
+      {agentsRuntime ? (
+        <agentsRuntime.TeammateWorkspace initialAgentId={initialAgentId} showSpacePills />
+      ) : (
+        <p className="py-4 text-caption text-[var(--eh-text-muted)]">
+          Enable Bots &amp; Teammates in Settings &gt; Extensions to manage teammates.
+        </p>
+      )}
     </div>
   );
 }

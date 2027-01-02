@@ -26,7 +26,7 @@ export type RootStackParamList = {
   /** The opensecond.ai account: sign in, start Ember Lite, or list devices (only in builds with the account on). */
   Account: { reason?: "setupEnvironment" | "startLite" } | undefined;
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
-  /** A room's chat; without `room`, the one last open. `draft` starts the message box with it (Talk on a task); `autoFocus` opens the keyboard once for explicit compose triggers; `fromTab` opens and closes with a crisp tab-style cross-fade instead of a horizontal stack push; `issuesView` selects Board vs Chat on `# issues` (defaults to Board). */
+  /** A room's chat; without `room`, the one last open. `draft` starts the message box with it; `autoFocus` opens the keyboard once for explicit compose triggers; `fromTab` opens and closes with a crisp tab-style cross-fade instead of a horizontal stack push. */
   Chat:
     | {
         room?: number;
@@ -35,43 +35,25 @@ export type RootStackParamList = {
         autoFocus?: boolean;
         fromTab?: boolean;
         issuesView?: "board" | "chat";
+        newThread?: boolean;
+        spaceId?: number;
+        agentId?: string;
       }
     | undefined;
-  /** PR 5 finish-line detail screen for one work item (`GET /api/threads/{threadId}`). */
-  IssueDetail: { threadId: number; key?: string; title?: string; spaceId?: number | null; hostRoomId?: number };
-  /** PR 5 search screen for older Done (> 14 days), cancelled, and active issues. */
-  OlderIssues: { spaceId?: number | null; hostRoomId?: number };
   /** Profile and quick access to day, tools, settings and account. */
   More: undefined;
-  /** A room's threads and context (or the Space's All issues tracker when `mode` is `"issues"`). */
+  /** A room's threads and context. */
   Threads: { room: number; initialTab?: ThreadsContextTab; mode?: "threads" | "issues" };
   /** The room switcher. */
   Rooms: undefined;
-  /** What waits on you, a card at a time: swipe or hold to approve (from the Waiting pill). */
-  Waiting: undefined;
-  /** Today, the projects and their tasks (from More: there is no Tasks tab). */
-  TaskList: undefined;
   /** Your apps, account by account, grouped by Space or by app, with Local only and external memory. */
   Apps: undefined;
   /** A shared teammate joins your team: from an `opensecond://import/teammate/<slug>` link, or a pasted one. */
   ImportTeammate: { slug?: string } | undefined;
-  Task: { id: number; details?: boolean };
-  Project: { id: number };
-  Area: { id: number };
-  Today: undefined;
-  /** A session's transcript ("r-…" runner, "w-<task>" worker); `agent` is a sub-agent's call id: only its own steps. */
   /**
-   * A run on a device, by an old link: one that belongs to a task opens the task (ADR 0038); `transcript` (from inside
-   * the task) shows the run itself.
+   * A run on a device, by an old link: redirects into the unified Thread chat when available.
    */
   Session: { id: string; agent?: string; title?: string; transcript?: boolean };
-  /**
-   * Run a task on one of your devices (ADR 0038): a machine, a folder or a worktree, then the first message. With `task`
-   * the run is attached to it; without, a new task is made for it in the room open now.
-   */
-  RunOnDevice: { task?: number; title?: string } | undefined;
-  /** Rename, from a task page's menu: `title` shows while the state hasn't the task. */
-  RenameTask: { id: number; title: string };
   /** OpenSecond's browser, live, and taking it over. */
   Browser: undefined;
   /** A server file full screen: a picture, a video, a PDF, an HTML report. */
@@ -92,7 +74,6 @@ export type RootStackParamList = {
   /** Your ember's model: the one every room answers with unless it has its own (a room's own: the strip under its name). */
   EmberModel: undefined;
   Agents: undefined;
-  TeamDrawer: undefined;
   AgentDetail: { id: string; name?: string };
   GroupInfo: { room: number; name?: string };
   AgentInfo: { id: string; name?: string; room?: number };
@@ -110,8 +91,6 @@ export type RootStackParamList = {
   PoolEditor: { id?: string; seedInstanceId?: string; seedDevice?: string } | undefined;
   /** Recent failover transitions across pools and instances. */
   FailoverHistory: { pool?: string; instance?: string } | undefined;
-  /** Focus: how it keeps track of what each room is working on, and how it reads messages. */
-  Focus: undefined;
   /** Generic dynamic route container for screens contributed by client extensions. */
   ExtensionRoute: { routeId: string; title?: string; params?: Record<string, unknown> };
   /** Phone push status and every room's notification settings. */

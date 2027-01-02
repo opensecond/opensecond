@@ -13,7 +13,7 @@ use opensecond_core::event::NewEvent;
 use opensecond_core::guard::key_mask::mask as mask_secrets;
 use opensecond_core::message::{Author, Message, NewMessage, preview};
 use opensecond_core::room::Room;
-use opensecond_core::task::{TaskId, Who};
+use opensecond_core::task::TaskId;
 use opensecond_core::tree::{
     AssembledContext, Budget, CARD_MAX_CHARS, CardEntry, CardRefusal, ContextInput, ContextMessage,
     LinkKind, LinkRefusal, LinkedCardEntry, NodeLink as CoreLink, ReadRefusal, RoomTree,
@@ -21,12 +21,12 @@ use opensecond_core::tree::{
 };
 use opensecond_core::{Clock, MessageId, RoomId};
 use opensecond_db::{
-    AgentStore, AroundPage, Database, DbError, EventStore, FamilyStore, MessageRefStore,
-    MessageStore, RoomCardStore, RoomLinkStore, RoomStore, StoredRoomCard, StoredRoomLink,
-    TaskStore,
+    AgentStore, AroundPage, Database, DbError, EventStore, MessageRefStore, MessageStore,
+    RoomCardStore, RoomLinkStore, RoomStore, StoredRoomCard, StoredRoomLink,
 };
 
 use opensecond_server_foundation::convert::{room_to_api, task_to_api, timestamp_to_api};
+use opensecond_server_foundation::family_lookup::{FamilyMembership, NoFamilyMembership};
 
 fn filter_read_page_to_cutoff(page: &mut AroundPage, entry: &opensecond_core::scope::RosterEntry) {
     let before_len = page.messages.len();
@@ -109,18 +109,17 @@ struct Inner {
     cards: RoomCardStore,
     links: RoomLinkStore,
     messages: MessageStore,
-    tasks: TaskStore,
     events: EventStore,
     refs: MessageRefStore,
-    family: FamilyStore,
+    family: Arc<dyn FamilyMembership>,
     agents: AgentStore,
     scopes: crate::scopes::ScopeService,
     clock: Arc<dyn Clock>,
-    /// The last roll-up each task posted: an identical one right after it is not posted again.
-    last_rollups: Mutex<BTreeMap<TaskId, LastRollup>>,
+    /// The last roll-up each room posted: an identical one right after it is not posted again.
+    last_rollups: Mutex<BTreeMap<RoomId, LastRollup>>,
 }
 
-/// A roll-up a task posted, as [`NodeService::rollup_for_task`] remembers it.
+/// A roll-up a bounded thread posted, as [`NodeService::rollup_for_room`] remembers it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LastRollup {
     trigger: RollupTrigger,
@@ -128,19 +127,28 @@ struct LastRollup {
 }
 
 impl NodeService {
-    /// Creates a [`NodeService`] backed by `db` and `clock`.
+    /// Creates a [`NodeService`] backed by `db` and `clock` with no family-room membership.
     #[must_use]
     pub fn new(db: &Database, clock: Arc<dyn Clock>) -> Self {
+        Self::with_family(db, clock, Arc::new(NoFamilyMembership))
+    }
+
+    /// Creates a [`NodeService`] backed by `db`, `clock`, and `family` membership lookup.
+    #[must_use]
+    pub fn with_family(
+        db: &Database,
+        clock: Arc<dyn Clock>,
+        family: Arc<dyn FamilyMembership>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 rooms: db.rooms(),
                 cards: db.room_cards(),
                 links: db.room_links(),
                 messages: db.messages(),
-                tasks: db.tasks(),
                 events: db.events(),
                 refs: db.message_refs(),
-                family: db.family(),
+                family,
                 agents: db.agents(),
                 scopes: crate::scopes::ScopeService::new(db, Arc::clone(&clock)),
                 clock,
@@ -161,12 +169,29 @@ impl NodeService {
         if room == RoomId::MAIN {
             return Ok(false);
         }
-        if self.inner.family.person_of(room).await?.is_some() {
-            return Ok(true);
+        match self.inner.family.person_of(room).await {
+            Ok(Some(_)) => return Ok(true),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%room, %error, "family lookup failed; treating room as isolated");
+                return Ok(true);
+            }
         }
         let tree_root = tree.root_room(room);
-        if tree_root != room && self.inner.family.person_of(tree_root).await?.is_some() {
-            return Ok(true);
+        if tree_root != room {
+            match self.inner.family.person_of(tree_root).await {
+                Ok(Some(_)) => return Ok(true),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        %room,
+                        %tree_root,
+                        %error,
+                        "family lookup failed for root; treating room as isolated"
+                    );
+                    return Ok(true);
+                }
+            }
         }
         if self
             .inner
@@ -205,7 +230,7 @@ impl NodeService {
     }
 
     /// Sets or replaces `room`'s node card (masking secrets and validating length), appending a
-    /// quiet event note to `room` and, for task threads, its task history.
+    /// quiet event note to `room`.
     ///
     /// # Errors
     ///
@@ -217,7 +242,7 @@ impl NodeService {
         summary: &str,
         updated_by: &str,
     ) -> Result<NodeCard, NodeError> {
-        let row = self.ensure_room(room).await?;
+        self.ensure_room(room).await?;
         let masked = mask_secrets(summary, &[], None);
         let validated = validate_card(&masked)?;
         let now = self.now();
@@ -228,22 +253,6 @@ impl NodeService {
             .await?;
         self.append_event_note(room, "Node card updated.".to_owned(), now)
             .await;
-        if let Some(task_id) = row.task {
-            let concise = preview(&one_line(&validated), 180);
-            if let Err(error) = self
-                .inner
-                .tasks
-                .note(
-                    task_id,
-                    Who::Assistant,
-                    &format!("Node card updated: {concise}"),
-                    now,
-                )
-                .await
-            {
-                tracing::warn!(task = task_id.get(), %error, "task note for card update failed");
-            }
-        }
         Ok(card_to_api(saved))
     }
 
@@ -455,6 +464,23 @@ impl NodeService {
                 .await?
                 .ok_or(NodeError::NotFound);
         }
+        if let Some(rest) = trimmed
+            .strip_prefix("thread-")
+            .or_else(|| trimmed.strip_prefix("THREAD-"))
+            && let Ok(raw_id) = rest.parse::<i64>()
+        {
+            if raw_id <= 0 {
+                return Err(NodeError::Refused(
+                    "room id must be a positive number".to_owned(),
+                ));
+            }
+            return self
+                .inner
+                .rooms
+                .get(RoomId::new(raw_id))
+                .await?
+                .ok_or(NodeError::NotFound);
+        }
         if let Ok(raw_id) = trimmed.parse::<i64>() {
             if raw_id <= 0 {
                 return Err(NodeError::Refused(
@@ -469,12 +495,15 @@ impl NodeService {
                 .ok_or(NodeError::NotFound);
         }
         if let Some(task_id) = opensecond_core::task::search::key_of(trimmed) {
-            return self
-                .inner
-                .rooms
-                .of_task(task_id)
-                .await?
-                .ok_or_else(|| NodeError::NotFound);
+            if let Some(room) = self.inner.rooms.of_task(task_id).await? {
+                return Ok(room);
+            }
+            if let Some(room) = self.inner.rooms.get(RoomId::new(task_id.get())).await?
+                && room.parent.is_some()
+            {
+                return Ok(room);
+            }
+            return Err(NodeError::NotFound);
         }
         let rooms = self.inner.rooms.list().await?;
         let lower = trimmed.to_lowercase();
@@ -1003,7 +1032,7 @@ impl NodeService {
     async fn ensure_fallback_card(
         &self,
         thread_room: RoomId,
-        task: &opensecond_core::task::Task,
+        room_name: &str,
         trigger: &RollupTrigger,
         summary_hint: &str,
         now: jiff::Timestamp,
@@ -1016,14 +1045,10 @@ impl NodeService {
         if card.is_some() || !needs_fallback {
             return Ok(card);
         }
-        let raw = [
-            summary_hint.trim(),
-            task.last.as_deref().map_or_default(str::trim),
-            task.title.trim(),
-        ]
-        .into_iter()
-        .find(|s| !s.is_empty())
-        .unwrap_or("Completed");
+        let raw = [summary_hint.trim(), room_name.trim()]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or("Completed");
         let masked = mask_secrets(raw, &[], None);
         let clipped: String = masked.trim().chars().take(CARD_MAX_CHARS).collect();
         if clipped.is_empty() {
@@ -1037,33 +1062,35 @@ impl NodeService {
         ))
     }
 
-    /// Posts a visible roll-up message (with `thread` chip) into the task thread's parent room
+    /// Posts a visible roll-up message (with `thread` chip) into `thread_room_id`'s parent room
     /// and enqueues `"rollup"` (for parent) and `"link"` (for `depends_on` waiters / `informs`
     /// targets) wake events.
     ///
     /// Guarantees a fallback card is written if a thread finishes, blocks, or asks without a card.
-    /// Does nothing for legacy tasks that have no thread room, nor when the task's last roll-up
-    /// was this same one (same trigger, same line): it is not posted twice in a row.
+    /// Does nothing if `thread_room_id` does not exist, nor when the room's last roll-up was this
+    /// same one (same trigger, same line): it is not posted twice in a row.
     ///
     /// # Errors
     ///
     /// [`DbError`] when reading/writing SQLite fails.
-    pub async fn rollup_for_task(
+    pub async fn rollup_for_room(
         &self,
-        task_id: TaskId,
+        thread_room_id: RoomId,
         trigger: RollupTrigger,
         summary_hint: &str,
     ) -> Result<(), DbError> {
-        // A task's Scope nobody has used yet rolls nothing up: its task speaks for itself.
-        let Some(thread_room) = self.inner.rooms.live_thread_of(task_id).await? else {
-            return Ok(());
-        };
-        let Some(task) = self.inner.tasks.get(task_id).await? else {
+        let Some(thread_room) = self.inner.rooms.get(thread_room_id).await? else {
             return Ok(());
         };
         let now = self.now();
         let card = self
-            .ensure_fallback_card(thread_room.id, &task, &trigger, summary_hint, now)
+            .ensure_fallback_card(
+                thread_room.id,
+                &thread_room.name,
+                &trigger,
+                summary_hint,
+                now,
+            )
             .await?;
 
         let rooms = self.inner.rooms.list().await?;
@@ -1072,11 +1099,10 @@ impl NodeService {
         let core_links: Vec<CoreLink> = all_links.iter().filter_map(to_core_link).collect();
         let targets = tree.rollup_targets(thread_room.id, &core_links);
 
-        let key = task.key();
-        let body_text = rollup_body_text(&trigger, summary_hint, card.as_ref(), &task.title);
+        let body_text = rollup_body_text(&trigger, summary_hint, card.as_ref(), &thread_room.name);
         let verb = rollup_verb(&trigger);
         let parent_line = mask_secrets(
-            &format!("Thread \"{}\" {}: {}", task.title, verb, body_text),
+            &format!("Thread \"{}\" {}: {}", thread_room.name, verb, body_text),
             &[],
             None,
         );
@@ -1085,25 +1111,18 @@ impl NodeService {
             trigger: trigger.clone(),
             line: parent_line.clone(),
         };
-        if !self.claim_rollup(task_id, &rollup) {
+        if !self.claim_rollup(thread_room.id, &rollup) {
             tracing::debug!(
-                task = %key,
+                room = thread_room.id.get(),
                 trigger = trigger.as_str(),
-                "same roll-up as the task's last: not posted again"
+                "same roll-up as the room's last: not posted again"
             );
             return Ok(());
         }
         let delivered = async {
             if let Some(parent_id) = targets.parent {
-                self.post_rollup_message(
-                    parent_id,
-                    &parent_line,
-                    &task,
-                    thread_room.id,
-                    &trigger,
-                    now,
-                )
-                .await?;
+                self.post_rollup_message(parent_id, &parent_line, &thread_room, &trigger, now)
+                    .await?;
                 self.inner
                     .events
                     .add(NewEvent::new(parent_id, "rollup", parent_line.clone()), now)
@@ -1114,15 +1133,8 @@ impl NodeService {
                 if self.is_isolated(recipient, &tree).await? {
                     continue;
                 }
-                self.post_rollup_message(
-                    recipient,
-                    &parent_line,
-                    &task,
-                    thread_room.id,
-                    &trigger,
-                    now,
-                )
-                .await?;
+                self.post_rollup_message(recipient, &parent_line, &thread_room, &trigger, now)
+                    .await?;
             }
 
             let concise = preview(&one_line(&body_text), 220);
@@ -1144,34 +1156,54 @@ impl NodeService {
         }
         .await;
         if delivered.is_err() {
-            self.release_rollup(task_id, &rollup);
+            self.release_rollup(thread_room.id, &rollup);
         }
         delivered
     }
 
-    /// Notes `rollup` as the task's last one, unless it already was: then it is a repeat.
-    fn claim_rollup(&self, task: TaskId, rollup: &LastRollup) -> bool {
+    /// Posts a visible roll-up for `task_id`'s live thread room via [`Self::rollup_for_room`].
+    ///
+    /// Does nothing for tasks that have no live thread room.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading/writing SQLite fails.
+    pub async fn rollup_for_task(
+        &self,
+        task_id: TaskId,
+        trigger: RollupTrigger,
+        summary_hint: &str,
+    ) -> Result<(), DbError> {
+        let Some(thread_room) = self.inner.rooms.live_thread_of(task_id).await? else {
+            return Ok(());
+        };
+        self.rollup_for_room(thread_room.id, trigger, summary_hint)
+            .await
+    }
+
+    /// Notes `rollup` as the room's last one, unless it already was: then it is a repeat.
+    fn claim_rollup(&self, room: RoomId, rollup: &LastRollup) -> bool {
         let mut last = self
             .inner
             .last_rollups
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if last.get(&task) == Some(rollup) {
+        if last.get(&room) == Some(rollup) {
             return false;
         }
-        last.insert(task, rollup.clone());
+        last.insert(room, rollup.clone());
         true
     }
 
-    /// Forgets `rollup` as the task's last one (it failed to post), so it may be tried again.
-    fn release_rollup(&self, task: TaskId, rollup: &LastRollup) {
+    /// Forgets `rollup` as the room's last one (it failed to post), so it may be tried again.
+    fn release_rollup(&self, room: RoomId, rollup: &LastRollup) {
         let mut last = self
             .inner
             .last_rollups
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if last.get(&task) == Some(rollup) {
-            last.remove(&task);
+        if last.get(&room) == Some(rollup) {
+            last.remove(&room);
         }
     }
 
@@ -1179,8 +1211,7 @@ impl NodeService {
         &self,
         recipient: RoomId,
         line: &str,
-        task: &opensecond_core::task::Task,
-        thread_room: RoomId,
+        thread_room: &Room,
         trigger: &RollupTrigger,
         now: jiff::Timestamp,
     ) -> Result<(), DbError> {
@@ -1199,12 +1230,12 @@ impl NodeService {
             .await?;
         let chip = MessageRef {
             kind: RefKind::Thread,
-            label: task.title.clone(),
-            task: Some(task_to_api(task.id)),
-            title: Some(task.title.clone()),
+            label: thread_room.name.clone(),
+            task: thread_room.task.map(task_to_api),
+            title: Some(thread_room.name.clone()),
             url: None,
             name: None,
-            room: Some(room_to_api(thread_room)),
+            room: Some(room_to_api(thread_room.id)),
             trigger: Some(trigger.clone()),
         };
         crate::refs::keep_refs(&self.inner.refs, posted.id, &[chip]).await?;

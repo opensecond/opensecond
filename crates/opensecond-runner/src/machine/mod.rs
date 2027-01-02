@@ -89,6 +89,9 @@ pub struct Sample {
     pub runner: Runner,
     /// The runner's sessions.
     pub sessions: Vec<Value>,
+    /// Auto-probed host capabilities (`ok`, `why`, `checkedAt`), omitted until probed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<crate::caps::CapabilityMap>,
     /// What taking this sample cost.
     pub cost: Cost,
 }
@@ -382,6 +385,7 @@ impl Sampler {
                 claude_rss: slow.agents.map(|a| a.rss),
             },
             sessions: sessions.list,
+            capabilities: None,
             cost,
         }
     }
@@ -567,6 +571,7 @@ mod tests {
                 claude_rss: Some(2),
             },
             sessions: vec![serde_json::json!({ "id": "r-1a2b", "running": true })],
+            capabilities: None,
             cost: Cost {
                 ms: 3.2,
                 cpu_ms: None,

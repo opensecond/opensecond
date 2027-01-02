@@ -169,13 +169,7 @@ async fn send_as_agent(
         ))
         .await
         .map_err(ToolError::failed)?;
-    let own_answers = ctx.app.talk().dispatch_agent_post(target.id, &stored).await;
-    if own_answers
-        && target.id != ctx.room
-        && let Err(err) = ctx.app.wake().nudge(target.id).await
-    {
-        tracing::warn!(%err, room = %target.id, "failed waking room after agent post");
-    }
+    let _own_answers = ctx.app.talk().dispatch_agent_post(target.id, &stored).await;
     Ok(ToolOutput::text(format!(
         "Posted in {} (message {}).",
         target.name, stored.id
@@ -525,22 +519,22 @@ pub(crate) struct RoomUpdateArgs {
     #[garde(length(min = 1, max = 120))]
     name: Option<String>,
     /// Link to this project id (`null` unlinks any project).
-    #[serde(default, deserialize_with = "super::tasks::patch")]
+    #[serde(default, deserialize_with = "super::patch")]
     #[garde(skip)]
     project_id: Option<Option<i64>>,
     /// Link to this project name (`null` unlinks any project).
-    #[serde(default, deserialize_with = "super::tasks::patch")]
+    #[serde(default, deserialize_with = "super::patch")]
     #[garde(skip)]
     project: Option<Option<String>>,
     /// Move the room to this Space id (must be a positive integer).
     #[garde(skip)]
     space_id: Option<i64>,
     /// Pin to this runner hut (`null` clears the pinned target back to `auto`).
-    #[serde(default, deserialize_with = "super::tasks::patch")]
+    #[serde(default, deserialize_with = "super::patch")]
     #[garde(skip)]
     machine: Option<Option<String>>,
     /// Working folder on the runner hut (`null` clears the pinned target back to `auto`).
-    #[serde(default, deserialize_with = "super::tasks::patch")]
+    #[serde(default, deserialize_with = "super::patch")]
     #[garde(skip)]
     cwd: Option<Option<String>>,
     /// Whether a pinned room runs in an isolated git worktree (`true` or `false`).

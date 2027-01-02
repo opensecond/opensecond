@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { CAST_WASH, Icon, LogoTile, Switch, TeammateAvatar, cn, useTheme } from "@/design-system/index.ts";
+import { CAST_WASH, CastTile as CoreCastTile, Icon, LogoTile, Switch, cn, useTheme } from "@/design-system/index.ts";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { markForConnector } from "./connectorMarks.ts";
 
 /** One app in a Space card: its mark, its name and the account or what it reaches. */
@@ -238,6 +239,7 @@ export function W1MultiAccountCard({ model }: { model: W1MultiAccountModel }) {
 /** A teammate's face on its soft tile, in the cast's own wash for Morning or Evening. */
 export function CastTile({ role, size = 36 }: { role: "guard" | "lead" | "coder" | "scout" | "everyday"; size?: number }) {
   const { scheme } = useTheme();
+  const agentsRuntime = useAgentsRuntime();
   const wash = CAST_WASH[scheme === "dark" ? "evening" : "morning"][role];
   return (
     <span
@@ -245,7 +247,11 @@ export function CastTile({ role, size = 36 }: { role: "guard" | "lead" | "coder"
       className="grid shrink-0 place-items-center overflow-hidden rounded-[11px]"
       style={{ width: size, height: size, background: wash }}
     >
-      <TeammateAvatar role={role} size={Math.round(size * 0.78)} decorative />
+      {agentsRuntime ? (
+        <agentsRuntime.TeammateAvatar role={role} size={Math.round(size * 0.78)} decorative />
+      ) : (
+        <CoreCastTile role={role} size={size} radius={11} decorative />
+      )}
     </span>
   );
 }

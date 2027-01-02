@@ -1,6 +1,8 @@
+import type { ClientKernel } from "@opensecond/client-kernel";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
+import type { PullBackCheckMessage } from "@opensecond/client-sync/scheduledAndGestures";
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -31,15 +33,25 @@ import type {
   ThinkingStep,
   ThreadAnchor,
 } from "@/api";
+import { deriveDonePillState } from "@opensecond/client-sync/chatMotions";
 import { daysFromToday, parseInstant, shortDate, weekdayClock } from "@/format/time";
 import type { LocalOpsReportEntry } from "@/sync/outbox";
 import { inBackground } from "@/log";
+import {
+  matchMessageDecorators,
+  renderIsolatedContribution,
+  useMessageDecorators,
+  usePluginEnabled,
+  type MobileMessageDecoratorContext,
+  type MobileMessageDecoratorEntry,
+} from "@/plugins/contributions";
+import { resolveMobileKernelMessageBlockRenderer } from "@/plugins/kernel";
+import { LazyAgentsLivingHairBot, replyingTo } from "@/plugins/agents/mentionsBridge";
 import { OWN_LIVE_KEY, liveAgentKey, type TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
 import { MOTION, makeUpwardSettle, useTheme, type CastRole } from "@/theme";
 import { ActionSheet, Button, Icon, Loading, Text, type MentionMeta, type SheetAction } from "@/ui";
 import { copyText } from "@/ui/markdownParse";
-import { USER_TURN_GAP, workedDurationMs } from "./agentSurfaces";
 import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
 import { ColdOpenPreview } from "./ColdOpenPreview";
 import { SCROLL_TO_BOTTOM_GAP } from "./composerSurface";
@@ -55,24 +67,21 @@ import {
   type PinAction,
   type ScrollPhase,
 } from "./pinning";
-import { ProposalCards } from "./ProposalCards";
 import { QuickReplies } from "./QuickReplies";
 import { quickRepliesOf } from "./quickReplyChips";
 import { canQuoteMessage } from "./quoteSelection";
-import { DelegationGroupCard } from "./DelegationGroupCard";
-import { replyingTo } from "./mentions";
 import { resolveMobileMessageAuthor } from "./messageAttribution";
 import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks";
 import { buildRows, type Row } from "./rows";
 import { canSwipeReplyMessage } from "./swipeReply";
 import { SwipeReplyRow } from "./SwipeReplyRow";
-import { ThreadUpdateFold, ThreadUpdateRow } from "./ThreadUpdateRow";
-import { isThreadUpdate } from "./threadUpdates";
 import { useWarmChat } from "./warmChat";
+import type { ActionPromptBlockData, BotHatchedBlockData, MemoryAttributionItem } from "@opensecond/client-sync/mentionsAndActions";
+import { parseBotHatchedBlock } from "./Phase3Blocks";
 import { Welcome } from "./Welcome";
-import { LivingHairBot } from "./LivingHairBot";
 import { isLegacyWorkerBriefMessage, resolveThreadLiveLine } from "./threadChatModel";
-import { MAIN_AGENT_ID } from "./liveAgents";
+import { MAIN_AGENT_ID, USER_TURN_GAP, workedDurationMs } from "./turnHelpers";
+import { CoreThinkingIndicator } from "./turnMarks";
 import { LiveTurns, SETTLE_TOTAL_MS, TurnOutcomeRow } from "./WorkingGroup";
 import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
@@ -101,7 +110,6 @@ export type MessageListItemType =
   | "assistant"
   | "media"
   | "thread_update"
-  | "thread_update_fold"
   | "group_event"
   | "event_batch"
   | "pending"
@@ -119,8 +127,6 @@ export function getMessageListItemType(item: MessageListItem): MessageListItemTy
       return "working";
     case "outcome":
       return "outcome";
-    case "threadUpdateFold":
-      return "thread_update_fold";
     case "queued":
       return "queued";
     case "threadStatus":
@@ -130,7 +136,7 @@ export function getMessageListItemType(item: MessageListItem): MessageListItemTy
     case "events":
       return "event_batch";
     case "message":
-      if (isThreadUpdate(item.msg)) return "thread_update";
+      if (item.msg.rollup != null) return "thread_update";
       if ((item.msg.files?.length ?? 0) > 0) return "media";
       return item.msg.mine ? "user" : "assistant";
   }
@@ -214,6 +220,25 @@ export interface MessageListProps {
   /** Monotonically bumped when a notification or unread row opens this room so the newest message is revealed. */
   revealNewestSeq?: number;
   onStarter: (text: string) => void;
+  /** Remembered project label shown in the 3-pill strip on new threads. */
+  projectName?: string | null;
+  onPickProject?: () => void;
+  /** Remembered execution device label shown in the 3-pill strip on new threads. */
+  deviceLabel?: string | null;
+  deviceOnline?: boolean | null;
+  deviceIsCloud?: boolean;
+  deviceLastSeenLabel?: string | null;
+  onPickDevice?: () => void;
+  /** Whether the new thread runs in an isolated git worktree ("Own copy"). */
+  worktree?: boolean;
+  onToggleWorktree?: () => void;
+  /** Optional Phase 3 inline block & memory attribution handlers. */
+  onPressMemoryAttribution?: (items: readonly MemoryAttributionItem[]) => void;
+  onActionPrompt?: (block: ActionPromptBlockData, actionId: string, label: string, messageId?: number) => Promise<void> | void;
+  onConnectHatchedBot?: (block: BotHatchedBlockData) => void;
+  onOpenHatchedBotChat?: (block: BotHatchedBlockData) => void;
+  onDismissHatchedBot?: (block: BotHatchedBlockData) => void;
+  dismissedBotIds?: ReadonlySet<string>;
   /** Sends a one-tap answer offered under the newest reply. */
   onQuickReply?: (text: string) => void;
   taskStatus: (id: number) => TaskStatus | undefined;
@@ -252,6 +277,8 @@ export interface MessageListProps {
   onReportToOps?: (m: ChatMsg, opts?: { localEntry?: LocalOpsReportEntry | null; previousReportId?: number | null }) => void;
   onRetryOpsReport?: (clientId: string) => void;
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+  /** Recalls an own message before an assistant reply lands after it. */
+  onPullBack?: (messageId: number) => void | Promise<void>;
   onJumpToRoomMessage?: (roomId: number, messageId: number) => void;
   onJumpNotFound?: (messageId: number) => void;
   /** Raw task brief used to filter legacy copied worker brief messages inside thread chats. */
@@ -278,6 +305,8 @@ export interface MessageListProps {
   onSendNow?: (messageId: number) => void;
   /** Talk-service queued messages waiting to be read in this thread. */
   threadQueuedItems?: readonly QueuedMessage[];
+  /** Optional client kernel override for testing. */
+  kernel?: ClientKernel;
 }
 
 /**
@@ -323,12 +352,15 @@ export function MessageList(props: MessageListProps) {
     insets,
   } = props;
   const { colors, spacing } = useTheme();
+  const messageDecorators = useMessageDecorators(props.kernel);
   const reduced = useReducedMotion();
   const warmLook = useWarmChat();
   const list = useRef<FlashListRef<MessageListItem>>(null);
   const [away, setAway] = useState(false);
   const [holdingPosition, setHoldingPosition] = useState(false);
   const [unseen, setUnseen] = useState(false);
+  const [unseenCount, setUnseenCount] = useState(0);
+  const [settledWhileAway, setSettledWhileAway] = useState(false);
   const [loading, setLoading] = useState(false);
   const [earlierFailed, setEarlierFailed] = useState(false);
   const loadingEarlierRef = useRef(false);
@@ -380,7 +412,11 @@ export function MessageList(props: MessageListProps) {
       if (action.syncedInset !== undefined) keyboardInset.current = action.syncedInset;
       setAway(action.away);
       setHoldingPosition(action.holdingPosition);
-      if (action.clearUnseen) setUnseen(false);
+      if (action.clearUnseen) {
+        setUnseen(false);
+        setUnseenCount(0);
+        setSettledWhileAway(false);
+      }
       if (action.pinTimerMs === null) {
         clearTimeout(pinTimer.current);
         pinTimer.current = undefined;
@@ -448,6 +484,8 @@ export function MessageList(props: MessageListProps) {
     setAway(false);
     setHoldingPosition(false);
     setUnseen(false);
+    setUnseenCount(0);
+    setSettledWhileAway(false);
     setToGo({ animated, roomReset });
   };
   const [sentFor, setSentFor] = useState(pending);
@@ -638,12 +676,42 @@ export function MessageList(props: MessageListProps) {
   // One-tap answers show only under the newest message, and hide the moment something of yours is on its way.
   const quickId = quickRepliesOf(displayChat, pending !== undefined && !delivered)?.id ?? null;
 
-  const latest = useMemo(() => displayChat?.findLast((m) => !m.mine && !m.event)?.id, [displayChat]);
+  const latestAssistant = useMemo(() => displayChat?.findLast((m) => !m.mine && !m.event), [displayChat]);
+  const latest = latestAssistant?.id;
   const seenLatest = useRef(latest);
+  const wasWorkingRef = useRef(working);
   useEffect(() => {
-    if (latest !== seenLatest.current && (away || holdingPosition)) setUnseen(true);
+    if (latest !== seenLatest.current && (away || holdingPosition)) {
+      const prevId = seenLatest.current;
+      let added = 1;
+      if (displayChat && prevId !== undefined) {
+        const prevIdx = displayChat.findIndex((m) => m.id === prevId);
+        if (prevIdx >= 0) {
+          const arrivals = displayChat.slice(prevIdx + 1).filter((m) => !m.mine && !m.event).length;
+          if (arrivals > 0) added = arrivals;
+        }
+      }
+      setUnseen(true);
+      setUnseenCount((prev) => prev + added);
+    }
     seenLatest.current = latest;
-  }, [latest, away, holdingPosition]);
+  }, [latest, away, holdingPosition, displayChat]);
+  useEffect(() => {
+    if (wasWorkingRef.current && !working && (away || holdingPosition)) {
+      setSettledWhileAway(true);
+    }
+    wasWorkingRef.current = working;
+  }, [working, away, holdingPosition]);
+  const donePill = useMemo(
+    () =>
+      deriveDonePillState({
+        scrolledUp: away,
+        unreadSinceScroll: unseen ? Math.max(1, unseenCount) : 0,
+        lastAssistantSettled: settledWhileAway && !working,
+        lastAssistantPreview: latestAssistant?.text ?? null,
+      }),
+    [away, unseen, unseenCount, settledWhileAway, working, latestAssistant?.text],
+  );
   // At the newest, what arrives (a reply, even behind the working row, or quick replies/proposals) keeps the newest in
   // view; away, it doesn't move.
   const latestMsg = displayChat?.at(-1);
@@ -725,7 +793,6 @@ export function MessageList(props: MessageListProps) {
       items.findIndex(
         (it) =>
           (it.kind === "message" && it.msg.id === id) ||
-          (it.kind === "threadUpdateFold" && it.ids.includes(id)) ||
           (it.kind === "groupEvent" && it.msg.id === id) ||
           (it.kind === "events" && it.ids.includes(id)),
       ),
@@ -811,6 +878,12 @@ export function MessageList(props: MessageListProps) {
     onOpenIssueThread: propsOnOpenIssueThread,
     onPickIssueDecision: propsOnPickIssueDecision,
     onResolveDuplicate: propsOnResolveDuplicate,
+    onPressMemoryAttribution: propsOnPressMemoryAttribution,
+    onActionPrompt: propsOnActionPrompt,
+    onConnectHatchedBot: propsOnConnectHatchedBot,
+    onOpenHatchedBotChat: propsOnOpenHatchedBotChat,
+    onDismissHatchedBot: propsOnDismissHatchedBot,
+    dismissedBotIds: propsDismissedBotIds,
     mentions: propsMentions,
     onMentionPress: propsOnMentionPress,
     onReply: propsOnReply,
@@ -824,7 +897,9 @@ export function MessageList(props: MessageListProps) {
     serverUnreachable: propsServerUnreachable,
     onReportToOps: propsOnReportToOps,
     onRetryOpsReport: propsOnRetryOpsReport,
+    chat: propsChat,
     onReportAgainFromCard: propsOnReportAgainFromCard,
+    onPullBack: propsOnPullBack,
     onJumpToRoomMessage: propsOnJumpToRoomMessage,
     onJumpNotFound: propsOnJumpNotFound,
     isThread: propsIsThread,
@@ -835,6 +910,7 @@ export function MessageList(props: MessageListProps) {
     threadStatusFooter: propsThreadStatusFooter,
     onRetryStuck: propsOnRetryStuck,
     onSendNow: propsOnSendNow,
+    kernel: propsKernel,
   } = props;
   const resolvedThreadAgentName = propsThreadAgentName ?? agent?.name ?? noticer;
   const ownTypingState = typingStates[agent?.id ?? MAIN_AGENT_ID] ?? typingStates[OWN_LIVE_KEY] ?? null;
@@ -881,23 +957,6 @@ export function MessageList(props: MessageListProps) {
           ) : null;
         case "pending":
           return pending ? <PendingRow pending={pending} onRetry={propsOnRetry} onLink={onLink} onQuote={jump} /> : null;
-        case "threadUpdateFold":
-          return (
-            <View>
-              {item.stamp && <Stamp date={item.stamp} />}
-              <ThreadUpdateFold
-                id={String(item.ids[0] ?? item.key)}
-                msgs={item.msgs}
-                issues={propsIssues}
-                agents={propsAgents}
-                rooms={propsRooms}
-                isDirectDm={propsIsDirectDm}
-                dmAgentId={dmAgentId}
-                onOpenThread={propsOnOpenThread}
-                onOpenIssueThread={propsOnOpenIssueThread}
-              />
-            </View>
-          );
         case "groupEvent":
           return (
             <View>
@@ -947,6 +1006,12 @@ export function MessageList(props: MessageListProps) {
               onOpenIssueThread={propsOnOpenIssueThread}
               onPickIssueDecision={propsOnPickIssueDecision}
               onResolveDuplicate={propsOnResolveDuplicate}
+              onPressMemoryAttribution={propsOnPressMemoryAttribution}
+              onActionPrompt={propsOnActionPrompt}
+              onConnectHatchedBot={propsOnConnectHatchedBot}
+              onOpenHatchedBotChat={propsOnOpenHatchedBotChat}
+              onDismissHatchedBot={propsOnDismissHatchedBot}
+              dismissedBotIds={propsDismissedBotIds}
               onLink={onLink}
               onOpenMenu={handleOpenMenu}
               onQuote={jump}
@@ -958,11 +1023,15 @@ export function MessageList(props: MessageListProps) {
               onOpenOpsReport={propsOnReportToOps}
               onRetryOpsReport={propsOnRetryOpsReport}
               onReportAgainFromCard={propsOnReportAgainFromCard}
+              allMessages={propsChat}
+              onPullBack={propsOnPullBack}
               taskStatus={taskStatus}
               showQueuedRow={Boolean(propsIsThread && m.mine && m.queued)}
               queuedAgentName={resolvedThreadAgentName}
               queuedWorking={Boolean(active)}
               onSendNow={propsOnSendNow}
+              messageDecorators={messageDecorators}
+              kernel={propsKernel}
             />
           );
         }
@@ -1019,6 +1088,12 @@ export function MessageList(props: MessageListProps) {
       propsOnOpenIssueThread,
       propsOnPickIssueDecision,
       propsOnResolveDuplicate,
+      propsOnPressMemoryAttribution,
+      propsOnActionPrompt,
+      propsOnConnectHatchedBot,
+      propsOnOpenHatchedBotChat,
+      propsOnDismissHatchedBot,
+      propsDismissedBotIds,
       handleOpenMenu,
       propsOnReply,
       propsOnJumpToRoomMessage,
@@ -1027,7 +1102,11 @@ export function MessageList(props: MessageListProps) {
       propsOnReportToOps,
       propsOnRetryOpsReport,
       propsOnReportAgainFromCard,
+      propsOnPullBack,
+      propsChat,
       taskStatus,
+      messageDecorators,
+      propsKernel,
     ],
   );
 
@@ -1131,6 +1210,7 @@ export function MessageList(props: MessageListProps) {
       propsRooms,
       propsOpsReportsByMessage,
       propsServerUnreachable,
+      messageDecorators,
     }),
     [
       pinnedIds,
@@ -1144,6 +1224,7 @@ export function MessageList(props: MessageListProps) {
       propsRooms,
       propsOpsReportsByMessage,
       propsServerUnreachable,
+      messageDecorators,
     ],
   );
   const minIndexForVisible = visibleContentAnchor(holdingPosition, ephemeralHeadCount, opening ? 0 : items.length).minIndexForVisible;
@@ -1171,23 +1252,25 @@ export function MessageList(props: MessageListProps) {
     [spacing.lg, spacing.md, insets.bottom, insets.top, opening],
   );
   const scrollIndicatorInsets = useMemo(() => ({ top: insets.bottom, bottom: insets.top }), [insets.bottom, insets.top]);
-  const listHeader = useMemo(
-    () =>
-      props.liveDelegations && props.liveDelegations.length > 0 ? (
-        <View style={{ gap: spacing.sm, paddingTop: spacing.xs }}>
-          {props.liveDelegations.map((block) => (
-            <DelegationGroupCard
-              key={block.groupId}
-              block={block}
-              agents={props.agents}
-              onOpenThread={props.onOpenThread}
-              onCancelGroup={props.onCancelDelegation}
-            />
-          ))}
-        </View>
-      ) : undefined,
-    [props.liveDelegations, props.agents, props.onOpenThread, props.onCancelDelegation, spacing.sm, spacing.xs],
-  );
+  const listHeader = useMemo(() => {
+    if (!props.liveDelegations || props.liveDelegations.length === 0) return undefined;
+    const delegationRenderer = resolveMobileKernelMessageBlockRenderer("delegation_group");
+    if (!delegationRenderer) return undefined;
+    const cards = props.liveDelegations
+      .map((block) =>
+        delegationRenderer(
+          { kind: "delegation_group", payload: block },
+          {
+            agents: props.agents,
+            onOpenThread: props.onOpenThread,
+            onCancelDelegation: props.onCancelDelegation,
+          },
+        ),
+      )
+      .filter((node) => node != null);
+    if (cards.length === 0) return undefined;
+    return <View style={{ gap: spacing.sm, paddingTop: spacing.xs }}>{cards as ReactNode[]}</View>;
+  }, [props.liveDelegations, props.agents, props.onOpenThread, props.onCancelDelegation, spacing.sm, spacing.xs]);
   const anchorAlreadyShown = useMemo(() => {
     const anchor = props.threadOrigin?.anchorMessage;
     const first = displayChat?.[0];
@@ -1222,7 +1305,18 @@ export function MessageList(props: MessageListProps) {
             onLink={onLink}
           />
         ) : (
-          <Welcome onStarter={props.onStarter} />
+          <Welcome
+            onStarter={props.onStarter}
+            projectName={props.projectName}
+            onPickProject={props.onPickProject}
+            deviceLabel={props.deviceLabel}
+            deviceOnline={props.deviceOnline}
+            deviceIsCloud={props.deviceIsCloud}
+            deviceLastSeenLabel={props.deviceLastSeenLabel}
+            onPickDevice={props.onPickDevice}
+            worktree={props.worktree}
+            onToggleWorktree={props.onToggleWorktree}
+          />
         )}
       </View>
     ),
@@ -1236,6 +1330,15 @@ export function MessageList(props: MessageListProps) {
       anchorAlreadyShown,
       props.onOpenOrigin,
       props.onStarter,
+      props.projectName,
+      props.onPickProject,
+      props.deviceLabel,
+      props.deviceOnline,
+      props.deviceIsCloud,
+      props.deviceLastSeenLabel,
+      props.onPickDevice,
+      props.worktree,
+      props.onToggleWorktree,
       onLink,
     ],
   );
@@ -1329,20 +1432,25 @@ export function MessageList(props: MessageListProps) {
       />
       {away && (
         <Pressable
+          testID={donePill.visible ? "mobile-scrolled-up-done-pill" : undefined}
           onPress={() => goNewest(true)}
           accessibilityRole="button"
-          accessibilityLabel={unseen ? "New messages: go to the newest" : "Go to the newest message"}
+          accessibilityLabel={donePill.visible ? `${donePill.label}: go to the newest` : "Go to the newest message"}
           hitSlop={8}
           style={[
             styles.pill,
-            unseen ? styles.centre : [styles.round, { right: spacing.lg }],
+            donePill.visible ? styles.centre : [styles.round, { right: spacing.lg }],
             { bottom: insets.bottom + SCROLL_TO_BOTTOM_GAP, backgroundColor: colors.surface, borderColor: colors.border, gap: spacing.xs },
           ]}
         >
-          <Icon name="arrow-down" size={unseen ? 16 : 20} color={colors.accent} />
-          {unseen && (
+          <Icon
+            name={donePill.visible && donePill.label === "Done" ? "checkmark-circle" : "arrow-down"}
+            size={donePill.visible ? 16 : 20}
+            color={colors.accent}
+          />
+          {donePill.visible && (
             <Text variant="footnote" weight="600">
-              New messages
+              {donePill.label}
             </Text>
           )}
         </Pressable>
@@ -1384,6 +1492,12 @@ const MessageRow = memo(function MessageRow({
   onOpenIssueThread,
   onPickIssueDecision,
   onResolveDuplicate,
+  onPressMemoryAttribution,
+  onActionPrompt,
+  onConnectHatchedBot,
+  onOpenHatchedBotChat,
+  onDismissHatchedBot,
+  dismissedBotIds,
   onLink,
   onOpenMenu,
   onQuote,
@@ -1395,11 +1509,15 @@ const MessageRow = memo(function MessageRow({
   onOpenOpsReport,
   onRetryOpsReport,
   onReportAgainFromCard,
+  allMessages,
+  onPullBack,
   taskStatus,
   showQueuedRow,
   queuedAgentName,
   queuedWorking,
   onSendNow,
+  messageDecorators,
+  kernel,
 }: {
   msg: ChatMsg;
   stamp?: Date | null;
@@ -1431,6 +1549,12 @@ const MessageRow = memo(function MessageRow({
   onOpenIssueThread?: (taskId: number, key: string, threadRoom: number | null) => void;
   onPickIssueDecision?: (taskId: number, threadRoom: number | null, choice: string) => void;
   onResolveDuplicate?: (messageId: number, action: "merge" | "create_new") => void;
+  onPressMemoryAttribution?: (items: readonly MemoryAttributionItem[]) => void;
+  onActionPrompt?: (block: ActionPromptBlockData, actionId: string, label: string, messageId?: number) => Promise<void> | void;
+  onConnectHatchedBot?: (block: BotHatchedBlockData) => void;
+  onOpenHatchedBotChat?: (block: BotHatchedBlockData) => void;
+  onDismissHatchedBot?: (block: BotHatchedBlockData) => void;
+  dismissedBotIds?: ReadonlySet<string>;
   onLink: (url: string) => void;
   onOpenMenu: (m: ChatMsg) => void;
   onQuote: (id: number) => void;
@@ -1442,11 +1566,15 @@ const MessageRow = memo(function MessageRow({
   onOpenOpsReport?: (m: ChatMsg, opts?: { localEntry?: LocalOpsReportEntry | null; previousReportId?: number | null }) => void;
   onRetryOpsReport?: (clientId: string) => void;
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
+  allMessages?: readonly PullBackCheckMessage[];
+  onPullBack?: (messageId: number) => void | Promise<void>;
   taskStatus: (id: number) => TaskStatus | undefined;
   showQueuedRow?: boolean;
   queuedAgentName?: string;
   queuedWorking?: boolean;
   onSendNow?: (messageId: number) => void;
+  messageDecorators?: readonly MobileMessageDecoratorEntry[];
+  kernel?: ClientKernel;
 }) {
   const handleMenu = useCallback(() => onOpenMenu(msg), [onOpenMenu, msg]);
   const handleReply = useCallback(() => onReply(msg), [onReply, msg]);
@@ -1457,6 +1585,14 @@ const MessageRow = memo(function MessageRow({
   const handleRetryOps = useCallback(() => {
     if (localOpsReport) onRetryOpsReport?.(localOpsReport.clientId);
   }, [onRetryOpsReport, localOpsReport]);
+  const visibleBlocks = useMemo(() => {
+    if (!dismissedBotIds || dismissedBotIds.size === 0 || !msg.blocks?.length) return msg.blocks;
+    return msg.blocks.filter((b) => {
+      if ((b.kind as string) !== "bot_hatched") return true;
+      const parsed = parseBotHatchedBlock(b);
+      return !parsed || !dismissedBotIds.has(parsed.agentId);
+    });
+  }, [msg.blocks, dismissedBotIds]);
   const resolvedAuthor = useMemo(
     () =>
       msg.mine
@@ -1476,27 +1612,37 @@ const MessageRow = memo(function MessageRow({
     () => [{ gap: spacingXs }, msg.mine && !warmLook && { paddingBottom: Math.max(0, USER_TURN_GAP - (spacingSm + 2)) }],
     [spacingXs, spacingSm, msg.mine, warmLook],
   );
-  if (isThreadUpdate(msg)) {
+  const decoratorRowNodes = useMemo(() => {
+    if (!messageDecorators || messageDecorators.length === 0) return null;
+    const ctx: MobileMessageDecoratorContext = {
+      roomId: room,
+      messageId: msg.id,
+      message: msg,
+      text: msg.text,
+      mine: msg.mine,
+      event: msg.event,
+      at: msg.at,
+      blocks: visibleBlocks,
+      onLink,
+      onOpenThread,
+    };
+    const matched = matchMessageDecorators(messageDecorators, ctx);
+    if (matched.length === 0) return null;
+    const out: ReactNode[] = [];
+    for (const entry of matched) {
+      if (!entry.value.renderRow) continue;
+      const node = renderIsolatedContribution(entry.pluginId, `message-decorator-row:${entry.id}`, () => entry.value.renderRow!(ctx));
+      if (node !== null) out.push(node);
+    }
+    return out.length > 0 ? out : null;
+  }, [messageDecorators, room, msg, visibleBlocks, onLink, onOpenThread]);
+  if (decoratorRowNodes) {
     const baseEnter = isEntering ? makeUpwardSettle(MOTION.settle, reduced) : undefined;
     return (
       <Animated.View entering={baseEnter}>
         <View style={{ gap: spacingXs }}>
           {stamp && <Stamp date={stamp} />}
-          <ThreadUpdateRow
-            message={msg}
-            issues={issues}
-            agents={agents}
-            rooms={rooms}
-            isDirectDm={isDirectDm}
-            dmAgentId={dmAgentId}
-            isLatestAskForThread={isLatestAskForThread}
-            mentions={mentions}
-            onMentionPress={onMentionPress}
-            onLink={onLink}
-            onOpenThread={onOpenThread}
-            onOpenIssueThread={onOpenIssueThread}
-            onPickDecision={onPickDecision}
-          />
+          {decoratorRowNodes}
         </View>
       </Animated.View>
     );
@@ -1504,6 +1650,7 @@ const MessageRow = memo(function MessageRow({
   const bubble = msg.mine ? (
     <UserBubble
       messageId={msg.id}
+      message={msg}
       at={msg.at}
       text={msg.text}
       files={msg.files}
@@ -1525,10 +1672,16 @@ const MessageRow = memo(function MessageRow({
       onOpenOpsReview={handleOpenOpsReview}
       onRetryOpsReport={handleRetryOps}
       onReportAgainFromCard={onReportAgainFromCard}
+      allMessages={allMessages}
+      onPullBack={onPullBack}
+      roomId={room}
+      messageDecorators={messageDecorators}
+      kernel={kernel}
     />
   ) : (
     <AssistantBubble
       messageId={msg.id}
+      message={msg}
       text={msg.text}
       files={msg.files}
       reply={msg.reply}
@@ -1539,13 +1692,19 @@ const MessageRow = memo(function MessageRow({
       authorAgentId={resolvedAuthor?.agentId ?? null}
       authorRole={resolvedAuthor?.role}
       showAuthorHeader={resolvedAuthor?.showAuthorHeader}
-      blocks={msg.blocks}
+      blocks={visibleBlocks}
       agents={agents}
       onCancelDelegation={onCancelDelegation}
       onPickDecision={onPickDecision}
       onOpenIssueThread={onOpenIssueThread}
       onPickIssueDecision={onPickIssueDecision}
       onResolveDuplicate={onResolveDuplicate}
+      recalledFrom={msg.recalledFrom}
+      onPressMemoryAttribution={onPressMemoryAttribution}
+      onActionPrompt={onActionPrompt}
+      onConnectHatchedBot={onConnectHatchedBot}
+      onOpenHatchedBotChat={onOpenHatchedBotChat}
+      onDismissHatchedBot={onDismissHatchedBot}
       at={msg.at}
       replyingTo={replyLine}
       justArrived={justArrived}
@@ -1567,6 +1726,9 @@ const MessageRow = memo(function MessageRow({
       onOpenOpsReview={handleOpenOpsReview}
       onRetryOpsReport={handleRetryOps}
       onReportAgainFromCard={onReportAgainFromCard}
+      roomId={room}
+      messageDecorators={messageDecorators}
+      kernel={kernel}
     />
   );
   const baseEnter = isEntering ? makeUpwardSettle(msg.mine ? MOTION.base : MOTION.settle, reduced) : undefined;
@@ -1584,9 +1746,6 @@ const MessageRow = memo(function MessageRow({
             messageId={msg.id}
             onSendNow={onSendNow}
           />
-        ) : null}
-        {!msg.mine && msg.proposals && msg.proposals.length > 0 ? (
-          <ProposalCards room={room} proposals={msg.proposals} onOpenThread={onOpenThread} />
         ) : null}
         {showQuickReplies && onQuickReply && msg.suggestedReplies ? (
           <QuickReplies replies={msg.suggestedReplies} onPick={onQuickReply} />
@@ -1704,6 +1863,8 @@ function ThreadLiveLineRow({
   onPress?: () => void;
 }) {
   const { colors } = useTheme();
+  const agentsEnabled = usePluginEnabled("agents");
+  const indicatorFallback = <CoreThinkingIndicator name={agentName} phase={phase} paused={paused} />;
   return (
     <Pressable
       testID="thread-live-line"
@@ -1713,7 +1874,13 @@ function ThreadLiveLineRow({
       accessibilityLiveRegion="polite"
       style={({ pressed }) => [styles.liveLine, pressed && { opacity: 0.65 }]}
     >
-      <LivingHairBot role={agentRole} name={agentName} size={28} orbSize={28} phase={phase} paused={paused} />
+      {agentsEnabled ? (
+        <Suspense fallback={indicatorFallback}>
+          <LazyAgentsLivingHairBot role={agentRole} name={agentName} size={28} orbSize={28} phase={phase} paused={paused} />
+        </Suspense>
+      ) : (
+        indicatorFallback
+      )}
       <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.liveLineText}>
         {line}
       </Text>

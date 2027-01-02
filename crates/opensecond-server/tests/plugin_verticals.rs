@@ -1,5 +1,5 @@
-//! End-to-end integration tests for Phase 2c built-in vertical plugins
-//! (`opensecond-plugin-health`, `opensecond-plugin-dark`) in a standalone test binary so `tests/server`,
+//! End-to-end integration tests for built-in vertical plugins
+//! (`opensecond-plugin-health`, etc.) in a standalone test binary so `tests/server`,
 //! `tests/server_routes`, and `tests/services` unwind tables remain small.
 #![expect(
     clippy::unwrap_used,
@@ -7,7 +7,7 @@
     reason = "end-to-end integration tests exercise multi-step vertical plugin workflows concisely"
 )]
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,88 +24,20 @@ use opensecond_api::paths;
 use opensecond_api::plugins::{PluginHealthStatus, PluginLiveEvent, PluginsPage};
 use opensecond_core::{DeviceDetails, ManualClock, MessageId, OsRandom, RoomId};
 use opensecond_db::{Database, DatabaseUrl, SettingKey};
-use opensecond_plugin_dark::DARK_PLUGIN_ID;
-use opensecond_plugin_dark::dto::{DarkConfigView, DarkRevisionsResponse, DarkSummaryResponse};
 use opensecond_plugin_health::HEALTH_PLUGIN_ID;
 use opensecond_plugin_health::dto::{
     HealthConfigView, HealthDaysResponse, HealthPluginSummaryResponse, HealthSyncLogResponse,
     ScreenTimeDaysResponse,
 };
+use opensecond_plugin_health::{HealthProject, WalkTaskError, WalkTasks};
 use opensecond_plugin_sdk::TurnContextInput;
+use opensecond_server::app::PersonalDependencies;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::plugins::builtin_plugins;
-use opensecond_server::services::dark::DarkModels;
-use opensecond_server::services::dark::chat_model::{
-    ChatModel, ChatModelError, ChatPiece, ChatReply, ChatRequest, Pieces,
-};
-use opensecond_server::services::health_data::{HealthProject, WalkTaskError, WalkTasks};
-use opensecond_server::services::personal::PersonalDependencies;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
-
-#[derive(Debug, Default)]
-struct FakeChatModel {
-    state: Mutex<FakeModelState>,
-}
-
-#[derive(Debug, Default)]
-struct FakeModelState {
-    requests: Vec<ChatRequest>,
-    replies: VecDeque<Result<String, String>>,
-    down: bool,
-}
-
-impl FakeChatModel {
-    fn down(&self, down: bool) {
-        self.state.lock().unwrap().down = down;
-    }
-
-    fn requests(&self) -> Vec<ChatRequest> {
-        self.state.lock().unwrap().requests.clone()
-    }
-}
-
-impl ChatModel for FakeChatModel {
-    fn chat<'a>(
-        &'a self,
-        request: ChatRequest,
-        pieces: Pieces<'a>,
-        _stop: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<ChatReply, ChatModelError>> {
-        Box::pin(async move {
-            let (down, reply) = {
-                let mut state = self.state.lock().unwrap();
-                state.requests.push(request);
-                let reply = state
-                    .replies
-                    .pop_front()
-                    .unwrap_or_else(|| Ok("Local model reply.".to_owned()));
-                (state.down, reply)
-            };
-            if down {
-                return Err(ChatModelError::Stream("local model offline".to_owned()));
-            }
-            match reply {
-                Ok(text) => {
-                    pieces(ChatPiece::Text(text.clone()));
-                    Ok(ChatReply {
-                        text,
-                        tokens_in: 120,
-                        tokens_out: 24,
-                    })
-                }
-                Err(err) => Err(ChatModelError::Stream(err)),
-            }
-        })
-    }
-
-    fn is_up(&self) -> BoxFuture<'_, bool> {
-        Box::pin(async move { !self.state.lock().unwrap().down })
-    }
-}
 
 #[derive(Debug, Default)]
 struct FakeWalkTasks {
@@ -170,10 +102,8 @@ impl WalkTasks for FakeWalkTasks {
 }
 
 struct TestHarness {
-    dir: TempDir,
+    _dir: TempDir,
     clock: Arc<ManualClock>,
-    dark_local: Arc<FakeChatModel>,
-    dark_cloud: Arc<FakeChatModel>,
     walks: Arc<FakeWalkTasks>,
     state: AppState,
 }
@@ -190,8 +120,6 @@ async fn setup_app_with(disable_plugins: &[&str]) -> TestHarness {
         db.settings().set(&key, &false).await.unwrap();
     }
 
-    let dark_local = Arc::new(FakeChatModel::default());
-    let dark_cloud = Arc::new(FakeChatModel::default());
     let walks = Arc::new(FakeWalkTasks::default());
 
     let deps = Dependencies {
@@ -199,11 +127,6 @@ async fn setup_app_with(disable_plugins: &[&str]) -> TestHarness {
         random: Arc::new(OsRandom),
         secrets_dir: dir.path().join("secrets"),
         home: Some(dir.path().join("home")),
-        dark: DarkModels {
-            cloud: Arc::clone(&dark_cloud) as _,
-            cloud_label: "Cloud".to_owned(),
-            local: Some((Arc::clone(&dark_local) as _, "Local".to_owned())),
-        },
         personal: PersonalDependencies {
             walk_tasks: Some(Arc::clone(&walks) as _),
             zone: TimeZone::UTC,
@@ -217,10 +140,8 @@ async fn setup_app_with(disable_plugins: &[&str]) -> TestHarness {
     state.plugins().boot().await.unwrap();
 
     TestHarness {
-        dir,
+        _dir: dir,
         clock,
-        dark_local,
-        dark_cloud,
         walks,
         state,
     }
@@ -361,23 +282,17 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 26);
+    assert_eq!(page.plugins.len(), 22);
     for id in [
-        "focus",
-        "briefings",
         "memory",
         "health",
-        "dark",
-        "perceive",
         "jisr",
         "beliefs",
-        "wake",
         "compact",
         "ops",
         "onboarding",
         "calendar",
         "voice",
-        "routines",
         "notes",
         "family",
         "theme",
@@ -388,6 +303,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "connections",
         "provisioning",
         "screen",
+        "agents",
     ] {
         let p = page
             .plugins
@@ -402,6 +318,15 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
             p.health
         );
     }
+    let proactive = page
+        .plugins
+        .iter()
+        .find(|p| p.id == "proactive")
+        .expect("proactive plugin registered");
+    assert!(
+        !proactive.enabled,
+        "proactive plugin must default to disabled"
+    );
 
     let health = page
         .plugins
@@ -410,15 +335,6 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         .unwrap();
     assert_eq!(health.route_prefix.as_deref(), Some("/api/plugins/health"));
     assert_eq!(health.ui_slots.len(), 2);
-
-    let dark = page
-        .plugins
-        .iter()
-        .find(|p| p.id == DARK_PLUGIN_ID)
-        .unwrap();
-    assert_eq!(dark.route_prefix.as_deref(), Some("/api/plugins/dark"));
-    assert_eq!(dark.ui_slots.len(), 1);
-    assert_eq!(dark.hooks, Vec::<String>::new());
 
     let calendar = page.plugins.iter().find(|p| p.id == "calendar").unwrap();
     assert_eq!(calendar.route_prefix.as_deref(), Some("/api/calendar"));
@@ -454,10 +370,6 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     assert_eq!(voice.route_prefix.as_deref(), Some("/api/voice"));
     assert_eq!(voice.ui_slots.len(), 1);
 
-    let routines = page.plugins.iter().find(|p| p.id == "routines").unwrap();
-    assert_eq!(routines.route_prefix, None);
-    assert_eq!(routines.ui_slots.len(), 1);
-
     let notes = page.plugins.iter().find(|p| p.id == "notes").unwrap();
     assert_eq!(notes.route_prefix.as_deref(), Some("/api/notes"));
     assert_eq!(notes.ui_slots.len(), 1);
@@ -490,11 +402,9 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     // sibling plugins and legacy endpoints operational.
     for disabled_id in [
         HEALTH_PLUGIN_ID,
-        DARK_PLUGIN_ID,
         opensecond_plugin_memory::MEMORY_PLUGIN_ID,
         "calendar",
         "voice",
-        "routines",
         "notes",
         "family",
         "theme",
@@ -505,6 +415,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "connections",
         "provisioning",
         "screen",
+        "agents",
     ] {
         let disabled = setup_app_with(&[disabled_id]).await;
         let tok = sign_in_bearer(&disabled.state).await;
@@ -514,8 +425,8 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         assert_eq!(st, 200);
         let p_page: PluginsPage = serde_json::from_str(&list_body).unwrap();
         for p in &p_page.plugins {
-            if p.id == disabled_id {
-                assert!(!p.enabled, "{disabled_id} must be disabled");
+            if p.id == disabled_id || p.id == "proactive" {
+                assert!(!p.enabled, "{} must be disabled", p.id);
                 assert_eq!(p.health.status, PluginHealthStatus::Disabled);
             } else {
                 assert!(p.enabled, "{} should stay enabled", p.id);
@@ -523,19 +434,17 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
             }
         }
 
-        if matches!(disabled_id, HEALTH_PLUGIN_ID | DARK_PLUGIN_ID) {
+        if disabled_id == HEALTH_PLUGIN_ID {
             let (summary_st, _) =
                 get_json(&r, &format!("/api/plugins/{disabled_id}/summary"), &tok).await;
             assert_eq!(
                 summary_st, 404,
                 "disabled plugin {disabled_id} route must not mount"
             );
-            if disabled_id == HEALTH_PLUGIN_ID {
-                let (h_st, _) = post_json(&r, paths::HEALTH_DAYS, &tok, json!({})).await;
-                assert_eq!(h_st, 404, "disabled health upload route must not mount");
-                let (s_st, _) = post_json(&r, paths::SCREENTIME, &tok, json!({})).await;
-                assert_eq!(s_st, 404, "disabled screentime route must not mount");
-            }
+            let (h_st, _) = post_json(&r, paths::HEALTH_DAYS, &tok, json!({})).await;
+            assert_eq!(h_st, 404, "disabled health upload route must not mount");
+            let (s_st, _) = post_json(&r, paths::SCREENTIME, &tok, json!({})).await;
+            assert_eq!(s_st, 404, "disabled screentime route must not mount");
         } else if disabled_id == opensecond_plugin_memory::MEMORY_PLUGIN_ID {
             for path in [
                 "/api/plugins/memory/summary",
@@ -687,14 +596,6 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
                 assert_eager(tool, &format!("{tool} must stay mounted"));
             }
         }
-        if disabled_id == "routines" {
-            assert_absent(
-                "set_routines",
-                "set_routines must not mount when routines disabled",
-            );
-        } else {
-            assert_lazy("set_routines", "set_routines must stay mounted");
-        }
         if disabled_id == "notes" {
             for tool in ["notes", "note_search", "diary_write"] {
                 assert_absent(tool, &format!("{tool} must not mount when notes disabled"));
@@ -753,12 +654,6 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
 
         let (legacy_health_st, _) = get_json(&r, paths::HEALTH, &tok).await;
         assert_eq!(legacy_health_st, 200);
-        let (dark_st, _) = get_json(&r, paths::DARK, &tok).await;
-        if disabled_id == DARK_PLUGIN_ID {
-            assert_eq!(dark_st, 404, "disabled dark route must not mount");
-        } else {
-            assert_eq!(dark_st, 200, "dark route must stay mounted");
-        }
 
         disabled
             .state
@@ -1030,194 +925,6 @@ async fn health_plugin_e2e_separation_walks_hooks_mcp_and_sse() {
 }
 
 #[tokio::test]
-async fn dark_plugin_e2e_privacy_isolation_routing_policy_and_zero_tools() {
-    let h = setup_app_with(&[]).await;
-    let bearer = sign_in_bearer(&h.state).await;
-    let router = opensecond_server::app::router(h.state.clone(), Duration::from_secs(10));
-
-    // Zero assistant MCP tools contain "dark" in room or worker tool listings.
-    let room_bearer = format!(
-        "Bearer {}",
-        h.state
-            .execution_tokens()
-            .issue_or_reuse_chat(
-                opensecond_core::execution::ExecutionIdentity {
-                    actor_agent_id: opensecond_core::agents::AgentId::MAIN,
-                    space_id: opensecond_core::SpaceId::PERSONAL,
-                    scope_id: RoomId::MAIN,
-                    thread_id: Some(RoomId::MAIN),
-                    run_id: None,
-                    session_id: None,
-                    runtime_kind: opensecond_core::execution::RuntimeKind::ChatTurn,
-                    policy: opensecond_core::execution::ExecutionPolicy::Interactive,
-                    lane: opensecond_server::services::agent_turns::direct_dm_lane(
-                        RoomId::MAIN,
-                        opensecond_core::agents::AgentId::MAIN,
-                    ),
-                    fence_token: 1,
-                    delegation: None,
-                    is_guest: false,
-                },
-                opensecond_core::execution::EndpointKind::Room,
-                None,
-                None,
-            )
-            .unwrap()
-            .as_str()
-    );
-    let room_tools: ToolsList = serde_json::from_value(
-        mcp_call_at(
-            &router,
-            paths::MCP_ROOM,
-            &room_bearer,
-            1,
-            "tools/list",
-            json!({}),
-        )
-        .await,
-    )
-    .unwrap();
-    for tool in &room_tools.tools {
-        assert!(
-            !tool.name.to_ascii_lowercase().contains("dark"),
-            "Dark Room must expose zero MCP tools, found {}",
-            tool.name
-        );
-        if tool.name == "more_tools" {
-            assert!(
-                !tool.description.to_ascii_lowercase().contains("dark"),
-                "Dark Room must expose zero lazy MCP tools, found {}",
-                tool.description
-            );
-        }
-    }
-
-    // Querying /api/plugins/dark/summary before /api/dark leaves dark.db uncreated on disk.
-    let dark_db_path = h.dir.path().join("dark.db");
-    assert!(!dark_db_path.exists());
-    let (st, before_body) = get_json(&router, "/api/plugins/dark/summary", &bearer).await;
-    assert_eq!(st, 200);
-    let before: DarkSummaryResponse = serde_json::from_str(&before_body).unwrap();
-    assert_eq!(before.plugin_id, DARK_PLUGIN_ID);
-    assert_eq!(before.isolation.isolated_file_name, "dark.db");
-    assert!(before.isolation.excluded_from_backups);
-    assert!(before.isolation.zero_assistant_tools);
-    assert!(before.isolation.zero_turn_hooks);
-    assert!(!before.isolation.store_initialized);
-    assert!(
-        !dark_db_path.exists(),
-        "/api/plugins/dark/summary must not open or create dark.db"
-    );
-
-    // Send an off-the-record canary phrase to POST /api/dark and verify strict zero leakage.
-    let canary = "DARK_CANARY_XYZZY_948271";
-    let (st, sse_text, _) = send_req(
-        &router,
-        Request::post(paths::DARK)
-            .header("authorization", &bearer)
-            .header("content-type", "application/json")
-            .body(Body::from(json!({ "text": canary }).to_string()))
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(st, 200, "dark say failed: {sse_text}");
-    assert!(sse_text.contains("Local model reply."));
-    assert!(dark_db_path.exists());
-
-    let (st, after_body) = get_json(&router, "/api/plugins/dark/summary", &bearer).await;
-    assert_eq!(st, 200);
-    let after: DarkSummaryResponse = serde_json::from_str(&after_body).unwrap();
-    assert!(after.isolation.store_initialized);
-    assert_eq!(after.telemetry.local_replies, 1);
-    assert_eq!(after.telemetry.cloud_fallbacks, 0);
-    assert!(!after_body.contains(canary));
-
-    for db_name in ["opensecond.db", "opensecond.db-wal"] {
-        let p = h.dir.path().join(db_name);
-        if p.exists() {
-            let bytes = std::fs::read(&p).unwrap();
-            assert!(
-                !bytes.windows(canary.len()).any(|w| w == canary.as_bytes()),
-                "off-the-record canary leaked into {db_name}"
-            );
-        }
-    }
-
-    // When local model fails with allowCloudFallback=true, fallback runs & counter increments.
-    h.dark_local.down(true);
-    let (st, _) = post_json(
-        &router,
-        paths::DARK,
-        &bearer,
-        json!({ "text": "fallback test" }),
-    )
-    .await;
-    assert_eq!(st, 200);
-    assert_eq!(h.dark_cloud.requests().len(), 1);
-
-    let (st, sum2_body) = get_json(&router, "/api/plugins/dark/summary", &bearer).await;
-    assert_eq!(st, 200);
-    let sum2: DarkSummaryResponse = serde_json::from_str(&sum2_body).unwrap();
-    assert_eq!(sum2.telemetry.cloud_fallbacks, 1);
-
-    // Disable allowCloudFallback via plugin config; verify cloud fallback is blocked & revision stored.
-    let (st, cfg_body) = post_json(
-        &router,
-        "/api/plugins/dark/config",
-        &bearer,
-        json!({
-            "preferLocal": true,
-            "allowCloudFallback": false,
-            "localTemperature": 0.2
-        }),
-    )
-    .await;
-    assert_eq!(st, 200);
-    let cfg: DarkConfigView = serde_json::from_str(&cfg_body).unwrap();
-    assert!(!cfg.allow_cloud_fallback);
-
-    let (st, _) = post_json(
-        &router,
-        paths::DARK,
-        &bearer,
-        json!({ "text": "no fallback" }),
-    )
-    .await;
-    assert_eq!(st, 200);
-    assert_eq!(
-        h.dark_cloud.requests().len(),
-        1,
-        "cloud fallback must not run when allowCloudFallback=false"
-    );
-
-    // Clear increments clears telemetry counter.
-    let (st, _, _) = send_req(
-        &router,
-        Request::delete(paths::DARK)
-            .header("authorization", &bearer)
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(st, 200);
-
-    let (st, sum3_body) = get_json(&router, "/api/plugins/dark/summary", &bearer).await;
-    assert_eq!(st, 200);
-    let sum3: DarkSummaryResponse = serde_json::from_str(&sum3_body).unwrap();
-    assert_eq!(sum3.telemetry.clears, 1);
-    assert_eq!(sum3.revisions_count, 1);
-
-    let (st, rev_body) = get_json(&router, "/api/plugins/dark/revisions?limit=10", &bearer).await;
-    assert_eq!(st, 200);
-    let revs: DarkRevisionsResponse = serde_json::from_str(&rev_body).unwrap();
-    assert_eq!(revs.revisions.len(), 1);
-    assert!(!revs.revisions[0].allow_cloud_fallback);
-    assert!(!rev_body.contains(canary));
-
-    h.state.plugins().shutdown(Duration::from_secs(2)).await;
-}
-
-#[tokio::test]
 async fn vertical_plugins_openapi_routes_cover_every_documented_status() {
     let h = setup_app_with(&[]).await;
     let bearer = sign_in_bearer(&h.state).await;
@@ -1226,7 +933,7 @@ async fn vertical_plugins_openapi_routes_cover_every_documented_status() {
     let doc: Value = serde_json::to_value(opensecond_server::openapi()).unwrap();
     let mut expected_statuses = BTreeSet::new();
     for (path, item) in doc["paths"].as_object().unwrap() {
-        if !(path.starts_with("/api/plugins/health/") || path.starts_with("/api/plugins/dark/")) {
+        if !path.starts_with("/api/plugins/health/") {
             continue;
         }
         for (method, op) in item.as_object().unwrap() {
@@ -1269,16 +976,13 @@ async fn vertical_plugins_openapi_routes_cover_every_documented_status() {
         }
     };
 
-    // Unauthenticated 401 on all 8 vertical plugin endpoints.
+    // Unauthenticated 401 on all health plugin endpoints.
     for (method, path) in [
         ("GET", "/api/plugins/health/summary"),
         ("POST", "/api/plugins/health/config"),
         ("GET", "/api/plugins/health/days"),
         ("GET", "/api/plugins/health/screentime"),
         ("GET", "/api/plugins/health/sync-log"),
-        ("GET", "/api/plugins/dark/summary"),
-        ("POST", "/api/plugins/dark/config"),
-        ("GET", "/api/plugins/dark/revisions"),
     ] {
         let req = Request::builder()
             .method(Method::from_bytes(method.as_bytes()).unwrap())
@@ -1338,39 +1042,6 @@ async fn vertical_plugins_openapi_routes_cover_every_documented_status() {
     let (st, body) = get_json(&router, "/api/plugins/health/sync-log?limit=0", &bearer).await;
     assert_eq!(st, 400);
     check("GET", "/api/plugins/health/sync-log", st, &body);
-
-    // Dark 200, 400
-    let (st, body) = get_json(&router, "/api/plugins/dark/summary", &bearer).await;
-    assert_eq!(st, 200);
-    check("GET", "/api/plugins/dark/summary", st, &body);
-
-    let (st, body) = post_json(
-        &router,
-        "/api/plugins/dark/config",
-        &bearer,
-        json!({ "localTopK": 40 }),
-    )
-    .await;
-    assert_eq!(st, 200);
-    check("POST", "/api/plugins/dark/config", st, &body);
-
-    let (st, body) = post_json(
-        &router,
-        "/api/plugins/dark/config",
-        &bearer,
-        json!({ "localTemperature": 9.0 }),
-    )
-    .await;
-    assert_eq!(st, 400);
-    check("POST", "/api/plugins/dark/config", st, &body);
-
-    let (st, body) = get_json(&router, "/api/plugins/dark/revisions", &bearer).await;
-    assert_eq!(st, 200);
-    check("GET", "/api/plugins/dark/revisions", st, &body);
-
-    let (st, body) = get_json(&router, "/api/plugins/dark/revisions?limit=0", &bearer).await;
-    assert_eq!(st, 400);
-    check("GET", "/api/plugins/dark/revisions", st, &body);
 
     assert_eq!(
         observed, expected_statuses,

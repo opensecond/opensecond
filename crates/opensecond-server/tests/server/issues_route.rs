@@ -94,6 +94,7 @@ pub(crate) async fn issues_routes_cover_documented_statuses() {
         .await;
     assert_eq!(ch.status, 200);
     let issues_room = ch.json()["room"].as_i64().unwrap();
+    assert!(issues_room >= 1);
     assert_eq!(
         app.call(
             Call::post("/api/issues/track")
@@ -114,35 +115,22 @@ pub(crate) async fn issues_routes_cover_documented_statuses() {
         .status,
         200
     );
-    // Create an inline duplicate prompt in # issues and resolve it (200).
-    let talk = app
+    // Trigger a duplicate prompt via POST /api/issues/track with a messageId and resolve it (200).
+    let dup_msg_id = 42_i64;
+    let dup_track = app
         .call(
-            Call::post("/api/talk")
+            Call::post("/api/issues/track")
                 .token(&session)
-                .json(&json!({ "room": issues_room, "text": "iOS push tokens keep expiring" })),
+                .json(&json!({
+                    "text": "iOS push tokens keep expiring",
+                    "spaceId": 1,
+                    "channelId": issues_room,
+                    "messageId": dup_msg_id
+                })),
         )
         .await;
-    assert_eq!(talk.status, 200);
-    let st = app
-        .call(
-            Call::get("/api/state")
-                .query(&format!("room={issues_room}"))
-                .token(&session),
-        )
-        .await;
-    assert_eq!(st.status, 200);
-    let dup_msg_id = st.json()["chat"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|m| {
-            m["blocks"]
-                .as_array()
-                .is_some_and(|bs| bs.iter().any(|b| b["kind"] == "issue_duplicate"))
-        })
-        .unwrap()["id"]
-        .as_i64()
-        .unwrap();
+    assert_eq!(dup_track.status, 200);
+    assert_eq!(dup_track.json()["duplicateFound"], true);
     assert_eq!(
         app.call(
             Call::post("/api/issues/resolve-duplicate")
@@ -154,12 +142,12 @@ pub(crate) async fn issues_routes_cover_documented_statuses() {
         200
     );
 
-    // 404 not found on track & resolve-duplicate.
+    // 404 not found on track (unknown merge target) & resolve-duplicate (unknown prompt message).
     assert_eq!(
         app.call(
             Call::post("/api/issues/track")
                 .token(&session)
-                .json(&json!({ "messageId": 999_999, "text": "missing" }))
+                .json(&json!({ "mergeIntoTaskId": 999_999, "text": "missing" }))
         )
         .await
         .status,

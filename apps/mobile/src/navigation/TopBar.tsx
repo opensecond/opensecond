@@ -4,6 +4,7 @@ import type { NativeStackHeaderProps, NativeStackNavigationProp } from "@react-n
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { mobileKernel, usePluginEnabled } from "@/plugins";
 import { minTap, shellChrome, useTheme } from "@/theme";
 import { Drawer, Icon, Text } from "@/ui";
 import { navDrawerGroups, type DrawerItem } from "./navDrawer";
@@ -70,7 +71,11 @@ export function TopBar({ back, options, route, navigation, menu = false }: TopBa
 function NavDrawer({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { colors, spacing } = useTheme();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { groups, footer } = navDrawerGroups();
+  const diaryEnabled = usePluginEnabled("diary");
+  const browserEnabled = usePluginEnabled("browser");
+  const { groups, footer } = navDrawerGroups({
+    isPluginEnabled: (id) => (id === "diary" ? diaryEnabled : id === "browser" ? browserEnabled : mobileKernel.isPluginEnabled(id)),
+  });
 
   const go = (item: DrawerItem) => {
     onClose();

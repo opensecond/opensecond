@@ -1,24 +1,15 @@
 //! The runners, as the assistant drives them: `thread_start` (a session for a piece of work,
-//! followed), `session_read`, `session_send`, `session_send_file` and `session_stop` on a
-//! runner session (`r-…`), `machines` (what each runner machine has left) and the account tool
-//! ([`opensecond_api::wire::mcp::ACCOUNT_TOOL`]: the account the assistant runs on, and switching it
-//! when the user asks).
+//! followed), `session_read`, `session_send`, `session_send_file`, `session_stop`, and
+//! `session_move` on a runner session (`r-…`), `machines` (what each runner machine has left)
+//! and the account tool ([`opensecond_api::wire::mcp::ACCOUNT_TOOL`]: the account the assistant
+//! runs on, and switching it when the user asks).
 //!
 //! A session's id from a tool's arguments goes to a runner only as a
 //! [`crate::services::runners::SessionId`], so it can't name another of the runner's
 //! endpoints.
-//!
-//! `thread_start` takes the folder and machine it is given, names the task in the session's
-//! meta and follows the session; `session_send`'s `task_id` is ignored. On a server that keeps
-//! plans, every session works for a task: `thread_start` with no `task_id` works for its parent
-//! session's tasks (`parent`, else the calling session), else for a task made for it, and
-//! `session_move` moves a session to another task. A session whose title or brief's first line
-//! names another task, its own `task_id`'s key named nowhere in either, is not started: it was
-//! briefed for that other task.
 
 use opensecond_api::wire::session_meta;
-use opensecond_core::task::session as task_session;
-use opensecond_core::task::{Owner, TaskId, Who};
+use opensecond_core::RoomId;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -26,7 +17,6 @@ use super::{Tool, ToolContext, ToolError, ToolOutput};
 use crate::services::compute::roles::WorkResolution;
 use crate::services::runner_api::by;
 use crate::services::runners::{SessionId, WorkSession};
-use crate::services::tasks::{SessionMoveError, SessionTask};
 use crate::services::transfer::mb;
 
 /// What each runner machine has left.
@@ -430,29 +420,46 @@ impl Tool for SessionMove {
                 args.thread
             )));
         };
-        let to = TaskId::new(args.task_id);
-        Ok(
-            match ctx
-                .app
-                .runners()
-                .move_session(&id, to, Who::Assistant)
-                .await
-            {
-                Ok(from) if from.is_empty() => {
-                    ToolOutput::text(format!("{id} works for {} now.", to.key()))
-                }
-                Ok(from) => {
-                    let keys: Vec<String> = from.iter().map(|task| task.key()).collect();
-                    ToolOutput::text(format!(
-                        "{id} moved from {} to {}.",
-                        keys.join(", "),
-                        to.key()
-                    ))
-                }
-                Err(SessionMoveError::Task(error)) => return Err(ToolError::failed(error)),
-                Err(error) => ToolOutput::text(format!("Not moved: {error}.")),
-            },
-        )
+        let Some(thread) = ctx
+            .app
+            .runners()
+            .session(id.as_str())
+            .await
+            .map_err(ToolError::failed)?
+        else {
+            return Ok(ToolOutput::text(format!(
+                "Not moved: no session {id} on your runners."
+            )));
+        };
+        let target = RoomId::new(args.task_id);
+        let Some(room) = ctx
+            .app
+            .rooms()
+            .store()
+            .get(target)
+            .await
+            .map_err(ToolError::failed)?
+        else {
+            return Ok(ToolOutput::text(format!(
+                "Not moved: no thread {}.",
+                args.task_id
+            )));
+        };
+        if room.is_archived() {
+            return Ok(ToolOutput::text(format!(
+                "Not moved: thread-{} is archived.",
+                room.id.get()
+            )));
+        }
+        ctx.app
+            .threads()
+            .set_thread_room(&thread.machine, id.as_str(), room.id)
+            .await
+            .map_err(ToolError::failed)?;
+        Ok(ToolOutput::text(format!(
+            "{id} now works in thread-{}.",
+            room.id.get()
+        )))
     }
 }
 
@@ -535,38 +542,35 @@ impl Tool for ThreadStart {
             Err(why) => return Ok(ToolOutput::text(why)),
         };
         let worktree = worktree_of(args.worktree);
-        let plans = ctx.app.task_plans();
-        let parent = plans
-            .then(|| {
-                args.parent
-                    .clone()
-                    .filter(|parent| !parent.is_empty())
-                    .or_else(|| ctx.session.clone())
-            })
-            .flatten();
-        let work = match args.task_id {
-            Some(task) => match named_task(ctx, plans, task, &args.title, &args.message).await? {
-                Ok(task) => Work::Named(task),
-                Err(why) => return Ok(ToolOutput::text(why)),
-            },
-            None if !plans => {
-                return Ok(ToolOutput::text(
-                    "Not started: pass task_id, the task the work is for.",
-                ));
-            }
-            None => {
-                let place = runners.place(&machine);
-                work_for(ctx, parent.as_deref(), &args.title, &args.message, &place).await?
-            }
-        };
+        let parent = args
+            .parent
+            .clone()
+            .filter(|parent| !parent.is_empty())
+            .or_else(|| ctx.session.clone());
         let mut meta = Map::new();
-        if let Work::Named(task) | Work::Made(task) = work {
-            meta.insert(session_meta::TASK.to_owned(), json!(task.get()));
-        }
+        let linked_thread = if let Some(tid) = args.task_id {
+            meta.insert(session_meta::TASK.to_owned(), json!(tid));
+            let candidate = RoomId::new(tid);
+            if ctx
+                .app
+                .rooms()
+                .store()
+                .is_bounded(candidate)
+                .await
+                .unwrap_or(false)
+            {
+                Some(candidate)
+            } else {
+                ctx.thread
+            }
+        } else {
+            ctx.thread
+        };
+        let target_room = linked_thread.unwrap_or(ctx.room);
         let launch = match resolve_thread_compute(
             ctx,
             &machine,
-            work.task(),
+            target_room,
             args.model,
             args.account,
             args.effort,
@@ -577,10 +581,6 @@ impl Tool for ThreadStart {
             Err(why) => return Ok(ToolOutput::text(why)),
         };
         let why: String = args.title.chars().take(80).collect();
-        let ask_preview = opensecond_core::runner::asked(&args.message);
-        // No worker takes the task while its session is being opened, and the link is made
-        // as soon as it is, not when the runner's first event comes back.
-        let starting = runners.starting_for(work.task());
         let started = runners
             .start_work(
                 WorkSession {
@@ -588,7 +588,7 @@ impl Tool for ThreadStart {
                     cwd,
                     project: None,
                     title: args.title.clone(),
-                    message: brief_for(ctx, work.task(), args.message).await,
+                    message: args.message,
                     account: launch.account,
                     model: launch.model,
                     effort: launch.effort,
@@ -600,16 +600,20 @@ impl Tool for ThreadStart {
                 &why,
             )
             .await;
-        if let Work::Made(task) = work {
-            made_for(ctx, task, &started).await?;
-        }
         let opened = match started {
             Ok(opened) => opened,
             Err(error) => return Ok(ToolOutput::text(format!("Not started: {error}"))),
         };
-        link_now(ctx, work.task(), &opened.id, &machine, &ask_preview).await?;
-        drop(starting);
-        started_line(ctx, &machine, &args.title, &opened, work).await
+        if let Some(thread_room) = linked_thread
+            && let Err(error) = ctx
+                .app
+                .threads()
+                .set_thread_room(&machine, &opened.id, thread_room)
+                .await
+        {
+            tracing::warn!(%machine, session = %opened.id, %error, "could not link runner session to thread room");
+        }
+        started_line(ctx, &machine, &args.title, &opened).await
     }
 }
 
@@ -666,52 +670,45 @@ pub(super) struct ThreadCompute {
 }
 
 /// Resolves model, account, effort, and strict directive for `thread_start`, honoring explicit
-/// per-call/task overrides first and falling back to the owning agent's `work` role.
+/// per-call overrides first and falling back to the owning agent's `work` role.
 pub(super) async fn resolve_thread_compute(
     ctx: &ToolContext,
     machine: &str,
-    task: TaskId,
+    room_id: RoomId,
     asked_model: Option<String>,
     asked_account: Option<String>,
     asked_effort: Option<String>,
 ) -> Result<Result<ThreadCompute, String>, ToolError> {
     let explicit_model = asked_model.filter(|m| !m.is_empty());
     let explicit_account = asked_account.filter(|a| !a.is_empty());
-    let task_model = if explicit_model.is_none() {
-        ctx.app
-            .tasks()
-            .model_of(task)
-            .await
-            .map_err(ToolError::failed)?
-    } else {
-        None
-    };
     let mut out = ThreadCompute {
-        model: explicit_model.clone().or_else(|| task_model.clone()),
+        model: explicit_model.clone(),
         account: explicit_account.clone(),
         effort: asked_effort.clone(),
         compute_directive: None,
     };
-    if explicit_model.is_some() || explicit_account.is_some() || task_model.is_some() {
+    if explicit_model.is_some() || explicit_account.is_some() {
         return Ok(Ok(out));
     }
 
     let compute = ctx.app.compute();
     let runners = ctx.app.runners();
-    let (task_agent, task_space) = compute.task_agent_and_space(task).await.unwrap_or((
-        opensecond_core::agents::AgentId::MAIN,
-        opensecond_core::SpaceId::PERSONAL,
-    ));
-    let agent = if ctx.runner {
-        task_agent
-    } else {
-        compute
-            .scope_agent(ctx.room)
-            .await
-            .unwrap_or(opensecond_core::agents::AgentId::MAIN)
-    };
+    let scope_room = if ctx.runner { room_id } else { ctx.room };
+    let agent = compute
+        .scope_agent(scope_room)
+        .await
+        .unwrap_or(opensecond_core::agents::AgentId::MAIN);
+    let space = ctx
+        .app
+        .rooms()
+        .store()
+        .space_of(room_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(opensecond_core::SpaceId::PERSONAL);
     let resolved = match compute
-        .resolve_agent_work(&agent, Some(ctx.room), machine)
+        .resolve_agent_work(&agent, Some(scope_room), machine)
         .await
     {
         Ok(resolved) => resolved,
@@ -739,8 +736,8 @@ pub(super) async fn resolve_thread_compute(
                 let mut directive_work = agent_work;
                 directive_work.target.model = chosen_model;
                 out.compute_directive = Some(compute.directive_for_work(
-                    task_space,
-                    task.get(),
+                    space,
+                    room_id.get(),
                     opensecond_core::compute::WorkerProfile::Coding,
                     &directive_work,
                 ));
@@ -774,94 +771,13 @@ pub(super) fn worktree_of(worktree: Option<Value>) -> Option<Value> {
     }
 }
 
-/// Links the session `id` on `machine`, just opened, to `task` and opens its running turn
-/// right away so live state and SSE updates reflect it before the runner's first event arrives.
-pub(super) async fn link_now(
-    ctx: &ToolContext,
-    task: TaskId,
-    id: &str,
-    machine: &str,
-    ask_preview: &str,
-) -> Result<(), ToolError> {
-    let tasks = ctx.app.tasks();
-    tasks
-        .link_session(&[task], id, machine)
-        .await
-        .map_err(ToolError::failed)?;
-    let asked_ref = (!ask_preview.is_empty()).then_some(ask_preview);
-    tasks
-        .session_turn(
-            task,
-            machine,
-            id,
-            crate::services::tasks::SessionTurn::Running { asked: asked_ref },
-            false,
-        )
-        .await
-        .map_err(ToolError::failed)?;
-    Ok(())
-}
-
-/// The task `thread_start`'s `task_id` names; on a server that keeps plans, refused (why, in
-/// words) when the session's title or brief is for another task (its parent's key counts as
-/// its own): its turns would be runs of the wrong one ([`task_session::brief_names_other`]).
-async fn named_task(
-    ctx: &ToolContext,
-    plans: bool,
-    task: i64,
-    title: &str,
-    brief: &str,
-) -> Result<Result<TaskId, String>, ToolError> {
-    let task = TaskId::new(task);
-    if !plans {
-        return Ok(Ok(task));
-    }
-    let parent = ctx
-        .app
-        .tasks()
-        .parent_of(task)
-        .await
-        .map_err(ToolError::failed)?;
-    Ok(
-        match task_session::brief_names_other(task, parent, title, brief) {
-            Some(other) => Err(format!(
-                "Not started: {}",
-                task_session::wrong_task(task, other)
-            )),
-            None => Ok(task),
-        },
-    )
-}
-
-/// Marks `task`, made for the session `thread_start` just started, as made for it; with no
-/// session started, puts it away.
-async fn made_for(
-    ctx: &ToolContext,
-    task: TaskId,
-    started: &Result<crate::services::runners::Opened, crate::services::runners::SessionError>,
-) -> Result<(), ToolError> {
-    match started {
-        Ok(opened) => ctx
-            .app
-            .tasks()
-            .made_for_session(task, &opened.id)
-            .await
-            .map_err(ToolError::failed),
-        Err(error) => {
-            ctx.app.runners().not_started(task, error).await;
-            Ok(())
-        }
-    }
-}
-
-/// `thread_start`'s answer for the session `opened` on `machine`, titled `title`, working for
-/// `work`; the activity log says it started.
+/// `thread_start`'s answer for the session `opened` on `machine`, titled `title`; the activity log
+/// says it started.
 async fn started_line(
     ctx: &ToolContext,
     machine: &str,
     title: &str,
     opened: &crate::services::runners::Opened,
-    work: Work,
 ) -> Result<ToolOutput, ToolError> {
     let runners = ctx.app.runners();
     let account = runners
@@ -887,93 +803,12 @@ async fn started_line(
     {
         tracing::warn!(%error, "an activity line could not be written");
     }
-    let task = match work {
-        Work::Named(_) => String::new(),
-        Work::Inherited(task) => format!(" It works for {}, its parent's task.", task.key()),
-        Work::Made(task) => format!(" It works for {}, a task made for it.", task.key()),
-    };
     Ok(ToolOutput::text(format!(
         "Session {} started on the runner on the {place} ({account}{model}) in {}{branch}, \
-         followed. The user can read it and reply in the app.{task}",
+         followed. The user can read it and reply in the app.",
         opened.id,
         opened.cwd.as_deref().unwrap_or_default()
     )))
-}
-
-/// The task a session `thread_start` starts works for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Work {
-    /// The one the call named.
-    Named(TaskId),
-    /// Its parent session's (the first, when it has several: the session is linked to each
-    /// when its runner first reports it).
-    Inherited(TaskId),
-    /// One made for it now.
-    Made(TaskId),
-}
-
-impl Work {
-    /// The task, as its brief names it.
-    fn task(self) -> TaskId {
-        match self {
-            Self::Named(task) | Self::Inherited(task) | Self::Made(task) => task,
-        }
-    }
-}
-
-/// The task a session started with no task named works for: its parent session's, else a new
-/// one made for it, the assistant's, titled from its title (else its brief; else after
-/// `place`, where it runs).
-async fn work_for(
-    ctx: &ToolContext,
-    parent: Option<&str>,
-    title: &str,
-    message: &str,
-    place: &str,
-) -> Result<Work, ToolError> {
-    let tasks = ctx.app.tasks();
-    if let Some(parent) = parent
-        && let Some(task) = tasks
-            .session_tasks(parent)
-            .await
-            .map_err(ToolError::failed)?
-            .first()
-    {
-        return Ok(Work::Inherited(*task));
-    }
-    let title = Some(title.trim())
-        .filter(|title| !title.is_empty() && title.chars().count() <= task_session::TITLE_MAX)
-        .map(str::to_owned)
-        .or_else(|| task_session::title_from(title))
-        .or_else(|| task_session::title_from(message))
-        .unwrap_or_else(|| task_session::session_title("", place));
-    let made = tasks
-        .make_session_task(SessionTask {
-            title,
-            owner: Owner::Assistant,
-            why: task_session::MADE_FOR_SESSION.to_owned(),
-            session: None,
-        })
-        .await
-        .map_err(ToolError::failed)?;
-    Ok(Work::Made(made.id))
-}
-
-/// A work session's brief: `message`, and on a server that keeps plans, what the session is
-/// asked about its Thread's plan.
-pub(super) async fn brief_for(ctx: &ToolContext, task: TaskId, message: String) -> String {
-    if ctx.app.task_plans() {
-        let handle = match ctx.app.rooms().store().of_task(task).await {
-            Ok(Some(room)) => format!("thread-{}", room.id.get()),
-            _ => task.key(),
-        };
-        format!(
-            "{message}\n\n{}",
-            crate::services::tasks::session_rule(&handle)
-        )
-    } else {
-        message
-    }
 }
 
 /// The efforts a session takes.

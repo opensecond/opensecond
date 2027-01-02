@@ -7,6 +7,7 @@
 pub mod asks;
 pub mod event_bus;
 pub mod external;
+pub mod fleet_batch;
 pub mod health;
 pub mod hook_bus;
 pub mod ops_host;
@@ -31,11 +32,11 @@ use opensecond_api::time::Timestamp as ApiTimestamp;
 use opensecond_core::Clock;
 use opensecond_db::{Database, PluginMigrationInput, SettingKey};
 use opensecond_plugin_sdk::{
-    AskResolver, CalendarReader, Capability, CoreRunService, DarkStatusReader, HealthReader,
-    HookRegistrar, MemoryReader, OnboardingHost, OpenSecondPlugin, OpsReportHost, PluginContext,
-    PluginError, PluginHealth, PluginHealthStatus, PluginManifest, PluginRouter, PluginSlotKind,
-    PluginStoreHandle, PluginToolRegistrar, RoomBadgePort, SearchIndexPort,
-    WorkspaceReadinessReader, is_valid_plugin_id, table_prefix,
+    AskResolver, CalendarReader, Capability, CoreRunService, DarkStatusReader, FleetBatchPort,
+    HealthReader, HookRegistrar, MemoryReader, OnboardingHost, OpenSecondPlugin, OpsReportHost,
+    PluginContext, PluginError, PluginHealth, PluginHealthStatus, PluginManifest, PluginRouter,
+    PluginSlotKind, PluginStoreHandle, PluginToolRegistrar, RoomBadgePort, RoomWriter,
+    SearchIndexPort, WorkspaceReadinessReader, is_valid_plugin_id, table_prefix,
 };
 use utoipa_axum::router::OpenApiRouter;
 
@@ -49,101 +50,40 @@ pub use external::ssrf::ExternalPluginError;
 pub use health::PluginHealthTracker;
 pub use hook_bus::{
     BEFORE_TURN_PER_PLUGIN_TIMEOUT, BEFORE_TURN_TOTAL_TIMEOUT, HookBus, HookBusConfig,
-    WAKE_GATE_TIMEOUT, combine_wake_gates, format_context_frames, pack_context_frames,
+    MAX_TURN_ATTRIBUTIONS, WAKE_GATE_TIMEOUT, collect_context_attributions, combine_wake_gates,
+    format_context_frames, pack_context_frames,
 };
 pub use ops_host::{EmptyOpsReportHost, KernelOpsHost};
 pub use readers::{
-    DbPluginStorage, KernelCalendarReader, KernelDarkStatusReader, KernelHealthReader,
-    KernelMemoryReader, KernelOnboardingHost, KernelRoomReader, KernelTaskReader, KernelTurnReader,
-    KernelWorkspaceReadinessReader,
+    DbPluginStorage, KernelCalendarReader, KernelMemoryReader, KernelOnboardingHost,
+    KernelRoomReader, KernelTaskReader, KernelTurnReader, KernelWorkspaceReadinessReader,
+    PluginFamilyMembership,
 };
 pub use runtime_loader::RuntimeExtensionLoader;
 pub use runtime_mcp::{
     RUNTIME_SERVER_PREFIX, RuntimeMcpTool, call_runtime_mcp_tool, list_runtime_mcp_tools,
 };
 pub use sockets::{
-    KernelCoreRunService, KernelRoomBadges, KernelSearchIndex, NoopCoreRunService,
-    PluginStateRegistry,
+    KernelCoreRunService, KernelRoomBadges, KernelRoomWriter, KernelSearchIndex,
+    NoopCoreRunService, PluginStateRegistry, TalkCoreRunService,
 };
 pub use tool_registry::ToolRegistry;
 pub use work_evidence::{EmptyWorkEvidenceSink, KernelWorkEvidenceSink};
 
-/// Built-in microkernel plugins registered at server startup (`ADR 0042`), Focus reading
-/// turns through Perceive alone.
+/// Built-in microkernel plugins registered at server startup (`ADR 0042`).
 #[must_use]
 pub fn builtin_plugins() -> Vec<Arc<dyn OpenSecondPlugin>> {
-    builtin_plugins_with(None)
-}
-
-/// Built-in microkernel plugins, Focus reading turns through Perceive's per-turn lift and
-/// `structured` (a model endpoint answering strict JSON readings) when given.
-#[must_use]
-pub fn builtin_plugins_with(
-    structured: Option<Arc<dyn opensecond_plugin_focus::semantic::StructuredTurnExtractor>>,
-) -> Vec<Arc<dyn OpenSecondPlugin>> {
-    let perceive = opensecond_plugin_perceive::PerceivePlugin::new();
-    let extraction =
-        crate::services::focus_extraction::focus_extraction(perceive.focus_feed(), structured);
-    builtin_plugins_around(extraction, perceive)
-}
-
-/// Built-in microkernel plugins, Focus reading turns under the owner's built-in AI setting `ai`
-/// (Ember Lite by default), with Perceive's lift as its on-device tier.
-#[must_use]
-pub fn builtin_plugins_reading(
-    ai: &crate::services::builtin_ai::BuiltinAi,
-) -> Vec<Arc<dyn OpenSecondPlugin>> {
-    builtin_plugins_reading_with_perceive(
-        ai,
-        opensecond_plugin_perceive::PerceiveBootstrapConfig::default(),
-    )
-}
-
-/// Built-in microkernel plugins with explicit Perceive startup bootstrap defaults.
-#[must_use]
-pub fn builtin_plugins_reading_with_perceive(
-    ai: &crate::services::builtin_ai::BuiltinAi,
-    perceive_bootstrap: opensecond_plugin_perceive::PerceiveBootstrapConfig,
-) -> Vec<Arc<dyn OpenSecondPlugin>> {
-    let perceive = if perceive_bootstrap.is_empty() {
-        opensecond_plugin_perceive::PerceivePlugin::new()
-    } else {
-        opensecond_plugin_perceive::PerceivePlugin::with_bootstrap(perceive_bootstrap)
-    };
-    ai.use_local(Arc::new(
-        crate::services::focus_extraction::PerceiveFocusBridge::new(perceive.focus_feed()),
-    ));
-    let extraction =
-        crate::services::focus_extraction::switched_focus_extraction(perceive.focus_feed(), ai);
-    builtin_plugins_around(extraction, perceive)
-}
-
-fn builtin_plugins_around(
-    extraction: opensecond_plugin_focus::semantic::FocusExtraction,
-    perceive: opensecond_plugin_perceive::PerceivePlugin,
-) -> Vec<Arc<dyn OpenSecondPlugin>> {
     vec![
-        Arc::new(opensecond_plugin_focus::FocusPlugin::with_extraction(
-            extraction,
-        )),
-        Arc::new(opensecond_plugin_briefings::BriefingsPlugin::new()),
-        Arc::new(opensecond_plugin_memory::MemoryPlugin::with_grounding(
-            Arc::new(perceive.ground_feed_for("memory")),
-        )),
+        Arc::new(opensecond_plugin_proactive::ProactivePlugin::new()),
+        Arc::new(opensecond_plugin_memory::MemoryPlugin::new()),
         Arc::new(opensecond_plugin_health::HealthPlugin::new()),
-        Arc::new(opensecond_plugin_dark::DarkPlugin::new()),
-        Arc::new(opensecond_plugin_beliefs::BeliefsPlugin::with_grounding(
-            Arc::new(perceive.ground_feed_for("beliefs")),
-        )),
-        Arc::new(perceive),
+        Arc::new(opensecond_plugin_beliefs::BeliefsPlugin::new()),
         Arc::new(opensecond_plugin_connectors::JisrPlugin::new()),
-        Arc::new(opensecond_plugin_wake::WakePlugin::new()),
         Arc::new(opensecond_plugin_compact::CompactPlugin::new()),
         Arc::new(opensecond_plugin_onboarding::OnboardingPlugin::new()),
         Arc::new(opensecond_plugin_ops::OpsPlugin::new()),
         Arc::new(opensecond_plugin_calendar::CalendarPlugin::new()),
         Arc::new(opensecond_plugin_voice::VoicePlugin::new()),
-        Arc::new(opensecond_plugin_routines::RoutinesPlugin::new()),
         Arc::new(opensecond_plugin_notes::NotesPlugin::new()),
         Arc::new(opensecond_plugin_family::FamilyPlugin::new()),
         Arc::new(opensecond_plugin_theme::ThemePlugin::new()),
@@ -155,21 +95,49 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_provisioning::ProvisioningPlugin::new()),
         Arc::new(opensecond_plugin_screen::ScreenPlugin::new()),
         Arc::new(opensecond_plugin_tasks::TasksPlugin::new()),
+        Arc::new(opensecond_plugin_agents::AgentsPlugin::new()),
     ]
 }
 
 /// Per-plugin timeout for `OpenSecondPlugin::health()` probes.
 const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Built-in official extensions enabled by default on a brand-new install under
+/// [`PluginDefaultPolicy::MinimalFreshInstall`]. All other official extensions start disabled on
+/// fresh installs and can be toggled on live in Settings -> Extensions.
+pub const DEFAULT_ESSENTIAL_PLUGIN_IDS: &[&str] = &["onboarding", "memory", "compact", "theme"];
+
+/// Returns `true` when `plugin_id` is part of the minimal fresh-install assistant baseline.
+#[must_use]
+pub fn is_essential_default_plugin(plugin_id: &str) -> bool {
+    DEFAULT_ESSENTIAL_PLUGIN_IDS.contains(&plugin_id)
+}
+
+/// Controls initial enabled state for built-in plugins when no explicit `plugin:<id>:enabled`
+/// setting has been persisted yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PluginDefaultPolicy {
+    /// Follow each plugin's [`PluginManifest::default_enabled`] (used by tests and custom embeds).
+    #[default]
+    ManifestDefault,
+    /// Brand-new databases start clean with only [`DEFAULT_ESSENTIAL_PLUGIN_IDS`] enabled;
+    /// existing databases upgrading from older versions preserve all currently registered plugins.
+    MinimalFreshInstall,
+}
+
 /// Per-plugin timeout during `SIGTERM` shutdown.
 const SHUTDOWN_TIMEOUT_PER_PLUGIN: Duration = Duration::from_secs(2);
+
+const PLUGINS_DEFAULTS_SEEDED_KEY: &str = "plugins:defaults_seeded";
 
 #[derive(Clone, Debug)]
 struct RegisteredPlugin {
     plugin: Arc<dyn OpenSecondPlugin>,
     source: PluginSource,
     enabled: bool,
+    initialized: bool,
     route_prefix: Option<String>,
+    mounted_route_prefix: Option<String>,
 }
 
 /// HTTP sub-router contributed by an enabled plugin.
@@ -467,14 +435,18 @@ pub struct PluginRegistry {
     work_evidence_sink: Arc<OnceLock<Arc<KernelWorkEvidenceSink>>>,
     ask_resolver: Arc<OnceLock<Arc<dyn AskResolver>>>,
     core_runs: Arc<OnceLock<Arc<dyn CoreRunService>>>,
+    room_writer: Arc<OnceLock<Arc<dyn RoomWriter>>>,
     search_index: Arc<OnceLock<Arc<dyn SearchIndexPort>>>,
     room_badges: Arc<OnceLock<Arc<dyn RoomBadgePort>>>,
+    fleet_batch_port: Arc<OnceLock<Arc<dyn FleetBatchPort>>>,
     state_registry: PluginStateRegistry,
     services: Arc<OnceLock<PluginServiceMap>>,
     plugins: Arc<Vec<Arc<dyn OpenSecondPlugin>>>,
     registered: Arc<RwLock<Vec<RegisteredPlugin>>>,
     mounted_routes: Arc<RwLock<MountedRoutes>>,
     booted: Arc<std::sync::atomic::AtomicBool>,
+    default_policy: PluginDefaultPolicy,
+    toggle_lock: Arc<tokio::sync::Mutex<()>>,
     health: PluginHealthTracker,
     hooks: HookBus,
     tools: ToolRegistry,
@@ -537,6 +509,18 @@ impl PluginRegistry {
             builtin_ids,
             per_plugin_timeout,
         );
+        let registered: Arc<RwLock<Vec<RegisteredPlugin>>> = Arc::default();
+        let state_registry = PluginStateRegistry::new();
+        let predicate_registered = Arc::clone(&registered);
+        state_registry.set_enabled_predicate(Arc::new(move |plugin_id: &str| {
+            let guard = predicate_registered
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard
+                .iter()
+                .find(|entry| entry.plugin.manifest().id == plugin_id)
+                .is_none_or(|entry| entry.enabled)
+        }));
         Self {
             db,
             clock,
@@ -551,20 +535,31 @@ impl PluginRegistry {
             work_evidence_sink: Arc::new(OnceLock::new()),
             ask_resolver: Arc::new(OnceLock::new()),
             core_runs: Arc::new(OnceLock::new()),
+            room_writer: Arc::new(OnceLock::new()),
             search_index: Arc::new(OnceLock::new()),
             room_badges: Arc::new(OnceLock::new()),
-            state_registry: PluginStateRegistry::new(),
+            fleet_batch_port: Arc::new(OnceLock::new()),
+            state_registry,
             services: Arc::new(OnceLock::new()),
             plugins: Arc::new(plugins),
-            registered: Arc::default(),
+            registered,
             mounted_routes: Arc::default(),
             booted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            default_policy: PluginDefaultPolicy::ManifestDefault,
+            toggle_lock: Arc::new(tokio::sync::Mutex::new(())),
             health,
             hooks,
             tools,
             events,
             external,
         }
+    }
+
+    /// Configures how initial enabled state is chosen on brand-new databases.
+    #[must_use]
+    pub fn with_default_policy(mut self, policy: PluginDefaultPolicy) -> Self {
+        self.default_policy = policy;
+        self
     }
 
     /// Configures the server local time zone injected into [`PluginContext`].
@@ -624,6 +619,11 @@ impl PluginRegistry {
         drop(self.core_runs.set(service));
     }
 
+    /// Binds the optional narrow [`RoomWriter`] socket exposed to built-in plugins.
+    pub fn use_room_writer(&self, writer: Arc<dyn RoomWriter>) {
+        drop(self.room_writer.set(writer));
+    }
+
     /// Overrides the shared [`SearchIndexPort`] socket exposed to built-in plugins.
     pub fn use_search_index(&self, index: Arc<dyn SearchIndexPort>) {
         drop(self.search_index.set(index));
@@ -632,6 +632,11 @@ impl PluginRegistry {
     /// Overrides the shared [`RoomBadgePort`] socket exposed to built-in plugins.
     pub fn use_room_badges(&self, badges: Arc<dyn RoomBadgePort>) {
         drop(self.room_badges.set(badges));
+    }
+
+    /// Binds the [`FleetBatchPort`] for plugins declaring [`Capability::FleetDispatch`].
+    pub fn use_fleet_batch_port(&self, port: Arc<dyn FleetBatchPort>) {
+        drop(self.fleet_batch_port.set(port));
     }
 
     /// Registry aggregating plugin state slices, needs-you items, and `state_changed` events.
@@ -708,12 +713,25 @@ impl PluginRegistry {
             }
         }
 
+        self.seed_default_plugin_states().await?;
+
         let mut booted_entries = Vec::with_capacity(self.plugins.len());
         let mut mounted_routes = Vec::new();
         let mut seen_route_prefixes = HashSet::new();
 
         for plugin in self.plugins.iter() {
             let manifest = plugin.manifest().clone();
+            let id = manifest.id.to_string();
+            let router = plugin.register_routes(PluginRouter::new());
+            let mounted_route_prefix = Self::mount_plugin_routes(
+                &id,
+                &manifest,
+                plugin.route_prefix(),
+                router,
+                &mut mounted_routes,
+                &mut seen_route_prefixes,
+            )?;
+
             let enabled = self.is_enabled(&manifest).await?;
             if !enabled {
                 self.health.mark_disabled(&manifest.id);
@@ -721,21 +739,14 @@ impl PluginRegistry {
                     plugin: Arc::clone(plugin),
                     source: PluginSource::Builtin,
                     enabled: false,
+                    initialized: false,
                     route_prefix: None,
+                    mounted_route_prefix,
                 });
                 continue;
             }
 
-            let id = manifest.id.to_string();
-            let entry = match self
-                .boot_one(
-                    plugin,
-                    manifest,
-                    &mut mounted_routes,
-                    &mut seen_route_prefixes,
-                )
-                .await
-            {
+            let entry = match self.boot_one(plugin, manifest, mounted_route_prefix).await {
                 Ok(entry) => entry,
                 Err(err) => {
                     self.health.mark_boot_failed(&id, err.to_string());
@@ -761,22 +772,248 @@ impl PluginRegistry {
         Ok(())
     }
 
+    fn effective_default_enabled(&self, manifest: &PluginManifest) -> bool {
+        match self.default_policy {
+            PluginDefaultPolicy::ManifestDefault => manifest.default_enabled,
+            PluginDefaultPolicy::MinimalFreshInstall => {
+                manifest.default_enabled && is_essential_default_plugin(&manifest.id)
+            }
+        }
+    }
+
+    async fn seed_default_plugin_states(&self) -> Result<(), PluginError> {
+        if self.default_policy != PluginDefaultPolicy::MinimalFreshInstall {
+            return Ok(());
+        }
+        let seeded_key: SettingKey<bool> =
+            SettingKey::named(PLUGINS_DEFAULTS_SEEDED_KEY.to_owned());
+        if self
+            .db
+            .settings()
+            .get_or(&seeded_key, false)
+            .await
+            .map_err(|err| PluginError::Storage(err.to_string()))?
+        {
+            // Upgrades from releases that seeded `plugins:defaults_seeded` before `agents` was
+            // extracted must preserve `agents` enabled whenever legacy custom bots or delegation
+            // groups already exist, while keeping minimal fresh installs cleanly disabled.
+            if self
+                .plugins
+                .iter()
+                .any(|plugin| plugin.manifest().id == opensecond_plugin_agents::AGENTS_PLUGIN_ID)
+            {
+                let agents_key: SettingKey<bool> = SettingKey::named(format!(
+                    "plugin:{}:enabled",
+                    opensecond_plugin_agents::AGENTS_PLUGIN_ID
+                ));
+                let already_set = self
+                    .db
+                    .settings()
+                    .get(&agents_key)
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?;
+                if already_set.is_none() {
+                    let preserve_agents = self
+                        .db
+                        .has_legacy_custom_agents()
+                        .await
+                        .map_err(|err| PluginError::Storage(err.to_string()))?;
+                    self.db
+                        .settings()
+                        .set(&agents_key, &preserve_agents)
+                        .await
+                        .map_err(|err| PluginError::Storage(err.to_string()))?;
+                }
+            }
+            return Ok(());
+        }
+        let is_existing_workspace = self
+            .db
+            .has_existing_workspace_state()
+            .await
+            .map_err(|err| PluginError::Storage(err.to_string()))?;
+        for plugin in self.plugins.iter() {
+            let manifest = plugin.manifest();
+            let key: SettingKey<bool> =
+                SettingKey::named(format!("plugin:{}:enabled", manifest.id));
+            let already_set = self
+                .db
+                .settings()
+                .get(&key)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            if already_set.is_none() {
+                let initial = if is_existing_workspace {
+                    manifest.default_enabled
+                } else {
+                    self.effective_default_enabled(manifest)
+                };
+                self.db
+                    .settings()
+                    .set(&key, &initial)
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?;
+            }
+        }
+        self.db
+            .settings()
+            .set(&seeded_key, &true)
+            .await
+            .map_err(|err| PluginError::Storage(err.to_string()))?;
+        Ok(())
+    }
+
     async fn is_enabled(&self, manifest: &PluginManifest) -> Result<bool, PluginError> {
         let key: SettingKey<bool> = SettingKey::named(format!("plugin:{}:enabled", manifest.id));
         self.db
             .settings()
-            .get_or(&key, manifest.default_enabled)
+            .get_or(&key, self.effective_default_enabled(manifest))
             .await
             .map_err(|err| PluginError::Storage(err.to_string()))
     }
 
-    async fn boot_one(
+    /// Returns `true` when plugin `plugin_id` is currently enabled in the live registry.
+    #[must_use]
+    pub fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+        let Ok(registered) = self.registered.read() else {
+            return false;
+        };
+        registered
+            .iter()
+            .any(|entry| entry.enabled && entry.plugin.manifest().id == plugin_id)
+    }
+
+    /// Returns a cycle-free read-only predicate reporting whether a plugin identifier is currently
+    /// enabled in this registry.
+    #[must_use]
+    pub fn enabled_checker(&self) -> Arc<dyn Fn(&str) -> bool + Send + Sync> {
+        let weak = Arc::downgrade(&self.registered);
+        Arc::new(move |plugin_id: &str| {
+            let Some(registered) = weak.upgrade() else {
+                return false;
+            };
+            let Ok(guard) = registered.read() else {
+                return false;
+            };
+            guard
+                .iter()
+                .any(|entry| entry.enabled && entry.plugin.manifest().id == plugin_id)
+        })
+    }
+
+    /// Enables or disables a registered built-in official extension live without restarting the
+    /// server. Persists `plugin:<id>:enabled`, runs storage migrations and `init()` lazily on
+    /// first enable, mounts/unmounts hooks and MCP tools, updates live route gating, and emits a
+    /// `plugins.changed` SSE `plugin_event`.
+    ///
+    /// Returns `Ok(None)` when no built-in plugin with `plugin_id` is registered.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError`] if persisting settings, running migrations, or initializing the plugin fails.
+    pub async fn set_plugin_enabled(
+        &self,
+        plugin_id: &str,
+        enabled: bool,
+    ) -> Result<Option<PluginDescriptor>, PluginError> {
+        let _guard = self.toggle_lock.lock().await;
+        let existing = {
+            let guard = self
+                .registered
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard
+                .iter()
+                .find(|entry| {
+                    entry.source == PluginSource::Builtin && entry.plugin.manifest().id == plugin_id
+                })
+                .cloned()
+        };
+        let Some(entry) = existing else {
+            return Ok(None);
+        };
+        let manifest = entry.plugin.manifest().clone();
+        let key: SettingKey<bool> = SettingKey::named(format!("plugin:{plugin_id}:enabled"));
+
+        if enabled && !entry.enabled {
+            if !entry.initialized {
+                self.initialize_builtin_plugin(&entry.plugin, &manifest)
+                    .await?;
+            }
+            self.register_builtin_runtime(&entry.plugin, &manifest)?;
+            self.db
+                .settings()
+                .set(&key, &true)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            self.health.mark_enabled(plugin_id);
+            {
+                let mut guard = self
+                    .registered
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(slot) = guard.iter_mut().find(|item| {
+                    item.source == PluginSource::Builtin && item.plugin.manifest().id == plugin_id
+                }) {
+                    slot.enabled = true;
+                    slot.initialized = true;
+                    slot.route_prefix = slot.mounted_route_prefix.clone();
+                }
+            }
+            self.events
+                .publish_plugin_event(opensecond_plugin_sdk::PluginEvent {
+                    plugin_id: opensecond_plugin_sdk::KERNEL_PLUGIN_ID.to_owned(),
+                    topic: "plugins.changed".to_owned(),
+                    payload: serde_json::json!({ "pluginId": plugin_id, "enabled": true }),
+                });
+        } else if !enabled && entry.enabled {
+            self.db
+                .settings()
+                .set(&key, &false)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            self.hooks.unregister_plugin(plugin_id);
+            self.tools.unregister_plugin(plugin_id);
+            self.health.mark_disabled(plugin_id);
+            {
+                let mut guard = self
+                    .registered
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(slot) = guard.iter_mut().find(|item| {
+                    item.source == PluginSource::Builtin && item.plugin.manifest().id == plugin_id
+                }) {
+                    slot.enabled = false;
+                    slot.route_prefix = None;
+                }
+            }
+            self.events
+                .publish_plugin_event(opensecond_plugin_sdk::PluginEvent {
+                    plugin_id: opensecond_plugin_sdk::KERNEL_PLUGIN_ID.to_owned(),
+                    topic: "plugins.changed".to_owned(),
+                    payload: serde_json::json!({ "pluginId": plugin_id, "enabled": false }),
+                });
+        } else {
+            self.db
+                .settings()
+                .set(&key, &enabled)
+                .await
+                .map_err(|err| PluginError::Storage(err.to_string()))?;
+        }
+
+        let updated = self
+            .list()
+            .await
+            .into_iter()
+            .find(|desc| desc.id == plugin_id);
+        Ok(updated)
+    }
+
+    async fn initialize_builtin_plugin(
         &self,
         plugin: &Arc<dyn OpenSecondPlugin>,
-        manifest: PluginManifest,
-        mounted_routes: &mut Vec<MountedRoute>,
-        seen_route_prefixes: &mut HashSet<String>,
-    ) -> Result<RegisteredPlugin, PluginError> {
+        manifest: &PluginManifest,
+    ) -> Result<(), PluginError> {
         let id = manifest.id.to_string();
         let migrations = plugin.migrations();
         if (!migrations.is_empty() || !manifest.migrations.is_empty())
@@ -805,67 +1042,190 @@ impl PluginRegistry {
                 .apply_migrations(&db_migrations, self.clock.now())
                 .await
                 .map_err(|err| PluginError::Migration(err.to_string()))?;
+            self.migrate_legacy_plugin_tables(&id).await?;
         }
 
-        let ctx = self.build_context(&manifest, store, true);
-        plugin.init(&ctx).await?;
+        if id == opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID {
+            let report = self
+                .db
+                .migrate_legacy_provisioning_settings()
+                .await
+                .map_err(|err| {
+                    tracing::error!(
+                        plugin = %id,
+                        %err,
+                        "failed migrating legacy Core provisioning settings"
+                    );
+                    PluginError::Storage(crate::error::chain(&err))
+                })?;
+            if report.rows_copied > 0 {
+                tracing::info!(
+                    plugin = %id,
+                    rows_copied = report.rows_copied,
+                    "migrated legacy Core provisioning settings into plugin namespace"
+                );
+            }
+        }
 
-        let mut hook_registrar = HookRegistrar::new(&manifest);
+        let ctx = self.build_context(manifest, store, true);
+        plugin.init(&ctx).await
+    }
+
+    async fn migrate_legacy_plugin_tables(&self, id: &str) -> Result<(), PluginError> {
+        if id == opensecond_plugin_tasks::TASKS_PLUGIN_ID {
+            let report = self
+                .db
+                .migrate_legacy_tasks_to_plugin_tables()
+                .await
+                .map_err(|err| {
+                    tracing::error!(
+                        %err,
+                        "failed migrating legacy Core task rows into tasks plugin tables"
+                    );
+                    PluginError::Storage(crate::error::chain(&err))
+                })?;
+            if report.rows_copied > 0 {
+                tracing::info!(
+                    rows_copied = report.rows_copied,
+                    "migrated legacy Core task rows into tasks plugin tables"
+                );
+            }
+        } else if matches!(
+            id,
+            opensecond_plugin_notes::NOTES_PLUGIN_ID
+                | opensecond_plugin_calendar::CALENDAR_PLUGIN_ID
+                | opensecond_plugin_health::HEALTH_PLUGIN_ID
+                | opensecond_plugin_family::FAMILY_PLUGIN_ID
+                | opensecond_plugin_proactive::PROACTIVE_PLUGIN_ID
+                | opensecond_plugin_hands::HANDS_PLUGIN_ID
+                | opensecond_plugin_calls::CALLS_PLUGIN_ID
+                | opensecond_plugin_voice::VOICE_PLUGIN_ID
+                | opensecond_plugin_messaging::MESSAGING_PLUGIN_ID
+                | opensecond_plugin_lab::LAB_PLUGIN_ID
+                | opensecond_plugin_memory::MEMORY_PLUGIN_ID
+                | opensecond_plugin_theme::THEME_PLUGIN_ID
+                | opensecond_plugin_agents::AGENTS_PLUGIN_ID
+        ) {
+            let report = self
+                .db
+                .migrate_legacy_verticals_to_plugin_tables()
+                .await
+                .map_err(|err| {
+                    tracing::error!(
+                        plugin = %id,
+                        %err,
+                        "failed migrating legacy Core vertical rows into plugin tables"
+                    );
+                    PluginError::Storage(crate::error::chain(&err))
+                })?;
+            if report.rows_copied > 0 {
+                tracing::info!(
+                    plugin = %id,
+                    rows_copied = report.rows_copied,
+                    "migrated legacy Core vertical rows into plugin tables"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn register_builtin_runtime(
+        &self,
+        plugin: &Arc<dyn OpenSecondPlugin>,
+        manifest: &PluginManifest,
+    ) -> Result<(), PluginError> {
+        let id = manifest.id.as_ref();
+        self.hooks.unregister_plugin(id);
+        self.tools.unregister_plugin(id);
+
+        let mut hook_registrar = HookRegistrar::new(manifest);
         plugin.register_hooks(&mut hook_registrar)?;
         self.hooks
-            .register_from(id.as_str(), hook_registrar.into_registrations());
+            .register_from(id, hook_registrar.into_registrations());
 
-        let mut tool_registrar = PluginToolRegistrar::new(&manifest);
+        let mut tool_registrar = PluginToolRegistrar::new(manifest);
         plugin.register_tools(&mut tool_registrar)?;
-        self.tools
-            .register_plugin_tools(tool_registrar.into_tools())?;
+        let mut plugin_tools = tool_registrar.into_tools();
+        if id == opensecond_plugin_tasks::TASKS_PLUGIN_ID {
+            // Core owns the pure settings-backed watch/loop/concern tools (`watch.rs`).
+            plugin_tools
+                .retain(|entry| !crate::mcp::tools::CORE_WATCH_TOOLS.contains(&entry.tool.name()));
+        }
+        if let Err(err) = self.tools.register_plugin_tools(plugin_tools) {
+            self.hooks.unregister_plugin(id);
+            return Err(err);
+        }
+        Ok(())
+    }
 
-        let router = plugin.register_routes(PluginRouter::new());
-        let route_prefix = if router.is_empty() {
-            None
-        } else {
-            if !manifest.has_capability(Capability::RegisterRoutes) {
-                return Err(PluginError::CapabilityDenied {
-                    plugin_id: id,
-                    capability: Capability::RegisterRoutes,
-                });
-            }
-            if let Some(custom_prefix) = plugin.route_prefix() {
-                let valid_prefix = custom_prefix.starts_with("/api/") || custom_prefix == "/family";
-                if !valid_prefix || custom_prefix.ends_with('/') {
-                    return Err(PluginError::Internal(format!(
-                        "plugin '{id}' declared invalid custom route_prefix '{custom_prefix}'"
-                    )));
-                }
-                if !seen_route_prefixes.insert(custom_prefix.to_owned()) {
-                    return Err(PluginError::Internal(format!(
-                        "plugin '{id}' declared duplicate route_prefix '{custom_prefix}'"
-                    )));
-                }
-                mounted_routes.push(MountedRoute {
-                    plugin_id: id,
-                    nest_prefix: None,
-                    router: router.into_inner(),
-                });
-                Some(custom_prefix.to_owned())
-            } else {
-                let default_prefix = format!("/api/plugins/{id}");
-                seen_route_prefixes.insert(default_prefix.clone());
-                mounted_routes.push(MountedRoute {
-                    plugin_id: id,
-                    nest_prefix: Some(default_prefix.clone()),
-                    router: router.into_inner(),
-                });
-                Some(default_prefix)
-            }
-        };
+    async fn boot_one(
+        &self,
+        plugin: &Arc<dyn OpenSecondPlugin>,
+        manifest: PluginManifest,
+        mounted_route_prefix: Option<String>,
+    ) -> Result<RegisteredPlugin, PluginError> {
+        self.initialize_builtin_plugin(plugin, &manifest).await?;
+        self.register_builtin_runtime(plugin, &manifest)?;
 
         Ok(RegisteredPlugin {
             plugin: Arc::clone(plugin),
             source: PluginSource::Builtin,
             enabled: true,
-            route_prefix,
+            initialized: true,
+            route_prefix: mounted_route_prefix.clone(),
+            mounted_route_prefix,
         })
+    }
+
+    fn mount_plugin_routes(
+        id: &str,
+        manifest: &PluginManifest,
+        custom_prefix: Option<&str>,
+        router: PluginRouter,
+        mounted_routes: &mut Vec<MountedRoute>,
+        seen_route_prefixes: &mut HashSet<String>,
+    ) -> Result<Option<String>, PluginError> {
+        if router.is_empty() {
+            return Ok(None);
+        }
+        if !manifest.has_capability(Capability::RegisterRoutes) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: id.to_owned(),
+                capability: Capability::RegisterRoutes,
+            });
+        }
+        let inner = router.into_inner();
+        let has_absolute_paths = !inner.get_openapi().paths.paths.is_empty()
+            && inner.get_openapi().paths.paths.keys().all(|path| {
+                path.starts_with("/api/") || path == "/family" || path.starts_with("/family/")
+            });
+        if let Some(custom_prefix) = custom_prefix {
+            let valid_prefix = custom_prefix.starts_with("/api/") || custom_prefix == "/family";
+            if !valid_prefix || custom_prefix.ends_with('/') {
+                return Err(PluginError::Internal(format!(
+                    "plugin '{id}' declared invalid custom route_prefix '{custom_prefix}'"
+                )));
+            }
+            if !seen_route_prefixes.insert(custom_prefix.to_owned()) {
+                return Err(PluginError::Internal(format!(
+                    "plugin '{id}' declared duplicate route_prefix '{custom_prefix}'"
+                )));
+            }
+            mounted_routes.push(MountedRoute {
+                plugin_id: id.to_owned(),
+                nest_prefix: None,
+                router: inner,
+            });
+            return Ok(Some(custom_prefix.to_owned()));
+        }
+        let default_prefix = format!("/api/plugins/{id}");
+        seen_route_prefixes.insert(default_prefix.clone());
+        mounted_routes.push(MountedRoute {
+            plugin_id: id.to_owned(),
+            nest_prefix: (!has_absolute_paths).then(|| default_prefix.clone()),
+            router: inner,
+        });
+        Ok(Some(default_prefix))
     }
 
     async fn boot_external_plugins(
@@ -902,7 +1262,9 @@ impl PluginRegistry {
                     plugin: adapter,
                     source: PluginSource::External,
                     enabled: false,
+                    initialized: false,
                     route_prefix: None,
+                    mounted_route_prefix: None,
                 });
                 continue;
             }
@@ -915,7 +1277,9 @@ impl PluginRegistry {
                         plugin: adapter,
                         source: PluginSource::External,
                         enabled: false,
+                        initialized: false,
                         route_prefix: None,
+                        mounted_route_prefix: None,
                     });
                 }
             }
@@ -959,7 +1323,9 @@ impl PluginRegistry {
             plugin,
             source: PluginSource::External,
             enabled: true,
-            route_prefix,
+            initialized: true,
+            route_prefix: route_prefix.clone(),
+            mounted_route_prefix: route_prefix,
         })
     }
 
@@ -990,7 +1356,9 @@ impl PluginRegistry {
                         plugin: adapter,
                         source: PluginSource::External,
                         enabled: false,
+                        initialized: false,
                         route_prefix: None,
+                        mounted_route_prefix: None,
                     });
                     Err(err)
                 }
@@ -1001,7 +1369,9 @@ impl PluginRegistry {
                 plugin: adapter,
                 source: PluginSource::External,
                 enabled: false,
+                initialized: false,
                 route_prefix: None,
+                mounted_route_prefix: None,
             });
             Ok(())
         }
@@ -1066,7 +1436,7 @@ impl PluginRegistry {
             .with_clock(Arc::clone(&self.clock))
             .with_time_zone(zone);
         if manifest.has_capability(Capability::ReadTasks) {
-            builder = builder.with_task_reader(Arc::new(KernelTaskReader::new(self.db.tasks())));
+            builder = builder.with_task_reader(Arc::new(KernelTaskReader::new()));
         }
         if manifest.has_capability(Capability::ReadRooms) {
             builder = builder.with_room_reader(Arc::new(
@@ -1160,6 +1530,9 @@ impl PluginRegistry {
             if let Some(core_runs) = self.core_runs.get() {
                 builder = builder.with_core_runs(Arc::clone(core_runs));
             }
+            if let Some(room_writer) = self.room_writer.get() {
+                builder = builder.with_room_writer(Arc::clone(room_writer));
+            }
             let search_index = self
                 .search_index
                 .get()
@@ -1172,6 +1545,11 @@ impl PluginRegistry {
                 .cloned()
                 .unwrap_or_else(|| Arc::new(KernelRoomBadges::new(self.db.room_badges())));
             builder = builder.with_room_badges(room_badges);
+            if manifest.has_capability(Capability::FleetDispatch)
+                && let Some(fleet_batch) = self.fleet_batch_port.get()
+            {
+                builder = builder.with_fleet_batch_port(Arc::clone(fleet_batch));
+            }
         }
         builder.build()
     }
@@ -1195,7 +1573,7 @@ impl PluginRegistry {
             .is_empty()
     }
 
-    /// Lifecycle hook bus shared with `TalkService`, `TaskService`, and signal producers.
+    /// Lifecycle hook bus shared with `TalkService` and signal producers.
     #[must_use]
     pub fn hooks(&self) -> &HookBus {
         &self.hooks
@@ -1239,8 +1617,10 @@ impl PluginRegistry {
                     .map(|plugin| RegisteredPlugin {
                         plugin: Arc::clone(plugin),
                         source: PluginSource::Builtin,
-                        enabled: plugin.manifest().default_enabled,
+                        enabled: self.effective_default_enabled(plugin.manifest()),
+                        initialized: false,
                         route_prefix: None,
+                        mounted_route_prefix: None,
                     })
                     .collect()
             } else {
@@ -1257,6 +1637,10 @@ impl PluginRegistry {
                 PluginHealth::disabled()
             };
             let merged = self.health.merge_health(&manifest.id, reported);
+            let default_enabled = match entry.source {
+                PluginSource::Builtin => self.effective_default_enabled(manifest),
+                _ => manifest.default_enabled,
+            };
             descriptors.push(PluginDescriptor {
                 id: manifest.id.to_string(),
                 name: manifest.name.to_string(),
@@ -1264,7 +1648,7 @@ impl PluginRegistry {
                 description: manifest.description.to_string(),
                 source: entry.source,
                 enabled: entry.enabled,
-                default_enabled: manifest.default_enabled,
+                default_enabled,
                 capabilities: manifest
                     .capabilities
                     .iter()

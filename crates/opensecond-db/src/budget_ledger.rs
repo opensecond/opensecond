@@ -10,8 +10,8 @@
 //! - **Leaf-only Agent spend:** `configured_agents.budget_spent_cents` increments **only** on the
 //!   executing leaf Agent (`reservation.agent_id`), avoiding 2× manager double-counting under
 //!   `opensecond_core::supervise::compute_budget_summaries`.
-//! - **Thread parent rollup:** `thread_work.budget_spent_cents` increments on the executing Thread
-//!   and every ancestor along `parent_thread_id`.
+//! - **Thread parent rollup:** `room_threads.budget_spent_cents` increments on the executing Thread
+//!   and every ancestor along `rooms.parent`.
 //! - A child Thread's `delegation_hold` reserves headroom on the **parent** Thread's allocation,
 //!   not on top of the child's own `budget_allocated_cents` when computing child turn headroom.
 
@@ -29,7 +29,7 @@ use sea_orm::{
     DatabaseTransaction, EntityTrait, ExprTrait as _, QueryFilter, QueryOrder, QuerySelect,
 };
 
-use crate::entity::{configured_agent, execution_budget_reservation, thread_work};
+use crate::entity::{configured_agent, execution_budget_reservation, room, room_thread};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -179,7 +179,7 @@ pub enum BudgetLedgerError {
     /// Agent does not exist.
     #[error("agent '{0}' not found")]
     AgentNotFound(String),
-    /// Bounded Thread does not exist in `thread_work`.
+    /// Bounded Thread does not exist in `room_threads`.
     #[error("thread-{0} not found")]
     ThreadNotFound(i64),
     /// Reservation row does not exist.
@@ -252,15 +252,15 @@ impl BudgetLedgerStore {
         )?;
 
         if let Some(tid) = req.thread_id {
-            let tw = thread_work::Entity::find_by_id(tid.get())
+            let rt = room_thread::Entity::find_by_id(tid.get())
                 .one(&txn)
                 .await
                 .map_err(DbError::Query)?
                 .ok_or(BudgetLedgerError::ThreadNotFound(tid.get()))?;
-            let thread_alloc = tw
+            let thread_alloc = rt
                 .budget_allocated_cents
                 .and_then(|v| u64::try_from(v).ok());
-            let thread_spent = u64::try_from(tw.budget_spent_cents).unwrap_or(0);
+            let thread_spent = u64::try_from(rt.budget_spent_cents).unwrap_or(0);
             let thread_turn_reserved = sum_active_thread_turn_holds(&txn, tid).await?;
             check_budget_headroom(
                 thread_alloc,
@@ -294,8 +294,8 @@ impl BudgetLedgerStore {
     }
 
     /// Settles an active reservation with exact `actual_cents`, crediting **only** the executing
-    /// leaf Agent's `configured_agents.budget_spent_cents` and rolling `thread_work.budget_spent_cents`
-    /// up `parent_thread_id`.
+    /// leaf Agent's `configured_agents.budget_spent_cents` and rolling `room_threads.budget_spent_cents`
+    /// up `rooms.parent`.
     ///
     /// # Errors
     ///
@@ -382,7 +382,7 @@ impl BudgetLedgerStore {
             .and_then(|a| a.budget_limit_cents)
             .and_then(|v| u64::try_from(v).ok());
 
-        // Roll thread_work.budget_spent_cents up parent_thread_id (cycle-guarded, max 8 hops).
+        // Roll room_threads.budget_spent_cents up rooms.parent (cycle-guarded, max 8 hops).
         let mut rolled_up_threads = Vec::new();
         let mut thread_spent_cents = None;
         let mut thread_allocated_cents = None;
@@ -397,23 +397,30 @@ impl BudgetLedgerStore {
                 if !visited.insert(rid) {
                     break;
                 }
-                let Some(tw) = thread_work::Entity::find_by_id(rid)
+                let Some(rt) = room_thread::Entity::find_by_id(rid)
                     .one(&txn)
                     .await
                     .map_err(DbError::Query)?
                 else {
                     break;
                 };
-                let next_parent = tw.parent_thread_id;
-                let updated_spent = tw.budget_spent_cents.saturating_add(settled_i64);
-                let mut active: thread_work::ActiveModel = tw.clone().into();
+                let next_parent = room::Entity::find_by_id(rid)
+                    .select_only()
+                    .column(room::Column::Parent)
+                    .into_tuple::<Option<i64>>()
+                    .one(&txn)
+                    .await
+                    .map_err(DbError::Query)?
+                    .flatten();
+                let updated_spent = rt.budget_spent_cents.saturating_add(settled_i64);
+                let mut active: room_thread::ActiveModel = rt.clone().into();
                 active.budget_spent_cents = Set(updated_spent);
-                active.updated = Set(ts);
+                active.updated_at = Set(ts);
                 active.update(&txn).await.map_err(DbError::Query)?;
                 rolled_up_threads.push(RoomId::new(rid));
                 if hop == 0 {
                     thread_spent_cents = Some(u64::try_from(updated_spent).unwrap_or(0));
-                    thread_allocated_cents = tw
+                    thread_allocated_cents = rt
                         .budget_allocated_cents
                         .and_then(|v| u64::try_from(v).ok());
                 }
@@ -531,14 +538,14 @@ impl BudgetLedgerStore {
             thread_active_turn_reserved_cents,
             thread_child_delegation_holds_cents,
         ) = if let Some(tid) = thread_id {
-            let tw = thread_work::Entity::find_by_id(tid.get())
+            let rt = room_thread::Entity::find_by_id(tid.get())
                 .one(&self.conn)
                 .await?;
-            let alloc = tw
+            let alloc = rt
                 .as_ref()
                 .and_then(|t| t.budget_allocated_cents)
                 .and_then(|v| u64::try_from(v).ok());
-            let spent = tw
+            let spent = rt
                 .as_ref()
                 .map_or(0, |t| u64::try_from(t.budget_spent_cents).unwrap_or(0));
             let turns = sum_active_thread_turn_holds(&self.conn, tid).await?;
@@ -676,10 +683,10 @@ pub(crate) async fn sum_active_child_delegation_holds(
     conn: &impl ConnectionTrait,
     parent_thread_id: RoomId,
 ) -> Result<u64, DbError> {
-    let child_ids: Vec<i64> = thread_work::Entity::find()
+    let child_ids: Vec<i64> = room::Entity::find()
         .select_only()
-        .column(thread_work::Column::RoomId)
-        .filter(thread_work::Column::ParentThreadId.eq(parent_thread_id.get()))
+        .column(room::Column::Id)
+        .filter(room::Column::Parent.eq(parent_thread_id.get()))
         .into_tuple()
         .all(conn)
         .await?;

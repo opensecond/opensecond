@@ -267,8 +267,7 @@ pub(crate) async fn the_owner_s_whatsapp_is_read_only_without_a_browser_to_send_
     let without = crate::common::TestApp::with_dependencies(
         opensecond_server::config::AuthMode::Enforce,
         |mut deps, _| {
-            deps.browser =
-                std::sync::Arc::new(opensecond_server::services::browser::engine::NoBrowser);
+            deps.browser = std::sync::Arc::new(opensecond_plugin_hands::browser::engine::NoBrowser);
             deps
         },
     )

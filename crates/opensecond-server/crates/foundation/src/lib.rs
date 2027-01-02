@@ -6,6 +6,7 @@ pub mod activity;
 pub mod convert;
 pub mod display;
 pub mod ember_name;
+pub mod family_lookup;
 pub mod http;
 pub mod live;
 pub mod presence;

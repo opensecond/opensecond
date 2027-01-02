@@ -1,8 +1,10 @@
 //! Kernel adapter bridging `opensecond-plugin-memory`'s [`RecallService`] to `opensecond-db`
-//! stores (`RecallStore`, `ConversationStore`, `NoteStore`, `TaskStore`, `VoiceNoteStore`,
-//! `ScopeStore`).
+//! stores (`RecallStore`, `ConversationStore`, `ScopeStore`) and optional [`RecallNotesSource`] /
+//! [`RecallVoiceNotesSource`] ports backed by `opensecond-plugin-notes` and
+//! `opensecond-plugin-messaging`.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,19 +16,144 @@ use opensecond_core::memory::recall::{Doc, NewDoc, ReadableScope, VectorScope, V
 use opensecond_core::messaging::voice::VoiceNote;
 use opensecond_core::task::TaskId;
 use opensecond_core::{Clock, MessageId, RoomId, SpaceId};
-use opensecond_db::{
-    ConversationStore, IndexBatch, NoteStore, RecallStore, ScopeStore, TaskStore, TranscriptOffset,
-    VoiceNoteStore,
-};
-use opensecond_plugin_memory::MemoryPlugin;
+use opensecond_db::{ConversationStore, IndexBatch, RecallStore, ScopeStore, TranscriptOffset};
 pub use opensecond_plugin_memory::{
     EMBED_MARK, EmbedError, Embedder, Forgotten, HttpEmbedder, HttpRecallReranker, MAX_PER_PASS,
     MemoryStorageError, NoEmbedder, NoReranker, RECALL_EVERY, RecallError, RecallIndexBatch,
     RecallParts, RecallReranker, RecallService, RecallStorage, RecallTaskLineRecord,
     RecallTaskRecord, RecallTranscriptOffset, RerankedText, SLICE_BYTES, SaidRecord,
 };
+use opensecond_plugin_memory::{FactService, MemoryPlugin};
+use opensecond_plugin_messaging::{MessagingPlugin, PluginVoiceNoteStorage};
+use opensecond_plugin_notes::{NoteService, NotesPlugin};
 
-use crate::services::facts::FactService;
+/// Read-only notes source consumed by [`RecallService`] to index quick notes and diary entries
+/// without depending on legacy Core `NoteStore`.
+pub trait RecallNotesSource: fmt::Debug + Send + Sync {
+    /// Returns a compact change watermark (`"<count> @ <max_updated_ms>"`).
+    fn stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>>;
+
+    /// Lists all notes to index.
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>>;
+}
+
+/// Empty [`RecallNotesSource`] used when `opensecond-plugin-notes` is absent or disabled.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoRecallNotes;
+
+impl RecallNotesSource for NoRecallNotes {
+    fn stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>> {
+        Box::pin(async { Ok("0 @ 0".to_owned()) })
+    }
+
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+impl RecallNotesSource for NoteService {
+    fn stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>> {
+        Box::pin(async move {
+            Self::stamp(self)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>> {
+        Box::pin(async move {
+            Self::list(self, None, None)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+}
+
+impl RecallNotesSource for NotesPlugin {
+    fn stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>> {
+        Box::pin(async move {
+            let Some(service) = self.service() else {
+                return Ok("0 @ 0".to_owned());
+            };
+            service
+                .stamp()
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>> {
+        Box::pin(async move {
+            let Some(service) = self.service() else {
+                return Ok(Vec::new());
+            };
+            service
+                .list(None, None)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+}
+
+/// Read-only completed voice-notes source consumed by [`RecallService`] without depending on
+/// legacy Core `VoiceNoteStore`.
+pub trait RecallVoiceNotesSource: fmt::Debug + Send + Sync {
+    /// Returns completed voice notes after `after`.
+    fn done_after(
+        &self,
+        after: Option<Timestamp>,
+        limit: u64,
+    ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>>;
+}
+
+/// Empty [`RecallVoiceNotesSource`] used when `opensecond-plugin-messaging` is absent or disabled.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoRecallVoiceNotes;
+
+impl RecallVoiceNotesSource for NoRecallVoiceNotes {
+    fn done_after(
+        &self,
+        _after: Option<Timestamp>,
+        _limit: u64,
+    ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+impl RecallVoiceNotesSource for PluginVoiceNoteStorage {
+    fn done_after(
+        &self,
+        after: Option<Timestamp>,
+        limit: u64,
+    ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>> {
+        Box::pin(async move {
+            <Self as opensecond_plugin_messaging::VoiceNoteStorage>::done_after(self, after, limit)
+                .await
+                .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+}
+
+impl RecallVoiceNotesSource for MessagingPlugin {
+    fn done_after(
+        &self,
+        after: Option<Timestamp>,
+        limit: u64,
+    ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>> {
+        Box::pin(async move {
+            let Some(store) = self.plugin_store() else {
+                return Ok(Vec::new());
+            };
+            opensecond_plugin_messaging::VoiceNoteStorage::done_after(
+                &PluginVoiceNoteStorage::new(store),
+                after,
+                limit,
+            )
+            .await
+            .map_err(|err| MemoryStorageError(err.to_string()))
+        })
+    }
+}
 
 /// Kernel store bundle used to construct a [`RecallService`].
 #[derive(Clone, Debug)]
@@ -35,14 +162,12 @@ pub struct KernelRecallParts {
     pub store: RecallStore,
     /// Conversation store.
     pub conversation: ConversationStore,
-    /// Quick-notes store.
-    pub notes: NoteStore,
+    /// Optional quick-notes source (backed by `NotesPlugin` when enabled).
+    pub notes: Option<Arc<dyn RecallNotesSource>>,
     /// Facts service.
     pub facts: FactService,
-    /// Tasks store.
-    pub tasks: TaskStore,
-    /// Voice-notes store.
-    pub voice: VoiceNoteStore,
+    /// Optional completed voice-notes source (backed by `MessagingPlugin` when enabled).
+    pub voice: Option<Arc<dyn RecallVoiceNotesSource>>,
     /// Optional ADR 0045 scopes store.
     pub scopes: Option<ScopeStore>,
     /// Embedding model backend.
@@ -63,9 +188,8 @@ pub fn build_recall_service(
     let storage = Arc::new(KernelRecallStorage {
         store: parts.store,
         conversation: parts.conversation,
-        notes: parts.notes,
-        tasks: parts.tasks,
-        voice: parts.voice,
+        notes: parts.notes.unwrap_or_else(|| Arc::new(NoRecallNotes)),
+        voice: parts.voice.unwrap_or_else(|| Arc::new(NoRecallVoiceNotes)),
         scopes: parts.scopes,
     });
     let service = RecallService::new(RecallParts {
@@ -89,9 +213,8 @@ pub fn build_recall_service(
 struct KernelRecallStorage {
     store: RecallStore,
     conversation: ConversationStore,
-    notes: NoteStore,
-    tasks: TaskStore,
-    voice: VoiceNoteStore,
+    notes: Arc<dyn RecallNotesSource>,
+    voice: Arc<dyn RecallVoiceNotesSource>,
     scopes: Option<ScopeStore>,
 }
 
@@ -397,82 +520,34 @@ impl RecallStorage for KernelRecallStorage {
     }
 
     fn notes_stamp(&self) -> BoxFuture<'_, Result<String, MemoryStorageError>> {
-        Box::pin(async move {
-            self.notes
-                .stamp()
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))
-        })
+        self.notes.stamp()
     }
 
     fn list_notes(&self) -> BoxFuture<'_, Result<Vec<Note>, MemoryStorageError>> {
-        Box::pin(async move {
-            self.notes
-                .list(None, None)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))
-        })
+        self.notes.list()
     }
 
     fn tasks_changed_after(
         &self,
-        after: Option<Timestamp>,
-        limit: u64,
+        _after: Option<Timestamp>,
+        _limit: u64,
     ) -> BoxFuture<'_, Result<Vec<RecallTaskRecord>, MemoryStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .tasks
-                .changed_after(after, limit)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))?
-                .into_iter()
-                .map(|task| RecallTaskRecord {
-                    key: task.key(),
-                    title: task.title,
-                    status: task.status.as_str().to_owned(),
-                    body: task.body,
-                    updated: task.updated,
-                })
-                .collect())
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn task_lines_after(
         &self,
-        after: i64,
-        limit: u64,
+        _after: i64,
+        _limit: u64,
     ) -> BoxFuture<'_, Result<Vec<RecallTaskLineRecord>, MemoryStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .tasks
-                .lines_after(after, limit)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))?
-                .into_iter()
-                .map(|line| RecallTaskLineRecord {
-                    id: line.id,
-                    task_key: line.task.key(),
-                    title: line.title,
-                    who: line.line.who.as_str().to_owned(),
-                    at: line.line.at,
-                    text: line.line.text,
-                })
-                .collect())
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn task_space(
         &self,
-        task: TaskId,
+        _task: TaskId,
     ) -> BoxFuture<'_, Result<Option<SpaceId>, MemoryStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .tasks
-                .get(task)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))?
-                .and_then(|t| t.space))
-        })
+        Box::pin(async { Ok(None) })
     }
 
     fn voice_done_after(
@@ -480,12 +555,7 @@ impl RecallStorage for KernelRecallStorage {
         after: Option<Timestamp>,
         limit: u64,
     ) -> BoxFuture<'_, Result<Vec<VoiceNote>, MemoryStorageError>> {
-        Box::pin(async move {
-            self.voice
-                .done_after(after, limit)
-                .await
-                .map_err(|err| MemoryStorageError(err.to_string()))
-        })
+        self.voice.done_after(after, limit)
     }
 
     fn room_spaces(&self) -> BoxFuture<'_, Result<HashMap<RoomId, SpaceId>, MemoryStorageError>> {

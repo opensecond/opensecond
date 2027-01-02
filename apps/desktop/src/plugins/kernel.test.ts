@@ -16,11 +16,19 @@ import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ApiTransport } from "@/api/client/transport.ts";
 import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import { ToastProvider } from "@/design-system/primitives/Toast.tsx";
-import { useKernelRoomFocusState, useWorkStripItems } from "@/features/workStrip/workStripItems.ts";
+import { useKernelRoomFocusState } from "@/features/chat/focusRailStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { createDesktopHostUi, registerDesktopToastSink, type DesktopToastInput } from "./hostUi.ts";
+import { AGENTS_PLUGIN_ID, TEAMMATES_PAGE_ROUTE_ID } from "./agents/agentsRouteIds.ts";
+import { BROWSER_PAGE_ROUTE_ID, BROWSER_PLUGIN_ID } from "./browser/index.ts";
+import { CALENDAR_PAGE_ROUTE_ID } from "./calendar/index.ts";
+import { CLOUD_VM_PLUGIN_ID } from "./cloudVm/index.ts";
+import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "./diary/index.ts";
+import { LAB_PAGE_ROUTE_ID } from "./lab/index.ts";
+import { MEMORY_PAGE_ROUTE_ID } from "./memory/index.ts";
+import { ONBOARDING_PAGE_ROUTE_ID } from "./onboarding/index.ts";
 import {
   DESKTOP_PERF_TOKEN,
   DESKTOP_STORE_TOKEN,
@@ -283,7 +291,7 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("registers host SDK tokens, all 13 default built-in extensions, work_strip contribution, and event error accounting", async () => {
+  it("registers host SDK tokens, all 19 default built-in extensions, work_strip contribution, and event error accounting", async () => {
     const perf = createClientPerfBuffer({ capacity: 16 });
     const kernel = createDesktopKernel({ services: { perf } });
 
@@ -293,69 +301,49 @@ describe("desktop client kernel lifecycle", () => {
     expect(kernel.hasService(HOST_UI_TOKEN)).toBe(true);
 
     expect(kernel.listPlugins().map((entry) => entry.manifest.id)).toEqual([
-      "focus",
+      "agents",
+      "proactive",
       "health",
-      "briefings",
       "memory",
-      "perceive",
-      "wake",
       "jisr",
-      "dark",
+      "browser",
+      "calendar",
+      "cloud-vm",
+      "diary",
+      "lab",
       "compact",
       "onboarding",
-      "routines",
       "tasks",
       "theme",
     ]);
+    // Minimal Core default: `agents` and `proactive` stay disabled until enabled by the server or user.
+    expect(kernel.isPluginEnabled(AGENTS_PLUGIN_ID)).toBe(false);
+    expect(kernel.isPluginEnabled("proactive")).toBe(false);
 
-    expect(kernel.resolveSlots("right_rail").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
-      "focus:focus-stack-rail:80",
-    ]);
-    expect(kernel.resolveSlots("task_badge").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
-      "focus:focus-task-badge:80",
-    ]);
-    expect(kernel.resolveSlots("command_palette").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
-      "focus:focus-commands:80",
-    ]);
-    // Before lazy slot activation, only eager extensions (focus, memory) expose slots.
-    expect(kernel.resolveSlots("settings_panel").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
-      "focus:focus-settings:60",
-      "memory:memory-settings:60",
-    ]);
-    expect(kernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
-      "memory:memory-sidebar:45",
-    ]);
+    // Before lazy slot activation, no eager extension exposes slots.
+    expect(kernel.resolveSlots("settings_panel")).toEqual([]);
+    expect(kernel.resolveSlots("sidebar_section")).toEqual([]);
 
     await kernel.activateForEvent("onSlot:settings_panel");
 
     expect(kernel.resolveSlots("settings_panel").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
-      "focus:focus-settings:60",
       "memory:memory-settings:60",
       "health:health-settings:55",
-      "briefings:briefings-settings:55",
-      "perceive:perceive-settings:50",
-      "wake:wake-settings:45",
+      "tasks:tasks-settings:55",
       "jisr:jisr-settings:40",
     ]);
     expect(kernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
-      "briefings:briefings-sidebar:50",
+      "tasks:tasks-sidebar:65",
       "memory:memory-sidebar:45",
       "health:health-sidebar:40",
     ]);
-    expect(kernel.resolveContributions("work_strip.room_focus")).toHaveLength(1);
-    expect(kernel.resolveContributions("work_strip.room_focus")[0]?.pluginId).toBe("focus");
 
     clearPluginSlotRegistry();
     registerBuiltInPluginSlots();
     for (const [pluginId, slotId] of [
-      ["briefings", "briefings-settings"],
-      ["briefings", "briefings-sidebar"],
       ["memory", "memory-settings"],
       ["memory", "memory-sidebar"],
-      ["perceive", "perceive-settings"],
-      ["wake", "wake-settings"],
       ["jisr", "jisr-settings"],
-      ["dark", "dark-settings"],
     ] as const) {
       expect(hasPluginSlotComponent(pluginId, slotId)).toBe(false);
     }
@@ -410,46 +398,29 @@ describe("desktop client kernel lifecycle", () => {
 
   it("supports partial mock OpenSecondApiClient fallback routes for all migrated extensions", async () => {
     const controller = new AbortController();
-    const getBriefingsSummary = vi.fn().mockResolvedValue({ plugin: "briefings" });
-    const updateBriefingsConfig = vi.fn().mockResolvedValue({ meetingPrepEnabled: false });
-    const generateBriefingsDigest = vi.fn().mockResolvedValue({ kind: "morning_brief" });
+    const getHealthPluginSummary = vi.fn().mockResolvedValue({ plugin: "health" });
+    const updateHealthPluginConfig = vi.fn().mockResolvedValue({ enabled: true });
     const getMemorySummary = vi.fn().mockResolvedValue({ plugin: "memory" });
     const getMemoryProfile = vi.fn().mockResolvedValue({ day: "2026-12-28" });
     const reviewMemoryRetention = vi.fn().mockResolvedValue({ rating: "Good" });
-    const getPerceivePluginSummary = vi.fn().mockResolvedValue({ plugin: "perceive" });
-    const reloadPerceiveCalibration = vi.fn().mockResolvedValue({ ok: true });
-    const getWakeSummary = vi.fn().mockResolvedValue({ plugin: "wake" });
-    const applyWakeFit = vi.fn().mockResolvedValue({ applied: true });
     const getJisrPluginStatus = vi.fn().mockResolvedValue({ plugin: "jisr" });
     const updateJisrPluginConfig = vi.fn().mockResolvedValue({ enabled: true });
-    const getDarkPluginSummary = vi.fn().mockResolvedValue({ plugin: "dark" });
-    const updateDarkPluginConfig = vi.fn().mockResolvedValue({ preferLocal: true });
 
     const mockClient: Partial<OpenSecondApiClient> = {
-      getBriefingsSummary,
-      updateBriefingsConfig,
-      generateBriefingsDigest,
+      getHealthPluginSummary,
+      updateHealthPluginConfig,
       getMemorySummary,
       getMemoryProfile,
       reviewMemoryRetention,
-      getPerceivePluginSummary,
-      reloadPerceiveCalibration,
-      getWakeSummary,
-      applyWakeFit,
       getJisrPluginStatus,
       updateJisrPluginConfig,
-      getDarkPluginSummary,
-      updateDarkPluginConfig,
     };
 
     const http = createDesktopHostHttp(() => mockClient as OpenSecondApiClient);
 
-    await expect(http.get("/api/plugins/briefings/summary")).resolves.toEqual({ plugin: "briefings" });
-    await expect(http.post("/api/plugins/briefings/config", { meetingPrepEnabled: false })).resolves.toEqual({
-      meetingPrepEnabled: false,
-    });
-    await expect(http.post("/api/plugins/briefings/digests", { kind: "morning_brief", persist: true })).resolves.toEqual({
-      kind: "morning_brief",
+    await expect(http.get("/api/plugins/health/summary")).resolves.toEqual({ plugin: "health" });
+    await expect(http.post("/api/plugins/health/config", { enabled: true })).resolves.toEqual({
+      enabled: true,
     });
     await expect(http.get("/api/plugins/memory/summary", { signal: controller.signal })).resolves.toEqual({ plugin: "memory" });
     await expect(http.get("/api/plugins/memory/profile", { query: { persistSnapshot: false } })).resolves.toEqual({
@@ -458,24 +429,15 @@ describe("desktop client kernel lifecycle", () => {
     await expect(http.post("/api/plugins/memory/retention/fact%3Aprefs%2Feditor/review", { outcome: "good" })).resolves.toEqual({
       rating: "Good",
     });
-    await expect(http.get("/api/plugins/perceive/summary")).resolves.toEqual({ plugin: "perceive" });
-    await expect(http.post("/api/plugins/perceive/calibration/reload")).resolves.toEqual({ ok: true });
-    await expect(http.get("/api/plugins/wake/summary", { query: { days: 7 } })).resolves.toEqual({ plugin: "wake" });
-    await expect(http.post("/api/plugins/wake/fit/apply")).resolves.toEqual({ applied: true });
     await expect(http.get("/api/plugins/jisr/status")).resolves.toEqual({ plugin: "jisr" });
     await expect(http.post("/api/plugins/jisr/config", { enabled: true })).resolves.toEqual({ enabled: true });
-    await expect(http.get("/api/plugins/dark/summary")).resolves.toEqual({ plugin: "dark" });
-    await expect(http.post("/api/plugins/dark/config", { preferLocal: true })).resolves.toEqual({ preferLocal: true });
 
-    expect(getBriefingsSummary).toHaveBeenCalledWith();
+    expect(getHealthPluginSummary).toHaveBeenCalledWith();
     expect(getMemorySummary).toHaveBeenCalledWith(controller.signal);
     expect(getMemoryProfile).toHaveBeenCalledWith({ persistSnapshot: false });
     expect(reviewMemoryRetention).toHaveBeenCalledWith("fact:prefs/editor", { outcome: "good" });
-    expect(reloadPerceiveCalibration).toHaveBeenCalledWith({});
-    expect(getWakeSummary).toHaveBeenCalledWith({ days: 7 });
-    expect(applyWakeFit).toHaveBeenCalledWith({});
 
-    await expect(http.get("/api/plugins/perceive/probe")).rejects.toThrow("Desktop host HTTP transport unavailable");
+    await expect(http.get("/api/plugins/proactive/status")).rejects.toThrow("Desktop host HTTP transport unavailable");
   });
 
   it("syncs server plugin enablement only once loaded and forwards live pluginEvents across ring-buffer slices", () => {
@@ -550,22 +512,23 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("lazily activates simple built-in extensions by slot event, syncs server enablement, and preserves slot overrides", async () => {
+  it("lazily activates built-in extensions by slot/route event, syncs server enablement, and preserves slot overrides", async () => {
     const kernel = createDesktopKernel();
 
-    // Eager core extensions activate immediately; the 5 simple extensions remain pending.
-    for (const eagerId of ["focus", "memory", "dark"] as const) {
-      expect(kernel.isPluginActivated(eagerId)).toBe(true);
-    }
+    // All built-in extensions remain lazy until triggered.
     for (const lazyId of [
+      "agents",
+      "proactive",
       "health",
-      "briefings",
-      "perceive",
-      "wake",
+      "memory",
       "jisr",
+      "browser",
+      "calendar",
+      "cloud-vm",
+      "diary",
+      "lab",
       "compact",
       "onboarding",
-      "routines",
       "tasks",
       "theme",
     ] as const) {
@@ -587,83 +550,84 @@ describe("desktop client kernel lifecycle", () => {
       health: { status: enabled ? "healthy" : "disabled", consecutiveFailures: 0, totalFailures: 0 },
     });
     kernel.syncServerPlugins([
-      makeDesc("focus", true),
       makeDesc("memory", true),
-      makeDesc("dark", true),
+      makeDesc("browser", true),
+      makeDesc("calendar", true),
+      makeDesc("cloud-vm", true),
+      makeDesc("diary", true),
+      makeDesc("lab", true),
       makeDesc("health", true),
-      makeDesc("briefings", true),
-      makeDesc("perceive", false),
-      makeDesc("wake", true),
-      makeDesc("jisr", true),
+      makeDesc("jisr", false),
+      makeDesc("tasks", true),
+      makeDesc("compact", true),
+      makeDesc("onboarding", true),
+      makeDesc("theme", true),
     ]);
-    expect(kernel.isPluginEnabled("perceive")).toBe(false);
+    expect(kernel.isPluginEnabled("jisr")).toBe(false);
 
     // Explicit test slot override before lazy activation must activate cleanly without clobbering.
     const overrideLoader = () => Promise.resolve({ default: () => null });
-    kernel.registerSlot("briefings", "briefings-settings", overrideLoader);
+    kernel.registerSlot("health", "health-settings", overrideLoader);
     await waitFor(() => {
-      expect(kernel.isPluginActivated("briefings")).toBe(true);
+      expect(kernel.isPluginActivated("health")).toBe(true);
       expect(
-        kernel
-          .resolveSlots("settings_panel")
-          .find((slot) => slot.pluginId === "briefings" && slot.declaration.slotId === "briefings-settings")?.loader,
+        kernel.resolveSlots("settings_panel").find((slot) => slot.pluginId === "health" && slot.declaration.slotId === "health-settings")
+          ?.loader,
       ).toBe(overrideLoader);
     });
 
-    // Activating sidebar_section activates health, onboarding, and tasks (briefings already active),
-    // without activating wake/jisr/perceive/compact/routines/theme.
-    expect(await kernel.activateForEvent("onSlot:sidebar_section")).toEqual(["health", "onboarding", "tasks"]);
-    expect(kernel.isPluginActivated("health")).toBe(true);
+    // Activating sidebar_section activates memory, onboarding, and tasks (health already active),
+    // without activating jisr/compact/theme/lab.
+    expect(await kernel.activateForEvent("onSlot:sidebar_section")).toEqual(["memory", "onboarding", "tasks"]);
+    expect(kernel.isPluginActivated("memory")).toBe(true);
     expect(kernel.isPluginActivated("onboarding")).toBe(true);
     expect(kernel.isPluginActivated("tasks")).toBe(true);
-    expect(kernel.isPluginActivated("wake")).toBe(false);
+    expect(kernel.isPluginActivated("lab")).toBe(false);
     expect(kernel.isPluginActivated("jisr")).toBe(false);
-    expect(kernel.isPluginActivated("perceive")).toBe(false);
 
-    // Activating settings_panel activates enabled lazy extensions and skips disabled perceive.
-    expect(await kernel.activateForEvent("onSlot:settings_panel")).toEqual(["wake", "jisr", "compact", "routines", "theme"]);
-    expect(kernel.isPluginActivated("wake")).toBe(true);
-    expect(kernel.isPluginActivated("jisr")).toBe(true);
+    // Activating settings_panel activates enabled lazy extensions and skips disabled jisr.
+    expect(await kernel.activateForEvent("onSlot:settings_panel")).toEqual(["compact", "theme"]);
     expect(kernel.isPluginActivated("compact")).toBe(true);
-    expect(kernel.isPluginActivated("routines")).toBe(true);
     expect(kernel.isPluginActivated("theme")).toBe(true);
-    expect(kernel.isPluginActivated("perceive")).toBe(false);
+    expect(kernel.isPluginActivated("jisr")).toBe(false);
 
-    // Re-enabling perceive allows subsequent activation.
-    kernel.syncServerPlugins([makeDesc("perceive", true)]);
-    expect(kernel.isPluginEnabled("perceive")).toBe(true);
-    expect(await kernel.activateForEvent("onSlot:settings_panel")).toEqual(["perceive"]);
-    expect(kernel.isPluginActivated("perceive")).toBe(true);
+    // Re-enabling jisr allows subsequent activation.
+    kernel.syncServerPlugins([makeDesc("jisr", true)]);
+    expect(kernel.isPluginEnabled("jisr")).toBe(true);
+    expect(await kernel.activateForEvent("onSlot:settings_panel")).toEqual(["jisr"]);
+    expect(kernel.isPluginActivated("jisr")).toBe(true);
   });
 
   it.each([
-    "focus",
+    "agents",
+    "proactive",
     "health",
-    "briefings",
     "memory",
-    "perceive",
-    "wake",
     "jisr",
-    "dark",
+    "browser",
+    "calendar",
+    "cloud-vm",
+    "diary",
+    "lab",
     "compact",
     "onboarding",
-    "routines",
     "tasks",
     "theme",
   ] as const)("satisfies the delete-one-extension invariant when %s is unregistered individually", async (extensionId) => {
     const kernel = createDesktopKernel();
     const allIds = [
-      "focus",
+      "agents",
+      "proactive",
       "health",
-      "briefings",
       "memory",
-      "perceive",
-      "wake",
       "jisr",
-      "dark",
+      "browser",
+      "calendar",
+      "cloud-vm",
+      "diary",
+      "lab",
       "compact",
       "onboarding",
-      "routines",
       "tasks",
       "theme",
     ] as const;
@@ -679,11 +643,37 @@ describe("desktop client kernel lifecycle", () => {
       "composer_action",
     ];
 
+    if (!kernel.isPluginEnabled(extensionId)) {
+      kernel.enablePlugin(extensionId);
+    }
     if (!kernel.isPluginActivated(extensionId)) {
       expect(await kernel.activatePlugin(extensionId)).toBe(true);
     }
     const probeTopic = extensionId === "onboarding" ? "onboarding_changed" : "probe";
-    expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(1);
+    if (extensionId === "agents") {
+      expect(kernel.resolveRoute(TEAMMATES_PAGE_ROUTE_ID)).toBeDefined();
+    } else if (extensionId === "proactive") {
+      expect(kernel.resolveRoute("proactive.page")).toBeDefined();
+    } else if (extensionId === "calendar") {
+      expect(kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)).toBeDefined();
+    } else if (extensionId === "lab") {
+      expect(kernel.resolveRoute(LAB_PAGE_ROUTE_ID)).toBeDefined();
+    } else {
+      expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(1);
+    }
+    if (extensionId === "browser") {
+      expect(kernel.resolveRoute(BROWSER_PAGE_ROUTE_ID)).toBeDefined();
+    }
+    if (extensionId === "diary") {
+      expect(kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)).toBeDefined();
+      expect(kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)).toBeDefined();
+    }
+    if (extensionId === "memory") {
+      expect(kernel.resolveRoute(MEMORY_PAGE_ROUTE_ID)).toBeDefined();
+    }
+    if (extensionId === "onboarding") {
+      expect(kernel.resolveRoute(ONBOARDING_PAGE_ROUTE_ID)).toBeDefined();
+    }
     expect(kernel.unregisterPlugin(extensionId)).toBe(true);
     expect(kernel.unregisterPlugin(extensionId)).toBe(false);
 
@@ -693,9 +683,88 @@ describe("desktop client kernel lifecycle", () => {
     }
     expect(kernel.resolveContributions("work_strip.room_focus").filter((c) => c.pluginId === extensionId)).toEqual([]);
     expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(0);
+    if (extensionId === "agents") {
+      expect(kernel.resolveRoute(TEAMMATES_PAGE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "browser") {
+      expect(kernel.resolveRoute(BROWSER_PAGE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "calendar") {
+      expect(kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "diary") {
+      expect(kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)).toBeUndefined();
+      expect(kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "lab") {
+      expect(kernel.resolveRoute(LAB_PAGE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "memory") {
+      expect(kernel.resolveRoute(MEMORY_PAGE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "onboarding") {
+      expect(kernel.resolveRoute(ONBOARDING_PAGE_ROUTE_ID)).toBeUndefined();
+    }
   });
 
-  it("satisfies the delete-one-extension invariant when all 8 extensions are unregistered or kernel is null", async () => {
+  it("maps server notes/hands/provisioning enablement onto diary/browser/cloud-vm and routes aliases via HostNavigation", () => {
+    const store = createWorkspaceStore({ demoMode: null });
+    const kernel = createDesktopKernel({ services: { store } });
+    const unbind = bindDesktopKernelLifecycle(store, { kernel, emitBoot: false });
+
+    const nav = kernel.getService(HOST_NAVIGATION_TOKEN);
+    nav?.openRoute("browser");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID });
+    nav?.openRoute("calendar");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID });
+    nav?.openRoute("diary");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID });
+    nav?.openRoute("note");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID });
+    nav?.openRoute("lab");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID });
+    nav?.openRoute("memory");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: MEMORY_PAGE_ROUTE_ID });
+    nav?.openRoute("onboarding");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID });
+    nav?.openRoute("setup");
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID });
+
+    const makeServerDesc = (id: string, enabled: boolean): PluginDescriptor => ({
+      id,
+      name: id,
+      version: "0.1.0",
+      description: id,
+      enabled,
+      defaultEnabled: true,
+      capabilities: [],
+      hooks: [],
+      migrations: [],
+      uiSlots: [],
+      health: { status: enabled ? "healthy" : "disabled", consecutiveFailures: 0, totalFailures: 0 },
+    });
+
+    store.setState({
+      plugins: [makeServerDesc("notes", false), makeServerDesc("hands", false), makeServerDesc("provisioning", false)],
+      pluginsLoaded: true,
+    });
+    expect(kernel.isPluginEnabled("diary")).toBe(false);
+    expect(kernel.isPluginEnabled(BROWSER_PLUGIN_ID)).toBe(false);
+    expect(kernel.isPluginEnabled(CLOUD_VM_PLUGIN_ID)).toBe(false);
+
+    store.setState({
+      plugins: [makeServerDesc("notes", true), makeServerDesc("hands", true), makeServerDesc("provisioning", true)],
+      pluginsLoaded: true,
+    });
+    expect(kernel.isPluginEnabled("diary")).toBe(true);
+    expect(kernel.isPluginEnabled(BROWSER_PLUGIN_ID)).toBe(true);
+    expect(kernel.isPluginEnabled(CLOUD_VM_PLUGIN_ID)).toBe(true);
+
+    unbind();
+    store.getState().dispose();
+  });
+
+  it("satisfies the delete-one-extension invariant when core slot extensions are unregistered or kernel is null", async () => {
     const kernel = resetDesktopKernelForTests();
     const store = createWorkspaceStore({ demoMode: null });
     const makeDesc = (id: string, name: string, uiSlots: PluginDescriptor["uiSlots"]): PluginDescriptor => ({
@@ -712,18 +781,14 @@ describe("desktop client kernel lifecycle", () => {
       health: { status: "healthy", consecutiveFailures: 0, totalFailures: 0 },
     });
     const descriptors: PluginDescriptor[] = [
-      makeDesc("focus", "Focus", [{ slot: "chat.rightRail", slotId: "focus-stack-rail", title: "Focus", priority: 80 }]),
+      makeDesc("proactive", "Proactive Engine", []),
       makeDesc("health", "Health", [{ slot: "sidebar.section", slotId: "health-sidebar", title: "Health", priority: 40 }]),
-      makeDesc("briefings", "Briefings", [{ slot: "settings.panel", slotId: "briefings-settings", title: "Briefings", priority: 55 }]),
       makeDesc("memory", "Memory", [{ slot: "settings.panel", slotId: "memory-settings", title: "Memory", priority: 60 }]),
-      makeDesc("perceive", "Perceive", [{ slot: "settings.panel", slotId: "perceive-settings", title: "Perceive", priority: 50 }]),
-      makeDesc("wake", "Wake", [{ slot: "settings.panel", slotId: "wake-settings", title: "Wake", priority: 45 }]),
       makeDesc("jisr", "Jisr", [{ slot: "settings.panel", slotId: "jisr-settings", title: "Jisr", priority: 40 }]),
-      makeDesc("dark", "Dark Room Policy", []),
     ];
     store.setState({ connectionMode: "preview", plugins: descriptors, pluginsLoaded: true });
 
-    for (const id of ["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const) {
+    for (const id of ["proactive", "health", "memory", "jisr"] as const) {
       expect(kernel.unregisterPlugin(id)).toBe(true);
     }
 
@@ -742,19 +807,13 @@ describe("desktop client kernel lifecycle", () => {
       expect(kernel.resolveSlots(kind)).toEqual([]);
     }
     expect(kernel.resolveContributions("work_strip.room_focus")).toEqual([]);
-    for (const id of ["focus", "health", "briefings", "memory", "perceive", "wake", "jisr", "dark"] as const) {
+    for (const id of ["proactive", "health", "memory", "jisr"] as const) {
       expect(kernel.emitEvent({ topic: "probe", pluginId: id })).toBe(0);
     }
 
-    function WorkStripProbe() {
+    function FocusStateProbe() {
       const focusState = useKernelRoomFocusState(1, true);
-      const { items } = useWorkStripItems(1);
-      return createElement(
-        "div",
-        null,
-        createElement("span", { "data-testid": "focus-state" }, focusState === null ? "null" : "present"),
-        createElement("span", { "data-testid": "has-frame" }, String(items.some((item) => item.kind === "frame"))),
-      );
+      return createElement("div", null, createElement("span", { "data-testid": "focus-state" }, focusState === null ? "null" : "present"));
     }
 
     const { container } = render(
@@ -764,14 +823,13 @@ describe("desktop client kernel lifecycle", () => {
         createElement(PluginSlot, { slot: "chat.rightRail", context: { roomId: 1 } }),
         createElement(PluginSlot, { slot: "sidebar.section" }),
         createElement(PluginSlot, { slot: "settings.panel" }),
-        createElement(WorkStripProbe),
+        createElement(FocusStateProbe),
       ),
     );
     expect(screen.queryByTestId("plugin-slot-chat.rightRail")).not.toBeInTheDocument();
     expect(screen.queryByTestId("plugin-slot-sidebar.section")).not.toBeInTheDocument();
     expect(screen.queryByTestId("plugin-slot-settings.panel")).not.toBeInTheDocument();
     expect(screen.getByTestId("focus-state")).toHaveTextContent("null");
-    expect(screen.getByTestId("has-frame")).toHaveTextContent("false");
 
     // Kernel absent (pre-boot): slots and work strip stay safe and mount reactively once kernel is attached.
     act(() => {
@@ -784,7 +842,6 @@ describe("desktop client kernel lifecycle", () => {
       setDesktopKernel(restored);
     });
     await waitFor(() => {
-      expect(screen.getByTestId("plugin-slot-chat.rightRail")).toBeInTheDocument();
       expect(screen.getByTestId("plugin-slot-sidebar.section")).toBeInTheDocument();
       expect(screen.getByTestId("plugin-slot-settings.panel")).toBeInTheDocument();
     });

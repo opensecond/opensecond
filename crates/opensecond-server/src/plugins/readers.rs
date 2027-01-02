@@ -2,7 +2,7 @@
 //! `CalendarReader`, `MemoryReader`, `HealthReader`, `DarkStatusReader`, `OutageReader`) and
 //! `PluginStorageBackend` bridging `opensecond_db::PluginStore`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock, Weak};
 
 use futures_util::future::BoxFuture;
@@ -11,7 +11,6 @@ use opensecond_api::agent_provider::ClaudeCliState;
 use opensecond_api::chat::{ChatMessage, MessageBlock};
 use opensecond_api::connection_catalog::{CatalogEntry, CatalogQuery};
 use opensecond_api::connections::{ConnectionKind, ConnectionStatus, ConnectionsQuery};
-use opensecond_api::health_today::HealthToday;
 use opensecond_api::onboarding::HostingMode;
 use opensecond_core::memory::facts::Fact;
 use opensecond_core::memory::forget::Tombstone;
@@ -22,113 +21,59 @@ use opensecond_core::session::DeviceSummary;
 use opensecond_core::task::{ProjectId, TaskId};
 use opensecond_core::{MessageId, RoomId, SpaceId, is_mobile_platform};
 use opensecond_db::{
-    Database, DependencyStore, MessageStore, PRIMARY_MACHINE_ID, PluginStore, ProjectStore,
-    RoomStore, ScopeStore, SqlValue, TaskStore, WORKSPACE_ROLE,
+    Database, DependencyStore, MessageStore, PRIMARY_MACHINE_ID, PluginStore, RoomStore,
+    ScopeStore, SqlValue, WORKSPACE_ROLE,
 };
+use opensecond_plugin_calendar::{CalendarPlugin, text_of, truthy};
+use opensecond_plugin_family::FamilyPlugin;
+use opensecond_plugin_memory::{FactService, LearningService};
 use opensecond_plugin_sdk::{
-    AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot,
-    EpisodeQuery, EpisodeSearch, FeaturedConnectorReadiness, GuidedTurnRequest, GuidedTurnResult,
-    HealthReader, HealthSyncSnapshot, HostedProviderConfig, HostingReadiness, MemoryReader,
-    MemorySnapshot, MintedPairingLink, OnboardingHost, OutageReader, PluginError, PluginManifest,
-    PluginStorageBackend, RecallIndexStats, RoomReader, RoomSummary, SkippedSource, SqlParam,
-    SqlRow, TaskPlanStepSummary, TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
+    AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, EpisodeQuery,
+    EpisodeSearch, FeaturedConnectorReadiness, GuidedTurnRequest, GuidedTurnResult, HealthReader,
+    HostedProviderConfig, HostingReadiness, MemoryReader, MemorySnapshot, MintedPairingLink,
+    OnboardingHost, OutageReader, PluginError, PluginManifest, PluginStorageBackend,
+    RecallIndexStats, RoomReader, RoomSummary, SkippedSource, SqlParam, SqlRow,
+    TaskPlanStepSummary, TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
     WorkspaceReadinessReader, WorkspaceReadinessSnapshot, timestamp_to_api,
 };
+use opensecond_server_foundation::family_lookup::FamilyMembership;
 use serde_json::Value;
 
 use crate::app::{AppState, Inner};
 use crate::services::agent_provider::ThinksWith;
-use crate::services::calendar::{CalendarService, text_of, truthy};
-use crate::services::dark::DarkService;
-use crate::services::facts::FactService;
-use crate::services::health_data::HealthDataService;
-use crate::services::learning::LearningService;
 use crate::services::pairing::CodeMaker;
 use crate::services::recall::RecallService;
 
-/// Read-only adapter exposing [`TaskStore`] via [`TaskReader`].
-#[derive(Clone, Debug)]
-pub struct KernelTaskReader {
-    tasks: TaskStore,
-}
+/// Empty [`TaskReader`] implementation when Core holds no task tables (tasks live in the
+/// `tasks` microkernel plugin).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct KernelTaskReader;
 
 impl KernelTaskReader {
-    /// Wraps `tasks`.
+    /// Creates an empty [`KernelTaskReader`].
     #[must_use]
-    pub fn new(tasks: TaskStore) -> Self {
-        Self { tasks }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
 impl TaskReader for KernelTaskReader {
-    fn get_task(&self, id: TaskId) -> BoxFuture<'_, Result<Option<TaskSummary>, PluginError>> {
-        Box::pin(async move {
-            let task = self
-                .tasks
-                .get(id)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
-            Ok(task.map(|t| TaskSummary {
-                id: t.id,
-                title: t.title,
-                status: t.status,
-                updated_at: t.updated,
-                parent: t.parent,
-                project: t.pid,
-                space: t.space,
-            }))
-        })
+    fn get_task(&self, _id: TaskId) -> BoxFuture<'_, Result<Option<TaskSummary>, PluginError>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn list_open_tasks(
         &self,
-        limit: usize,
+        _limit: usize,
     ) -> BoxFuture<'_, Result<Vec<TaskSummary>, PluginError>> {
-        Box::pin(async move {
-            let mut tasks = self
-                .tasks
-                .open()
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
-            tasks.sort_by_key(|a| std::cmp::Reverse(a.updated));
-            tasks.truncate(limit);
-            Ok(tasks
-                .into_iter()
-                .map(|t| TaskSummary {
-                    id: t.id,
-                    title: t.title,
-                    status: t.status,
-                    updated_at: t.updated,
-                    parent: t.parent,
-                    project: t.pid,
-                    space: t.space,
-                })
-                .collect())
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn task_plan(
         &self,
-        id: TaskId,
+        _id: TaskId,
     ) -> BoxFuture<'_, Result<Vec<TaskPlanStepSummary>, PluginError>> {
-        Box::pin(async move {
-            let plan = self
-                .tasks
-                .plan(id)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
-            Ok(plan
-                .map_or_default(|p| p.steps)
-                .into_iter()
-                .map(|s| TaskPlanStepSummary {
-                    id: s.id,
-                    parent: s.parent,
-                    title: s.title,
-                    state: s.state,
-                    note: s.note,
-                })
-                .collect())
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 
@@ -358,7 +303,7 @@ impl PluginStorageBackend for DbPluginStorage {
             self.store
                 .execute(sql, mapped)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 
@@ -372,7 +317,7 @@ impl PluginStorageBackend for DbPluginStorage {
             self.store
                 .query(sql, mapped)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 
@@ -385,7 +330,7 @@ impl PluginStorageBackend for DbPluginStorage {
                 .settings()
                 .get_json(key)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 
@@ -399,7 +344,7 @@ impl PluginStorageBackend for DbPluginStorage {
                 .settings()
                 .set_json(key, &value)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 
@@ -409,21 +354,25 @@ impl PluginStorageBackend for DbPluginStorage {
                 .settings()
                 .delete(key)
                 .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
+                .map_err(|err| PluginError::Storage(crate::error::chain(&err)))
         })
     }
 }
 
-/// Read-only adapter exposing [`CalendarService`] via [`CalendarReader`].
+/// Read-only adapter exposing [`CalendarPlugin`] via [`CalendarReader`].
+///
+/// Resolves `CalendarPlugin::service()` dynamically so it works cleanly after
+/// `CalendarPlugin::init` auto-wires `PluginCalendarStorage` and returns empty when the calendar
+/// plugin is absent or disabled.
 #[derive(Clone, Debug)]
 pub struct KernelCalendarReader {
-    calendar: CalendarService,
+    calendar: Option<CalendarPlugin>,
 }
 
 impl KernelCalendarReader {
-    /// Wraps `calendar`.
+    /// Wraps an optional `calendar` plugin handle.
     #[must_use]
-    pub fn new(calendar: CalendarService) -> Self {
+    pub const fn new(calendar: Option<CalendarPlugin>) -> Self {
         Self { calendar }
     }
 }
@@ -435,8 +384,10 @@ impl CalendarReader for KernelCalendarReader {
         to: Timestamp,
     ) -> BoxFuture<'_, Result<Vec<CalendarEventSummary>, PluginError>> {
         Box::pin(async move {
-            let events = self
-                .calendar
+            let Some(service) = self.calendar.as_ref().and_then(CalendarPlugin::service) else {
+                return Ok(Vec::new());
+            };
+            let events = service
                 .starting(from, to)
                 .await
                 .map_err(|err| PluginError::Storage(err.to_string()))?;
@@ -456,6 +407,61 @@ impl CalendarReader for KernelCalendarReader {
                     all_day: truthy(event.get("allDay")),
                 })
                 .collect())
+        })
+    }
+}
+
+/// Read-only [`FamilyMembership`] adapter delegating to [`FamilyPlugin`] when initialized and
+/// returning `None` / empty collections gracefully when the family plugin is absent or disabled.
+#[derive(Clone, Debug, Default)]
+pub struct PluginFamilyMembership {
+    plugin: Option<FamilyPlugin>,
+}
+
+impl PluginFamilyMembership {
+    /// Wraps an optional [`FamilyPlugin`] handle.
+    #[must_use]
+    pub const fn new(plugin: Option<FamilyPlugin>) -> Self {
+        Self { plugin }
+    }
+
+    fn initialized_plugin(&self) -> Option<&FamilyPlugin> {
+        let plugin = self.plugin.as_ref()?;
+        plugin.plugin_store().is_some().then_some(plugin)
+    }
+}
+
+impl FamilyMembership for PluginFamilyMembership {
+    fn person_of(&self, room: RoomId) -> BoxFuture<'_, Result<Option<String>, String>> {
+        Box::pin(async move {
+            let Some(plugin) = self.initialized_plugin() else {
+                return Ok(None);
+            };
+            plugin.person_of(room).await.map_err(|err| err.to_string())
+        })
+    }
+
+    fn all_room_ids(&self) -> BoxFuture<'_, Result<BTreeSet<RoomId>, String>> {
+        Box::pin(async move {
+            let Some(plugin) = self.initialized_plugin() else {
+                return Ok(BTreeSet::new());
+            };
+            plugin.all_room_ids().await.map_err(|err| err.to_string())
+        })
+    }
+
+    fn devices_for<'a>(
+        &'a self,
+        person: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, String>> {
+        Box::pin(async move {
+            let Some(plugin) = self.initialized_plugin() else {
+                return Ok(Vec::new());
+            };
+            plugin
+                .devices_for(person)
+                .await
+                .map_err(|err| err.to_string())
         })
     }
 }
@@ -510,14 +516,13 @@ impl CalendarReader for EmptyCalendarReader {
     }
 }
 
-/// Read-only adapter exposing [`LearningService`], [`FactService`], [`RecallService`], and
-/// [`ProjectStore`] via [`MemoryReader`].
+/// Read-only adapter exposing [`LearningService`], [`FactService`], and [`RecallService`]
+/// via [`MemoryReader`].
 #[derive(Clone, Debug)]
 pub struct KernelMemoryReader {
     learning: LearningService,
     facts: FactService,
     recall: Option<RecallService>,
-    projects: Option<ProjectStore>,
 }
 
 impl KernelMemoryReader {
@@ -528,7 +533,6 @@ impl KernelMemoryReader {
             learning,
             facts,
             recall: None,
-            projects: None,
         }
     }
 
@@ -536,13 +540,6 @@ impl KernelMemoryReader {
     #[must_use]
     pub fn with_recall(mut self, recall: RecallService) -> Self {
         self.recall = Some(recall);
-        self
-    }
-
-    /// Attaches [`ProjectStore`] for resolving project names in profile previews.
-    #[must_use]
-    pub fn with_projects(mut self, projects: ProjectStore) -> Self {
-        self.projects = Some(projects);
         self
     }
 }
@@ -660,17 +657,8 @@ impl MemoryReader for KernelMemoryReader {
         })
     }
 
-    fn project_name(&self, id: ProjectId) -> BoxFuture<'_, Result<Option<String>, PluginError>> {
-        Box::pin(async move {
-            let Some(projects) = &self.projects else {
-                return Ok(None);
-            };
-            let project = projects
-                .get(id)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
-            Ok(project.map(|p| p.name))
-        })
+    fn project_name(&self, _id: ProjectId) -> BoxFuture<'_, Result<Option<String>, PluginError>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -684,85 +672,11 @@ impl MemoryReader for EmptyMemoryReader {
     }
 }
 
-/// Read-only adapter exposing [`HealthDataService`] via [`HealthReader`].
-#[derive(Clone, Debug)]
-pub struct KernelHealthReader {
-    health: HealthDataService,
-}
-
-impl KernelHealthReader {
-    /// Wraps `health`.
-    #[must_use]
-    pub fn new(health: HealthDataService) -> Self {
-        Self { health }
-    }
-}
-
-impl HealthReader for KernelHealthReader {
-    fn today(&self) -> BoxFuture<'_, Result<Option<HealthToday>, PluginError>> {
-        Box::pin(async move {
-            self.health
-                .now()
-                .await
-                .map(Some)
-                .map_err(|err| PluginError::Storage(err.to_string()))
-        })
-    }
-
-    fn recent_health_days(&self, limit: u64) -> BoxFuture<'_, Result<Vec<Value>, PluginError>> {
-        Box::pin(async move {
-            self.health
-                .raw_recent_health_days(limit)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
-        })
-    }
-
-    fn recent_screentime_days(&self, days: i64) -> BoxFuture<'_, Result<Vec<Value>, PluginError>> {
-        Box::pin(async move {
-            self.health
-                .raw_recent_screentime_days(days)
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
-        })
-    }
-
-    fn sync_snapshot(&self) -> BoxFuture<'_, Result<HealthSyncSnapshot, PluginError>> {
-        Box::pin(async move {
-            self.health
-                .sync_snapshot()
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))
-        })
-    }
-}
-
 /// Fallback empty [`HealthReader`] when `PluginRegistry` boots outside `AppState`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EmptyHealthReader;
 
 impl HealthReader for EmptyHealthReader {}
-
-/// Read-only non-sensitive status adapter exposing [`DarkService`] via [`DarkStatusReader`]
-/// without opening `dark.db`.
-#[derive(Clone, Debug)]
-pub struct KernelDarkStatusReader {
-    dark: DarkService,
-}
-
-impl KernelDarkStatusReader {
-    /// Wraps `dark`.
-    #[must_use]
-    pub fn new(dark: DarkService) -> Self {
-        Self { dark }
-    }
-}
-
-impl DarkStatusReader for KernelDarkStatusReader {
-    fn status(&self) -> BoxFuture<'_, Result<DarkStatusSnapshot, PluginError>> {
-        Box::pin(async move { Ok(self.dark.status_snapshot()) })
-    }
-}
 
 /// Fallback empty [`DarkStatusReader`] when `PluginRegistry` boots outside `AppState`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -850,12 +764,7 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
             let ai = read_ai_readiness(&app).await?;
             let (non_ai_connections_count, catalog_total_count, featured_connectors) =
                 read_connections(&app).await?;
-            let tasks_count = self
-                .db
-                .tasks()
-                .count_all()
-                .await
-                .map_err(|err| PluginError::Storage(err.to_string()))?;
+            let (tasks_count, goals_count) = read_tasks_slice_counts(&app).await;
             let agents = app
                 .agents()
                 .store()
@@ -913,13 +822,6 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
                 ),
                 None => 0,
             };
-            let goals_count = saturating_u32(
-                app.plan()
-                    .goals()
-                    .await
-                    .map_err(|err| PluginError::Storage(err.to_string()))?
-                    .len(),
-            );
             let main_room_message_count = self
                 .db
                 .messages()
@@ -932,7 +834,7 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
                 non_ai_connections_count,
                 featured_connectors,
                 catalog_total_count,
-                tasks_count: u32::try_from(tasks_count).unwrap_or(u32::MAX),
+                tasks_count,
                 custom_agents_count,
                 user_facts_count,
                 user_rules_count,
@@ -944,6 +846,30 @@ impl WorkspaceReadinessReader for KernelWorkspaceReadinessReader {
             })
         })
     }
+}
+
+async fn read_tasks_slice_counts(app: &AppState) -> (u32, u32) {
+    let plugin_slices = app.plugins().state_registry().collect_state_slices().await;
+    let tasks_slice = plugin_slices.get("tasks");
+    let tasks_count = tasks_slice
+        .and_then(|slice| slice.get("tasks"))
+        .and_then(Value::as_array)
+        .map_or(0, |rows| saturating_u32(rows.len()));
+    let goals_count = tasks_slice
+        .and_then(|slice| {
+            slice
+                .get("goals")
+                .and_then(Value::as_array)
+                .map(|rows| saturating_u32(rows.len()))
+                .or_else(|| {
+                    slice
+                        .pointer("/summary/goalsCount")
+                        .and_then(Value::as_u64)
+                        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
+                })
+        })
+        .unwrap_or(0);
+    (tasks_count, goals_count)
 }
 
 async fn read_ai_readiness(app: &AppState) -> Result<AiReadiness, PluginError> {

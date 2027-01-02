@@ -42,12 +42,6 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
             .status,
         401
     );
-    assert_eq!(
-        app.call(Call::patch("/api/threads/1/work").json(&json!({ "priority": 2 })))
-            .await
-            .status,
-        401
-    );
 
     // Create a primary Channel in Personal Space (1) and a separate Channel in a new Space (2).
     let chan_a_res = app
@@ -128,16 +122,6 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
         .status,
         400
     );
-    assert_eq!(
-        app.call(
-            Call::patch(&paths::thread_work(&chan_a.room.get().to_string()))
-                .token(&session)
-                .json(&json!({ "priority": 2 })),
-        )
-        .await
-        .status,
-        400
-    );
 
     // 403 Space/Channel mismatch on list & create.
     assert_eq!(
@@ -202,26 +186,12 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
         .status,
         404
     );
-    assert_eq!(
-        app.call(
-            Call::patch("/api/threads/999999/work")
-                .token(&session)
-                .json(&json!({ "priority": 1 })),
-        )
-        .await
-        .status,
-        404
-    );
 
-    // 200 create canonical thread anchored to Channel A with Work facet fields.
+    // 200 create canonical pure Core bounded thread anchored to Channel A.
     let create_res = app
         .call(Call::post(paths::THREADS).token(&session).json(&json!({
             "title": "Converge thread API",
             "channelId": chan_a.room.get(),
-            "brief": "Expose canonical thread endpoints",
-            "priority": 2,
-            "size": "M",
-            "today": true,
             "start": false
         })))
         .await;
@@ -235,22 +205,12 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
         created.summary.handle,
         format!("thread-{}", created.summary.id.get())
     );
-    let work = created.summary.work.as_ref().expect("attached work facet");
-    assert_eq!(work.priority, 2);
-    assert_eq!(work.size.as_deref(), Some("M"));
-    assert!(work.today);
+    assert!(created.summary.work.is_none());
 
     let tid = created.summary.id.get().to_string();
-    let legacy_task_id = work.task_id.get();
-    let legacy_key = work.key.clone();
 
-    // GET /api/threads/{id} resolves numeric id, handle, task:<id>, and legacy key.
-    for alias in [
-        tid.clone(),
-        format!("thread-{tid}"),
-        format!("task:{legacy_task_id}"),
-        legacy_key,
-    ] {
+    // GET /api/threads/{id} resolves numeric id and thread-<id> handle.
+    for alias in [tid.clone(), format!("thread-{tid}")] {
         let res = app
             .call(Call::get(&paths::thread(&alias)).token(&session))
             .await;
@@ -274,12 +234,6 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
         .await;
     assert_eq!(not_mod.status, 304, "{}", not_mod.text);
     assert_eq!(not_mod.text, "");
-
-    // Legacy /api/tasks/{id} still reads the same backing work item seamlessly.
-    let legacy_res = app
-        .call(Call::get(&format!("/api/tasks/{legacy_task_id}")).token(&session))
-        .await;
-    assert_eq!(legacy_res.status, 200, "{}", legacy_res.text);
 
     // 403 cross-Space containment via x-opensecond-scope header.
     let other_scope = chan_b.room.get().to_string();
@@ -315,17 +269,6 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
         .status,
         403
     );
-    assert_eq!(
-        app.call(
-            Call::patch(&paths::thread_work(&tid))
-                .token(&session)
-                .header("x-opensecond-scope", &other_scope)
-                .json(&json!({ "priority": 1 })),
-        )
-        .await
-        .status,
-        403
-    );
 
     // 200 list threads filtered by channel/status/query.
     let list_res = app
@@ -343,7 +286,7 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
     assert_eq!(listed.total, 1);
     assert_eq!(listed.threads[0].id, created.summary.id);
 
-    // 200 send message into thread seamlessly via server-side routing (worker steer vs room turn).
+    // 200 send message into Core bounded thread via room_turn.
     let steer_res = app
         .call(
             Call::post(&paths::thread_messages(&tid))
@@ -355,9 +298,9 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
     let steered: SendThreadMessageReply = steer_res.read_as();
     assert!(steered.ok);
     assert_eq!(steered.thread_id, Some(created.summary.id));
-    assert_eq!(steered.delivery, "worker");
+    assert_eq!(steered.delivery, "room_turn");
 
-    // Thread without a brief routes via room_turn seamlessly.
+    // Second pure Core bounded thread routes via room_turn seamlessly.
     let chat_created: ThreadDetail = app
         .call(Call::post(paths::THREADS).token(&session).json(&json!({
             "title": "Quick channel chat",
@@ -380,7 +323,7 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
     assert_eq!(chat_sent.thread_id, Some(chat_created.summary.id));
     assert_eq!(chat_sent.delivery, "room_turn");
 
-    // 200 update thread title, pin, status transitions, and clear brief.
+    // 200 update thread title, pin, and status transitions.
     let patch_res = app
         .call(
             Call::patch(&paths::thread(&tid))
@@ -388,7 +331,7 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
                 .json(&json!({
                     "title": "Converge thread API v2",
                     "pinned": true,
-                    "status": "parked"
+                    "status": "done"
                 })),
         )
         .await;
@@ -396,41 +339,21 @@ pub(crate) async fn canonical_threads_cover_crud_messages_work_and_rebac() {
     let patched: ThreadDetail = patch_res.read_as();
     assert_eq!(patched.summary.title, "Converge thread API v2");
     assert!(patched.summary.pinned);
-    assert_eq!(patched.summary.status, ThreadStatus::Parked);
+    assert_eq!(patched.summary.status, ThreadStatus::Done);
 
-    // 200 update work facet (priority, deadline, goal=null, progress/total/unit, brief=null, status=active).
-    let work_res = app
+    // Reopen to active.
+    let reopen_res = app
         .call(
-            Call::patch(&paths::thread_work(&tid))
+            Call::patch(&paths::thread(&tid))
                 .token(&session)
-                .json(&json!({
-                    "priority": 1,
-                    "deadline": "2027-01-15",
-                    "hard": true,
-                    "size": "L",
-                    "progress": 3,
-                    "total": 6,
-                    "unit": "steps",
-                    "brief": null,
-                    "status": "active"
-                })),
+                .json(&json!({ "status": "active" })),
         )
         .await;
-    assert_eq!(work_res.status, 200, "{}", work_res.text);
-    let updated_work: ThreadDetail = work_res.read_as();
-    let wf = updated_work.summary.work.as_ref().expect("work facet");
-    assert_eq!(wf.priority, 1);
+    assert_eq!(reopen_res.status, 200, "{}", reopen_res.text);
     assert_eq!(
-        wf.deadline.as_ref().map(opensecond_api::time::Day::as_str),
-        Some("2027-01-15")
+        reopen_res.read_as::<ThreadDetail>().summary.status,
+        ThreadStatus::Active
     );
-    assert!(wf.hard);
-    assert_eq!(wf.size.as_deref(), Some("L"));
-    assert_eq!(wf.progress, Some(3));
-    assert_eq!(wf.total, Some(6));
-    assert_eq!(wf.unit.as_deref(), Some("steps"));
-    assert_eq!(wf.brief, None);
-    assert_eq!(updated_work.summary.status, ThreadStatus::Active);
 
     // Archive hides thread from default list unless includeArchived=true.
     let arch_res = app
@@ -763,4 +686,677 @@ pub(crate) async fn thread_send_now_route_covers_documented_statuses() {
     assert!(reply.ok);
     assert!(!reply.interrupted);
     assert!(!reply.delivered);
+}
+
+#[tokio::test]
+pub(crate) async fn state_and_sync_reflect_new_thread_metadata_and_room_event() {
+    use opensecond_api::room_target::{PinnedTarget, RoomTarget};
+    use opensecond_api::sync::SyncResponse;
+    use opensecond_server::services::sync::SyncLiveEvent;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    // Create a non-default Space with a pinned target and a channel inside it.
+    let db = Database::connect(&app.url).await.unwrap();
+    let space = db
+        .spaces()
+        .create(
+            &NewSpace {
+                name: "Field".to_owned(),
+                ..NewSpace::default()
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    app.runners.on(&[("box", "Workbox", "tok")]);
+    app.state
+        .room_targets()
+        .set_space_target(
+            space.id,
+            Some(RoomTarget::Pinned(PinnedTarget {
+                machine: "box".into(),
+                cwd: "/work/demo-app".to_owned(),
+                worktree: false,
+            })),
+        )
+        .await
+        .unwrap();
+    let chan: ScopeView = app
+        .call(Call::post(paths::CHANNELS).token(&session).json(&json!({
+            "name": "ops-channel",
+            "visibility": "private",
+            "spaceId": space.id.get(),
+        })))
+        .await
+        .read_as();
+
+    // Subscribe before POST /api/threads (without initialMessage) so we catch the room_updated event.
+    let mut sse_rx = app.state.sync().subscribe();
+    let create_res = app
+        .call(Call::post(paths::THREADS).token(&session).json(&json!({
+            "channelId": chan.room.get(),
+            "title": "Check live wiring",
+        })))
+        .await;
+    assert_eq!(create_res.status, 200, "{}", create_res.text);
+    let created: ThreadDetail = create_res.read_as();
+    let thread_id = created.summary.id;
+
+    // Verify a RoomUpdated SSE event was published for the new thread room immediately.
+    let mut saw_room_updated = false;
+    while let Ok(event) =
+        tokio::time::timeout(std::time::Duration::from_millis(200), sse_rx.recv()).await
+    {
+        let Ok(event) = event else {
+            break;
+        };
+        if let SyncLiveEvent::RoomUpdated { space_id, payload } = event
+            && payload.room_id == thread_id
+        {
+            assert!(!payload.deleted);
+            assert_eq!(space_id, Some(space.id));
+            let room = payload.room.expect("hydrated room row in RoomUpdated");
+            assert_eq!(room.space, Some(space.id.get()));
+            assert_eq!(room.kind.as_deref(), Some("bounded"));
+            assert!(!room.device_is_cloud);
+            assert_eq!(room.device_name.as_deref(), Some("Workbox"));
+            assert_eq!(room.project_name.as_deref(), Some("demo-app"));
+            saw_room_updated = true;
+            break;
+        }
+    }
+    assert!(
+        saw_room_updated,
+        "expected RoomUpdated SSE event for new thread room {thread_id:?}"
+    );
+
+    // Verify GET /api/sync sees the new thread room immediately.
+    let sync_res = app.call(Call::get("/api/sync").token(&session)).await;
+    assert_eq!(sync_res.status, 200, "{}", sync_res.text);
+    let sync_boot: SyncResponse = sync_res.read_as();
+    let sync_room = sync_boot
+        .rooms
+        .iter()
+        .find(|r| r.id == thread_id)
+        .expect("new thread room in /api/sync");
+    assert_eq!(sync_room.space, Some(space.id.get()));
+    assert!(!sync_room.device_is_cloud);
+    assert_eq!(sync_room.device_name.as_deref(), Some("Workbox"));
+
+    // Assign an agent to the thread, then verify GET /api/sync reflects assigned_agent_id and
+    // settled=false (note: GET /api/state's state.rooms uses owners_rows, which excludes bounded
+    // task-thread rooms).
+    let assign_res = app
+        .call(
+            Call::post(&format!("/api/threads/{}/assign", thread_id.get()))
+                .token(&session)
+                .json(&json!({
+                    "assigneeKind": "agent",
+                    "assigneeAgentId": "main",
+                })),
+        )
+        .await;
+    assert_eq!(assign_res.status, 200, "{}", assign_res.text);
+
+    let sync_assigned_res = app.call(Call::get("/api/sync").token(&session)).await;
+    assert_eq!(sync_assigned_res.status, 200, "{}", sync_assigned_res.text);
+    let sync_assigned: SyncResponse = sync_assigned_res.read_as();
+    let sync_assigned_room = sync_assigned
+        .rooms
+        .iter()
+        .find(|r| r.id == thread_id)
+        .expect("assigned thread room in /api/sync");
+    assert_eq!(
+        sync_assigned_room
+            .assigned_agent_id
+            .as_ref()
+            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
+        Some("main")
+    );
+    assert!(!sync_assigned_room.settled);
+
+    // Hatch a specialist bot so we have a direct room in GET /api/state with a non-main bot.
+    let hatched_res = app
+        .call(
+            Call::post("/api/agents/hatch")
+                .token(&session)
+                .json(&json!({
+                    "prompt": "A bot that watches builds",
+                    "roomId": opensecond_core::RoomId::MAIN.get(),
+                })),
+        )
+        .await;
+    assert_eq!(hatched_res.status, 201, "{}", hatched_res.text);
+    let hatched_json = hatched_res.json();
+    let dm_room_id = hatched_json["dmRoomId"].as_i64().expect("dmRoomId");
+    let hatched_agent_id = hatched_json["agentId"]
+        .as_str()
+        .or_else(|| hatched_json["agent"]["id"].as_str())
+        .expect("hatched agent id")
+        .to_owned();
+
+    // Verify GET /api/state enriches state.rooms AFTER with_scopes sets space, kind, and agents:
+    // - chan inherits the Space target (device_name/device_is_cloud/project_name)
+    // - dm_room gets assigned_agent_id populated for the hatched bot
+    // - bounded task-thread room remains excluded from state.rooms (owners_rows contract)
+    let state_res = app.call(Call::get(paths::STATE).token(&session)).await;
+    assert_eq!(state_res.status, 200, "{}", state_res.text);
+    let state: State = state_res.read_as();
+    assert!(!state.rooms.iter().any(|r| r.id == thread_id));
+
+    let chan_row = state
+        .rooms
+        .iter()
+        .find(|r| r.id == chan.room)
+        .expect("channel row in /api/state");
+    assert_eq!(chan_row.space, Some(space.id.get()));
+    assert!(!chan_row.device_is_cloud);
+    assert_eq!(chan_row.device_name.as_deref(), Some("Workbox"));
+    assert_eq!(chan_row.project_name.as_deref(), Some("demo-app"));
+    assert!(!chan_row.settled);
+
+    let dm_row = state
+        .rooms
+        .iter()
+        .find(|r| r.id.get() == dm_room_id)
+        .expect("hatched DM room in /api/state");
+    assert_eq!(dm_row.kind.as_deref(), Some("direct"));
+    assert_eq!(
+        dm_row
+            .assigned_agent_id
+            .as_ref()
+            .map(opensecond_api::ids::ConfiguredAgentId::as_str),
+        Some(hatched_agent_id.as_str())
+    );
+
+    // Mark the thread done and verify GET /api/sync reports settled=true.
+    let done_res = app
+        .call(
+            Call::patch(&paths::thread(&thread_id.get().to_string()))
+                .token(&session)
+                .json(&json!({ "status": "done" })),
+        )
+        .await;
+    assert_eq!(done_res.status, 200, "{}", done_res.text);
+
+    let sync_after_res = app.call(Call::get("/api/sync").token(&session)).await;
+    assert_eq!(sync_after_res.status, 200, "{}", sync_after_res.text);
+    let sync_after: SyncResponse = sync_after_res.read_as();
+    let sync_room_after = sync_after
+        .rooms
+        .iter()
+        .find(|r| r.id == thread_id)
+        .expect("done thread room in /api/sync");
+    assert!(sync_room_after.settled);
+}
+
+#[tokio::test]
+pub(crate) async fn core_branch_track_scheduled_and_provenance_cover_statuses() {
+    use opensecond_core::RoomId;
+    use opensecond_core::message::{Author, NewMessage};
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    // GET /api/scheduled: 401 and 200.
+    assert_eq!(app.call(Call::get(paths::SCHEDULED)).await.status, 401);
+    assert_eq!(
+        app.call(Call::get(paths::SCHEDULED).token(&session))
+            .await
+            .status,
+        200
+    );
+
+    // POST /api/messages/{id}/branch: 401, 400, 404, 200.
+    assert_eq!(
+        app.call(Call::post("/api/messages/1/branch").json(&json!({})))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/messages/0/branch")
+                .token(&session)
+                .json(&json!({}))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/messages/999999/branch")
+                .token(&session)
+                .json(&json!({}))
+        )
+        .await
+        .status,
+        404
+    );
+    let msg = app
+        .state
+        .messages()
+        .append(
+            NewMessage {
+                room: RoomId::MAIN,
+                author: Author::User,
+                text: "Branch this thread".to_owned(),
+                reply_to: None,
+            },
+            app.clock_now(),
+        )
+        .await
+        .unwrap();
+    let branched = app
+        .call(
+            Call::post(&format!("/api/messages/{}/branch", msg.id.get()))
+                .token(&session)
+                .json(&json!({ "title": "Branched Core Thread" })),
+        )
+        .await;
+    assert_eq!(branched.status, 200, "{}", branched.text);
+
+    // POST /api/runner/sessions/r-{id}/track: 401, 400, 404.
+    assert_eq!(
+        app.call(Call::post("/api/runner/sessions/r-abc/track").json(&json!({})))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/runner/sessions/r-abc/track")
+                .token(&session)
+                .json(&json!({ "room": "bad" }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/runner/sessions/r-abc/track")
+                .token(&session)
+                .json(&json!({}))
+        )
+        .await
+        .status,
+        404
+    );
+
+    // POST /api/builds/provenance: 401, 400, 403, 200, 409.
+    let valid_build = json!({
+        "platform": "server",
+        "repo": "acme/demo",
+        "buildNumber": "build-1",
+        "version": "1.0.0",
+        "commitSha": "0123456789abcdef0123456789abcdef01234567",
+        "publishedAt": "2026-12-30T02:00:00Z"
+    });
+    assert_eq!(
+        app.call(Call::post(paths::BUILDS_PROVENANCE).json(&valid_build))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        app.call(
+            Call::post(paths::BUILDS_PROVENANCE)
+                .token(&session)
+                .json(&json!({ "platform": "server", "repo": "", "buildNumber": "b", "commitSha": "bad", "publishedAt": "not-a-ts" }))
+        )
+        .await
+        .status,
+        400
+    );
+    let exec_token = app.issue_room_token(RoomId::MAIN).await;
+    assert_eq!(
+        app.call(
+            Call::post(paths::BUILDS_PROVENANCE)
+                .header("authorization", &format!("Bearer {}", exec_token.as_str()))
+                .json(&valid_build)
+        )
+        .await
+        .status,
+        403
+    );
+    assert_eq!(
+        app.call(
+            Call::post(paths::BUILDS_PROVENANCE)
+                .token(&session)
+                .json(&valid_build)
+        )
+        .await
+        .status,
+        200
+    );
+    let conflict_build = json!({
+        "platform": "server",
+        "repo": "acme/demo",
+        "buildNumber": "build-1",
+        "version": "1.0.0",
+        "commitSha": "fedcba9876543210fedcba9876543210fedcba98",
+        "publishedAt": "2026-12-30T02:01:00Z"
+    });
+    assert_eq!(
+        app.call(
+            Call::post(paths::BUILDS_PROVENANCE)
+                .token(&session)
+                .json(&conflict_build)
+        )
+        .await
+        .status,
+        409
+    );
+}
+
+#[tokio::test]
+pub(crate) async fn core_thread_assign_and_delegation_cover_statuses() {
+    use opensecond_core::agents::AgentId;
+
+    let app = TestApp::new().await;
+    let session = app.sign_in().await;
+
+    let thread: ThreadDetail = app
+        .call(Call::post(paths::THREADS).token(&session).json(&json!({
+            "title": "Delegation root thread",
+            "channelId": 1
+        })))
+        .await
+        .read_as();
+    let tid = thread.summary.id.get();
+
+    // POST /api/threads/{id}/assign: 401, 400, 404, 200, 403.
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{tid}/assign"))
+                .json(&json!({ "assigneeKind": "human" }))
+        )
+        .await
+        .status,
+        401
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/threads/1/assign")
+                .token(&session)
+                .json(&json!({ "assigneeKind": "human" }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/threads/999999/assign")
+                .token(&session)
+                .json(&json!({ "assigneeKind": "human" }))
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{tid}/assign"))
+                .token(&session)
+                .json(&json!({ "assigneeKind": "human" }))
+        )
+        .await
+        .status,
+        200
+    );
+    // Create a disabled specialist agent to cover 403 on assign & delegate.
+    let created_agent = app
+        .call(Call::post("/api/agents").token(&session).json(&json!({
+            "id": "disabled-helper",
+            "name": "DisabledHelper",
+            "principal": "owner",
+            "principalKind": "internal_specialist",
+            "homeSpace": 1,
+            "createDmRoom": true
+        })))
+        .await;
+    assert!(created_agent.status == 200 || created_agent.status == 201);
+    let created_agent_json = created_agent.json();
+    let agent_id_str = created_agent_json["agent"]["id"]
+        .as_str()
+        .or_else(|| created_agent_json["id"].as_str())
+        .unwrap()
+        .to_owned();
+    let _ = app
+        .call(
+            Call::patch(&format!("/api/agents/{agent_id_str}"))
+                .token(&session)
+                .json(&json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{tid}/assign"))
+                .token(&session)
+                .json(&json!({
+                    "assigneeKind": "agent",
+                    "assigneeAgentId": agent_id_str
+                }))
+        )
+        .await
+        .status,
+        403
+    );
+
+    // Re-enable agent and create an active delegate child.
+    let _ = app
+        .call(
+            Call::patch(&format!("/api/agents/{agent_id_str}"))
+                .token(&session)
+                .json(&json!({ "enabled": true })),
+        )
+        .await;
+    let _ = app
+        .call(
+            Call::post(&format!("/api/threads/{tid}/assign"))
+                .token(&session)
+                .json(&json!({ "assigneeKind": "agent", "assigneeAgentId": "main" })),
+        )
+        .await;
+
+    // POST /api/threads/{id}/delegate: 401, 400, 404, 422, 200, 409.
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{tid}/delegate")).json(&json!({ "children": [] }))
+        )
+        .await
+        .status,
+        401
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{tid}/delegate"))
+                .token(&session)
+                .json(&json!({ "children": [] }))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/threads/999999/delegate")
+                .token(&session)
+                .json(&json!({
+                    "children": [{ "title": "sub", "assigneeAgentId": "main", "brief": "do" }]
+                }))
+        )
+        .await
+        .status,
+        404
+    );
+    // 403 disabled agent on delegate
+    let disabled_agent = app
+        .call(Call::post("/api/agents").token(&session).json(&json!({
+            "id": "blocked-worker",
+            "name": "BlockedWorker",
+            "principal": "owner",
+            "principalKind": "internal_specialist",
+            "homeSpace": 1,
+            "createDmRoom": true
+        })))
+        .await;
+    let disabled_agent_json = disabled_agent.json();
+    let blocked_id = disabled_agent_json["agent"]["id"]
+        .as_str()
+        .or_else(|| disabled_agent_json["id"].as_str())
+        .unwrap()
+        .to_owned();
+    let _ = app
+        .call(
+            Call::patch(&format!("/api/agents/{blocked_id}"))
+                .token(&session)
+                .json(&json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{tid}/delegate"))
+                .token(&session)
+                .json(&json!({
+                    "children": [{ "title": "sub", "assigneeAgentId": blocked_id, "brief": "do" }]
+                }))
+        )
+        .await
+        .status,
+        403
+    );
+    // 422 excessive fan-out (> max batch size)
+    let too_many: Vec<_> = (0..25)
+        .map(|i| {
+            json!({
+                "title": format!("child-{i}"),
+                "assigneeAgentId": agent_id_str,
+                "brief": "go"
+            })
+        })
+        .collect();
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{tid}/delegate"))
+                .token(&session)
+                .json(&json!({ "children": too_many }))
+        )
+        .await
+        .status,
+        422
+    );
+    // 200 delegate child
+    let del_res = app
+        .call(
+            Call::post(&format!("/api/threads/{tid}/delegate"))
+                .token(&session)
+                .json(&json!({
+                    "children": [{
+                        "title": "Subtask A",
+                        "assigneeAgentId": agent_id_str,
+                        "brief": "do work"
+                    }]
+                })),
+        )
+        .await;
+    assert_eq!(del_res.status, 200, "{}", del_res.text);
+    let child_id = del_res.json()["children"][0]["threadId"].as_i64().unwrap();
+
+    // 409 delegation cycle on assign (assigning child back to ancestor's active agent "main")
+    let _ = AgentId::MAIN;
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{child_id}/assign"))
+                .token(&session)
+                .json(&json!({ "assigneeKind": "agent", "assigneeAgentId": "main" }))
+        )
+        .await
+        .status,
+        409
+    );
+    // 409 delegation cycle on delegate (child delegating back to "main" without allowReentry)
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{child_id}/delegate"))
+                .token(&session)
+                .json(&json!({
+                    "children": [{ "title": "loop", "assigneeAgentId": "main", "brief": "cycle" }]
+                }))
+        )
+        .await
+        .status,
+        409
+    );
+
+    // GET /api/threads/{id}/delegations: 401, 400, 404, 200.
+    assert_eq!(
+        app.call(Call::get(&format!("/api/threads/{tid}/delegations")))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        app.call(Call::get("/api/threads/bad/delegations").token(&session))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        app.call(Call::get("/api/threads/999999/delegations").token(&session))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        app.call(Call::get(&format!("/api/threads/{tid}/delegations")).token(&session))
+            .await
+            .status,
+        200
+    );
+
+    // POST /api/threads/{id}/delegation/cancel: 401, 400, 404, 200.
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{child_id}/delegation/cancel")).json(&json!({}))
+        )
+        .await
+        .status,
+        401
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/threads/bad/delegation/cancel")
+                .token(&session)
+                .json(&json!({}))
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        app.call(
+            Call::post("/api/threads/999999/delegation/cancel")
+                .token(&session)
+                .json(&json!({}))
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        app.call(
+            Call::post(&format!("/api/threads/{child_id}/delegation/cancel"))
+                .token(&session)
+                .json(&json!({ "mode": "single" }))
+        )
+        .await
+        .status,
+        200
+    );
 }

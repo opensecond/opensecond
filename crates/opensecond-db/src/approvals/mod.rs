@@ -29,7 +29,7 @@ pub use use_approval::{OverCap, StepToUse};
 use crate::agents::rows::{approver_id, cents_column};
 use crate::entity::{
     approval_file, approval_link_nonce, approval_request, approval_slack_post, approver,
-    configured_agent, thread_work,
+    configured_agent, room,
 };
 use crate::time::millis;
 use crate::{DbError, begin_write};
@@ -147,13 +147,24 @@ impl ApprovalStore {
         } else {
             let thread_id = match new.task {
                 Some(task) => {
-                    thread_work::Entity::find()
+                    let by_task = room::Entity::find()
                         .select_only()
-                        .column(thread_work::Column::RoomId)
-                        .filter(thread_work::Column::TaskId.eq(task.get()))
+                        .column(room::Column::Id)
+                        .filter(room::Column::Task.eq(task.get()))
                         .into_tuple::<i64>()
                         .one(&txn)
-                        .await?
+                        .await?;
+                    if by_task.is_some() {
+                        by_task
+                    } else {
+                        room::Entity::find_by_id(task.get())
+                            .select_only()
+                            .column(room::Column::Id)
+                            .filter(room::Column::Kind.eq("bounded"))
+                            .into_tuple::<i64>()
+                            .one(&txn)
+                            .await?
+                    }
                 }
                 None => None,
             };
@@ -852,10 +863,10 @@ pub(crate) async fn import_in(
     let decided = imported.decided.as_ref();
     let thread_id = match imported.task {
         Some(task) => {
-            thread_work::Entity::find()
+            room::Entity::find()
                 .select_only()
-                .column(thread_work::Column::RoomId)
-                .filter(thread_work::Column::TaskId.eq(task.get()))
+                .column(room::Column::Id)
+                .filter(room::Column::Task.eq(task.get()))
                 .into_tuple::<i64>()
                 .one(conn)
                 .await?

@@ -8,12 +8,15 @@
     reason = "integration tests unwrap setup and assertions explicitly"
 )]
 
+mod cards_and_links;
 #[expect(
     dead_code,
     reason = "shared harness across server, services, task_threads, and node_graph binaries"
 )]
 #[path = "../server/common.rs"]
 mod common;
+mod containment;
+mod context_budget;
 #[expect(
     dead_code,
     reason = "shared harness across server, services, task_threads, and node_graph binaries"
@@ -48,12 +51,6 @@ mod fake_mac;
     dead_code,
     reason = "shared harness across server, services, task_threads, and node_graph binaries"
 )]
-#[path = "../server/fake_model.rs"]
-mod fake_model;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, task_threads, and node_graph binaries"
-)]
 #[path = "../server/fake_personal.rs"]
 mod fake_personal;
 #[expect(
@@ -62,16 +59,5 @@ mod fake_personal;
 )]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, services, task_threads, and node_graph binaries"
-)]
-#[path = "../server/fake_workers.rs"]
-mod fake_workers;
-
-mod cards_and_links;
-mod containment;
-mod context_budget;
 mod mcp_tools;
-mod rollups;
 mod support;

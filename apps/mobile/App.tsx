@@ -2,14 +2,15 @@ import { createMemoryHostStorage, type HostNavigation } from "@opensecond/client
 import { NavigationContainer, createNavigationContainerRef } from "@react-navigation/native";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StatusBar } from "expo-status-bar";
-import { useMemo } from "react";
-import { AppState } from "react-native";
+import { useCallback, useMemo } from "react";
+import { AppState, StyleSheet } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
 import { AccountProvider } from "@/account/AccountProvider";
 import { LiteTokenSync } from "@/account/LiteTokenSync";
-import { UndoToast } from "@/features/needsYou/UndoToast";
+import { AnswerPeekBanner } from "@/features/chat/AnswerPeekBanner";
 import { groups, type GroupId } from "@/features/settings/entries";
 import { inBackground } from "@/log";
 import { RootStack, linking } from "@/navigation/RootStack";
@@ -35,13 +36,14 @@ import {
   syncEngine,
   themeStore,
 } from "@/services";
+import { answerPeekStore } from "@/state/answerPeek";
 import { followAppFocus } from "@/state/appFocus";
 import { usePrefs, useSession } from "@/state/hooks";
 import { queryClient } from "@/state/query";
 import { createAppResumeHandler } from "@/state/roomSync";
 import { ThemeProvider, useTheme } from "@/theme";
 import { currentTheme, shownTheme } from "@/state/theme";
-import { reduceTransparencyStore } from "@/ui";
+import { reduceTransparencyStore, UndoToast } from "@/ui";
 
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 const SETTINGS_GROUPS = new Set<string>(groups);
@@ -132,12 +134,25 @@ AppState.addEventListener("change", (state) => {
 function Navigation() {
   const theme = useTheme();
   const navTheme = useMemo(() => navigationTheme(theme), [theme]);
+  const insets = useSafeAreaInsets();
+  const peekEvent = useStore(answerPeekStore, (s) => s.event);
+  const handleOpenPeekRoom = useCallback((roomId: number) => {
+    roomSyncStore.getState().bumpRevealNewest(roomId);
+    prefsStore.getState().setRoom(roomId);
+    if (navigationRef.isReady()) {
+      navigationRef.navigate("Chat", { room: roomId });
+    }
+  }, []);
+  const handleDismissPeek = useCallback(() => {
+    answerPeekStore.getState().dismiss();
+  }, []);
   return (
     <>
       <StatusBar style={theme.scheme === "dark" ? "light" : "dark"} />
       <NavigationContainer ref={navigationRef} theme={navTheme} linking={linking}>
         <RootStack />
       </NavigationContainer>
+      <AnswerPeekBanner event={peekEvent} topOffset={insets.top} onOpenRoom={handleOpenPeekRoom} onDismiss={handleDismissPeek} />
       <UndoToast />
     </>
   );
@@ -157,17 +172,23 @@ export default function App() {
   const starting = useSession((s) => s.status === "starting");
   const transparencyKnown = useStore(reduceTransparencyStore, (s) => s.known);
   return (
-    <SafeAreaProvider>
-      <KeyboardProvider>
-        <QueryClientProvider client={queryClient}>
-          <AccountProvider>
-            <LiteTokenSync />
-            <ThemeProvider appearance={shown.appearance} tokens={page.tokens} choice={shown.choice}>
-              {starting || !restored || !transparencyKnown ? null : <Navigation />}
-            </ThemeProvider>
-          </AccountProvider>
-        </QueryClientProvider>
-      </KeyboardProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeAreaProvider>
+        <KeyboardProvider>
+          <QueryClientProvider client={queryClient}>
+            <AccountProvider>
+              <LiteTokenSync />
+              <ThemeProvider appearance={shown.appearance} tokens={page.tokens} choice={shown.choice}>
+                {starting || !restored || !transparencyKnown ? null : <Navigation />}
+              </ThemeProvider>
+            </AccountProvider>
+          </QueryClientProvider>
+        </KeyboardProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+});

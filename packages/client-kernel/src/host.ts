@@ -183,6 +183,8 @@ export interface ClientRouteDecl {
   readonly routeId: string;
   readonly title: string;
   readonly presentation?: ClientRoutePresentation;
+  /** Optional deep-link alias patterns (for example, `"item/:id"` or `"overview"`). */
+  readonly aliases?: readonly string[];
 }
 
 /** Resolved dynamic route entry ready for a host shell navigator to mount. */
@@ -191,6 +193,15 @@ export interface ClientRouteEntry<TComponent = unknown> {
   readonly manifest: ClientPluginManifest;
   readonly declaration: ClientRouteDecl;
   readonly loader: () => Promise<{ default: TComponent }>;
+}
+
+/** Result of resolving a deep-link path or URI against registered extension route aliases. */
+export interface ClientRouteAliasMatch<TComponent = unknown> {
+  readonly pluginId: string;
+  readonly routeId: string;
+  readonly declaration: ClientRouteDecl;
+  readonly params: Readonly<Record<string, string>>;
+  readonly entry?: ClientRouteEntry<TComponent>;
 }
 
 /** Static manifest declaration for a command contributed by an extension. */

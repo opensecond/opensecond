@@ -4,17 +4,15 @@
 //! `chat_message` frames. Unknown stored `kind` values degrade gracefully to
 //! [`MessageBlock::Unknown`].
 
-use std::collections::BTreeSet;
-
 use opensecond_api as api;
 use opensecond_api::chat::{ChatMessage, DecisionCardBlock, DecisionCardState, MessageBlock};
 use opensecond_core::guard::key_mask::mask as mask_secrets;
-use opensecond_core::task::{AskId, Status, TaskId};
+use opensecond_core::task::{AskId, TaskId};
 use opensecond_core::{MessageId, RoomId};
-use opensecond_db::{DbError, MessageBlockStore, NewMessageBlock, TaskStore};
+use opensecond_db::{DbError, MessageBlockStore, NewMessageBlock};
 
 use opensecond_server_foundation::convert::{
-    message_from_api, message_to_api, room_to_api, task_to_api, timestamp_to_api,
+    message_from_api, message_to_api, room_to_api, task_to_api,
 };
 
 /// Masks user-visible text inside a structured [`api::choices::Choice`] card.
@@ -171,200 +169,6 @@ pub fn apply(
                 }
             }
             line.blocks = decoded;
-        }
-    }
-}
-
-fn apply_open_ask_to_card(
-    card: &mut DecisionCardBlock,
-    row: &opensecond_db::AskHydrationRow,
-    decision: &api::tasks::Decision,
-) {
-    if let Some(action) = row.action.as_deref() {
-        card.action = Some(mask_secrets(action, &[], None));
-    }
-    card.question = mask_secrets(&decision.question, &[], None);
-    card.options = decision
-        .options
-        .iter()
-        .map(|o| mask_secrets(o, &[], None))
-        .collect();
-    card.choices = decision
-        .choices
-        .as_ref()
-        .map(|items| items.iter().map(mask_choice).collect());
-    card.notes = decision
-        .notes
-        .as_ref()
-        .map(|items| items.iter().map(|n| mask_secrets(n, &[], None)).collect());
-    card.context = decision
-        .context
-        .as_deref()
-        .map(|c| mask_secrets(c, &[], None));
-    card.brief = decision.brief.as_ref().map(|items| {
-        items
-            .iter()
-            .map(|item| mask_secrets(item, &[], None))
-            .collect()
-    });
-    card.recommend = decision.recommend;
-    card.draft = decision
-        .draft
-        .as_deref()
-        .map(|d| mask_secrets(d, &[], None));
-    card.chat.clone_from(&decision.chat);
-    card.kind.clone_from(&decision.kind);
-    card.urgency.clone_from(&decision.urgency);
-    card.asked.clone_from(&decision.asked);
-    card.checked.clone_from(&decision.checked);
-    card.state = Some(DecisionCardState::Open);
-    card.answered_choice = None;
-    card.answered_at = None;
-}
-
-/// Hydrates ask-linked [`DecisionCardBlock`] entries live from the authoritative task ask record.
-///
-/// Pure coding-runner question cards (`session_id.is_some()`) are left untouched so their
-/// session-scoped choices are never overwritten by `thread_work` ask state. Makes zero database
-/// queries when no task-linked decision blocks are present.
-///
-/// # Errors
-///
-/// [`DbError`] when reading task ask state or answer rows fails.
-pub async fn hydrate_decisions(
-    tasks: &TaskStore,
-    lines: &mut [ChatMessage],
-) -> Result<(), DbError> {
-    let mut task_ids = BTreeSet::new();
-    for line in lines.iter() {
-        for block in &line.blocks {
-            if let MessageBlock::Decision(card) = block
-                && let Some(tid) = card.task_id
-                && card.session_id.is_none()
-            {
-                task_ids.insert(TaskId::new(tid.get()));
-            }
-        }
-    }
-    if task_ids.is_empty() {
-        return Ok(());
-    }
-    let unique_tasks: Vec<TaskId> = task_ids.into_iter().collect();
-    let rows = tasks.ask_hydration_rows(&unique_tasks).await?;
-
-    let mut closed_ask_ids = BTreeSet::new();
-    for line in lines.iter() {
-        for block in &line.blocks {
-            if let MessageBlock::Decision(card) = block
-                && let Some(tid) = card.task_id
-                && card.session_id.is_none()
-            {
-                let effective_ask_id = card.ask_id.unwrap_or(line.id);
-                let ask_id = AskId::new(effective_ask_id.get());
-                let is_open = rows.get(&TaskId::new(tid.get())).is_some_and(|row| {
-                    row.status == Status::Waiting
-                        && row.last_ask == Some(ask_id)
-                        && row.decision.is_some()
-                });
-                if !is_open {
-                    closed_ask_ids.insert(ask_id);
-                }
-            }
-        }
-    }
-    let closed_list: Vec<AskId> = closed_ask_ids.into_iter().collect();
-    let answers = tasks.answers_for_asks(&closed_list).await?;
-
-    for line in lines.iter_mut() {
-        let line_id = line.id;
-        for block in &mut line.blocks {
-            if let MessageBlock::Decision(card) = block
-                && let Some(tid) = card.task_id
-                && card.session_id.is_none()
-            {
-                let effective_ask_id = card.ask_id.unwrap_or(line_id);
-                let ask_id = AskId::new(effective_ask_id.get());
-                card.ask_id = Some(effective_ask_id);
-                let Some(row) = rows.get(&TaskId::new(tid.get())) else {
-                    continue;
-                };
-                if row.status == Status::Waiting
-                    && row.last_ask == Some(ask_id)
-                    && let Some(decision) = row
-                        .decision
-                        .as_deref()
-                        .and_then(|raw| serde_json::from_str::<api::tasks::Decision>(raw).ok())
-                {
-                    apply_open_ask_to_card(card, row, &decision);
-                } else if let Some(answer) = answers.get(&ask_id) {
-                    let trimmed = answer.text.trim();
-                    let choice = trimmed.strip_prefix("Chose: ").map_or(trimmed, str::trim);
-                    card.state = Some(DecisionCardState::Answered);
-                    card.answered_choice = Some(mask_secrets(choice, &[], None));
-                    card.answered_at = Some(timestamp_to_api(answer.at));
-                } else {
-                    card.state = Some(DecisionCardState::Resolved);
-                    card.answered_choice = None;
-                    card.answered_at = Some(timestamp_to_api(row.updated));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[derive(serde::Deserialize)]
-struct StoredProposalBody {
-    kind: String,
-    title: String,
-    summary: String,
-    #[serde(default)]
-    scope: Option<String>,
-    #[serde(default)]
-    eta: Option<String>,
-    state: String,
-    #[serde(default)]
-    task: Option<i64>,
-    #[serde(default)]
-    key: Option<String>,
-    #[serde(default)]
-    room: Option<i64>,
-}
-
-/// Applies pre-fetched message proposals onto `lines`.
-pub fn apply_proposals(
-    mut kept: std::collections::BTreeMap<MessageId, Vec<opensecond_db::StoredProposal>>,
-    lines: &mut [ChatMessage],
-) {
-    if kept.is_empty() {
-        return;
-    }
-    for line in lines {
-        if let Some(found) = kept.remove(&message_from_api(line.id)) {
-            line.proposals = found
-                .iter()
-                .filter_map(|stored| {
-                    let body: StoredProposalBody = match serde_json::from_str(&stored.body) {
-                        Ok(body) => body,
-                        Err(error) => {
-                            tracing::warn!(%error, id = stored.id, "a proposal could not be read");
-                            return None;
-                        }
-                    };
-                    Some(api::proposals::TaskProposal {
-                        id: api::ids::ProposalId::new(stored.id),
-                        kind: api::proposals::ProposalKind::from(body.kind.as_str()),
-                        title: body.title,
-                        summary: body.summary,
-                        scope: body.scope,
-                        eta: body.eta,
-                        state: api::proposals::ProposalState::from(body.state.as_str()),
-                        task_id: body.task.map(api::ids::TaskId::new),
-                        task_key: body.key,
-                        thread_room: body.room.map(api::ids::RoomId::new),
-                    })
-                })
-                .collect();
         }
     }
 }

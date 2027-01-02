@@ -1966,4 +1966,98 @@ describe("syncEngine (delta sync, fallback, cold hydration, idle prefetch)", () 
     overrideEngine.dispose();
     adapter.closeSync();
   });
+
+  it("registers create_task outbox handler via registerOutboxHandler and mirrors workItemDetail in entities_cache", async () => {
+    const adapter = createNodeSqliteAdapter(":memory:");
+    const mirror = createMirrorDb(adapter);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const http = new OpenSecondHttp({
+      baseUrl: () => "https://home.example.com",
+      fetch: () => Promise.resolve(jsonRes(404, { error: "not found" })),
+    });
+    const api = createApi(http);
+    const chatStore = createChatStore(api);
+    const draftStore = createSqliteDraftStore({ mirror, debounceMs: 0 });
+    const settingsSpy = vi.spyOn(api.settings, "apply").mockResolvedValue({ ok: true } as never);
+
+    const engine = createSyncEngine({
+      mirror,
+      api,
+      queryClient,
+      chatStore,
+      draftStore: {
+        hydrateServer: (id) => draftStore.hydrateServer(id),
+        clearDraft: (id, roomId) => draftStore.getState().clearDraft(id, roomId),
+        clearServerDrafts: (id) => draftStore.getState().clearServerDrafts(id),
+      },
+      isForeground: () => true,
+      canNetwork: () => true,
+    });
+
+    const sid = "machine:mobile-create-task";
+    engine.hydrateSync(sid, 1);
+    engine.outbox.enqueueMutation(sid, "create_task", { title: "Ship phase 4" }, { clientId: "task-outbox-1" });
+
+    await vi.waitFor(() => {
+      expect(settingsSpy).toHaveBeenCalledWith({ taskCreate: "Ship phase 4" });
+    });
+
+    const { createTasksMirrorStore } = await import("@opensecond/ext-tasks/mirror");
+    const tasksMirror = createTasksMirrorStore(mirror);
+    engine.ingestThreadDetail(sid, {
+      id: 419,
+      handle: "thread-419",
+      title: "Offline detail",
+      status: "active",
+      statusLabel: "Active",
+      statusSummary: "Working",
+      surface: "silent",
+      threadGroup: "active",
+      threadState: "working",
+      activity: "idle",
+      channelId: 10,
+      spaceId: 1,
+      createdAt: "2026-12-30T10:00:00Z",
+      updatedAt: "2026-12-30T10:00:00Z",
+      workItemDetail: {
+        threadId: 419,
+        key: "OS-419",
+        workKind: "issue",
+        stage: "working",
+        childRequired: false,
+        needsYou: false,
+        needsDecision: false,
+        blocked: false,
+        buildTrackingEnabled: false,
+        regressionFound: false,
+        lead: null,
+        helpers: [],
+        proofSummary: {
+          requiredTotal: 0,
+          requiredPassed: 0,
+          requiredFailed: 0,
+          requiredWaived: 0,
+          childrenRequiredTotal: 0,
+          childrenDone: 0,
+          childrenCanceled: 0,
+        },
+        startsAfter: [],
+        blocks: [],
+        regressions: [],
+        statusLine: "Working",
+        children: [],
+        proofChecks: [],
+        evidence: [],
+        regressionLinks: [],
+        statusHistory: [],
+      },
+    } as never);
+    expect(tasksMirror.getWorkItemDetail(sid, 419)?.key).toBe("OS-419");
+
+    engine.handleSseEntityEvent(sid, { kind: "thread_updated", seq: 2, threadId: 419, deleted: true });
+    expect(tasksMirror.getWorkItemDetail(sid, 419)).toBeNull();
+
+    engine.dispose();
+    adapter.closeSync();
+  });
 });

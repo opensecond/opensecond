@@ -29,9 +29,6 @@ vi.mock("@/push/native", () => ({
   syncRoomNotificationChannels: vi.fn(async () => undefined),
   syncRoomNotificationChannelsFromState: vi.fn(async () => undefined),
 }));
-vi.mock("@/features/diary/store", () => ({
-  isOlderServer: () => false,
-}));
 vi.mock("@/state/hooks", () => ({
   useMirror: vi.fn(),
   usePrefs: (sel: (s: { room: number }) => unknown) => sel({ room: 1 }),

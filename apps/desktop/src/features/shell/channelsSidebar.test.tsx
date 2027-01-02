@@ -1,14 +1,21 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { Composer } from "@/features/chat/Composer.tsx";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
+
+beforeEach(async () => {
+  await enableAgentsPluginForTest();
+});
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetDesktopKernelForTests();
 });
 
 function renderWithStore(node: React.ReactNode) {

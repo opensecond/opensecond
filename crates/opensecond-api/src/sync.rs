@@ -207,6 +207,15 @@ pub struct SyncAgentSummary {
     /// Default notification preference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification_mode: Option<NotificationMode>,
+    /// Optional custom avatar slug or emoji for the unified list circle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// Optional accent color token or hex string for `@mention` tinting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// Timestamp of the agent's most recent chat or thread activity (used for quiet-bot folding).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_active_at: Option<Timestamp>,
 }
 
 /// Compact member entry inside a [`SyncGroupSummary`].
@@ -575,6 +584,9 @@ mod tests {
                 capabilities: vec!["tool:search".to_owned()],
                 pending_approvals: 1,
                 notification_mode: Some(NotificationMode::Important),
+                avatar: None,
+                accent: None,
+                last_active_at: None,
             }],
             group_summaries: vec![SyncGroupSummary {
                 room_id: RoomId::new(14),
@@ -615,6 +627,43 @@ mod tests {
         assert_eq!(wire["pinnedCounts"]["14"], 2);
         assert_eq!(wire["roomNotifications"]["14"]["mode"], "muted");
         assert_eq!(serde_json::from_value::<SyncResponse>(wire).unwrap(), resp);
+    }
+
+    #[test]
+    fn sync_agent_summary_back_compat_and_round_trip() {
+        let legacy: SyncAgentSummary = serde_json::from_value(serde_json::json!({
+            "agentId": "helper-1",
+            "name": "Helper",
+            "enabled": true,
+            "availabilityStatus": "active",
+            "principalKind": "internal_specialist",
+            "homeSpaceId": 1
+        }))
+        .unwrap();
+        assert_eq!(legacy.avatar, None);
+        assert_eq!(legacy.accent, None);
+        assert_eq!(legacy.last_active_at, None);
+
+        let legacy_json = serde_json::to_value(&legacy).unwrap();
+        for key in ["avatar", "accent", "lastActiveAt"] {
+            assert!(
+                legacy_json.get(key).is_none(),
+                "expected None field {key} to be omitted"
+            );
+        }
+
+        let mut populated = legacy;
+        populated.avatar = Some("owl".to_owned());
+        populated.accent = Some("indigo".to_owned());
+        populated.last_active_at = Some(Timestamp::new("2026-12-31T11:45:00.000Z"));
+        let encoded = serde_json::to_value(&populated).unwrap();
+        assert_eq!(encoded["avatar"], "owl");
+        assert_eq!(encoded["accent"], "indigo");
+        assert_eq!(encoded["lastActiveAt"], "2026-12-31T11:45:00.000Z");
+        assert_eq!(
+            serde_json::from_value::<SyncAgentSummary>(encoded).unwrap(),
+            populated
+        );
     }
 
     #[test]

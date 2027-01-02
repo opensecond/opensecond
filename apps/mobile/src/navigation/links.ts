@@ -1,16 +1,18 @@
+import type { ClientKernel } from "@opensecond/client-kernel";
 import { useNavigation } from "@react-navigation/native";
 import { useCallback } from "react";
 import { Linking } from "react-native";
 import type { OpenSecondState } from "@/api";
 import { prefsStore } from "@/services";
 import { queryClient, queryKeys } from "@/state/query";
-import { openRoom, openSessionThread, openTask, resolveSessionThread, resolveThreadRoom, type ThreadNavigator } from "./openTask";
+import { openRoom, openSessionThread, resolveSessionThread, type ThreadNavigator } from "./openTask";
 import { opensecondLink } from "./opensecondLink";
 
 type LinkNavigator = ThreadNavigator & {
-  navigate(screen: "Browser" | "Approvals" | "Diary" | "QuickNote" | "Waiting" | "Apps"): void;
+  navigate(screen: "Browser" | "Approvals" | "Diary" | "QuickNote" | "Apps"): void;
   navigate(screen: "ImportTeammate", params: { slug: string }): void;
-  navigate(screen: "Project" | "Approval" | "Task", params: { id: number }): void;
+  navigate(screen: "Approval", params: { id: number }): void;
+  navigate(screen: "ExtensionRoute", params: { routeId: string; title?: string; params?: Record<string, unknown> }): void;
 };
 
 export interface OpenLinkDeps {
@@ -18,11 +20,12 @@ export interface OpenLinkDeps {
   currentRoom: number;
   setRoom: (room: number) => void;
   openExternal?: (url: string) => void;
+  kernel?: Pick<ClientKernel, "resolveRouteByAlias">;
 }
 
 /** Routes a parsed link through unified Thread resolution when possible, preserving graceful fallbacks. */
 export function openAppLink(url: string, navigation: LinkNavigator, deps: OpenLinkDeps): void {
-  const link = opensecondLink(url);
+  const link = opensecondLink(url, deps.kernel);
   if (link === null) {
     if (deps.openExternal) deps.openExternal(url);
     else void Linking.openURL(url).catch(() => undefined);
@@ -30,11 +33,6 @@ export function openAppLink(url: string, navigation: LinkNavigator, deps: OpenLi
   }
   if (link.screen === "Thread") {
     openRoom(navigation, deps.setRoom, link.room, link.room !== deps.currentRoom ? { push: true } : undefined);
-    return;
-  }
-  if (link.screen === "Task") {
-    const threadRoom = resolveThreadRoom(deps.state, link.id);
-    openTask(navigation, deps.setRoom, link.id, threadRoom, threadRoom !== deps.currentRoom ? { push: true } : undefined);
     return;
   }
   if (link.screen === "Session") {
@@ -47,7 +45,6 @@ export function openAppLink(url: string, navigation: LinkNavigator, deps: OpenLi
     link.screen === "Approvals" ||
     link.screen === "Diary" ||
     link.screen === "QuickNote" ||
-    link.screen === "Waiting" ||
     link.screen === "Apps"
   ) {
     navigation.navigate(link.screen);
@@ -55,6 +52,14 @@ export function openAppLink(url: string, navigation: LinkNavigator, deps: OpenLi
   }
   if (link.screen === "ImportTeammate") {
     navigation.navigate("ImportTeammate", { slug: link.slug });
+    return;
+  }
+  if (link.screen === "ExtensionRoute") {
+    navigation.navigate("ExtensionRoute", {
+      routeId: link.routeId,
+      ...(link.title ? { title: link.title } : {}),
+      ...(link.params ? { params: link.params } : {}),
+    });
     return;
   }
   navigation.navigate(link.screen, { id: link.id });

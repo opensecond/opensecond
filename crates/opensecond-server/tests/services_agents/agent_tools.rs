@@ -12,21 +12,12 @@ use opensecond_core::RoomId;
 use opensecond_core::agents::AgentId;
 use opensecond_core::approvals::RequestState;
 use opensecond_core::message::Author;
-use opensecond_core::task::{TaskId, Who};
 use opensecond_server::services::agents::slack::ThreadMessage;
 use serde_json::json;
 
 use crate::agent_desk::{AgentDesk, CHANNEL};
 use crate::approvals_common::USER;
 use crate::common::{Call, text};
-
-const TASK_TOOLS: [&str; 5] = [
-    "tasks",
-    "task_create",
-    "task_send",
-    "task_stop",
-    "task_cancel",
-];
 
 fn is_error(result: &CallToolResult) -> bool {
     result.is_error == Some(true)
@@ -51,7 +42,7 @@ async fn an_agent_room_is_served_its_own_tools_and_never_the_owners() {
     let desk = AgentDesk::new(&[
         "tasks",
         "task_create",
-        "wake_me_at",
+        "send_file",
         "recall",
         "room_send",
         "context",
@@ -70,7 +61,7 @@ async fn an_agent_room_is_served_its_own_tools_and_never_the_owners() {
         "fact_drop",
         "tasks",
         "task_create",
-        "wake_me_at",
+        "send_file",
         "room_send",
         "thread_ask",
     ] {
@@ -467,231 +458,35 @@ async fn an_agent_answers_in_its_own_conversations_in_plain_text_and_reads_its_t
 }
 
 #[tokio::test]
-async fn an_agent_keeps_its_own_facts_and_reads_its_projects() {
-    let desk = AgentDesk::new(&[]).await;
-    let facts = desk.app.state.facts().unwrap();
-    // One of the owner's facts in a project, one not; the agent is scoped to the project.
-    let project = desk
-        .app
-        .state
-        .tasks()
-        .set_project(
-            None,
-            opensecond_core::task::board::ProjectChange {
-                name: Some("Example".to_owned()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let changed = desk
-        .app
-        .call(
-            Call::patch("/api/agents/client-a")
-                .token(&desk.session)
-                .json(&json!({ "project": project.get() })),
-        )
-        .await;
-    assert_eq!(changed.status, 200, "{}", changed.text);
-    for (title, project) in [("Launch date", Some("Example")), ("Owner's doctor", None)] {
-        facts
-            .set_fact(opensecond_server::services::facts::SetFact {
-                category: "work".to_owned(),
-                title: title.to_owned(),
-                text: "Something.".to_owned(),
-                project: project.map_or(
-                    opensecond_server::services::facts::ProjectChange::Shared,
-                    |name| opensecond_server::services::facts::ProjectChange::In(name.to_owned()),
-                ),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-    }
-    let kept = desk
-        .call(
-            "fact_set",
-            json!({ "title": "Example person", "text": "Leads the launch.", "source": "they said" }),
-        )
-        .await;
-    assert_eq!(text(&kept), "Kept as agent-client-a/example-person.");
-    let listed: serde_json::Value =
-        serde_json::from_str(text(&desk.call("facts", json!({})).await)).unwrap();
-    let rows: Vec<(String, bool)> = listed
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|fact| {
-            (
-                fact["title"].as_str().unwrap().to_owned(),
-                fact["readOnly"].as_bool().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            ("Example person".to_owned(), false),
-            ("Launch date".to_owned(), true)
-        ]
-    );
-    // The owner's facts are not its to change or forget, and its own aren't the owner's.
-    for (tool, args) in [
-        (
-            "fact_set",
-            json!({ "id": "work/launch-date", "title": "Launch date", "text": "Changed." }),
-        ),
-        ("fact_drop", json!({ "id": "work/launch-date" })),
-    ] {
-        let tried = desk.call(tool, args).await;
-        assert!(
-            is_error(&tried) && text(&tried).starts_with("Not yours"),
-            "{tool}"
-        );
-    }
-    assert!(
-        facts
-            .facts(None)
-            .await
-            .unwrap()
-            .iter()
-            .all(|fact| fact.category != "agent-client-a"),
-        "the owner's facts don't list the agent's"
-    );
-    let updated = desk
-        .call(
-            "fact_set",
-            json!({ "id": "agent-client-a/example-person", "title": "Example person", "text": "Leads it all." }),
-        )
-        .await;
-    assert_eq!(text(&updated), "Kept as agent-client-a/example-person.");
-    let dropped = desk
-        .call(
-            "fact_drop",
-            json!({ "id": "agent-client-a/example-person" }),
-        )
-        .await;
-    assert_eq!(text(&dropped), "Forgotten.");
-}
-
-#[tokio::test]
-async fn an_agents_task_tools_see_only_the_tasks_made_in_its_room() {
-    let desk = AgentDesk::new(&TASK_TOOLS).await;
-    let names = desk.tool_names(desk.room).await;
-    for name in TASK_TOOLS {
-        assert!(names.contains(&name.to_owned()), "{name}: {names:?}");
-    }
-    let tasks = desk.app.state.tasks();
-    let owners = tasks
-        .create(
-            opensecond_db::NewTask {
-                title: "The owner's own job".to_owned(),
-                ..opensecond_db::NewTask::default()
-            },
-            Who::Assistant,
-        )
-        .await
-        .unwrap();
-    let made = desk
-        .call(
-            "task_create",
-            json!({ "title": "Draft the launch post", "requested_by": "Example person",
-                "brief": "Example person asked in #launch for a launch post draft." }),
-        )
-        .await;
-    let key = text(&made).split_whitespace().next().unwrap().to_owned();
-    assert!(
-        text(&made).contains("created"),
-        "expected created message: {}",
-        text(&made)
-    );
-    let id = TaskId::new(
-        key.trim_start_matches(|c: char| !c.is_ascii_digit())
-            .parse()
-            .unwrap(),
-    );
-    assert_eq!(tasks.room_of(id).await.unwrap(), Some(desk.room));
-
-    let listed = desk.call("tasks", json!({})).await;
-    assert!(
-        text(&listed).starts_with(&format!("{key} [todo] Draft the launch post")),
-        "{listed:?}"
-    );
-    assert!(!text(&listed).contains("owner's own job"));
-    let one = desk.call("tasks", json!({ "id": id.get() })).await;
-    assert!(!is_error(&one), "{one:?}");
-    for (tool, args) in [
-        ("tasks", json!({ "id": owners.id.get() })),
-        (
-            "task_send",
-            json!({ "id": owners.id.get(), "text": "carry on" }),
-        ),
-        ("task_stop", json!({ "id": owners.id.get() })),
-        (
-            "task_cancel",
-            json!({ "id": owners.id.get(), "why": "not needed" }),
-        ),
-    ] {
-        let tried = desk.call(tool, args).await;
-        assert!(
-            is_error(&tried) && text(&tried).ends_with("isn't one of your tasks."),
-            "{tool}"
-        );
-    }
-
-    // A message to its worker is the agent's, never the person's.
-    let sent = desk
-        .call(
-            "task_send",
-            json!({ "id": id.get(), "text": "Also add a picture." }),
-        )
-        .await;
-    assert_eq!(text(&sent), "Its worker picks it up within a minute.");
-    let history = tasks.history_of(id).await.unwrap();
-    assert!(history.iter().all(|line| line.who != Who::Person));
-    assert!(
-        history
-            .iter()
-            .any(|line| line.text == "From Example helper: Also add a picture."),
-        "{history:?}"
-    );
-    assert_eq!(
-        text(&desk.call("task_stop", json!({ "id": id.get() })).await),
-        "Stopped."
-    );
-    let canceled = desk
-        .call(
-            "task_cancel",
-            json!({ "id": id.get(), "why": "they changed their mind" }),
-        )
-        .await;
-    assert_eq!(text(&canceled), "Canceled.");
-    assert_eq!(
-        tasks.status_of(id).await.unwrap(),
-        Some(opensecond_core::task::Status::Canceled)
-    );
-}
-
-#[tokio::test]
 async fn an_agents_task_session_gets_its_approvals_and_none_of_the_owners_reads() {
     use opensecond_core::execution::{
         EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
     };
 
-    let desk = AgentDesk::new(&["task_create"]).await;
-    desk.call(
-        "task_create",
-        json!({ "title": "Draft the launch post", "requested_by": "Example person",
-            "brief": "Example person asked in #launch for a launch post draft." }),
-    )
-    .await;
-    let task = desk.app.state.tasks().in_room(desk.room).await.unwrap()[0].id;
-    let agent_id = AgentId::parse("client-a").unwrap();
-    let fence_token = opensecond_db::Database::connect(&desk.app.url)
+    let desk = AgentDesk::new(&[]).await;
+    let db = opensecond_db::Database::connect(&desk.app.url)
+        .await
+        .unwrap();
+    let task = opensecond_core::task::TaskId::new(1);
+    let thread_room = db
+        .rooms()
+        .create_thread(
+            opensecond_db::NewThreadRoom {
+                parent: desk.room,
+                task,
+                anchor: None,
+                name: "Draft the launch post".to_owned(),
+                project: None,
+            },
+            desk.app.clock_now(),
+        )
         .await
         .unwrap()
-        .tasks()
-        .fence_token_of_task(task)
+        .id;
+    let agent_id = AgentId::parse("client-a").unwrap();
+    let fence_token = db
+        .rooms()
+        .fence_token_of(thread_room)
         .await
         .unwrap()
         .unwrap_or(1);
@@ -916,132 +711,4 @@ async fn a_direct_message_is_answered_with_its_own_workspaces_bot() {
         "xoxb-other",
         "the DM's own workspace's bot"
     );
-}
-
-#[tokio::test]
-async fn an_agent_sees_and_changes_only_its_own_check_ins_and_watches() {
-    use opensecond_api::wake::{Checkin, Watch};
-    use opensecond_server::services::wake::NewWatch;
-
-    let desk = AgentDesk::new(&[
-        "wake_me_at",
-        "list_checkins",
-        "cancel_checkin",
-        "watch",
-        "watch_note",
-        "list_watches",
-        "stop_watch",
-    ])
-    .await;
-    let wake = desk.app.state.wake();
-    // The owner's, in Main: a check-in at the same moment as the agent's, and a watch.
-    let owners_at = wake
-        .wake_me_at(30, "the owner's own look", RoomId::MAIN)
-        .await
-        .unwrap();
-    let new_watch = |title: &str| NewWatch {
-        title: title.to_owned(),
-        thread: None,
-        what: "the release build".to_owned(),
-        every_minutes: 30.0,
-        hours: 24.0,
-        note: String::new(),
-    };
-    let owners_watch = wake
-        .add_watch(new_watch("the owner's build"), RoomId::MAIN)
-        .await
-        .unwrap();
-    // The agent's own.
-    let scheduled = desk
-        .call(
-            "wake_me_at",
-            json!({ "minutes": 30, "why": "is the deck done?" }),
-        )
-        .await;
-    assert_eq!(
-        text(&scheduled),
-        format!("Check-in at {}.", owners_at.as_str())
-    );
-    let started = desk
-        .call(
-            "watch",
-            json!({ "title": "the deck", "what": "its worker's notes", "every_minutes": 30 }),
-        )
-        .await;
-    let own_watch = owners_watch + 1;
-    assert!(
-        text(&started).starts_with(&format!("Watch #{own_watch} started")),
-        "{started:?}"
-    );
-
-    let listed: Vec<Checkin> =
-        serde_json::from_str(text(&desk.call("list_checkins", json!({})).await)).unwrap();
-    assert_eq!(
-        listed.iter().map(|c| c.why.as_str()).collect::<Vec<_>>(),
-        ["is the deck done?"]
-    );
-    let watches: Vec<Watch> =
-        serde_json::from_str(text(&desk.call("list_watches", json!({})).await)).unwrap();
-    assert_eq!(
-        watches.iter().map(|w| w.id).collect::<Vec<_>>(),
-        [own_watch]
-    );
-
-    // Main still reaches every room's.
-    let main_checkins: Vec<Checkin> = serde_json::from_str(text(
-        &desk.call_in(RoomId::MAIN, "list_checkins", json!({})).await,
-    ))
-    .unwrap();
-    assert_eq!(main_checkins.len(), 2);
-    let main_watches: Vec<Watch> = serde_json::from_str(text(
-        &desk.call_in(RoomId::MAIN, "list_watches", json!({})).await,
-    ))
-    .unwrap();
-    assert_eq!(main_watches.len(), 2);
-
-    // The owner's watch is no watch of the agent's: not noted, not stopped.
-    let noted = desk
-        .call(
-            "watch_note",
-            json!({ "id": owners_watch, "note": "looks done" }),
-        )
-        .await;
-    assert!(text(&noted).contains("no watch"), "{noted:?}");
-    let stopped = desk.call("stop_watch", json!({ "id": owners_watch })).await;
-    assert_eq!(text(&stopped), "No such watch.");
-    // Cancelling at that moment cancels the agent's check-in only.
-    let cancelled = desk
-        .call("cancel_checkin", json!({ "at": owners_at.as_str() }))
-        .await;
-    assert_eq!(text(&cancelled), "Cancelled.");
-    let left = wake.checkins().await.unwrap();
-    assert_eq!(
-        left.iter().map(|c| c.why.as_str()).collect::<Vec<_>>(),
-        ["the owner's own look"]
-    );
-    assert_eq!(
-        text(&desk.call("stop_watch", json!({ "id": own_watch })).await),
-        "Stopped."
-    );
-    let all = wake.watches().await.unwrap();
-    assert_eq!(all.iter().map(|w| w.id).collect::<Vec<_>>(), [owners_watch]);
-    assert_eq!(all[0].note, "", "the owner's watch was not noted");
-
-    // Two rooms' check-ins at the same moment both come due, each in its own room.
-    desk.call(
-        "wake_me_at",
-        json!({ "minutes": 30, "why": "the deck again" }),
-    )
-    .await;
-    desk.app.advance_minutes(31);
-    wake.tick().await.unwrap();
-    desk.app.settle().await;
-    let turns = desk.app.assistant.turns();
-    let came_due = |room: RoomId, why: &str| {
-        turns
-            .iter()
-            .any(|turn| turn.room == room && turn.prompt.contains(&format!("Your check-in: {why}")))
-    };
-    assert!(came_due(desk.room, "the deck again"), "{turns:?}");
-    assert!(came_due(RoomId::MAIN, "the owner's own look"), "{turns:?}");
 }

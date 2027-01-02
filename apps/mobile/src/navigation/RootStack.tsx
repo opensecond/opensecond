@@ -1,28 +1,18 @@
-import type { LinkingOptions } from "@react-navigation/native";
+import type { ClientKernel } from "@opensecond/client-kernel";
+import { aboutYouTitle } from "@opensecond/ext-memory/aboutYou";
+import type { LinkingOptions, getStateFromPath as DefaultGetStateFromPathFn } from "@react-navigation/native";
 import { createNativeStackNavigator, type NativeStackHeaderProps, type NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { Platform } from "react-native";
 import { linkSchemes } from "@/config";
 import { accountConfig } from "@/config/account";
-import { AboutYouScreen } from "@/features/aboutYou/AboutYouScreen";
-import { AgentDetailScreen } from "@/features/agents/AgentDetailScreen";
-import { AgentInfoScreen } from "@/features/agents/AgentInfoScreen";
-import { AgentThinkingScreen } from "@/features/agents/AgentThinkingScreen";
-import { AgentsScreen } from "@/features/agents/AgentsScreen";
-import { TeamDrawerScreen } from "@/features/agents/TeamDrawerScreen";
 import { ApprovalScreen } from "@/features/approvals/ApprovalScreen";
 import { ApprovalsScreen } from "@/features/approvals/ApprovalsScreen";
 import { AppsScreen } from "@/features/apps/AppsScreen";
-import { ImportTeammateScreen } from "@/features/team/ImportTeammateScreen";
-import { NeedsYouScreen } from "@/features/needsYou/NeedsYouScreen";
-import { FactScreen } from "@/features/aboutYou/FactScreen";
-import { aboutYouTitle } from "@/features/aboutYou/facts";
 import { AddServerScreen, SignInScreen } from "@/features/auth/SignInScreen";
 import { ChatScreen } from "@/features/chat/ChatScreen";
 import { GroupInfoScreen } from "@/features/chat/GroupInfoScreen";
 import { RoomsScreen } from "@/features/chat/RoomsScreen";
 import { ThreadsScreen } from "@/features/chat/ThreadsScreen";
-import { IssueDetailScreen } from "@/features/issues/IssueDetailScreen";
-import { OlderIssuesScreen } from "@/features/issues/OlderIssuesScreen";
 import { CredentialsScreen } from "@/features/ember/CredentialsScreen";
 import { EmberModelScreen } from "@/features/ember/EmberModelScreen";
 import { AddProviderScreen } from "@/features/providers/AddProviderScreen";
@@ -36,33 +26,26 @@ import { MachinesScreen } from "@/features/machines/MachinesScreen";
 import { MoreScreen } from "@/features/more/MoreScreen";
 import { NotificationsSettingsScreen } from "@/features/notifications/NotificationsSettingsScreen";
 import { RoomNotificationsScreen } from "@/features/notifications/RoomNotificationsScreen";
-import { RunOnDeviceScreen } from "@/features/tasks/RunOnDeviceScreen";
 import { groupName } from "@/features/settings/entries";
 import { SettingsGroupScreen } from "@/features/settings/SettingsGroupScreen";
 import { SettingsScreen } from "@/features/settings/SettingsScreen";
-import { AreaScreen } from "@/features/tasks/AreaScreen";
-import { ProjectScreen } from "@/features/tasks/ProjectScreen";
-import { RenameTaskScreen } from "@/features/tasks/RenameTaskScreen";
-import { TasksScreen } from "@/features/tasks/TasksScreen";
-import { TodayScreen } from "@/features/tasks/TodayScreen";
 import { shouldShowSignIn } from "@/features/account/onboardingGate";
 import { PluginRouteScreen, mobileKernel } from "@/plugins";
+import { AboutYouScreen } from "@/plugins/memory/AboutYouScreen";
+import { FactScreen } from "@/plugins/memory/FactScreen";
 import { createNotificationLinking } from "@/push/native";
 import { forceRefreshRoom } from "@/services";
 import { useLite, useSession } from "@/state/hooks";
 import { handleNotificationOpen } from "@/state/roomSync";
 import { useTheme } from "@/theme";
-import { SessionRedirectScreen, TaskRedirectScreen } from "./LegacyThreadRedirect";
+import { SessionRedirectScreen } from "./LegacyThreadRedirect";
+import { resolveExtensionAliasRoute } from "./opensecondLink";
 import { Tabs } from "./Tabs";
 import { TEAMMATE_IMPORT_PATH } from "./teammateLink";
 import { TopBar } from "./TopBar";
 import type { RootScreenProps, RootStackParamList } from "./types";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
-
-function FocusRouteScreen({ navigation, route }: RootScreenProps<"Focus">) {
-  return <PluginRouteScreen routeId="Focus" fallbackTitle="Focus is unavailable" navigation={navigation} route={route} />;
-}
 
 function BrowserRouteScreen({ navigation, route }: RootScreenProps<"Browser">) {
   return (
@@ -99,6 +82,58 @@ function QuickNoteRouteScreen({ navigation, route }: RootScreenProps<"QuickNote"
     <PluginRouteScreen
       routeId="QuickNote"
       fallbackTitle="Quick note is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function AgentsRouteScreen({ navigation, route }: RootScreenProps<"Agents">) {
+  return <PluginRouteScreen routeId="Agents" fallbackTitle="Teammates is unavailable" navigation={navigation} route={route} />;
+}
+
+function AgentDetailRouteScreen({ navigation, route }: RootScreenProps<"AgentDetail">) {
+  return (
+    <PluginRouteScreen
+      routeId="AgentDetail"
+      fallbackTitle="Teammate is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function AgentInfoRouteScreen({ navigation, route }: RootScreenProps<"AgentInfo">) {
+  return (
+    <PluginRouteScreen
+      routeId="AgentInfo"
+      fallbackTitle="Teammate info is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function AgentThinkingRouteScreen({ navigation, route }: RootScreenProps<"AgentThinking">) {
+  return (
+    <PluginRouteScreen
+      routeId="AgentThinking"
+      fallbackTitle="Model settings unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function ImportTeammateRouteScreen({ navigation, route }: RootScreenProps<"ImportTeammate">) {
+  return (
+    <PluginRouteScreen
+      routeId="ImportTeammate"
+      fallbackTitle="Teammates is unavailable"
       navigation={navigation}
       route={route}
       params={route.params}
@@ -157,14 +192,6 @@ export const THREADS_SCREEN_OPTIONS: NativeStackNavigationOptions = {
   gestureEnabled: true,
 };
 
-/** Waiting contains horizontal Choose carousels and hold-to-confirm controls; restrict pop to the left edge. */
-export const WAITING_SCREEN_OPTIONS: NativeStackNavigationOptions = {
-  title: "Waiting",
-  headerShown: false,
-  gestureEnabled: true,
-  fullScreenGestureEnabled: false,
-};
-
 /** Live browser streams an interactive remote Chrome WebView; restrict pop to the left edge. */
 export const BROWSER_SCREEN_OPTIONS: NativeStackNavigationOptions = {
   title: "OpenSecond's browser",
@@ -195,6 +222,32 @@ const AccountScreen = process.env.EXPO_PUBLIC_OPENSECOND_CLERK_PUBLISHABLE_KEY
     (require("../features/account/AccountScreen") as typeof import("../features/account/AccountScreen")).AccountScreen
   : null;
 
+function loadDefaultGetStateFromPath(): typeof DefaultGetStateFromPathFn {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require keeps Node RootStack tests free of native navigation globals
+  return (require("@react-navigation/native") as { getStateFromPath: typeof DefaultGetStateFromPathFn }).getStateFromPath;
+}
+
+/**
+ * Resolves an incoming deep-link path against the built-in linking config first, then delegates
+ * unmatched paths to registered extension route aliases via `ExtensionRoute` with `Tabs` beneath it.
+ */
+export function resolveLinkingStateFromPath(
+  path: string,
+  options?: Parameters<typeof DefaultGetStateFromPathFn>[1],
+  kernel: Pick<ClientKernel, "resolveRouteByAlias"> = mobileKernel,
+  getStateFromPathFn: typeof DefaultGetStateFromPathFn = loadDefaultGetStateFromPath(),
+): ReturnType<typeof DefaultGetStateFromPathFn> {
+  const resolved = getStateFromPathFn(path, options);
+  if (resolved) return resolved;
+  const aliasRoute = resolveExtensionAliasRoute(path, kernel);
+  if (aliasRoute) {
+    return {
+      routes: [{ name: "Tabs" }, { name: "ExtensionRoute", params: aliasRoute }],
+    };
+  }
+  return undefined;
+}
+
 /**
  * opensecond://chat?room=4 is what a push opens; tasks, sessions, and approvals
  * (opensecond://approvals, opensecond://approval/7) have links of their own, as do the diary (opensecond://diary), a quick
@@ -208,14 +261,13 @@ export const linking: LinkingOptions<RootStackParamList> = {
       refreshRoom: (room, options) => forceRefreshRoom(room, options),
     });
   }),
+  getStateFromPath: (path, options) => resolveLinkingStateFromPath(path, options),
   config: {
     initialRouteName: "Tabs",
     screens: {
       Tabs: { screens: { Home: "home", You: "you" } },
       Chat: { path: "chat", parse: { room: Number } },
       More: "more",
-      Task: { path: "task/:id", parse: { id: Number } },
-      Project: { path: "project/:id", parse: { id: Number } },
       Session: "session/:id",
       Browser: "browser",
       Machines: "machines",
@@ -223,7 +275,6 @@ export const linking: LinkingOptions<RootStackParamList> = {
       Approval: { path: "approval/:id", parse: { id: Number } },
       Diary: "diary",
       QuickNote: "note",
-      Waiting: "waiting",
       Apps: "apps",
       ImportTeammate: TEAMMATE_IMPORT_PATH,
     },
@@ -263,13 +314,15 @@ export function RootStack() {
         <>
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
           <Stack.Screen name="Chat" component={ChatScreen} options={chatScreenOptions} />
-          <Stack.Screen name="IssueDetail" component={IssueDetailScreen} options={{ headerShown: false }} />
-          <Stack.Screen name="OlderIssues" component={OlderIssuesScreen} options={{ headerShown: false }} />
           <Stack.Screen name="More" component={MoreScreen} options={MORE_SCREEN_OPTIONS} />
           <Stack.Screen name="Threads" component={ThreadsScreen} options={THREADS_SCREEN_OPTIONS} />
           <Stack.Screen name="GroupInfo" component={GroupInfoScreen} options={{ headerShown: false, title: "Group info" }} />
-          <Stack.Screen name="AgentInfo" component={AgentInfoScreen} options={{ headerShown: false, title: "Agent info" }} />
-          <Stack.Screen name="AgentThinking" component={AgentThinkingScreen} options={{ headerShown: false, title: "How it thinks" }} />
+          <Stack.Screen name="AgentInfo" component={AgentInfoRouteScreen} options={{ headerShown: false, title: "Agent info" }} />
+          <Stack.Screen
+            name="AgentThinking"
+            component={AgentThinkingRouteScreen}
+            options={{ headerShown: false, title: "How it thinks" }}
+          />
           <Stack.Screen
             name="Rooms"
             component={RoomsScreen}
@@ -287,29 +340,17 @@ export function RootStack() {
               contentStyle: { backgroundColor: Platform.OS === "ios" ? "transparent" : colors.surface },
             }}
           />
-          {/* What waits on you, a card at a time, over the home list. A modal that floats its own chrome hides the stack's
-              header here, never with setOptions: on iOS a modal's header is part of how it is presented, and one hidden
-              after that stays on screen above the floating bar (RootStack.test.tsx holds every such modal to it). */}
-          <Stack.Screen name="Waiting" component={NeedsYouScreen} options={WAITING_SCREEN_OPTIONS} />
-          <Stack.Screen name="TaskList" component={TasksScreen} options={{ title: "Tasks" }} />
           <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps", headerShown: false }} />
-          <Stack.Screen name="TeamDrawer" component={TeamDrawerScreen} options={{ title: "Teammates", headerShown: false }} />
           <Stack.Screen
             name="ImportTeammate"
-            component={ImportTeammateScreen}
+            component={ImportTeammateRouteScreen}
             options={{ title: "Add a teammate", presentation: "modal" }}
           />
-          <Stack.Screen name="Task" component={TaskRedirectScreen} options={{ title: "Thread" }} />
-          <Stack.Screen name="Project" component={ProjectScreen} options={{ title: "Project" }} />
-          <Stack.Screen name="Area" component={AreaScreen} options={{ title: "Area" }} />
-          <Stack.Screen name="Today" component={TodayScreen} options={{ title: "Today" }} />
           <Stack.Screen
             name="Session"
             component={SessionRedirectScreen}
             options={({ route }) => ({ title: route.params.title ?? "Thread" })}
           />
-          <Stack.Screen name="RunOnDevice" component={RunOnDeviceScreen} options={{ title: "Run on device", presentation: "modal" }} />
-          <Stack.Screen name="RenameTask" component={RenameTaskScreen} options={{ title: "Rename task", presentation: "modal" }} />
           <Stack.Screen name="Browser" component={BrowserRouteScreen} options={BROWSER_SCREEN_OPTIONS} />
           <Stack.Screen
             name="File"
@@ -336,10 +377,10 @@ export function RootStack() {
           />
           <Stack.Screen name="Credentials" component={CredentialsScreen} options={{ title: "What your assistant thinks with" }} />
           <Stack.Screen name="EmberModel" component={EmberModelScreen} options={{ title: "Assistant's model" }} />
-          <Stack.Screen name="Agents" component={AgentsScreen} options={{ title: "Teammates", headerShown: false }} />
+          <Stack.Screen name="Agents" component={AgentsRouteScreen} options={{ title: "Teammates", headerShown: false }} />
           <Stack.Screen
             name="AgentDetail"
-            component={AgentDetailScreen}
+            component={AgentDetailRouteScreen}
             options={({ route }) => ({
               title: route.params.name ?? route.params.id,
               presentation: "formSheet",
@@ -371,7 +412,6 @@ export function RootStack() {
             component={EditProviderScreen}
             options={({ route }) => ({ title: `Edit ${route.params.label ?? route.params.id}`, presentation: "modal" })}
           />
-          <Stack.Screen name="Focus" component={FocusRouteScreen} options={{ title: "Focus" }} />
           <Stack.Screen
             name="ExtensionRoute"
             component={ExtensionRouteScreen}

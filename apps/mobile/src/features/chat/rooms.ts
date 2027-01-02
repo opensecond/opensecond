@@ -1,7 +1,7 @@
 import type { AgentRow, Approval, Goal, RoomRow, WorkRow } from "@/api";
 import type { SheetAction } from "@/ui";
 import { agentsByRoom, visible, waitsOnYou } from "@/features/approvals/model";
-import { rowWhen } from "@/features/needsYou/model";
+import { parseDay } from "@/format/time";
 import type { GoalPalette } from "@/theme";
 import type { AgentsPlace } from "@/state/prefs";
 import { plainText } from "@/ui/markdownParse";
@@ -78,8 +78,11 @@ export function roomNeeds(
   const add = (id: number | undefined) => {
     if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) + 1);
   };
+  const laterCutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 31).getTime();
   for (const row of rows) {
-    if (rowWhen(row, now) === "later") continue;
+    if (row.paused) continue;
+    const decideBy = parseDay(row.decideBy);
+    if (decideBy && decideBy.getTime() >= laterCutoff) continue;
     add((row.pid != null ? home.get(row.pid) : undefined) ?? main);
   }
   const agentRoom = new Map(

@@ -4,8 +4,8 @@
 //! `CoreToolScope::{AgentBase, AgentOptInRoom, AgentOptInTask, AgentTask}`. The agent is always
 //! the one whose room's token called: never an argument.
 
+use opensecond_core::RoomId;
 use opensecond_core::agents::Agent;
-use opensecond_core::task::TaskId;
 
 use super::{ToolContext, ToolError};
 
@@ -28,32 +28,33 @@ pub(crate) async fn calling_agent(ctx: &ToolContext) -> Result<Agent, ToolError>
         .ok_or_else(|| ToolError::refused(format!("agent '{}' not found", identity.actor_agent_id)))
 }
 
-/// Fails unless task `id` is assigned to `agent` via `thread_work.assignee_agent_id`
-/// (human/main tasks belong to `AgentId::MAIN`).
-pub(crate) async fn own_task(
+/// Fails unless bounded thread `room_id` is assigned to `agent` via `room_threads` or its parent
+/// DM room (human/main threads belong to `AgentId::MAIN`).
+pub(crate) async fn own_thread(
     ctx: &ToolContext,
     agent: &Agent,
-    id: TaskId,
+    room_id: RoomId,
 ) -> Result<(), ToolError> {
-    let owner = match ctx
-        .app
-        .tasks()
-        .store()
-        .assignee_of_task(id)
-        .await
-        .map_err(ToolError::failed)?
+    let owner = match crate::services::agents::scope::room_owner(
+        ctx.app.rooms().store(),
+        ctx.app.agents().store(),
+        room_id,
+    )
+    .await
+    .map_err(ToolError::failed)?
     {
-        Some((_, opensecond_core::task::ThreadAssignee::Agent(a))) => a,
-        Some((_, opensecond_core::task::ThreadAssignee::Human)) | None => {
-            opensecond_core::agents::AgentId::MAIN
+        crate::services::agents::scope::TaskOwner::Agent(owner) => Some(owner.id),
+        crate::services::agents::scope::TaskOwner::Owner => {
+            Some(opensecond_core::agents::AgentId::MAIN)
         }
+        crate::services::agents::scope::TaskOwner::Orphaned => None,
     };
-    if owner == agent.id {
+    if owner.as_ref() == Some(&agent.id) {
         Ok(())
     } else {
         Err(ToolError::refused(format!(
-            "{} isn't one of your tasks.",
-            id.key()
+            "thread-{} isn't assigned to you.",
+            room_id.get()
         )))
     }
 }
@@ -67,46 +68,17 @@ mod tests {
     use crate::mcp::tools::{AnyTool, ToolSet};
     use crate::plugins::ToolRegistry;
 
-    const EXPECTED_BASE: [&str; 19] = [
+    const EXPECTED_BASE: [&str; 7] = [
         "approval_request",
         "approval_status",
         "approval_withdraw",
         "approval_use",
-        "agent_reply",
-        "agent_thread",
-        "facts",
-        "fact_set",
-        "fact_drop",
-        "agent_dm",
-        "agent_send",
         "room_send",
         "thread_ask",
         "thread_assign",
-        "thread_link_pr",
-        "thread_add_check",
-        "thread_link_relation",
-        "thread_assign_helper",
-        "thread_delegate",
     ];
 
-    const EXPECTED_OPT_IN_ROOM: [&str; 8] = [
-        "wake_me_at",
-        "list_checkins",
-        "cancel_checkin",
-        "watch",
-        "watch_note",
-        "list_watches",
-        "stop_watch",
-        "send_file",
-    ];
-
-    const EXPECTED_OPT_IN_TASK: [&str; 5] = [
-        "tasks",
-        "task_create",
-        "task_send",
-        "task_stop",
-        "task_cancel",
-    ];
+    const EXPECTED_OPT_IN_ROOM: [&str; 1] = ["send_file"];
 
     fn agent() -> Agent {
         Agent {
@@ -142,8 +114,7 @@ mod tests {
         let set = registry.agent_tools(
             &agent(),
             &[
-                server("tasks"),
-                server("wake_me_at"),
+                server("send_file"),
                 server("slack_send"),
                 server("messages_read"),
                 server("recall"),
@@ -155,7 +126,7 @@ mod tests {
             ],
         );
         let mut want = EXPECTED_BASE.to_vec();
-        want.extend(["tasks", "wake_me_at"]);
+        want.push("send_file");
         want.sort_unstable();
         assert_eq!(sorted_names(&set), want);
     }
@@ -174,14 +145,10 @@ mod tests {
         let registry = ToolRegistry::new();
         let listed: Vec<AgentTool> = EXPECTED_OPT_IN_ROOM
             .iter()
-            .chain(EXPECTED_OPT_IN_TASK.iter())
             .map(|name| server(name))
             .collect();
         let set = registry.agent_tools(&agent(), &listed);
-        for name in EXPECTED_OPT_IN_ROOM
-            .iter()
-            .chain(EXPECTED_OPT_IN_TASK.iter())
-        {
+        for name in &EXPECTED_OPT_IN_ROOM {
             assert!(set.get(name).is_some(), "{name}");
             assert!(!acts_as_owner(name), "{name}");
         }
@@ -197,14 +164,10 @@ mod tests {
                 "thread_reply",
                 "thread_ask",
                 "thread_update",
-                "plan_set",
-                "plan_step",
-                "plan_read",
                 "approval_request",
                 "approval_status",
                 "approval_withdraw",
                 "approval_use",
-                "facts",
             ])
         );
         for name in [

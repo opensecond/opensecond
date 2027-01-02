@@ -1,16 +1,23 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { ChatMsg, GroupMemberMutationResponse, MentionCandidatesResponse } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { Composer } from "./Composer.tsx";
 import { buildRows } from "./eventRows.ts";
 import { GroupEventPill } from "./GroupEventPill.tsx";
 
+beforeEach(async () => {
+  await enableAgentsPluginForTest();
+});
+
 afterEach(() => {
   cleanup();
+  resetDesktopKernelForTests();
 });
 
 describe("Desktop W13.4 GroupEvent pills and live @mention-to-add", () => {

@@ -60,7 +60,7 @@ pub(crate) struct Model {
     /// structured thread history lines; `None` for regular chat messages.
     pub(crate) event_kind: Option<String>,
     /// Optional work-event author role (`person`, `assistant`, `worker`); non-null marks lines
-    /// surfaced by `TaskStore::history`.
+    /// surfaced by bounded thread history.
     pub(crate) event_who: Option<String>,
     /// For an answer to an ask, the `messages.id` of the ask it answered.
     pub(crate) event_answers: Option<i64>,
@@ -78,6 +78,8 @@ pub(crate) struct Model {
     pub(crate) run_id: Option<i64>,
     /// Optional client-supplied idempotency key for optimistic outbox reconciliation.
     pub(crate) client_id: Option<String>,
+    /// Optional JSON-serialized `Vec<MemoryAttribution>` provenance for this message.
+    pub(crate) recalled_from_json: Option<String>,
     /// The room.
     #[sea_orm(belongs_to, from = "room_id", to = "id")]
     pub(crate) room: HasOne<super::room::Entity>,

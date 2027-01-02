@@ -1,11 +1,52 @@
+import { createClientKernel } from "@opensecond/client-kernel";
 import { describe, expect, it } from "vitest";
-import { opensecondLink, isSsoCallbackUrl, SSO_REDIRECT_URL } from "./opensecondLink";
+import { opensecondLink, isSsoCallbackUrl, resolveExtensionAliasRoute, SSO_REDIRECT_URL } from "./opensecondLink";
 
 describe("opensecondLink", () => {
-  it("reads the app's own links", () => {
+  it("reads the app's own links and delegates tasks extension aliases to ExtensionRoute", () => {
     expect(opensecondLink("opensecond://thread/77")).toEqual({ screen: "Thread", room: 77 });
-    expect(opensecondLink("opensecond://task/3744")).toEqual({ screen: "Task", id: 3744 });
-    expect(opensecondLink("opensecond://project/4")).toEqual({ screen: "Project", id: 4 });
+    expect(opensecondLink("opensecond://task/3744")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.detail",
+      title: "Task",
+      params: { id: "3744" },
+    });
+    expect(opensecondLink("opensecond://project/4")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.project_detail",
+      title: "Project",
+      params: { id: "4" },
+    });
+    expect(opensecondLink("opensecond://waiting")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.needs_you",
+      title: "Waiting",
+    });
+    expect(opensecondLink("opensecond://tasks")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.list",
+      title: "Tasks",
+    });
+    expect(opensecondLink("opensecond://issues")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.issues_board",
+      title: "Issues",
+    });
+    expect(opensecondLink("opensecond://projects")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.projects",
+      title: "Projects",
+    });
+    expect(opensecondLink("opensecond://goals")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.goals",
+      title: "Goals",
+    });
+    expect(opensecondLink("opensecond://report")).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "tasks.weekly_report",
+      title: "Weekly report",
+    });
     expect(opensecondLink("opensecond://session/r-ab%3A1")).toEqual({ screen: "Session", id: "r-ab:1" });
     expect(opensecondLink("opensecond://browser")).toEqual({ screen: "Browser" });
     expect(opensecondLink("opensecond://approvals")).toEqual({ screen: "Approvals" });
@@ -19,7 +60,6 @@ describe("opensecondLink", () => {
     expect(opensecondLink("https://github.com/x")).toBeNull();
     expect(opensecondLink("other://task/1")).toBeNull();
     expect(opensecondLink("opensecond://task/")).toBeNull();
-    expect(opensecondLink("opensecond://task/abc")).toBeNull();
     expect(opensecondLink("opensecond://party")).toBeNull();
     expect(opensecondLink("opensecond://party/7")).toBeNull();
     expect(opensecondLink("opensecond://approval")).toBeNull();
@@ -43,5 +83,48 @@ describe("opensecondLink", () => {
     expect(isSsoCallbackUrl("opensecond://pair?code=1234")).toBe(false);
     expect(isSsoCallbackUrl("opensecond://task/1")).toBe(false);
     expect(isSsoCallbackUrl("https://opensecond.ai/pair#id=a&code=b")).toBe(false);
+  });
+
+  it("delegates unmatched app links to registered extension route aliases via ExtensionRoute", () => {
+    const kernel = createClientKernel({ platform: "mobile" });
+    kernel.registerPlugin({
+      manifest: {
+        id: "tracker",
+        name: "Tracker",
+        version: "0.1.0",
+        description: "Test route alias plugin",
+        platforms: ["mobile"],
+        capabilities: ["routes"],
+        routes: [
+          { routeId: "TrackerOverview", title: "Tracker", aliases: ["tracker"] },
+          { routeId: "TrackerItem", title: "Tracker Item", aliases: ["tracker/:itemId"] },
+        ],
+      },
+    });
+
+    expect(opensecondLink("opensecond://tracker", kernel)).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "TrackerOverview",
+      title: "Tracker",
+    });
+    expect(opensecondLink("opensecond://tracker/item-42?ref=push", kernel)).toEqual({
+      screen: "ExtensionRoute",
+      routeId: "TrackerItem",
+      title: "Tracker Item",
+      params: { itemId: "item-42" },
+    });
+    expect(resolveExtensionAliasRoute("/tracker/abc%20123", kernel)).toEqual({
+      routeId: "TrackerItem",
+      title: "Tracker Item",
+      params: { itemId: "abc 123" },
+    });
+    // Built-in routes, SSO callbacks, and pairing links stay unaffected.
+    expect(opensecondLink("opensecond://thread/77", kernel)).toEqual({ screen: "Thread", room: 77 });
+    expect(opensecondLink("opensecond://sso-callback?code=1", kernel)).toBeNull();
+    expect(opensecondLink("opensecond://pair?code=1234", kernel)).toBeNull();
+
+    // Disabling the plugin stops alias resolution cleanly.
+    kernel.disablePlugin("tracker");
+    expect(opensecondLink("opensecond://tracker/item-42", kernel)).toBeNull();
   });
 });

@@ -1278,49 +1278,11 @@ mod tests {
             )
             .await
             .unwrap();
-        let room = opensecond_core::RoomId::MAIN;
-        let task = db
-            .tasks()
-            .create(
-                crate::NewTask {
-                    title: "Archived run check".to_owned(),
-                    body: None,
-                    owner: Some(opensecond_core::task::Owner::Person),
-                    goal: None,
-                    project: None,
-                    priority: None,
-                    due: None,
-                    today: false,
-                    parked_until: None,
-                    pid: None,
-                    hard: false,
-                    size: None,
-                    parent: None,
-                    progress: None,
-                    total: None,
-                    unit: None,
-                    tracked: false,
-                    area: None,
-                    finding: false,
-                    landed: None,
-                    fixed_by: None,
-                    requested: None,
-                    room: Some(room),
-                    requested_by: None,
-                    verified_requester: None,
-                    thread: None,
-                    space: None,
-                },
-                opensecond_core::task::Who::Person,
-                jiff::Timestamp::UNIX_EPOCH,
-            )
-            .await
-            .unwrap();
         let run = db
             .runs()
             .open(
                 opensecond_core::task::live::NewRun {
-                    task: task.id,
+                    task: opensecond_core::task::TaskId::new(1),
                     machine: "local".to_owned(),
                     thread: "worker-1".to_owned(),
                     kind: opensecond_core::task::live::RunKind::Worker,

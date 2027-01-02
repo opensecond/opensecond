@@ -1,16 +1,17 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
-import type { ThinkingPhase } from "@opensecond/bot-icons/motion";
 import { inBackground } from "@/log";
+import { usePluginEnabled } from "@/plugins/contributions";
+import { LazyAgentsLivingHairBot } from "@/plugins/agents/mentionsBridge";
 import { isTurnTyping, type TurnOutcome } from "@/state/live";
 import { useTheme } from "@/theme";
 import { Icon, Text, castRoleFor } from "@/ui";
-import { AgentEmblem } from "./AgentMarks";
-import { LivingHairBot } from "./LivingHairBot";
 import { StreamingBubble } from "./StreamingBubble";
 import { ThinkingSheet } from "./ThinkingSheet";
+import type { CoreThinkingPhase } from "./turnHelpers";
+import { CoreThinkingIndicator, CoreTurnBadge } from "./turnMarks";
 import { TYPING_DEBOUNCE_MS, stackedFaces, type WorkingTurn } from "./workingTurns";
 
 export const SETTLE_HAPPY_MS = 480;
@@ -67,10 +68,10 @@ export function LiveTurns({
 }
 
 /**
- * W12.6 inline waiting row:
- * - Official `@opensecond/bot-icons` Hair Bot character(s) on an expanded headroom viewBox (max 3 + `+N`).
- * - Character-specific thinking moves, shrinking into J-swap plain typing dots when composing, then popping back with happy `^ ^` eyes.
- * - Tapping the character opens the Liquid Glass `Thinking` sheet showing ONLY server `thinkingSteps`.
+ * Inline waiting row:
+ * - Renders a lightweight neutral Core thinking indicator when the optional `agents` extension is disabled.
+ * - Delegates to the `agents` extension's animated character when enabled.
+ * - Tapping opens the Liquid Glass `Thinking` sheet showing ONLY server `thinkingSteps`.
  */
 export function WorkingGroup({
   turns,
@@ -84,6 +85,7 @@ export function WorkingGroup({
   paused?: boolean;
 }) {
   const { scheme } = useTheme();
+  const agentsEnabled = usePluginEnabled("agents");
   const reduced = useReducedMotion();
   const dark = scheme === "dark";
   const [peekOpen, setPeekOpen] = useState(defaultPeekOpen);
@@ -186,20 +188,31 @@ export function WorkingGroup({
         >
           {shown.map((t, i) => {
             const role = castRoleFor({ id: t.agent.id, name: t.agent.name, lead: t.agent.id === "main" });
-            const botPhase: ThinkingPhase = settling ? "done" : isTurnTyping({ text: t.text }, t.typingState) ? "typing" : "thinking";
-            return (
-              <LivingHairBot
+            const botPhase: CoreThinkingPhase = settling ? "done" : isTurnTyping({ text: t.text }, t.typingState) ? "typing" : "thinking";
+            const fallback = (
+              <CoreThinkingIndicator
                 key={t.agent.id}
-                role={role}
                 name={t.agent.name}
-                size={botSize}
-                orbSize={orbSize}
-                index={i}
                 phase={botPhase}
                 paused={paused || peekOpen}
-                showAura={false}
                 testID={`waiting-bot-${t.agent.id}`}
               />
+            );
+            if (!agentsEnabled) return fallback;
+            return (
+              <Suspense key={t.agent.id} fallback={fallback}>
+                <LazyAgentsLivingHairBot
+                  role={role}
+                  name={t.agent.name}
+                  size={botSize}
+                  orbSize={orbSize}
+                  index={i}
+                  phase={botPhase}
+                  paused={paused || peekOpen}
+                  showAura={false}
+                  testID={`waiting-bot-${t.agent.id}`}
+                />
+              </Suspense>
             );
           })}
           {overflow > 0 ? (
@@ -273,7 +286,7 @@ export function TurnOutcomeRow({ outcome, onRetry, onDismiss }: { outcome: TurnO
         },
       ]}
     >
-      <AgentEmblem id={outcome.agentId ?? "main"} name={who} size={22} />
+      <CoreTurnBadge id={outcome.agentId ?? "main"} name={who} size={22} />
       <View style={styles.errorText}>
         <Text variant="footnote" weight="600">
           {`${who} couldn't finish`}

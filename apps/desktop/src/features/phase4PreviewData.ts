@@ -9,7 +9,6 @@ import type {
   ChatFile,
   ChromePairing,
   ChromeProfile,
-  DarkRoom,
   EnvironmentsPage,
   FactsPage,
   JobsPage,
@@ -689,21 +688,6 @@ export const PREVIEW_NOTES: readonly Note[] = [
     updated: localTimeIso(0, 12, 0),
   },
 ];
-
-export const PREVIEW_DARK_ROOM: DarkRoom = {
-  model: "DeepSeek V4.1 Flash",
-  where: "DeepSeek V4.1 Flash · Isolated Room",
-  busy: false,
-  chat: [
-    { id: 1, role: "user", text: "Compare SQLite WAL vs snapshots.", at: localTimeIso(0, 8, 12) },
-    {
-      id: 2,
-      role: "assistant",
-      text: "WAL enables concurrent reads; `VACUUM INTO` takes point-in-time snapshots.",
-      at: localTimeIso(0, 8, 12),
-    },
-  ],
-};
 
 export const PREVIEW_BROWSER: BrowserInfo = {
   connected: true,

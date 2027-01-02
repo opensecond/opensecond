@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type {
-  AgentInfoResponse,
-  GroupInfoResponse,
-  GroupMemberMutationResponse,
-  MentionCandidatesResponse,
-  RoomPatchResponse,
-} from "@/api";
+import type { GroupInfoResponse, GroupMemberMutationResponse, MentionCandidatesResponse, RoomPatchResponse } from "@/api";
 import { fakeApi, json } from "@/test/fakes";
 
 const GROUP_INFO: GroupInfoResponse = {
@@ -92,53 +86,5 @@ describe("W13 Group Info & Agent Info API endpoints", () => {
     const mentionCalls = server.to("/api/rooms/12/mention-candidates");
     expect(mentionCalls[0]?.url.searchParams.get("q")).toBe("da");
     expect(mentionCalls[1]?.url.searchParams.has("q")).toBe(false);
-  });
-
-  it("calls all agent info and add-to-group endpoints verbatim", async () => {
-    const { server, api } = fakeApi();
-    const info: AgentInfoResponse = {
-      id: "theo",
-      name: "Theo",
-      role: "Architect",
-      instructions: "Keep specs sharp.",
-      active: true,
-      availabilityStatus: "active",
-      homeSpaceId: 2,
-      homeSpaceName: "Product",
-      principal: "owner",
-      principalKind: "internal_specialist",
-      notifications: "all",
-      counts: { threads: 12, media: 48, memory: 142, starred: 4 },
-      appsTools: { count: 5, items: [] },
-      approvalsLimits: {
-        summary: "Ask outward",
-        pendingApprovals: 0,
-        escalationPolicy: "one_hop",
-        maxConcurrentThreads: 4,
-        workerShell: false,
-        exemptionsCount: 0,
-      },
-      modelCompute: { label: "Auto" },
-      monthlyLimit: { brake: "ok", limitCents: 2500, periodMonth: "2026-12", reservedCents: 0, spentCents: 600, utilizationPct: 24 },
-      groupsInCommon: [],
-      availableGroups: [],
-    };
-    server.on("GET", "/api/agents/theo/info", () => json(200, info));
-    server.on("PATCH", "/api/agents/theo/info", () => json(200, info));
-    server.on("POST", "/api/agents/theo/groups", () => json(200, info));
-
-    expect(await api.agents.info("theo")).toEqual(info);
-    expect(await api.agents.updateInfo("theo", { role: "Staff Architect", monthlyLimitCents: null, notifications: "important" })).toEqual(
-      info,
-    );
-    expect(await api.agents.addToGroup("theo", { room: 12, mode: "listen", sharePastMessages: true })).toEqual(info);
-
-    expect(server.to("/api/agents/theo/info").map((r) => r.method)).toEqual(["GET", "PATCH"]);
-    expect(server.to("/api/agents/theo/info")[1]?.body).toEqual({
-      role: "Staff Architect",
-      monthlyLimitCents: null,
-      notifications: "important",
-    });
-    expect(server.to("/api/agents/theo/groups")[0]?.body).toEqual({ room: 12, mode: "listen", sharePastMessages: true });
   });
 });

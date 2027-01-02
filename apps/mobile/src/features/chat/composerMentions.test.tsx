@@ -4,8 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { castRoleFor, mentionTagColor } from "@/ui";
 import { Markdown } from "@/ui/Markdown";
 import { Composer } from "./Composer";
-import { MentionList } from "./MentionList";
-import { NBSP, prepareMentionTextForSend, tidyMentionText, type MentionCandidate } from "./mentions";
+import { NBSP, prepareMentionTextForSend, tidyMentionText, type MentionCandidate } from "@/plugins/agents/mentionsBridge";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
@@ -148,8 +147,8 @@ vi.mock("react-native-svg", () => {
 });
 
 vi.mock("@/ui", async () => {
-  const actual = await vi.importActual<typeof import("@/ui/AgentMentionChip")>("@/ui/AgentMentionChip");
-  const cast = await vi.importActual<typeof import("@/ui/cast")>("@/ui/cast");
+  const actual = await vi.importActual<typeof import("@/ui/MentionBadge")>("@/ui/MentionBadge");
+  const cast = await vi.importActual<typeof import("@/ui/coreCast")>("@/ui/coreCast");
   return {
     ...actual,
     ...cast,
@@ -290,16 +289,7 @@ describe("mobile inline mention tags", () => {
     expect(html).toContain(`\u2068@Product${NBSP}Designer\u2069`);
   });
 
-  it("omits @handle subtitle in MentionList when no role exists and uses updated human tag colors", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(MentionList, {
-        items: [{ id: "designer", name: "Product Designer", kind: "agent", here: true, handle: "Product-Designer", role: null }],
-        onPick: vi.fn(),
-      }),
-    );
-    expect(html).toContain("Product Designer");
-    expect(html).not.toContain("@Product-Designer");
-
+  it("uses updated human tag colors in Markdown mentions", () => {
     const humanHtml = renderToStaticMarkup(
       React.createElement(Markdown, {
         text: "cc @Maya",

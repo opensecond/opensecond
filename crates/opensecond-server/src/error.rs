@@ -37,7 +37,6 @@ use crate::services::nodes::NodeError;
 use crate::services::pairing::PairingError;
 use crate::services::state::StateError;
 use crate::services::talk::TalkError;
-use crate::services::task_threads::TaskThreadError;
 use crate::services::uploads::UploadError;
 use opensecond_plugin_hands::mac::MacError;
 
@@ -104,9 +103,6 @@ pub enum ApiError {
     /// (422), or not checked because it didn't answer (502); or it could not be kept (500).
     #[error(transparent)]
     Provider(#[from] ProviderError),
-    /// A task-thread action failed or was refused.
-    #[error(transparent)]
-    TaskThread(#[from] TaskThreadError),
     /// A node card, sideways link, or node read request failed or was refused.
     #[error(transparent)]
     Node(#[from] NodeError),
@@ -139,14 +135,12 @@ impl ApiError {
             | Self::Mac(_)
             | Self::Talk(TalkError::Blank)
             | Self::Provider(ProviderError::Malformed(_))
-            | Self::TaskThread(TaskThreadError::Refused(_))
             | Self::Node(NodeError::Refused(_))
             | Self::Pin(opensecond_db::PinError::EventNotPinnable) => StatusCode::BAD_REQUEST,
             Self::Provider(ProviderError::Refused(_)) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Provider(ProviderError::Unreachable { .. }) => StatusCode::BAD_GATEWAY,
             Self::Talk(TalkError::Busy) => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound
-            | Self::TaskThread(TaskThreadError::NotFound)
             | Self::Node(NodeError::NotFound)
             | Self::Pin(opensecond_db::PinError::NotFound) => StatusCode::NOT_FOUND,
             Self::Timeout
@@ -166,7 +160,6 @@ impl ApiError {
             | Self::Encode(_)
             | Self::Backup(_)
             | Self::Provider(_)
-            | Self::TaskThread(TaskThreadError::Database(_))
             | Self::Node(NodeError::Database(_))
             | Self::Pin(_)
             | Self::ExternalPlugin(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -230,7 +223,6 @@ impl ApiError {
                 "The server is restarting. Try again in a moment."
             }
             Self::NotFound
-            | Self::TaskThread(TaskThreadError::NotFound)
             | Self::Node(NodeError::NotFound)
             | Self::Pin(opensecond_db::PinError::NotFound)
             | Self::ExternalPlugin(ExternalPluginError::NotFound(_)) => "not found",
@@ -245,7 +237,6 @@ impl ApiError {
                 "A backup is being made already. Try again when it is done."
             }
             Self::Provider(ProviderError::Malformed(why) | ProviderError::Refused(why))
-            | Self::TaskThread(TaskThreadError::Refused(why))
             | Self::Node(NodeError::Refused(why)) => {
                 return why.clone().into();
             }
@@ -265,7 +256,6 @@ impl ApiError {
             | Self::Encode(_)
             | Self::Backup(_)
             | Self::Provider(_)
-            | Self::TaskThread(TaskThreadError::Database(_))
             | Self::Node(NodeError::Database(_))
             | Self::Pin(_) => FAULT,
         })

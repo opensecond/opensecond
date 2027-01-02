@@ -8,26 +8,59 @@ import {
   type MirrorStoreState,
   type OutboxHandler,
   type SyncEngine,
+  type SyncEngineApi,
   type SyncEngineDeps as CoreSyncEngineDeps,
   type SyncEngineDraftTarget,
   type SyncQueryBridge,
 } from "@opensecond/client-sync/syncEngine";
-import type { OpenSecondState } from "@/api";
+import { createTasksMirrorStore } from "@opensecond/ext-tasks/mirror";
+import type { Agent, AgentInfoResponse, AgentInfoUpdateRequest, OpenSecondHttp, OpenSecondState } from "@/api";
 import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
 import { mobilePerf } from "@/state/clientPerf";
 import { queryKeys } from "@/state/query";
+import { CREATE_TASK_OUTBOX_KIND, type CreateTaskMutationPayload } from "./outbox";
 import { drainPushPreHydration, type DrainPushPreHydrationResult, type PreHydrationStorageAdapter } from "./pushPreHydration";
 
 const SPACES_QUERY_KEY = ["spaces"] as const;
 
 export type { CachedRoomChat, LegacySnapshotAdapter, MirrorStoreState, SyncEngine, SyncEngineDraftTarget, SyncQueryBridge };
 
-export type SyncEngineDeps = Omit<CoreSyncEngineDeps<DrainPushPreHydrationResult>, "queryBridge" | "drainPushPreHydration"> & {
+export type MobileSyncEngineApi = Omit<SyncEngineApi, "agents"> & {
+  http?: OpenSecondHttp;
+  agents?: SyncEngineApi["agents"];
+};
+
+export type SyncEngineDeps = Omit<CoreSyncEngineDeps<DrainPushPreHydrationResult>, "queryBridge" | "drainPushPreHydration" | "api"> & {
+  api: MobileSyncEngineApi;
   queryClient: QueryClient;
   queryBridge?: SyncQueryBridge;
   pushPreHydrationStorage?: PreHydrationStorageAdapter;
   perf?: ClientPerfBuffer;
 };
+
+function createFallbackAgentsSyncApi(http?: OpenSecondHttp): SyncEngineApi["agents"] {
+  if (!http) {
+    return {
+      list: async () => [],
+      info: async () => {
+        throw new Error("Agent info transport unavailable");
+      },
+      updateInfo: async () => {
+        throw new Error("Agent info transport unavailable");
+      },
+    };
+  }
+  return {
+    list: async (signal?: AbortSignal) => {
+      const page = await http.get<{ agents?: Agent[] }>("/api/agents", undefined, { signal });
+      return page.agents ?? [];
+    },
+    info: (id: string, signal?: AbortSignal) =>
+      http.get<AgentInfoResponse>(`/api/agents/${encodeURIComponent(id)}/info`, undefined, { signal }),
+    updateInfo: (id: string, request: AgentInfoUpdateRequest) =>
+      http.patch<AgentInfoResponse>(`/api/agents/${encodeURIComponent(id)}/info`, request),
+  };
+}
 
 /** Adapts React Query's `QueryClient` to the framework-neutral `SyncQueryBridge` interface. */
 export function createReactQuerySyncBridge(queryClient: QueryClient): SyncQueryBridge {
@@ -57,10 +90,16 @@ export function createReactQuerySyncBridge(queryClient: QueryClient): SyncQueryB
     setGroupInfo: (roomId, info) => {
       queryClient.setQueryData(queryKeys.groupInfo(roomId), info);
     },
-    invalidateWorkItem: (threadId) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.allIssuesBoards }).catch(() => undefined);
-      queryClient.invalidateQueries({ queryKey: queryKeys.workItemDetail(threadId) }).catch(() => undefined);
-    },
+  };
+}
+
+/** Adapts task creation (`POST /api/settings` `taskCreate`) to the pluggable `OutboxHandler` contract for `"create_task"` mutations. */
+export function createCreateTaskOutboxHandler(sendTask: (title: string) => Promise<unknown>): OutboxHandler {
+  return async (_serverId, item) => {
+    const payload = JSON.parse(item.payloadJson) as CreateTaskMutationPayload;
+    const title = typeof payload?.title === "string" ? payload.title.trim() : "";
+    if (!title) return;
+    await sendTask(title);
   };
 }
 
@@ -97,8 +136,12 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
           report_ops: createOpsReportOutboxHandler(api.ops),
         };
   // Strip deprecated `api.ops` when `"report_ops"` is routed through `outboxHandlers`.
-  const { ops: legacyOps, ...apiWithoutOps } = api;
-  const coreApi = legacyOps && resolvedOutboxHandlers?.report_ops ? apiWithoutOps : api;
+  const { ops: legacyOps, agents: providedAgents, ...apiWithoutOps } = api;
+  const resolvedAgents = providedAgents ?? createFallbackAgentsSyncApi(api.http);
+  const coreApi: SyncEngineApi = {
+    ...(legacyOps && resolvedOutboxHandlers?.report_ops ? apiWithoutOps : { ...apiWithoutOps, ...(legacyOps ? { ops: legacyOps } : {}) }),
+    agents: resolvedAgents,
+  };
   const engine = createCoreSyncEngine<DrainPushPreHydrationResult>({
     ...rest,
     api: coreApi,
@@ -116,6 +159,15 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       : undefined,
   });
 
+  const tasksMirror = createTasksMirrorStore(deps.mirror);
+  const disposeCreateTaskHandler =
+    !resolvedOutboxHandlers?.[CREATE_TASK_OUTBOX_KIND] && api.settings
+      ? engine.registerOutboxHandler(
+          CREATE_TASK_OUTBOX_KIND,
+          createCreateTaskOutboxHandler((title) => api.settings!.apply({ taskCreate: title })),
+        )
+      : undefined;
+
   let hadHomeConnection = engine.mirrorStore.getState().homeFollowing;
   const unsubscribePerf = engine.mirrorStore.subscribe((now, before) => {
     if (now.serverId !== before.serverId) {
@@ -128,11 +180,48 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       }
       hadHomeConnection = true;
     }
+    if (now.threads !== before.threads) {
+      const prevById = new Map(before.threads.map((t) => [t.id, t]));
+      const nextById = new Map(now.threads.map((t) => [t.id, t]));
+      const changedIds = new Set<number>();
+      for (const [id, nextThread] of nextById) {
+        const prevThread = prevById.get(id);
+        if (!prevThread || prevThread.updatedAt !== nextThread.updatedAt || prevThread.detailFetchedAt !== nextThread.detailFetchedAt) {
+          changedIds.add(id);
+        }
+      }
+      for (const id of prevById.keys()) {
+        if (!nextById.has(id)) changedIds.add(id);
+      }
+      if (changedIds.size > 0) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.allIssuesBoards }).catch(() => undefined);
+        for (const threadId of changedIds) {
+          queryClient.invalidateQueries({ queryKey: queryKeys.workItemDetail(threadId) }).catch(() => undefined);
+        }
+      }
+    }
   });
 
   return {
     ...engine,
+    handleSseEntityEvent(serverId, event) {
+      engine.handleSseEntityEvent(serverId, event);
+      if (event.kind === "thread_updated") {
+        if (event.deleted) {
+          tasksMirror.deleteWorkItem(serverId, event.threadId);
+        }
+        queryClient.invalidateQueries({ queryKey: queryKeys.allIssuesBoards }).catch(() => undefined);
+        queryClient.invalidateQueries({ queryKey: queryKeys.workItemDetail(event.threadId) }).catch(() => undefined);
+      }
+    },
+    ingestThreadDetail(serverId, detail, etag) {
+      engine.ingestThreadDetail(serverId, detail, etag);
+      if (detail.workItemDetail) {
+        tasksMirror.saveWorkItemDetail(serverId, detail.workItemDetail, etag);
+      }
+    },
     dispose() {
+      disposeCreateTaskHandler?.();
       unsubscribePerf();
       engine.dispose();
     },

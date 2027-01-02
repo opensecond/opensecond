@@ -25,10 +25,12 @@
     "./outbox": "./src/outbox.ts",
     "./idlePrefetch": "./src/idlePrefetch.ts",
     "./syncEngine": "./src/syncEngine.ts",
-    "./workItemSelectors": "./src/workItemSelectors.ts",
-    "./workItemPresentation": "./src/workItemPresentation.ts",
-    "./needsViewModel": "./src/needsViewModel.ts",
-    "./threadViewModel": "./src/threadViewModel.ts"
+    "./threadViewModel": "./src/threadViewModel.ts",
+    "./unifiedList": "./src/unifiedList.ts",
+    "./modelPicker": "./src/modelPicker.ts",
+    "./chatMotions": "./src/chatMotions.ts",
+    "./mentionsAndActions": "./src/mentionsAndActions.ts",
+    "./scheduledAndGestures": "./src/scheduledAndGestures.ts"
   },
   "files": [
     "dist",
@@ -102,21 +104,29 @@
         "types": "./dist/syncEngine.d.ts",
         "import": "./dist/syncEngine.js"
       },
-      "./workItemSelectors": {
-        "types": "./dist/workItemSelectors.d.ts",
-        "import": "./dist/workItemSelectors.js"
-      },
-      "./workItemPresentation": {
-        "types": "./dist/workItemPresentation.d.ts",
-        "import": "./dist/workItemPresentation.js"
-      },
-      "./needsViewModel": {
-        "types": "./dist/needsViewModel.d.ts",
-        "import": "./dist/needsViewModel.js"
-      },
       "./threadViewModel": {
         "types": "./dist/threadViewModel.d.ts",
         "import": "./dist/threadViewModel.js"
+      },
+      "./unifiedList": {
+        "types": "./dist/unifiedList.d.ts",
+        "import": "./dist/unifiedList.js"
+      },
+      "./modelPicker": {
+        "types": "./dist/modelPicker.d.ts",
+        "import": "./dist/modelPicker.js"
+      },
+      "./chatMotions": {
+        "types": "./dist/chatMotions.d.ts",
+        "import": "./dist/chatMotions.js"
+      },
+      "./mentionsAndActions": {
+        "types": "./dist/mentionsAndActions.d.ts",
+        "import": "./dist/mentionsAndActions.js"
+      },
+      "./scheduledAndGestures": {
+        "types": "./dist/scheduledAndGestures.d.ts",
+        "import": "./dist/scheduledAndGestures.js"
       }
     }
   },

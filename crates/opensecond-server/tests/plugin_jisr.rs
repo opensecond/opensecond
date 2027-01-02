@@ -377,23 +377,17 @@ async fn all_ten_builtin_plugins_register_and_jisr_defaults_fail_open() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 26);
+    assert_eq!(page.plugins.len(), 22);
     for id in [
-        "focus",
-        "briefings",
         "memory",
         "health",
-        "dark",
-        "perceive",
         "jisr",
         "beliefs",
-        "wake",
         "compact",
         "ops",
         "onboarding",
         "calendar",
         "voice",
-        "routines",
         "notes",
         "family",
         "theme",
@@ -409,6 +403,8 @@ async fn all_ten_builtin_plugins_register_and_jisr_defaults_fail_open() {
         assert!(plugin.enabled, "{id} should be enabled");
         assert_eq!(plugin.health.status, PluginHealthStatus::Healthy, "{id}");
     }
+    let proactive = page.plugins.iter().find(|p| p.id == "proactive").unwrap();
+    assert!(!proactive.enabled, "proactive should default to disabled");
 
     let jisr = page
         .plugins

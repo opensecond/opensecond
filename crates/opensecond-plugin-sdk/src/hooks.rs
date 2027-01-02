@@ -231,6 +231,13 @@ pub struct WakePostedEvent {
     pub at: Timestamp,
 }
 
+/// Packed frames and optional memory attributions returned by
+/// [`BeforeTurnContextHook::before_turn_context_with_attributions`].
+pub type TurnContextOutput = (
+    Vec<ContextFrame>,
+    Vec<opensecond_api::chat::MemoryAttribution>,
+);
+
 /// Concurrent pre-turn context hook (`before_turn_context`).
 pub trait BeforeTurnContextHook: Send + Sync + fmt::Debug + 'static {
     /// Computes bounded `ContextFrame` entries for an upcoming turn.
@@ -238,6 +245,21 @@ pub trait BeforeTurnContextHook: Send + Sync + fmt::Debug + 'static {
         &'a self,
         input: &'a TurnContextInput,
     ) -> BoxFuture<'a, Result<Vec<ContextFrame>, PluginError>>;
+
+    /// Computes bounded `ContextFrame` entries alongside optional structured
+    /// [`opensecond_api::chat::MemoryAttribution`] provenance items.
+    ///
+    /// Existing plugins that implement only [`Self::before_turn_context`] inherit this default
+    /// implementation with zero breaking changes.
+    fn before_turn_context_with_attributions<'a>(
+        &'a self,
+        input: &'a TurnContextInput,
+    ) -> BoxFuture<'a, Result<TurnContextOutput, PluginError>> {
+        Box::pin(async move {
+            let frames = self.before_turn_context(input).await?;
+            Ok((frames, Vec::new()))
+        })
+    }
 }
 
 /// Asynchronous post-turn observer hook (`after_turn`).

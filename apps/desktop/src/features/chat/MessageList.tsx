@@ -1,5 +1,6 @@
+import { deriveDonePillState } from "@opensecond/client-sync/chatMotions";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import type { AnchorThread, ChatMsg, IncidentReportBlock, Live } from "@/api/types.ts";
 import type { DesktopOpsOutboxEntry } from "./opsOutbox.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
@@ -12,9 +13,6 @@ import type { ConnectionMode, FailedOutgoing, ReplyTarget } from "@/state/worksp
 import { EventBatch } from "./EventBatch.tsx";
 import { GroupEventPill } from "./GroupEventPill.tsx";
 import { buildRows, type Row } from "./eventRows.ts";
-import { isThreadUpdate } from "./threadUpdateDetect.ts";
-
-const LazyThreadUpdateFold = lazy(() => import("./ThreadUpdateRow.tsx").then((m) => ({ default: m.ThreadUpdateFold })));
 import { workedDurationMs } from "./agent/agentSurfaces.ts";
 import { LiveTurnView } from "./LiveTurnView.tsx";
 import { splitLiveTurns, type AttributedLive } from "./agent/workingGroup.ts";
@@ -82,15 +80,15 @@ export interface MessageListProps {
   onRetryOpsReport?: (messageId: number) => void;
   onReportAgainFromCard?: (block: IncidentReportBlock) => void;
   onTrackAsIssue?: (message: ChatMsg) => void;
+  onPullBackText?: (text: string) => void;
 }
 
 /** How close to the bottom a scroll back down must come to follow the conversation again. */
 const REPIN_PX = 28;
 
-/** 28px after the user's turns, 24px after the assistant's, tighter after event batches and thread updates. */
+/** 28px after the user's turns, 24px after the assistant's, tighter after event batches. */
 function rowGap(row: Row): string {
   if (row.kind === "events" || row.kind === "groupEvent") return "pb-2.5";
-  if (row.kind === "threadUpdateFold" || (row.kind === "message" && isThreadUpdate(row.msg))) return "pb-3";
   return "pb-[24px]";
 }
 
@@ -141,6 +139,7 @@ export function MessageList({
   onRetryOpsReport,
   onReportAgainFromCard,
   onTrackAsIssue,
+  onPullBackText,
 }: MessageListProps) {
   const store = useWorkspaceStoreApi();
   const scrollMemory = useMemo(() => getRoomScrollMemory(store), [store]);
@@ -163,6 +162,9 @@ export function MessageList({
   };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [unreadSinceScroll, setUnreadSinceScroll] = useState(0);
+  const [lastAssistantSettled, setLastAssistantSettled] = useState(false);
+  const [lastAssistantPreview, setLastAssistantPreview] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
   const [selectionQuote, setSelectionQuote] = useState<DomMessageSelection | null>(null);
   const [selectionComment, setSelectionComment] = useState("");
@@ -170,7 +172,7 @@ export function MessageList({
   const popoverEngagedRef = useRef(false);
   const commentInputRef = useRef<HTMLInputElement | null>(null);
 
-  const rows = useMemo(() => buildRows(messages, issues), [messages, issues]);
+  const rows = useMemo(() => buildRows(messages), [messages]);
   const workedById = useMemo(() => {
     const out = new Map<number, number>();
     messages.forEach((m, i) => {
@@ -179,6 +181,14 @@ export function MessageList({
     });
     return out;
   }, [messages]);
+  const lastNonMineId = useMemo(() => messages.reduce((max, m) => (!m.mine && !m.event && m.id > max ? m.id : max), -1), [messages]);
+  const handlePullBack = useCallback(
+    (msg: ChatMsg) => {
+      if (!onPullBackText) return;
+      import("./SendOptionsPopover.tsx").then((m) => m.pullBackRoomMessage(store, roomId, msg, onPullBackText)).catch(() => undefined);
+    },
+    [onPullBackText, roomId, store],
+  );
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -187,7 +197,6 @@ export function MessageList({
       const row = rows[idx];
       if (!row) return 116;
       if (row.kind === "events" || row.kind === "groupEvent") return 36;
-      if (row.kind === "threadUpdateFold") return 44;
       return 116;
     },
     initialRect: { width: 780, height: 640 },
@@ -284,18 +293,27 @@ export function MessageList({
     (pinned: boolean) => {
       pinnedRef.current = pinned;
       setAtBottom(pinned);
-      if (!pinned) cancelSnap();
+      if (pinned) {
+        setUnreadSinceScroll(0);
+        setLastAssistantSettled(false);
+        setLastAssistantPreview(null);
+      } else {
+        cancelSnap();
+      }
     },
     [cancelSnap],
   );
-  const pinToBottom = useCallback(() => {
-    cancelRestore();
-    setPinned(true);
-    snapToBottom();
-    if (scrollRef.current) {
-      scrollMemory.setScroll(roomId, { scrollTop: scrollRef.current.scrollTop, atBottom: true });
-    }
-  }, [cancelRestore, roomId, scrollMemory, setPinned, snapToBottom]);
+  const pinToBottom = useCallback(
+    (smooth = false) => {
+      cancelRestore();
+      setPinned(true);
+      snapToBottom(smooth);
+      if (scrollRef.current) {
+        scrollMemory.setScroll(roomId, { scrollTop: scrollRef.current.scrollTop, atBottom: true });
+      }
+    },
+    [cancelRestore, roomId, scrollMemory, setPinned, snapToBottom],
+  );
 
   // Restore saved scroll offset when returning to a scrolled-up room; otherwise pin to bottom.
   // Also snapshot the entering unread divider boundary and save/clear on room exit.
@@ -362,11 +380,17 @@ export function MessageList({
   }, [roomId, messages, scrollMemory]);
 
   useEffect(() => {
-    if (seenTailRef.current.roomId === roomId && lastMsg?.mine && lastMsg.id !== seenTailRef.current.id) {
-      pinToBottom();
-      scrollMemory.clearUnread(roomId);
-      pendingUnreadCountRef.current = 0;
-      setUnreadDivider(null);
+    if (seenTailRef.current.roomId === roomId && lastMsg && lastMsg.id !== seenTailRef.current.id) {
+      if (lastMsg.mine) {
+        pinToBottom();
+        scrollMemory.clearUnread(roomId);
+        pendingUnreadCountRef.current = 0;
+        setUnreadDivider(null);
+      } else if (!pinnedRef.current && !lastMsg.event) {
+        setUnreadSinceScroll((c) => c + 1);
+        const preview = lastMsg.text.replace(/\s+/g, " ").trim();
+        if (preview) setLastAssistantPreview(preview.slice(0, 120));
+      }
     }
     seenTailRef.current = { roomId, id: lastMsg?.id };
   }, [roomId, lastMsg, pinToBottom, scrollMemory]);
@@ -374,6 +398,14 @@ export function MessageList({
   const totalVirtualHeight = virtualizer.getTotalSize();
   const shownLive: readonly AttributedLive[] = liveTurns ?? (liveTurn ? [{ live: liveTurn, agent: null }] : []);
   const liveSplit = splitLiveTurns(shownLive, { streamLive: isDirectDm });
+  const prevShownLiveCountRef = useRef(shownLive.length);
+  useEffect(() => {
+    const hadLive = prevShownLiveCountRef.current > 0;
+    prevShownLiveCountRef.current = shownLive.length;
+    if (hadLive && shownLive.length === 0 && !pinnedRef.current && !lastOutcome) {
+      setLastAssistantSettled(true);
+    }
+  }, [lastOutcome, shownLive.length]);
   const [settlingHold, setSettlingHold] = useState(false);
   const prevWorkingLenRef = useRef(liveSplit.working.length);
   const prevHandedRef = useRef<number | null>(handedOffId);
@@ -546,10 +578,11 @@ export function MessageList({
         onRetryOpsReport={onRetryOpsReport}
         onReportAgainFromCard={onReportAgainFromCard}
         onTrackAsIssue={onTrackAsIssue}
+        onPullBack={onPullBackText && msg.mine && !msg.event && msg.id > 0 && msg.id > lastNonMineId ? handlePullBack : undefined}
       />
     );
-    return isNew ? (
-      <div className={msg.mine ? "eh-msg-send" : "eh-msg-settle"} data-testid={`msg-enter-${msg.id}`}>
+    return isNew || (msg.mine && msg.id < 0) ? (
+      <div className={msg.mine ? "eh-msg-send eh-send-wave" : "eh-msg-settle"} data-testid={`msg-enter-${msg.id}`}>
         {bubble}
       </div>
     ) : (
@@ -565,23 +598,6 @@ export function MessageList({
         : row.ids.includes(unreadDivider.firstUnreadMessageId));
     const label = showUnread && unreadDivider ? formatUnreadDividerLabel(unreadDivider.count) : "";
     const content = (() => {
-      if (row.kind === "threadUpdateFold") {
-        const foldHighlighted = highlightedId !== null && row.ids.includes(highlightedId);
-        return (
-          <Suspense fallback={null}>
-            <LazyThreadUpdateFold
-              id={String(row.ids[0] ?? row.key)}
-              msgs={row.msgs}
-              issues={issues}
-              roomId={roomId}
-              isDirectDm={isDirectDm}
-              isHighlighted={foldHighlighted}
-              highlightedMessageId={foldHighlighted ? highlightedId : null}
-              onOpenThread={onOpenThread}
-            />
-          </Suspense>
-        );
-      }
       if (row.kind === "groupEvent") {
         return (
           <GroupEventPill block={row.block} fallbackText={row.msg.text} id={row.msg.id} isHighlighted={highlightedId === row.msg.id} />
@@ -597,7 +613,7 @@ export function MessageList({
           />
         );
       }
-      return renderBubble(row.msg, row.isLatestAskForThread);
+      return renderBubble(row.msg);
     })();
     if (!showUnread) return content;
     return (
@@ -802,20 +818,31 @@ export function MessageList({
         </div>
       </div>
 
-      {/* Scroll-to-latest pill when scrolled up */}
-      {!atBottom && (
-        <div className="pointer-events-none absolute right-6 bottom-3 z-20 flex justify-end">
-          <Button
-            size="sm"
-            variant="secondary"
-            iconLeft={<Icon name="arrow-down" className="h-3.5 w-3.5" />}
-            onClick={pinToBottom}
-            className="pointer-events-auto shadow-[var(--eh-shadow-md)]"
-          >
-            Latest
-          </Button>
-        </div>
-      )}
+      {/* Scroll-to-latest / Done pill (#13) when scrolled up */}
+      {!atBottom &&
+        (() => {
+          const donePill = deriveDonePillState({
+            scrolledUp: true,
+            unreadSinceScroll,
+            lastAssistantSettled,
+            lastAssistantPreview,
+          });
+          return (
+            <div className="pointer-events-none absolute right-6 bottom-3 z-20 flex justify-end">
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid={donePill.visible ? "scrolled-up-done-pill" : undefined}
+                aria-label={donePill.visible ? `${donePill.label} · Latest` : "Latest"}
+                iconLeft={<Icon name="arrow-down" className="h-3.5 w-3.5" />}
+                onClick={() => pinToBottom(true)}
+                className="pointer-events-auto shadow-[var(--eh-shadow-md)]"
+              >
+                {donePill.visible ? donePill.label : "Latest"}
+              </Button>
+            </div>
+          );
+        })()}
     </div>
   );
 }

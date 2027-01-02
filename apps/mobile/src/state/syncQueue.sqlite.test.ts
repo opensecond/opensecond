@@ -14,7 +14,7 @@ import {
   type OpenSecondState,
 } from "@/api";
 import { emptyDiaryBook as emptyBook, noteOf, refusal, type DiaryBook as Book } from "@opensecond/ext-diary/model";
-import { createDiaryStore } from "@/features/diary/store";
+import { createDiaryStore, type DiaryPersistStorage } from "@opensecond/ext-diary/store";
 import { createMirrorDb } from "@/mirror";
 import { createNodeSqliteAdapter } from "@/mirror/nodeSqliteAdapter";
 import { fakeApi, json, type Sent } from "@/test/fakes";
@@ -23,7 +23,7 @@ import { runOptimisticApprovalDecision, runOptimisticMessagePin } from "./optimi
 import { queryKeys } from "./query";
 import { createSyncQueueStore, LOCAL_UNPAIRED_SERVER_ID, mobileQueueServerId, pendingSyncCount, SYNC_QUEUE_STORAGE_KEY } from "./syncQueue";
 
-function memoryStorage(initial: Record<string, string> = {}): StateStorage & { map: Map<string, string> } {
+function memoryStorage(initial: Record<string, string> = {}): StateStorage & DiaryPersistStorage & { map: Map<string, string> } {
   const map = new Map<string, string>(Object.entries(initial));
   return {
     map,

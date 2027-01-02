@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 
 use opensecond_core::Clock;
-use opensecond_db::{MessageStore, MessageTraceStore, PinnedMessageStore};
+use opensecond_db::{EventStore, MessageStore, MessageTraceStore, PinnedMessageStore};
 use opensecond_identity::Scheme;
 use tokio_util::sync::CancellationToken;
 
@@ -34,33 +34,25 @@ use crate::services::jobs::JobService;
 use crate::services::live::LiveHub;
 use crate::services::machines::MachineService;
 use crate::services::nodes::NodeService;
-use crate::services::notes::NoteService;
 use crate::services::pairing::PairingService;
-use crate::services::plan::PlanService;
 use crate::services::pools::PoolService;
 use crate::services::presence::Presence;
 use crate::services::push::PushService;
 use crate::services::push::live_activity::LiveActivityService;
-use crate::services::report::ReportLog;
 use crate::services::rooms::RoomsService;
 use crate::services::runner_dispatch::RunnerTaskDispatcher;
 use crate::services::runner_links::RunnerLinks;
 use crate::services::runner_pairing::RunnerPairingService;
 use crate::services::runners::RunnerService;
-use crate::services::scheduled::ScheduledService;
 use crate::services::secret_links::SecretLinkService;
 use crate::services::settings_build::BuildService;
 use crate::services::setup::SetupService;
 use crate::services::state::StateService;
 use crate::services::switches::SwitchService;
 use crate::services::talk::TalkService;
-use crate::services::task_threads::TaskThreadService;
-use crate::services::tasks::TaskService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::TransferService;
 use crate::services::uploads::UploadService;
-use crate::services::wake::WakeService;
-use crate::services::workers_view::{AssistantTasks, WorkerSessions};
 
 #[derive(Debug)]
 pub(crate) struct KernelCore {
@@ -83,7 +75,6 @@ pub(crate) struct AuthKernel {
     pub(super) auth: AuthService,
     pub(super) pairing: PairingService,
     pub(super) auth_mode: AuthMode,
-    pub(super) report_log: ReportLog,
     pub(super) secret_links: SecretLinkService,
     pub(super) machine: Option<Arc<Machine>>,
     pub(super) pairing_routes: Vec<String>,
@@ -100,6 +91,7 @@ pub(crate) struct ChatKernel {
     pub(super) rooms: RoomsService,
     pub(super) history: HistoryService,
     pub(super) messages: MessageStore,
+    pub(super) events: EventStore,
     pub(super) message_traces: MessageTraceStore,
     pub(super) pinned_messages: PinnedMessageStore,
     pub(super) uploads: UploadService,
@@ -117,17 +109,10 @@ pub(crate) struct ChatKernel {
 
 #[derive(Debug)]
 pub(crate) struct ThreadWorkKernel {
-    pub(super) tasks: TaskService,
-    pub(super) work_items: opensecond_db::WorkItemStore,
     pub(super) release_builds: opensecond_db::ReleaseBuildStore,
-    pub(super) task_threads: TaskThreadService,
-    pub(super) proposals: crate::services::proposals::ProposalService,
     pub(super) nodes: NodeService,
     pub(super) threads: ThreadService,
-    pub(super) plan: PlanService,
-    pub(super) scheduled: ScheduledService,
     pub(super) delegation: crate::services::delegation::DelegationService,
-    pub(super) wake: WakeService,
     pub(super) context: ContextService,
     /// Tasks carry plans.
     pub(super) task_plans: bool,
@@ -160,8 +145,6 @@ pub(crate) struct ExecutionKernel {
     pub(super) execution_gate: ExecutionGateService,
     pub(super) budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
     pub(super) runner_dispatch: RunnerTaskDispatcher,
-    pub(super) worker_sessions: Arc<dyn WorkerSessions>,
-    pub(super) assistant_tasks: Arc<dyn AssistantTasks>,
     pub(super) runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
 }
 
@@ -194,7 +177,7 @@ pub(crate) struct Inner {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct KernelMemoryExportNotes(pub(super) NoteService);
+pub(super) struct KernelMemoryExportNotes(pub(super) Option<opensecond_plugin_notes::NotesPlugin>);
 
 impl opensecond_plugin_memory::MemoryExportNotesReader for KernelMemoryExportNotes {
     fn list_notes_json(
@@ -204,17 +187,23 @@ impl opensecond_plugin_memory::MemoryExportNotesReader for KernelMemoryExportNot
         Result<Vec<serde_json::Value>, opensecond_plugin_memory::MemoryStorageError>,
     > {
         Box::pin(async move {
-            let notes = self
+            let Some(service) = self
                 .0
+                .as_ref()
+                .and_then(opensecond_plugin_notes::NotesPlugin::service)
+            else {
+                return Ok(Vec::new());
+            };
+            let notes = service
                 .list(None, None)
                 .await
                 .map_err(|err| opensecond_plugin_memory::MemoryStorageError(err.to_string()))?;
             notes
                 .into_iter()
                 .map(|note| {
-                    serde_json::to_value(crate::services::notes::note_to_api(note)).map_err(|err| {
-                        opensecond_plugin_memory::MemoryStorageError(err.to_string())
-                    })
+                    serde_json::to_value(opensecond_plugin_notes::note_to_api(note)).map_err(
+                        |err| opensecond_plugin_memory::MemoryStorageError(err.to_string()),
+                    )
                 })
                 .collect()
         })

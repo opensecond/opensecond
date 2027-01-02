@@ -1,6 +1,6 @@
 import { View } from "react-native";
 import { useTheme, type CastRole } from "@/theme";
-import { TeammateAvatar } from "./TeammateAvatar";
+import { TeammateAvatar } from "./AvatarBadge";
 
 const names: Readonly<Record<CastRole, string>> = {
   lead: "Your lead",

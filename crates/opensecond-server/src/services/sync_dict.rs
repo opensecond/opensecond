@@ -138,6 +138,21 @@ mod tests {
             group_brief_updated_by: Some("owner".to_owned()),
             lead_agent_id: Some(ConfiguredAgentId::new("coordinator")),
             can_report: true,
+            assigned_agent_id: None,
+            provider_driver: None,
+            project_name: None,
+            device_name: None,
+            device_online: None,
+            device_last_seen: None,
+            device_is_cloud: false,
+            branch: None,
+            worktree: false,
+            diff_added: None,
+            diff_removed: None,
+            diff_files: None,
+            pr_number: None,
+            pr_state: None,
+            settled: false,
         }
     }
 
@@ -162,6 +177,7 @@ mod tests {
                 suggested_replies: Vec::new(),
                 author_agent_id: Some(ConfiguredAgentId::new("coordinator")),
                 blocks: Vec::new(),
+                recalled_from: Vec::new(),
                 queued: false,
             },
             client_id: client_id.map(str::to_owned),
@@ -193,6 +209,9 @@ mod tests {
             budget_spent_cents: 0,
             budget: None,
             work_summary: None,
+            avatar: None,
+            accent: None,
+            last_active_at: None,
         }
     }
 
@@ -391,6 +410,9 @@ mod tests {
                 capabilities: vec!["tool:search".to_owned(), "mcp:calendar".to_owned()],
                 pending_approvals: 0,
                 notification_mode: Some(NotificationMode::All),
+                avatar: None,
+                accent: None,
+                last_active_at: None,
             }],
             group_summaries: vec![SyncGroupSummary {
                 room_id: RoomId::new(1),
@@ -526,6 +548,9 @@ mod tests {
                     capabilities: vec!["tool:read".to_owned(), "tool:write".to_owned()],
                     pending_approvals: 0,
                     notification_mode: Some(NotificationMode::All),
+                    avatar: None,
+                    accent: None,
+                    last_active_at: None,
                 },
                 SyncAgentSummary {
                     agent_id: ConfiguredAgentId::new("analyst"),
@@ -539,6 +564,9 @@ mod tests {
                     capabilities: vec!["tool:search".to_owned()],
                     pending_approvals: 1,
                     notification_mode: Some(NotificationMode::Important),
+                    avatar: None,
+                    accent: None,
+                    last_active_at: None,
                 },
             ],
             group_summaries: large_groups,

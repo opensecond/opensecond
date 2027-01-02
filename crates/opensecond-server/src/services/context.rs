@@ -55,6 +55,12 @@ impl ContextService {
         Self { settings, clock }
     }
 
+    /// Underlying setting store for Core watch/loop/concern persistence.
+    #[must_use]
+    pub(crate) const fn settings(&self) -> &SettingStore {
+        &self.settings
+    }
+
     /// The awareness as stored (empty when none was ever kept).
     ///
     /// # Errors
@@ -110,12 +116,18 @@ impl ContextService {
                 Value::Object(open)
             })
             .collect();
+        let routines_val = self
+            .settings
+            .get(&ROUTINES)
+            .await?
+            .unwrap_or_else(|| json!([]));
+        let quiet_val = self.settings.get(&QUIET).await?;
         Ok(json!({
             "loops": loops,
             "notes": awareness.notes,
             "at": awareness.at,
-            "routines": self.settings.get(&ROUTINES).await?.unwrap_or_else(|| json!([])),
-            "quiet": self.settings.get(&QUIET).await?,
+            "routines": routines_val,
+            "quiet": quiet_val,
         }))
     }
 }

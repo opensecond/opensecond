@@ -1,9 +1,15 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { parseDeepLink } from "@/app/routes.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { PluginRouteView } from "@/plugins/PluginRouteView.tsx";
 import { DesktopBrowserPage as BrowserPage } from "@/plugins/browser/DesktopBrowserPage.tsx";
+import { BROWSER_PAGE_ROUTE_ID, BROWSER_PLUGIN_ID, isBrowserPluginEnabled } from "@/plugins/browser/index.ts";
+import { CALENDAR_PAGE_ROUTE_ID, CALENDAR_PLUGIN_ID, isCalendarPluginEnabled } from "@/plugins/calendar/index.ts";
 import { DesktopDiaryPage as DiaryPage } from "@/plugins/diary/DesktopDiaryPage.tsx";
 import { DesktopQuickNoteModal as QuickNoteModal } from "@/plugins/diary/DesktopQuickNote.tsx";
+import { DIARY_PAGE_ROUTE_ID, DIARY_PLUGIN_ID, DIARY_QUICK_NOTE_ROUTE_ID, isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { DesktopCalendarPage as CalendarPage } from "./DesktopCalendarPage.tsx";
@@ -16,6 +22,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  resetDesktopKernelForTests();
 });
 
 function renderWithWorkspace(node: React.ReactNode, customize?: (store: ReturnType<typeof createWorkspaceStore>) => void) {
@@ -74,5 +81,62 @@ describe("Calendar, Diary, QuickNote & Browser views", () => {
     expect(screen.getByTestId("browser-idle-state")).toBeInTheDocument();
     expect(screen.getByTestId("browser-start-session-btn")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Browser address bar" })).not.toBeInTheDocument();
+  });
+
+  it("lazily activates browser.page, calendar.page, diary.page, and diary.quick_note via PluginRouteView and falls back cleanly when disabled", async () => {
+    const kernel = resetDesktopKernelForTests();
+    expect(kernel.isPluginActivated(BROWSER_PLUGIN_ID)).toBe(false);
+    expect(kernel.isPluginActivated(CALENDAR_PLUGIN_ID)).toBe(false);
+    expect(kernel.isPluginActivated(DIARY_PLUGIN_ID)).toBe(false);
+    expect(isBrowserPluginEnabled()).toBe(true);
+    expect(isCalendarPluginEnabled()).toBe(true);
+    expect(isDiaryPluginEnabled()).toBe(true);
+
+    renderWithWorkspace(<PluginRouteView routeId={BROWSER_PAGE_ROUTE_ID} />);
+    expect(await screen.findByTestId("browser-page")).toBeInTheDocument();
+    expect(kernel.isPluginActivated(BROWSER_PLUGIN_ID)).toBe(true);
+    cleanup();
+
+    renderWithWorkspace(<PluginRouteView routeId={CALENDAR_PAGE_ROUTE_ID} />);
+    expect(await screen.findByTestId("calendar-page")).toBeInTheDocument();
+    expect(kernel.isPluginActivated(CALENDAR_PLUGIN_ID)).toBe(true);
+    cleanup();
+
+    renderWithWorkspace(<PluginRouteView routeId={DIARY_PAGE_ROUTE_ID} />);
+    expect(await screen.findByTestId("diary-page")).toBeInTheDocument();
+    expect(kernel.isPluginActivated(DIARY_PLUGIN_ID)).toBe(true);
+    cleanup();
+
+    renderWithWorkspace(<PluginRouteView routeId={DIARY_QUICK_NOTE_ROUTE_ID} />);
+    expect(await screen.findByTestId(`plugin-route-${DIARY_QUICK_NOTE_ROUTE_ID}`)).toBeInTheDocument();
+    cleanup();
+
+    expect(kernel.disablePlugin(BROWSER_PLUGIN_ID)).toBe(true);
+    expect(kernel.disablePlugin(CALENDAR_PLUGIN_ID)).toBe(true);
+    expect(kernel.disablePlugin(DIARY_PLUGIN_ID)).toBe(true);
+    expect(isBrowserPluginEnabled()).toBe(false);
+    expect(isCalendarPluginEnabled()).toBe(false);
+    expect(isDiaryPluginEnabled()).toBe(false);
+    expect(parseDeepLink("opensecond://browser")).toBeNull();
+    expect(parseDeepLink("opensecond://calendar")).toBeNull();
+    expect(parseDeepLink("opensecond://diary")).toBeNull();
+    expect(parseDeepLink("opensecond://note")).toBeNull();
+
+    renderWithWorkspace(<PluginRouteView routeId={BROWSER_PAGE_ROUTE_ID} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("plugin-route-unavailable")).toBeInTheDocument();
+    });
+    cleanup();
+
+    renderWithWorkspace(<PluginRouteView routeId={CALENDAR_PAGE_ROUTE_ID} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("plugin-route-unavailable")).toBeInTheDocument();
+    });
+    cleanup();
+
+    renderWithWorkspace(<PluginRouteView routeId={DIARY_PAGE_ROUTE_ID} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("plugin-route-unavailable")).toBeInTheDocument();
+    });
   });
 });

@@ -367,11 +367,33 @@ impl HookBus {
         &self,
         input: &TurnContextInput,
     ) -> (Vec<ContextFrame>, u32) {
+        let (frames, _, timed_out) = self
+            .before_turn_context_with_attributions_and_stats(input, true)
+            .await;
+        (frames, timed_out)
+    }
+
+    /// Fans out `before_turn_context_with_attributions`, returning packed frames, deduplicated
+    /// memory attributions (omitting `memory` plugin contributions when `!space_memory_allowed`),
+    /// and timeout count.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "fans out hooks across plugins with Space/guest gating, packing, and attribution deduplication"
+    )]
+    pub async fn before_turn_context_with_attributions_and_stats(
+        &self,
+        input: &TurnContextInput,
+        space_memory_allowed: bool,
+    ) -> (
+        Vec<ContextFrame>,
+        Vec<opensecond_api::chat::MemoryAttribution>,
+        u32,
+    ) {
         if input.has_guests_in_room
             || input.readable_scope.is_denied()
             || input.readable_scope.is_guest()
         {
-            return (Vec::new(), 0);
+            return (Vec::new(), Vec::new(), 0);
         }
         let entries = {
             let slots = self
@@ -381,7 +403,7 @@ impl HookBus {
             slots.before_turn_context.clone()
         };
         if entries.is_empty() {
-            return (Vec::new(), 0);
+            return (Vec::new(), Vec::new(), 0);
         }
 
         let per_plugin_timeout = self.config.per_plugin_timeout;
@@ -391,6 +413,11 @@ impl HookBus {
         let mut timed_out_plugins: u32 = 0;
 
         for entry in entries {
+            if !space_memory_allowed
+                && entry.plugin_id.as_ref() == opensecond_plugin_memory::MEMORY_PLUGIN_ID
+            {
+                continue;
+            }
             if self.health.is_circuit_open(entry.plugin_id.as_ref()) {
                 continue;
             }
@@ -399,10 +426,12 @@ impl HookBus {
             let plugin_id = Arc::clone(&entry.plugin_id);
             let hook = Arc::clone(&entry.hook);
             set.spawn(async move {
-                let inner =
-                    tokio::spawn(async move { hook.before_turn_context(&input_clone).await });
+                let inner = tokio::spawn(async move {
+                    hook.before_turn_context_with_attributions(&input_clone)
+                        .await
+                });
                 match tokio::time::timeout(per_plugin_timeout, inner).await {
-                    Ok(Ok(Ok(frames))) => (plugin_id, Ok(frames), false),
+                    Ok(Ok(Ok((frames, attrs)))) => (plugin_id, Ok((frames, attrs)), false),
                     Ok(Ok(Err(err))) => (plugin_id, Err(format!("hook error: {err}")), false),
                     Ok(Err(join_err)) => (
                         plugin_id,
@@ -419,14 +448,16 @@ impl HookBus {
         }
 
         let mut collected = Vec::new();
+        let mut collected_attrs = Vec::new();
         drop(
             tokio::time::timeout(total_timeout, async {
                 while let Some(res) = set.join_next().await {
                     match res {
-                        Ok((plugin_id, Ok(frames), _)) => {
+                        Ok((plugin_id, Ok((frames, attrs)), _)) => {
                             pending_plugins.remove(plugin_id.as_ref());
                             self.health.record_success(plugin_id.as_ref());
                             collected.extend(frames);
+                            collected_attrs.extend(attrs);
                         }
                         Ok((plugin_id, Err(reason), timed_out)) => {
                             pending_plugins.remove(plugin_id.as_ref());
@@ -463,6 +494,7 @@ impl HookBus {
 
         (
             pack_context_frames(collected, input.remaining_token_budget),
+            collect_context_attributions(&collected_attrs),
             timed_out_plugins,
         )
     }
@@ -949,6 +981,38 @@ pub fn pack_context_frames(mut frames: Vec<ContextFrame>, budget: u32) -> Vec<Co
     packed
 }
 
+/// Maximum number of deduplicated [`opensecond_api::chat::MemoryAttribution`] entries surfaced
+/// per turn.
+pub const MAX_TURN_ATTRIBUTIONS: usize = 5;
+
+/// Deduplicates [`opensecond_api::chat::MemoryAttribution`] entries keyed by
+/// `(room_id, label, memory_id)`, skips blank labels, and caps at [`MAX_TURN_ATTRIBUTIONS`].
+#[must_use]
+pub fn collect_context_attributions(
+    attributions: &[opensecond_api::chat::MemoryAttribution],
+) -> Vec<opensecond_api::chat::MemoryAttribution> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for attr in attributions {
+        let label = attr.label.trim();
+        if label.is_empty() {
+            continue;
+        }
+        let key = (
+            attr.room_id.map(opensecond_api::ids::RoomId::get),
+            label.to_owned(),
+            attr.memory_id.clone(),
+        );
+        if seen.insert(key) {
+            out.push(attr.clone());
+            if out.len() >= MAX_TURN_ATTRIBUTIONS {
+                return out;
+            }
+        }
+    }
+    out
+}
+
 /// Formats packed [`ContextFrame`] items into bounded prompt context text.
 #[must_use]
 pub fn format_context_frames(frames: &[ContextFrame]) -> String {
@@ -982,12 +1046,6 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
         s.clone()
     } else {
         "non-string panic payload".to_owned()
-    }
-}
-
-impl opensecond_server_tasks::tasks::TaskHooksPort for HookBus {
-    fn on_task_event(&self, event: TaskLifecycleEvent) {
-        Self::on_task_event(self, event);
     }
 }
 
@@ -1069,5 +1127,31 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
             vec![1, 2, 3]
         );
+    }
+
+    #[test]
+    fn collect_context_attributions_deduplicates_and_caps() {
+        let make = |room_id: Option<i64>, label: &str, memory_id: Option<&str>| {
+            opensecond_api::chat::MemoryAttribution {
+                room_id: room_id.map(opensecond_api::ids::RoomId::new),
+                label: label.to_owned(),
+                memory_id: memory_id.map(str::to_owned),
+                snippet: None,
+            }
+        };
+        let raw = vec![
+            make(Some(1), "Main", Some("m1")),
+            make(Some(1), "Main", Some("m1")),
+            make(Some(2), "  ", Some("blank")),
+            make(Some(2), "Design", Some("m2")),
+            make(Some(3), "API", Some("m3")),
+            make(Some(4), "Infra", Some("m4")),
+            make(Some(5), "Mobile", Some("m5")),
+            make(Some(6), "Desktop", Some("m6")),
+        ];
+        let attrs = collect_context_attributions(&raw);
+        assert_eq!(attrs.len(), MAX_TURN_ATTRIBUTIONS);
+        let labels: Vec<&str> = attrs.iter().map(|a| a.label.as_str()).collect();
+        assert_eq!(labels, vec!["Main", "Design", "API", "Infra", "Mobile"]);
     }
 }

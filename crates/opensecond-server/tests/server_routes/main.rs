@@ -39,12 +39,6 @@ mod fake_family;
 )]
 #[path = "../server/fake_mac.rs"]
 mod fake_mac;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_routes, and services test binaries"
-)]
-#[path = "../server/fake_model.rs"]
-mod fake_model;
 #[path = "../server/fake_personal.rs"]
 mod fake_personal;
 #[expect(
@@ -59,19 +53,12 @@ mod fake_push;
 )]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_routes, and services test binaries"
-)]
-#[path = "../server/fake_workers.rs"]
-mod fake_workers;
 #[path = "../server/openapi_common.rs"]
 mod openapi_common;
 
 mod calendar_routes;
 mod calls_routes;
 mod compute;
-mod follow_wakes;
 mod guest_isolation;
 mod health_data_routes;
 mod jobs;

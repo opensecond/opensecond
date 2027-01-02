@@ -53,8 +53,15 @@ const dynamicScreenFiles = new Map<string, string>([
   ["LiveScreen", "../../node_modules/@opensecond/ext-cloud-vm/dist/mobile/LiveScreenScreen.js"],
   ["Diary", "../../node_modules/@opensecond/ext-diary/dist/mobile/DiaryScreen.js"],
   ["QuickNote", "../../node_modules/@opensecond/ext-diary/dist/mobile/QuickNoteScreen.js"],
+  ["Agents", "../../node_modules/@opensecond/ext-agents/dist/mobile/AgentsScreen.js"],
+  ["AgentDetail", "../../node_modules/@opensecond/ext-agents/dist/mobile/AgentDetailScreen.js"],
+  ["AgentInfo", "../../node_modules/@opensecond/ext-agents/dist/mobile/AgentInfoScreen.js"],
+  ["AgentThinking", "../../node_modules/@opensecond/ext-agents/dist/mobile/AgentThinkingScreen.js"],
+  ["ImportTeammate", "../../node_modules/@opensecond/ext-agents/dist/mobile/ImportTeammateScreen.js"],
 ]);
-for (const [, names, path] of source("./RootStack.tsx").matchAll(/import \{ ([^}]*Screen[^}]*) \} from "@\/(features\/[^"]+)";/g)) {
+for (const [, names, path] of source("./RootStack.tsx").matchAll(
+  /import \{ ([^}]*Screen[^}]*) \} from "@\/((?:features|plugins)\/[^"]+)";/g,
+)) {
   const module: Record<string, { screen: string }> = {};
   for (const name of names!.split(",").map((n) => n.trim())) {
     module[name] = { screen: name };
@@ -78,7 +85,6 @@ vi.doMock("@react-navigation/native-stack", () => ({
 }));
 vi.doMock("@/config", () => ({ linkSchemes: [] }));
 vi.doMock("@/config/account", () => ({ accountConfig: null }));
-vi.doMock("@/features/aboutYou/facts", () => ({ aboutYouTitle: "About you" }));
 vi.doMock("@/features/settings/entries", () => ({ groupName: {} }));
 vi.doMock("@/features/account/onboardingGate", () => ({ shouldShowSignIn: () => false }));
 vi.doMock("@/plugins", () => ({
@@ -105,7 +111,6 @@ vi.doMock("@/services", () => ({ forceRefreshRoom: vi.fn() }));
 vi.doMock("@/state/hooks", () => ({ useLite: () => true, useSession: () => undefined }));
 vi.doMock("@/theme", () => ({ useTheme: () => ({ colors: {} }) }));
 vi.doMock("./LegacyThreadRedirect", () => ({
-  TaskRedirectScreen: { screen: "TaskRedirectScreen" },
   SessionRedirectScreen: { screen: "SessionRedirectScreen" },
 }));
 vi.doMock("./Tabs", () => ({ Tabs: { screen: "Tabs" } }));
@@ -126,10 +131,10 @@ const {
   LIVE_SCREEN_OPTIONS,
   MORE_SCREEN_OPTIONS,
   THREADS_SCREEN_OPTIONS,
-  WAITING_SCREEN_OPTIONS,
   RootStack,
   chatScreenOptions,
   linking,
+  resolveLinkingStateFromPath,
 } = await import("./RootStack");
 renderToStaticMarkup(<RootStack />);
 
@@ -150,7 +155,7 @@ describe("the stack's modals", () => {
   });
 
   it("shows one bar on every modal: its own floating one, or else the stack's", () => {
-    expect(modals.length).toBeGreaterThanOrEqual(9);
+    expect(modals.length).toBeGreaterThanOrEqual(7);
     const bars = modals.map((s) => [s.name, floats(s) ? "floating" : "none", optionsOf(s).headerShown === false ? "none" : "stack"]);
     for (const [name, own, stack] of bars)
       expect([own, stack], name).toEqual(own === "floating" ? ["floating", "none"] : ["none", "stack"]);
@@ -213,14 +218,12 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     "Chat",
     "More",
     "Threads",
-    "Waiting",
     "Browser",
     "LiveScreen",
     "File",
     "GroupInfo",
     "AgentInfo",
     "Apps",
-    "TeamDrawer",
     "Settings",
     "Agents",
     "Notifications",
@@ -234,7 +237,6 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
 
   it.each([
     ["Chat", CHAT_SCREEN_OPTIONS],
-    ["Waiting", WAITING_SCREEN_OPTIONS],
     ["Browser", BROWSER_SCREEN_OPTIONS],
     ["LiveScreen", LIVE_SCREEN_OPTIONS],
     ["File", FILE_SCREEN_OPTIONS],
@@ -245,22 +247,12 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     expect(opts.fullScreenGestureEnabled).toBe(false);
   });
 
-  it.each([
-    "Chat",
-    "More",
-    "Threads",
-    "Waiting",
-    "Browser",
-    "GroupInfo",
-    "AgentInfo",
-    "Apps",
-    "TeamDrawer",
-    "Settings",
-    "Agents",
-    "Notifications",
-  ])("hides the native stack header statically on floating-chrome screen %s", (name) => {
-    expect(optionsOf(screens.get(name)!).headerShown, name).toBe(false);
-  });
+  it.each(["Chat", "More", "Threads", "Browser", "GroupInfo", "AgentInfo", "Apps", "Settings", "Agents", "Notifications"])(
+    "hides the native stack header statically on floating-chrome screen %s",
+    (name) => {
+      expect(optionsOf(screens.get(name)!).headerShown, name).toBe(false);
+    },
+  );
 
   it("exports pushed options for More and Threads", () => {
     expect(optionsOf(screens.get("More")!)).toEqual(MORE_SCREEN_OPTIONS);
@@ -277,7 +269,6 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
 
     for (const [path, routeName] of [
       ["chat", "Chat"],
-      ["waiting", "Waiting"],
       ["browser", "Browser"],
       ["apps", "Apps"],
       ["diary", "Diary"],
@@ -294,21 +285,66 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     }
   });
 
-  it("mounts Focus and ExtensionRoute through the extension route host with fallback titles", () => {
-    const focus = screens.get("Focus");
-    expect(focus).toBeDefined();
-    expect(optionsOf(focus!)).toEqual({ title: "Focus" });
-
+  it("mounts ExtensionRoute through the extension route host with fallback titles", () => {
     const extensionRoute = screens.get("ExtensionRoute");
     expect(extensionRoute).toBeDefined();
     expect(optionsOf(extensionRoute!, { routeId: "Custom", title: "Custom Title" })).toEqual({ title: "Custom Title" });
-    expect(optionsOf(extensionRoute!, { routeId: "Focus" })).toEqual({ title: "Focus" });
+    expect(optionsOf(extensionRoute!, { routeId: "Diary" })).toEqual({ title: "Diary" });
     expect(optionsOf(extensionRoute!, { routeId: "Unregistered" })).toEqual({ title: "Unregistered" });
     expect(optionsOf(extensionRoute!, {})).toEqual({ title: "Extension" });
   });
 
+  it("delegates unmatched cold-launch deep-link paths to ExtensionRoute with Tabs beneath via resolveLinkingStateFromPath", async () => {
+    const { createClientKernel } = await import("@opensecond/client-kernel");
+    const kernel = createClientKernel({ platform: "mobile" });
+    kernel.registerPlugin({
+      manifest: {
+        id: "tracker",
+        name: "Tracker",
+        version: "0.1.0",
+        description: "Test route alias plugin",
+        platforms: ["mobile"],
+        capabilities: ["routes"],
+        routes: [{ routeId: "TrackerDetail", title: "Tracker Detail", aliases: ["tracker/:slug"] }],
+      },
+    });
+
+    const extState = resolveLinkingStateFromPath("tracker/sprint-4", linking.config, kernel, getStateFromPath);
+    expect(extState?.routes).toEqual([
+      { name: "Tabs" },
+      {
+        name: "ExtensionRoute",
+        params: {
+          routeId: "TrackerDetail",
+          title: "Tracker Detail",
+          params: { slug: "sprint-4" },
+        },
+      },
+    ]);
+
+    // Built-in routes retain precedence and unmatched non-alias paths remain undefined.
+    const chatState = resolveLinkingStateFromPath("chat?room=9", linking.config, kernel, getStateFromPath);
+    expect(chatState?.routes.map((r) => r.name)).toEqual(["Tabs", "Chat"]);
+    expect(resolveLinkingStateFromPath("unmatched/path", linking.config, kernel, getStateFromPath)).toBeUndefined();
+    expect(resolveLinkingStateFromPath("sso-callback?code=1", linking.config, kernel, getStateFromPath)).toBeUndefined();
+  });
+
   it("removes all static imports of optional extension screens from RootStack.tsx", () => {
-    expect(source("./RootStack.tsx")).not.toMatch(/@\/features\/(?:focus|diary|cloudVm|browser)\b/);
+    expect(source("./RootStack.tsx")).not.toMatch(/@\/features\/(?:focus|diary|cloudVm|browser|tasks|issues|needsYou|liveWork|aboutYou)\b/);
+    for (const removed of [
+      "IssueDetail",
+      "OlderIssues",
+      "Waiting",
+      "TaskList",
+      "Task",
+      "Project",
+      "Area",
+      "Today",
+      "RunOnDevice",
+      "RenameTask",
+    ]) {
+      expect(screens.has(removed), removed).toBe(false);
+    }
   });
 
   it("routes Browser, LiveScreen, Diary, and QuickNote through PluginRouteScreen forwarding navigation, route, and params", () => {

@@ -179,12 +179,8 @@ impl AgentConversations {
 
         let body =
             format_agent_message_event(&sender.id, &sender.name, sender.principal_kind, trimmed);
-        self.inner.wake.event(target_inbox, "agent", &body).await?;
-        if self.inner.wake.is_on().await.unwrap_or(true)
-            && let Err(err) = self.inner.wake.nudge(target_inbox).await
-        {
-            tracing::warn!(%err, target = %target.id, "failed waking target agent after agent_send");
-        }
+        let event = opensecond_core::event::NewEvent::new(target_inbox, "agent", body);
+        self.inner.events.add(event, now).await?;
 
         Ok(AgentSendReceipt {
             target_id: target.id,

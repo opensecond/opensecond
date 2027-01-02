@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import type { RootScreenProps } from "@/navigation/types";
+import { usePluginEnabled } from "@/plugins";
 import { prefsStore } from "@/services";
 import { usePrefs, useRoomNotificationsStore } from "@/state/hooks";
 import { useTheme } from "@/theme";
@@ -27,10 +28,12 @@ export function SettingsScreen({ navigation }: RootScreenProps<"Settings">) {
   const now = useSettingsNow();
   const homeDeviceName = usePrefs((s) => s.homeDeviceName);
   const customRooms = useRoomNotificationsStore((s) => Object.keys(s.byRoom).length);
+  const memoryEnabled = usePluginEnabled("memory");
+  const agentsEnabled = usePluginEnabled("agents");
   const [query, setQuery] = useState("");
   const typed = query.trim() !== "";
-  const found = typed ? search(query, now) : null;
-  const rows = found ? found.rows : suggestions(now);
+  const found = typed ? search(query, now, { memoryEnabled, agentsEnabled }) : null;
+  const rows = found ? found.rows : suggestions(now, { memoryEnabled, agentsEnabled });
   const open = (to: FrontDoorTo) => {
     if ("group" in to) navigation.navigate("SettingsGroup", to.focus ? { group: to.group, focus: to.focus } : { group: to.group });
     else if (to.screen === "Account") navigation.navigate("Account");
@@ -38,7 +41,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<"Settings">) {
     else if (to.screen === "Apps") navigation.navigate("Apps");
     else navigation.navigate(to.screen);
   };
-  const sections = frontDoorSections(now, { homeDeviceName, customRooms });
+  const sections = frontDoorSections(now, { homeDeviceName, customRooms, memoryEnabled, agentsEnabled });
 
   return (
     <FloatingPage

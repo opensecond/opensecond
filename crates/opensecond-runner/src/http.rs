@@ -25,6 +25,8 @@ use serde_json::{Map, Value, json};
 use subtle::ConstantTimeEq as _;
 
 use crate::accounts::Accounts;
+use crate::batch::{BatchError, BatchManager, BatchStartRequest};
+use crate::caps::CapabilitiesStore;
 use crate::config::Config;
 use crate::files::Files;
 use crate::providers::{AcpRegistrySource, RegistryError, UpdateError};
@@ -53,6 +55,10 @@ pub struct Api {
     pub files: Arc<Files>,
     /// The machine's latest sample.
     pub machine: Arc<Mutex<Option<Value>>>,
+    /// Auto-probed host capabilities cache.
+    pub capabilities: CapabilitiesStore,
+    /// Detached batch command executor.
+    pub batch: Arc<BatchManager>,
     /// When the runner started.
     pub started: String,
     /// Guided engine setup's jobs.
@@ -199,6 +205,13 @@ async fn route(
             .ok()
             .and_then(|m| m.clone())
             .unwrap_or_else(|| json!({})))),
+        ("GET", "/capabilities") => Ok(ok(&json!({
+            "machine": name,
+            "capabilities": api.capabilities.snapshot(),
+        }))),
+        (_, p) if p == "/batch/runs" || p.starts_with("/batch/runs/") => {
+            batch_routes(api, method, p, q, body).await
+        }
         ("POST", "/off") => {
             let off = api.sessions.set_off(&Value::Object(json_body(body).await?));
             Ok(ok(
@@ -259,6 +272,92 @@ async fn route(
     }
 }
 
+fn batch_refusal(e: BatchError) -> Refused {
+    match e {
+        BatchError::Invalid(msg) => Refused::bad(msg),
+        BatchError::NotFound(msg) => Refused::missing(msg),
+        BatchError::Io(msg) => Refused::new(500, msg),
+    }
+}
+
+async fn batch_routes(
+    api: &Api,
+    method: &Method,
+    path: &str,
+    q: &HashMap<String, String>,
+    body: Body,
+) -> Result<Response, Refused> {
+    match (method.as_str(), path.strip_prefix("/batch/runs")) {
+        ("POST", Some("")) => {
+            let req: BatchStartRequest =
+                serde_json::from_value(Value::Object(json_body(body).await?))
+                    .map_err(|e| Refused::bad(format!("invalid batch run request: {e}")))?;
+            let status = api.batch.start_run(req).await.map_err(batch_refusal)?;
+            Ok(reply(StatusCode::CREATED, &json!(status)))
+        }
+        ("GET", Some("")) => Ok(ok(&json!({
+            "machine": api.config.name,
+            "runs": api.batch.list_runs(),
+        }))),
+        (m, Some(rest)) => {
+            let rest = rest.trim_start_matches('/');
+            if rest.is_empty() {
+                return Err(Refused::missing("not found"));
+            }
+            let (id, action) = rest
+                .split_once('/')
+                .map_or((rest, None), |(i, a)| (i, Some(a)));
+            match (m, action) {
+                ("GET", None) => {
+                    let status = api
+                        .batch
+                        .get_run(id)
+                        .ok_or_else(|| Refused::missing(format!("unknown batch run: {id}")))?;
+                    Ok(ok(&json!(status)))
+                }
+                ("GET", Some("log")) => {
+                    let offset = q
+                        .get("offset")
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(0);
+                    let limit = usize::try_from(int(q, "limit", 262_144)).unwrap_or(262_144);
+                    let chunk = api
+                        .batch
+                        .read_log(id, offset, limit)
+                        .map_err(batch_refusal)?;
+                    Ok(ok(&json!(chunk)))
+                }
+                ("POST", Some("cancel")) => {
+                    let status = api.batch.cancel_run(id).map_err(batch_refusal)?;
+                    Ok(ok(&json!(status)))
+                }
+                ("GET", Some("artifacts")) => {
+                    let bytes = api
+                        .batch
+                        .read_artifacts(id)
+                        .map_err(batch_refusal)?
+                        .ok_or_else(|| Refused::missing("no artifacts for this run"))?;
+                    Ok((
+                        StatusCode::OK,
+                        [(
+                            header::CONTENT_TYPE,
+                            HeaderValue::from_static("application/gzip"),
+                        )],
+                        bytes,
+                    )
+                        .into_response())
+                }
+                ("DELETE", None) => {
+                    api.batch.ack_delete(id).map_err(batch_refusal)?;
+                    Ok(ok(&json!({ "ok": true })))
+                }
+                _ => Err(Refused::missing("not found")),
+            }
+        }
+        _ => Err(Refused::missing("not found")),
+    }
+}
+
 async fn acp_registry(api: &Api, q: &HashMap<String, String>) -> Result<Response, Refused> {
     let query = q.get("q").map_or("", String::as_str);
     let limit = q
@@ -289,13 +388,15 @@ async fn providers(
         ("GET", None) => {
             let engines = api.sessions.engines();
             engines.refresh_versions();
-            let instances = crate::providers::instances_with_registry(
+            let mut instances = crate::providers::instances_with_registry(
                 &api.accounts,
                 engines,
                 &api.config.name,
                 Some(&api.registry),
             )
             .map_err(|e| Refused::new(500, e.0))?;
+            let discovered = crate::providers::ollama::discover_local(&api.config.name).await;
+            crate::providers::ollama::merge_discovered_ollama(&mut instances, discovered);
             Ok(ok(&json!(RunnerProviders { instances })))
         }
         ("POST", None) => create_provider(api, body).await,
@@ -917,12 +1018,14 @@ mod tests {
                 .with_http_client(client.clone()),
         );
         let api = Arc::new(Api {
-            config,
+            config: config.clone(),
             store,
             sessions,
             accounts,
             files,
             machine: Arc::new(Mutex::new(None)),
+            capabilities: CapabilitiesStore::new(),
+            batch: Arc::new(BatchManager::open(&config.home, token).unwrap()),
             started: "2026-01-01T00:00:00Z".to_owned(),
             setup: Arc::default(),
             registry,

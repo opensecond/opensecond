@@ -355,87 +355,20 @@ impl ProviderService {
         policy: ModePolicy,
     ) {
         let driver = DriverKind::from(instance.driver.as_str());
-        let described: Vec<ModelDescriptor> = match driver {
-            DriverKind::Claude | DriverKind::Http => claude
-                .iter()
-                .enumerate()
-                .map(|(at, id)| models::describe(&driver, id, &[], at == 0))
-                .collect(),
-            DriverKind::Acp => {
-                let ids = self.raw_acp_model_ids(instance);
-                models::acp_models(&ids)
-                    .iter()
-                    .enumerate()
-                    .map(|(at, (id, levels))| models::describe(&driver, id, levels, at == 0))
-                    .collect()
-            }
-            DriverKind::Codex => {
-                configured_or_default_models(instance, &driver, CODEX_DEFAULT_MODELS)
-            }
-            DriverKind::OpenCode => {
-                configured_or_default_models(instance, &driver, OPENCODE_DEFAULT_MODELS)
-            }
-            DriverKind::Other(_) => Vec::new(),
+        let acp_ids = if driver == DriverKind::Acp {
+            self.raw_acp_model_ids(instance)
+        } else {
+            Vec::new()
         };
-        let driver_modes: Vec<RuntimeMode> =
-            descriptor(&driver).map_or_else(Vec::new, |d| d.modes.to_vec());
-        let instance_modes: Vec<RuntimeMode> = instance
-            .modes
-            .iter()
-            .filter_map(|m| RuntimeMode::parse(m.as_str()))
-            .collect();
-        instance.mode_choices = driver_modes
-            .iter()
-            .map(|&mode| {
-                let refused = policy
-                    .check(ModeScope::Room, mode, &driver_modes, &instance_modes)
-                    .err();
-                ModeChoice {
-                    mode: AccessMode::from(mode.word()),
-                    label: mode.label().to_owned(),
-                    allowed: refused.is_none(),
-                    reason: refused.map(|why| why.to_string()),
-                }
+        let models_down = (instance.source == ProviderSource::Server && driver.is_account())
+            .then(|| {
+                self.parts
+                    .models
+                    .as_ref()
+                    .and_then(|models| models.why_down(Provider::Claude))
             })
-            .collect();
-        let why = self.why_unavailable(instance, &driver, described.is_empty());
-        instance.available = Some(why.is_none());
-        instance.why = why;
-        instance.models = described.iter().map(model_to_wire).collect();
-    }
-
-    fn why_unavailable(
-        &self,
-        instance: &ProviderInstance,
-        driver: &DriverKind,
-        no_models: bool,
-    ) -> Option<String> {
-        let health = &instance.health;
-        if health.checked_at.is_some() && !health.installed {
-            return Some(
-                health
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| format!("It isn't installed on {}.", instance.device)),
-            );
-        }
-        if health.auth == ProviderAuth::Unauthenticated {
-            return Some(health.auth_detail.as_ref().map_or_else(
-                || "It isn't signed in.".to_owned(),
-                |detail| format!("It isn't signed in: {detail}"),
-            ));
-        }
-        if no_models {
-            return Some("It offers no models yet.".to_owned());
-        }
-        if instance.source == ProviderSource::Server && driver.is_account() {
-            return self
-                .parts
-                .models
-                .as_ref()
-                .and_then(|models| models.why_down(Provider::Claude));
-        }
-        None
+            .flatten();
+        enrich_catalog_with(instance, &driver, claude, &acp_ids, policy, models_down);
     }
 
     /// Changes the instance `id` on the runner `device` as `change` says (its label, accent,
@@ -1806,6 +1739,96 @@ fn health_from(probed: &Probed) -> ProviderHealth {
     }
 }
 
+fn is_ollama_instance(instance: &ProviderInstance, driver: &DriverKind) -> bool {
+    *driver == DriverKind::Http
+        && matches!(
+            instance.config.get("endpoint"),
+            Some(ConfigValue::Text(endpoint)) if endpoint == "ollama"
+        )
+}
+
+fn enrich_catalog_with(
+    instance: &mut ProviderInstance,
+    driver: &DriverKind,
+    claude: &[String],
+    acp_ids: &[String],
+    policy: ModePolicy,
+    models_down: Option<String>,
+) {
+    let described: Vec<ModelDescriptor> = match driver {
+        DriverKind::Http if is_ollama_instance(instance, driver) => Vec::new(),
+        DriverKind::Claude | DriverKind::Http => claude
+            .iter()
+            .enumerate()
+            .map(|(at, id)| models::describe(driver, id, &[], at == 0))
+            .collect(),
+        DriverKind::Acp => models::acp_models(acp_ids)
+            .iter()
+            .enumerate()
+            .map(|(at, (id, levels))| models::describe(driver, id, levels, at == 0))
+            .collect(),
+        DriverKind::Codex => configured_or_default_models(instance, driver, CODEX_DEFAULT_MODELS),
+        DriverKind::OpenCode => {
+            configured_or_default_models(instance, driver, OPENCODE_DEFAULT_MODELS)
+        }
+        DriverKind::Other(_) => Vec::new(),
+    };
+    let driver_modes: Vec<RuntimeMode> =
+        descriptor(driver).map_or_else(Vec::new, |d| d.modes.to_vec());
+    let instance_modes: Vec<RuntimeMode> = instance
+        .modes
+        .iter()
+        .filter_map(|m| RuntimeMode::parse(m.as_str()))
+        .collect();
+    instance.mode_choices = driver_modes
+        .iter()
+        .map(|&mode| {
+            let refused = policy
+                .check(ModeScope::Room, mode, &driver_modes, &instance_modes)
+                .err();
+            ModeChoice {
+                mode: AccessMode::from(mode.word()),
+                label: mode.label().to_owned(),
+                allowed: refused.is_none(),
+                reason: refused.map(|why| why.to_string()),
+            }
+        })
+        .collect();
+    let no_models = described.is_empty() && instance.models.is_empty();
+    let why = why_unavailable(instance, no_models, models_down);
+    instance.available = Some(why.is_none());
+    instance.why = why;
+    if !described.is_empty() || instance.models.is_empty() {
+        instance.models = described.iter().map(model_to_wire).collect();
+    }
+}
+
+fn why_unavailable(
+    instance: &ProviderInstance,
+    no_models: bool,
+    models_down: Option<String>,
+) -> Option<String> {
+    let health = &instance.health;
+    if health.checked_at.is_some() && !health.installed {
+        return Some(
+            health
+                .error
+                .clone()
+                .unwrap_or_else(|| format!("It isn't installed on {}.", instance.device)),
+        );
+    }
+    if health.auth == ProviderAuth::Unauthenticated {
+        return Some(health.auth_detail.as_ref().map_or_else(
+            || "It isn't signed in.".to_owned(),
+            |detail| format!("It isn't signed in: {detail}"),
+        ));
+    }
+    if no_models {
+        return Some("It offers no models yet.".to_owned());
+    }
+    models_down
+}
+
 fn model_to_wire(model: &ModelDescriptor) -> PickerModel {
     PickerModel {
         id: model.id.clone(),
@@ -2101,5 +2124,77 @@ mod tests {
             configured_or_default_models(&inst, &DriverKind::OpenCode, OPENCODE_DEFAULT_MODELS);
         assert_eq!(custom_models.len(), 1);
         assert_eq!(custom_models[0].id, "anthropic/claude-sonnet-4");
+    }
+
+    #[test]
+    fn runner_discovered_ollama_preserves_models_and_availability() {
+        let mut config = BTreeMap::new();
+        config.insert(
+            "endpoint".to_owned(),
+            ConfigValue::Text("ollama".to_owned()),
+        );
+        config.insert(
+            "base_url".to_owned(),
+            ConfigValue::Text("http://127.0.0.1:11434".to_owned()),
+        );
+        let mut inst = ProviderInstance {
+            id: "ollama".to_owned(),
+            driver: ProviderDriver::from("http"),
+            continuation_family: String::new(),
+            device: "pc".to_owned(),
+            label: "Ollama".to_owned(),
+            initials: "OL".to_owned(),
+            accent: None,
+            enabled: true,
+            order: None,
+            groups: Vec::new(),
+            groups_only: false,
+            opt_in: false,
+            used_5h: None,
+            used_7d: None,
+            limited_until: None,
+            limited_why: None,
+            health: ProviderHealth {
+                installed: true,
+                version: None,
+                auth: ProviderAuth::from("ok"),
+                auth_detail: Some("Local Ollama".to_owned()),
+                checked_at: Some(opensecond_api::time::Timestamp::new(
+                    "2026-12-31T10:00:00.000Z".to_owned(),
+                )),
+                error: None,
+            },
+            source: ProviderSource::Runner,
+            config,
+            secrets: BTreeMap::new(),
+            env: Vec::new(),
+            modes: Vec::new(),
+            registry: None,
+            models: vec![PickerModel {
+                id: "qwen2.5-coder:32b".to_owned(),
+                name: "qwen2.5-coder:32b".to_owned(),
+                short_name: "qwen2.5-coder:32b".to_owned(),
+                is_default: true,
+                options: Vec::new(),
+            }],
+            available: Some(true),
+            why: None,
+            mode_choices: Vec::new(),
+        };
+
+        let claude = vec!["claude-opus-5-5".to_owned()];
+        enrich_catalog_with(
+            &mut inst,
+            &DriverKind::Http,
+            &claude,
+            &[],
+            ModePolicy::default(),
+            None,
+        );
+
+        assert_eq!(inst.available, Some(true));
+        assert_eq!(inst.why, None);
+        assert_eq!(inst.models.len(), 1);
+        assert_eq!(inst.models[0].id, "qwen2.5-coder:32b");
     }
 }

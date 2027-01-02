@@ -17,7 +17,6 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use jiff::tz::TimeZone;
 use opensecond_api::agent_provider::AgentProvider;
 use opensecond_api::setup::SetupState;
 use opensecond_core::OsRandom;
@@ -26,7 +25,6 @@ use opensecond_server::app::Dependencies;
 use opensecond_server::services::agent_provider::HttpProviderApi;
 use opensecond_server::services::agent_provider::bridge::{BridgeParts, OpenAiBridge};
 use opensecond_server::services::claude::{ClaudeAssistant, Launch};
-use opensecond_server::services::routines::Routine;
 use opensecond_server::services::talk::Assistant;
 use opensecond_server::services::web_client::WebClient;
 use serde_json::{Value, json};
@@ -684,58 +682,4 @@ async fn openai_s_own_api_gets_max_completion_tokens_and_a_broken_stream_ends_in
             .unwrap()
             .starts_with("prompt is too long: OpenAI answered 400")
     );
-}
-
-#[tokio::test]
-async fn a_bridged_provider_is_something_to_think_with_so_a_routine_runs_through_it() {
-    let fake = FakeOpenAi::default();
-    let base = fake.serve().await;
-    let cli = echoing();
-    let app = app_on(&base, &cli).await;
-    // A day starts at midnight: keep the routine inside one day.
-    let hour = app.clock_now().to_zoned_datetime(TimeZone::system()).hour();
-    if hour == 0 || hour >= 22 {
-        app.advance_minutes(180);
-    }
-    let session = app.sign_in().await;
-    let due = app
-        .clock_now()
-        .checked_add(jiff::SignedDuration::from_mins(-5))
-        .unwrap()
-        .to_zoned_datetime(TimeZone::system())
-        .strftime("%H:%M")
-        .to_string();
-    let routines = [Routine {
-        at: due,
-        what: "Morning brief: keep it short.".to_owned(),
-        day: None,
-    }];
-    app.state
-        .routines()
-        .unwrap()
-        .set(Some(&routines), None)
-        .await
-        .unwrap();
-    app.state.wake().tick().await.unwrap();
-    app.settle().await;
-    assert!(cli.launches().is_empty(), "nothing to think with yet");
-
-    // Saved, never talked to: the bridge is what it thinks with, no turn needed to prove it.
-    let saved = put(
-        &app,
-        &session,
-        &json!({ "provider": "openai-compatible", "apiKey": TOKEN, "baseUrl": base,
-            "model": "local-big", "fastModel": "local-small" }),
-    )
-    .await;
-    assert_eq!(saved.status, 200, "{}", saved.text);
-    let (state, _) = provider_item(&app, &session).await;
-    assert_eq!(state, SetupState::Ready);
-    app.state.wake().tick().await.unwrap();
-    app.settle().await;
-    let launches = cli.launches();
-    assert_eq!(launches.len(), 1, "the brief ran");
-    let bridge = launches[0].var("ANTHROPIC_BASE_URL").unwrap();
-    assert!(bridge.starts_with("http://127.0.0.1:"), "{bridge}");
-    assert_ne!(bridge, base, "through the bridge, not to the endpoint");
 }

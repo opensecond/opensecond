@@ -248,6 +248,9 @@ pub fn agent_row(agent: &Agent, pending: u32) -> api::AgentRow {
         budget_spent_cents: agent.budget_spent_cents,
         budget: None,
         work_summary: None,
+        avatar: agent.avatar.clone(),
+        accent: agent.accent.clone(),
+        last_active_at: None,
     }
 }
 
@@ -268,6 +271,8 @@ pub fn new_agent(new: &api::NewAgent, default_home_space: SpaceId) -> Result<Age
         id: agent_id(new.id.as_str())?,
         name: new.name.clone(),
         persona: new.persona.clone(),
+        avatar: None,
+        accent: None,
         principal: new.principal.clone(),
         dm_room_id,
         home_space: new.home_space.map_or(default_home_space, SpaceId::new),
@@ -671,4 +676,21 @@ pub fn verified_requester_from_json(raw: &str) -> Option<VerifiedIdentity> {
     };
     identity.validate().ok()?;
     Some(identity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_row_propagates_avatar_and_accent() {
+        let mut core = Agent::main();
+        core.avatar = Some("credit-card".to_owned());
+        core.accent = Some("#10b981".to_owned());
+
+        let row = agent_row(&core, 2);
+        assert_eq!(row.avatar.as_deref(), Some("credit-card"));
+        assert_eq!(row.accent.as_deref(), Some("#10b981"));
+        assert_eq!(row.pending_approvals, 2);
+    }
 }

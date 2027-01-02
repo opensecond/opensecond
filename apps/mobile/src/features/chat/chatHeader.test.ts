@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RoomRow, ThreadMeta } from "@/api";
-import { chatFace, chatHeaderLeftState, chatMenuItems, countUnreadOtherRooms } from "./chatHeader";
+import { chatFace, chatHeaderLeftState, chatMenuItems, countUnreadOtherRooms, formatSessionMetaLine } from "./chatHeader";
 
 function room(id: number, overrides: Partial<RoomRow> = {}): RoomRow {
   return {
@@ -154,5 +154,77 @@ describe("chatMenuItems", () => {
       destructive: true,
     });
     expect(chatMenuItems({ ...room, canDelete: false }).map((i) => i.id)).not.toContain("delete");
+  });
+});
+
+describe("formatSessionMetaLine", () => {
+  it("returns empty metadata for null or undefined rooms", () => {
+    expect(formatSessionMetaLine(null)).toEqual({
+      locationLabel: null,
+      branch: null,
+      diffLabel: null,
+      prLabel: null,
+      prState: null,
+      deviceOnline: null,
+      deviceIsCloud: false,
+    });
+    expect(formatSessionMetaLine(undefined).locationLabel).toBeNull();
+  });
+
+  it("formats project, device, branch, diff, and PR metadata from RoomRow fields", () => {
+    expect(
+      formatSessionMetaLine(
+        room(42, {
+          projectName: "acme-billing",
+          deviceName: "office",
+          deviceOnline: true,
+          deviceIsCloud: false,
+          branch: "feat/retry-backoff",
+          diffAdded: 48,
+          diffRemoved: 12,
+          prNumber: 412,
+          prState: "OPEN",
+        }),
+      ),
+    ).toEqual({
+      locationLabel: "acme-billing · office",
+      branch: "feat/retry-backoff",
+      diffLabel: "+48 -12",
+      prLabel: "#412",
+      prState: "open",
+      deviceOnline: true,
+      deviceIsCloud: false,
+    });
+  });
+
+  it("falls back to Cloud when deviceIsCloud is true without deviceName and omits zero diffs", () => {
+    expect(
+      formatSessionMetaLine(
+        room(43, {
+          projectName: "  ",
+          deviceName: null,
+          deviceIsCloud: true,
+          deviceOnline: null,
+          branch: "   ",
+          diffAdded: 0,
+          diffRemoved: 0,
+          prNumber: 0,
+          prState: "  ",
+        }),
+      ),
+    ).toEqual({
+      locationLabel: "Cloud",
+      branch: null,
+      diffLabel: null,
+      prLabel: null,
+      prState: null,
+      deviceOnline: null,
+      deviceIsCloud: true,
+    });
+  });
+
+  it("formats single-sided diffs cleanly", () => {
+    expect(formatSessionMetaLine(room(44, { diffAdded: 19, diffRemoved: null })).diffLabel).toBe("+19");
+    expect(formatSessionMetaLine(room(45, { diffAdded: 0, diffRemoved: 7 })).diffLabel).toBe("-7");
   });
 });

@@ -17,14 +17,11 @@ import type {
 import type { MirrorChatMsg, RoomPatchResponse } from "./mappers";
 
 export interface SyncEnvelopeTombstone {
-  entityKind: "space" | "room" | "agent" | "room_member" | "message" | "thread" | "work_item" | "approval" | "entity_cache";
+  entityKind: "space" | "room" | "agent" | "room_member" | "message" | "thread" | "approval" | "entity_cache";
   entityId: string;
   roomId?: number | null;
   seq?: number;
 }
-
-/** Optional category emitted on `thread_updated` frames for work-item mutations. */
-export type WorkItemChangeKind = "status" | "evidence" | "check" | "assignment" | "relation" | "build" | (string & {});
 
 export interface SyncEnvelopeRoomMemberInput {
   roomId: number;
@@ -105,7 +102,7 @@ export type SyncSseEvent =
       seq: number | null;
       threadId: number;
       deleted?: boolean;
-      changeKind?: WorkItemChangeKind | null;
+      changeKind?: string | null;
       thread?: ThreadSummary | ThreadDetail;
     }
   | {

@@ -32,14 +32,13 @@ use opensecond_api::connections::{
 };
 use opensecond_api::providers::ProviderPatch;
 pub use opensecond_connector_core::ConnectionMeta;
-use opensecond_core::briefs;
 use opensecond_core::memory::external::ExternalMemorySettings;
 use opensecond_core::scope::ScopeMeta;
 use opensecond_core::space::Space;
 use opensecond_core::task::plan::StepId;
-use opensecond_core::task::{Owner, Status, TaskChange, TaskId, Who};
+use opensecond_core::task::{Status, TaskId};
 use opensecond_core::{RoomId, SpaceId};
-use opensecond_db::{Database, DbError, DependencyStore, NewTask, SettingKey};
+use opensecond_db::{Database, DbError, DependencyStore, SettingKey};
 
 pub use self::host::{
     AlertTaskSpec, AlertTaskUpdate, ConnectionHost, ConnectionOutage, ConnectionStorage,
@@ -55,7 +54,7 @@ pub use self::service::{
     Admission, ConnectionDeps, ConnectionError, ConnectionParts, ConnectionService, Pass,
     SpaceError,
 };
-use opensecond_plugin_sdk::{Capability, SkippedSource};
+use opensecond_plugin_sdk::SkippedSource;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -113,7 +112,7 @@ pub(crate) async fn skipped_for_routine(
 #[derive(Clone, Debug)]
 pub struct KernelConnectionsMailAuth(pub ConnectionService);
 
-impl crate::services::messaging::gmail::MailAuth for KernelConnectionsMailAuth {
+impl opensecond_plugin_messaging::gmail::MailAuth for KernelConnectionsMailAuth {
     fn accounts(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(self.0.mail_auth_accounts())
     }
@@ -135,7 +134,7 @@ impl crate::services::messaging::gmail::MailAuth for KernelConnectionsMailAuth {
 #[derive(Clone, Debug)]
 pub struct KernelConnectionsSlackPoster(pub ConnectionService);
 
-impl crate::services::messaging::slack::SlackPoster for KernelConnectionsSlackPoster {
+impl opensecond_plugin_messaging::slack::SlackPoster for KernelConnectionsSlackPoster {
     fn post<'a>(
         &'a self,
         short: &'a str,
@@ -151,7 +150,7 @@ impl crate::services::messaging::slack::SlackPoster for KernelConnectionsSlackPo
 #[derive(Clone, Debug)]
 pub struct KernelConnectionsSendLedger(pub ConnectionService);
 
-impl crate::services::messaging::context::SendLedger for KernelConnectionsSendLedger {
+impl opensecond_plugin_messaging::context::SendLedger for KernelConnectionsSendLedger {
     fn sent<'a>(
         &'a self,
         connection: &'a str,
@@ -192,81 +191,24 @@ impl KernelConnectionHost {
             .map(AppState::from_inner)
     }
 
-    /// Updates an alert task for `app`, enforcing the strict `SessionTask` allowlist before
-    /// auto-closing.
+    /// Updates an alert thread room for `app`.
     ///
     /// # Errors
     ///
-    /// Returns an error string when the target work item is not a `session_task` or persistence fails.
+    /// Returns an error string when updating the alert room fails.
     pub async fn update_alert_task_for_app(
         app: &AppState,
         id: TaskId,
         update: AlertTaskUpdate,
     ) -> Result<(), String> {
+        let room_id = RoomId::new(id.get());
+        let now = app.clock().now();
         if update.done {
-            let room_id = app.tasks().scope_of(id).await.map_err(|e| e.to_string())?;
-            let item = app
-                .work_items_store()
-                .get(room_id)
-                .await
-                .map_err(|e| e.to_string())?;
-            if !matches!(
-                item.as_ref().map(|i| i.work_kind),
-                Some(opensecond_core::work_item::WorkKind::SessionTask)
-            ) {
-                return Err(
-                    "connection alert may only auto-close session_task work items".to_owned(),
-                );
-            }
-            let now = app.clock().now();
             let _ = app
-                .work_items_store()
-                .record_evidence(
-                    opensecond_db::RecordEvidenceInput {
-                        thread_id: room_id,
-                        kind: opensecond_core::work_item::EvidenceKind::Artifact,
-                        external_uri: format!("opensecond://connections/alert/{}", id.get()),
-                        external_id: Some(format!("connection_alert:{}", id.get())),
-                        commit_sha: None,
-                        state: opensecond_core::work_item::EvidenceState::Passed,
-                        trust_level: opensecond_core::work_item::EvidenceTrustLevel::KernelObserved,
-                        source_plugin: "connections".to_owned(),
-                        payload_json: serde_json::json!({ "resolved": true }),
-                        observed_at: now,
-                        idempotency_key: Some(format!("connection_alert:done:{}", id.get())),
-                        auto_advance: true,
-                    },
-                    now,
-                )
+                .rooms()
+                .store()
+                .set_settled_at(room_id, Some(now), now)
                 .await
-                .map_err(|e| e.to_string())?;
-            let _ = app
-                .work_items_store()
-                .transition_stage(
-                    opensecond_db::TransitionStageInput {
-                        thread_id: room_id,
-                        to: opensecond_core::work_item::WorkStatus::Done,
-                        actor: opensecond_core::work_item::WorkActor::human_owner("connections"),
-                        reason: Some("Connection recovered".to_owned()),
-                        manual_close: true,
-                        idempotency_key: None,
-                    },
-                    now,
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        let change = TaskChange {
-            action: update.action,
-            parked_until: update.parked_until,
-            status: update.done.then_some(Status::Done),
-            ..TaskChange::default()
-        };
-        if !change.is_empty() {
-            app.tasks()
-                .update(id, change, Who::Person, None)
-                .await
-                .map(drop)
                 .map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -402,7 +344,11 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn chrome_summary(&self) -> BoxFuture<'_, Result<Vec<HostChromeProfile>, String>> {
         Box::pin(async move {
-            let Some(chrome) = self.app().and_then(|app| app.chrome().cloned()) else {
+            let Some(chrome) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("hands"))
+                .and_then(|app| app.chrome().cloned())
+            else {
                 return Ok(Vec::new());
             };
             Ok(chrome
@@ -423,7 +369,11 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn chrome_disconnect(&self, profile: i64) -> BoxFuture<'_, Result<bool, String>> {
         Box::pin(async move {
-            let Some(chrome) = self.app().and_then(|app| app.chrome().cloned()) else {
+            let Some(chrome) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("hands"))
+                .and_then(|app| app.chrome().cloned())
+            else {
                 return Ok(false);
             };
             chrome.disconnect(profile).await.map_err(|e| e.to_string())
@@ -436,14 +386,20 @@ impl ConnectionHost for KernelConnectionHost {
         task: Option<i64>,
     ) -> BoxFuture<'a, Option<i64>> {
         Box::pin(async move {
-            let app = self.app()?;
+            let app = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("hands"))?;
             app.chrome()?.connection_profile(said, task).await
         })
     }
 
     fn mac_health(&self) -> BoxFuture<'_, HostMacHealth> {
         Box::pin(async move {
-            let Some(mac) = self.app().and_then(|app| app.mac().cloned()) else {
+            let Some(mac) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("hands"))
+                .and_then(|app| app.mac().cloned())
+            else {
                 return HostMacHealth::NotSetUp;
             };
             match mac.helper().health().await {
@@ -456,7 +412,9 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn gmail_status<'a>(&'a self, account: &'a str) -> BoxFuture<'a, Option<LegacyMailAccount>> {
         Box::pin(async move {
-            let app = self.app()?;
+            let app = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("messaging"))?;
             let state = app.messaging()?.gmail().state(account).await;
             Some(LegacyMailAccount {
                 email: state.email,
@@ -468,7 +426,11 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn slack_saved_workspaces(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async move {
-            let Some(messaging) = self.app().and_then(|app| app.messaging().cloned()) else {
+            let Some(messaging) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("messaging"))
+                .and_then(|app| app.messaging().cloned())
+            else {
                 return Vec::new();
             };
             messaging.slack().saved_workspaces().await
@@ -477,7 +439,11 @@ impl ConnectionHost for KernelConnectionHost {
 
     fn whatsapp_connection(&self) -> BoxFuture<'_, HostWhatsAppConnection> {
         Box::pin(async move {
-            let Some(messaging) = self.app().and_then(|app| app.messaging().cloned()) else {
+            let Some(messaging) = self
+                .app()
+                .filter(|app| app.plugins().is_plugin_enabled("messaging"))
+                .and_then(|app| app.messaging().cloned())
+            else {
                 return HostWhatsAppConnection::default();
             };
             let w = messaging.whatsapp().connection().await;
@@ -510,60 +476,72 @@ impl ConnectionHost for KernelConnectionHost {
     }
 
     fn has_morning_brief_routine(&self) -> BoxFuture<'_, Result<bool, String>> {
-        Box::pin(async move {
-            let Some(routines) = self.app().and_then(|app| app.routines().cloned()) else {
-                return Ok(false);
-            };
-            let list = routines.routines().await.map_err(|e| e.to_string())?;
-            Ok(list.iter().any(|r| briefs::is_morning_brief(&r.what)))
-        })
+        Box::pin(async { Ok(false) })
     }
 
     fn briefings_reads_calendar(&self) -> bool {
-        let Some(app) = self.app() else {
-            return false;
-        };
-        app.plugins()
-            .has_enabled_capability("briefings", Capability::ReadCalendar)
+        false
     }
 
     fn task_status(&self, id: TaskId) -> BoxFuture<'_, Option<Status>> {
         Box::pin(async move {
             let app = self.app()?;
-            app.tasks().status_of(id).await.ok().flatten()
+            let room_id = RoomId::new(id.get());
+            let room = app.rooms().store().get(room_id).await.ok().flatten()?;
+            if room.is_archived() {
+                return Some(Status::Canceled);
+            }
+            if app
+                .rooms()
+                .store()
+                .thread_meta(room_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|meta| meta.settled_at.is_some())
+            {
+                return Some(Status::Done);
+            }
+            Some(Status::Todo)
         })
     }
 
     fn create_alert_task(&self, spec: AlertTaskSpec) -> BoxFuture<'_, Result<TaskId, String>> {
         Box::pin(async move {
             let app = self.app().ok_or("app unavailable")?;
-            let made = app
-                .tasks()
-                .create(
-                    NewTask {
-                        title: spec.title,
-                        body: Some(spec.body),
-                        owner: Some(Owner::Person),
-                        priority: Some(spec.priority),
-                        ..NewTask::default()
+            let now = app.clock().now();
+            let room = app
+                .rooms()
+                .store()
+                .create_bounded_thread(
+                    opensecond_db::NewBoundedThread {
+                        parent: RoomId::MAIN,
+                        anchor: None,
+                        name: spec.title,
+                        assignee: opensecond_core::task::ThreadAssignee::Human,
+                        root_thread_id: None,
                     },
-                    Who::Assistant,
+                    now,
                 )
                 .await
                 .map_err(|e| e.to_string())?;
-            if let Ok(room_id) = app.tasks().scope_of(made.id).await
-                && let Err(err) = app
-                    .work_items_store()
-                    .set_work_kind(
-                        room_id,
-                        opensecond_core::work_item::WorkKind::SessionTask,
-                        app.clock().now(),
+            if !spec.body.trim().is_empty()
+                && let Err(error) = app
+                    .messages()
+                    .append(
+                        opensecond_core::message::NewMessage {
+                            room: room.id,
+                            author: opensecond_core::message::Author::Event,
+                            text: spec.body,
+                            reply_to: None,
+                        },
+                        now,
                     )
                     .await
             {
-                tracing::warn!(%err, %room_id, "failed to tag alert thread as session_task");
+                tracing::warn!(room = %room.id, %error, "could not append alert body message");
             }
-            Ok(made.id)
+            Ok(TaskId::new(room.id.get()))
         })
     }
 
@@ -585,20 +563,25 @@ impl ConnectionHost for KernelConnectionHost {
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             let app = self.app().ok_or("app unavailable")?;
-            app.tasks()
-                .note(id, Who::Assistant, receipt, false)
+            let _ = app
+                .messages()
+                .append(
+                    opensecond_core::message::NewMessage {
+                        room: RoomId::new(id.get()),
+                        author: opensecond_core::message::Author::Event,
+                        text: receipt.to_owned(),
+                        reply_to: None,
+                    },
+                    app.clock().now(),
+                )
                 .await
-                .map(drop)
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            Ok(())
         })
     }
 
-    fn emit_task_live_snapshot(&self, task: TaskId) -> BoxFuture<'_, ()> {
-        Box::pin(async move {
-            if let Some(app) = self.app() {
-                app.tasks().emit_task_live_snapshot(task).await;
-            }
-        })
+    fn emit_task_live_snapshot(&self, _task: TaskId) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
     }
 
     fn notify_onboarding_changed(&self) -> BoxFuture<'_, ()> {
@@ -628,16 +611,14 @@ fn db_err(err: DbError) -> ConnectionStorageError {
 
 fn db_subject(kind: SubjectKind) -> opensecond_db::SubjectKind {
     match kind {
-        SubjectKind::Task => opensecond_db::SubjectKind::Task,
-        SubjectKind::PlanStep => opensecond_db::SubjectKind::PlanStep,
+        SubjectKind::Task | SubjectKind::PlanStep => opensecond_db::SubjectKind::Thread,
         SubjectKind::Routine => opensecond_db::SubjectKind::Routine,
     }
 }
 
 fn plugin_subject(kind: opensecond_db::SubjectKind) -> SubjectKind {
     match kind {
-        opensecond_db::SubjectKind::Task => SubjectKind::Task,
-        opensecond_db::SubjectKind::PlanStep => SubjectKind::PlanStep,
+        opensecond_db::SubjectKind::Thread => SubjectKind::Task,
         opensecond_db::SubjectKind::Routine => SubjectKind::Routine,
     }
 }
@@ -802,22 +783,6 @@ fn from_db_outage(o: opensecond_db::ConnectionOutage) -> ConnectionOutage {
         since: o.since,
         alert_task: o.alert_task,
         alert_snoozed: o.alert_snoozed,
-    }
-}
-
-fn from_db_plan(plan: opensecond_db::StoredPlan) -> TaskPlanRecord {
-    TaskPlanRecord {
-        steps: plan
-            .steps
-            .into_iter()
-            .map(|s| PlanStepRecord {
-                id: s.id,
-                parent: s.parent,
-                title: s.title,
-                state: s.state,
-                blocked_reason: s.blocked_reason,
-            })
-            .collect(),
     }
 }
 
@@ -1465,99 +1430,71 @@ impl ConnectionStorage for KernelConnectionStorage {
 
     fn task_get(
         &self,
-        id: TaskId,
+        _id: TaskId,
     ) -> BoxFuture<'_, Result<Option<TaskSummaryRecord>, ConnectionStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .0
-                .tasks()
-                .get(id)
-                .await
-                .map_err(db_err)?
-                .map(|t| TaskSummaryRecord {
-                    key: t.key(),
-                    title: t.title,
-                    status: t.status,
-                }))
-        })
+        Box::pin(async { Ok(None) })
     }
 
     fn task_plan(
         &self,
-        id: TaskId,
+        _id: TaskId,
     ) -> BoxFuture<'_, Result<Option<TaskPlanRecord>, ConnectionStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .0
-                .tasks()
-                .plan(id)
-                .await
-                .map_err(db_err)?
-                .map(from_db_plan))
-        })
+        Box::pin(async { Ok(None) })
     }
 
     fn task_plans<'a>(
         &'a self,
-        ids: &'a [TaskId],
+        _ids: &'a [TaskId],
     ) -> BoxFuture<'a, Result<BTreeMap<TaskId, TaskPlanRecord>, ConnectionStorageError>> {
-        Box::pin(async move {
-            Ok(self
-                .0
-                .tasks()
-                .plans(ids)
-                .await
-                .map_err(db_err)?
-                .into_iter()
-                .map(|(k, v)| (k, from_db_plan(v)))
-                .collect())
-        })
+        Box::pin(async { Ok(BTreeMap::new()) })
     }
 
     fn tasks_open_among<'a>(
         &'a self,
         ids: &'a [TaskId],
     ) -> BoxFuture<'a, Result<Vec<TaskId>, ConnectionStorageError>> {
-        Box::pin(async move { self.0.tasks().open_among(ids).await.map_err(db_err) })
+        Box::pin(async move {
+            let rooms = self.0.rooms();
+            let mut open = Vec::with_capacity(ids.len());
+            for &id in ids {
+                let archived = rooms
+                    .of_task(id)
+                    .await
+                    .map_err(db_err)?
+                    .is_some_and(|room| room.is_archived());
+                if !archived {
+                    open.push(id);
+                }
+            }
+            Ok(open)
+        })
     }
 
     fn tasks_blocked_for<'a>(
         &'a self,
-        reason: &'a str,
+        _reason: &'a str,
     ) -> BoxFuture<'a, Result<Vec<(TaskId, Vec<StepId>)>, ConnectionStorageError>> {
-        Box::pin(async move { self.0.tasks().blocked_for(reason).await.map_err(db_err) })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn task_block_steps<'a>(
         &'a self,
-        task: TaskId,
-        steps: &'a BTreeSet<StepId>,
-        reason: &'a str,
-        note: &'a str,
-        now: Timestamp,
+        _task: TaskId,
+        _steps: &'a BTreeSet<StepId>,
+        _reason: &'a str,
+        _note: &'a str,
+        _now: Timestamp,
     ) -> BoxFuture<'a, Result<Vec<StepId>, ConnectionStorageError>> {
-        Box::pin(async move {
-            self.0
-                .tasks()
-                .block_steps(task, steps, reason, note, now)
-                .await
-                .map_err(db_err)
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn task_resume_steps<'a>(
         &'a self,
-        task: TaskId,
-        reason: &'a str,
-        now: Timestamp,
+        _task: TaskId,
+        _reason: &'a str,
+        _now: Timestamp,
     ) -> BoxFuture<'a, Result<Vec<StepId>, ConnectionStorageError>> {
-        Box::pin(async move {
-            self.0
-                .tasks()
-                .resume_steps(task, reason, now)
-                .await
-                .map_err(db_err)
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn inbound_create<'a>(

@@ -14,15 +14,15 @@ use axum::body::Bytes;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use opensecond_plugin_calendar::{CalendarError, CalendarProvider};
 use opensecond_plugin_calls::live_call::{
     Chunk, Copilot, CopilotError, Heard, LiveError, LiveTranscriber,
 };
+use opensecond_plugin_calls::{CallTranscriber, TranscribeFailure, TranscriptionJob};
 use opensecond_plugin_hands::mac::{MacError, MacHealth, MacHelper, RecorderCommand};
-use opensecond_server::services::calendar::{CalendarError, CalendarProvider};
-use opensecond_server::services::calls::{CallTranscriber, TranscribeFailure, TranscriptionJob};
-use opensecond_server::services::health_data::{HealthProject, WalkTaskError, WalkTasks};
-use opensecond_server::services::personal::PersonalDependencies;
-use opensecond_server::services::voice::{RealtimeVoice, SpeechToText, VoiceError, VoiceKey};
+use opensecond_plugin_health::{HealthProject, WalkTaskError, WalkTasks};
+use opensecond_plugin_voice::{RealtimeVoice, SpeechToText, VoiceError, VoiceKey};
+use opensecond_server::app::PersonalDependencies;
 use serde_json::{Map, Value, json};
 
 /// The Mac of these tests: its recorder answers with a text, or refuses; its calendars give

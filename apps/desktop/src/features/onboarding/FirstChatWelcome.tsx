@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { DesktopRoute } from "@/app/routes.ts";
 import type { OnboardingStateResponse, OnboardingStepId, OnboardingStepState, PairingCode } from "@/api/types.ts";
 import { Button, Dialog, Icon, IconButton, LivingEmberMark, cn, useToast } from "@/design-system/index.ts";
@@ -10,6 +10,8 @@ import { firstChatBrain, firstStepsDone, markFirstStep } from "@/features/onboar
 import { PhoneHandoffArt, delay } from "@/features/onboarding/onboardingArt.tsx";
 import { SettledInBanner } from "@/features/onboarding/SettledInBanner.tsx";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
+import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
+import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 
 export interface FirstChatWelcomeProps {
@@ -83,13 +85,15 @@ const TEST_ID_ALIAS: Record<OnboardingStepId, string> = {
   goals: "goals",
 };
 
+const TASK_OWNED_STEPS: ReadonlySet<OnboardingStepId> = new Set<OnboardingStepId>(["first_task", "goals"]);
+
 const STEP_ROUTE: Partial<Record<OnboardingStepId, DesktopRoute>> = {
   connect_ai: { kind: "settings", pane: "account" },
   meet_agents: { kind: "settings", pane: "agents" },
   memory: { kind: "settings", pane: "aboutYou" },
   hosting_devices: { kind: "settings", pane: "devices" },
   spaces: { kind: "connections" },
-  goals: { kind: "goals" },
+  goals: { kind: "extension", routeId: TASKS_ROUTE_IDS.goals },
 };
 
 const PREVIEW_STEPS: readonly OnboardingStepState[] = [
@@ -206,6 +210,11 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
   const activeUrl = useWorkspace((s) => s.activeUrl);
   const storeOnboarding = useWorkspace((s) => s.onboardingState);
   const onboardingVersion = useWorkspace((s) => s.onboardingVersion);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const tasksEnabled = useMemo(() => {
+    void kernelVersion;
+    return isTasksPluginEnabled();
+  }, [kernelVersion]);
 
   const [brain] = useState(firstChatBrain);
   const [localDone, setLocalDone] = useState(() => new Set<string>([...firstStepsDone(), ...(brain ? ["ai"] : [])]));
@@ -306,20 +315,33 @@ export function FirstChatWelcome({ onDone, onFocusComposer }: FirstChatWelcomePr
     const alias = TEST_ID_ALIAS[step.id];
     markFirstStep(alias);
     setLocalDone((d) => new Set(d).add(alias));
-    const route = STEP_ROUTE[step.id];
+    const route = step.id === "goals" && !tasksEnabled ? undefined : STEP_ROUTE[step.id];
     if (route) return go(route);
     if (step.id === "phone_app") {
       openPhoneFallback().catch(() => undefined);
+      return;
+    }
+    if (step.id === "first_task" && !tasksEnabled) {
+      onFocusComposer();
       return;
     }
     setOpen(step.id === "connect_apps" ? "apps" : "task");
     if (step.id === "first_task") onFocusComposer();
   };
 
-  const steps: readonly OnboardingStepState[] = useServerState ? remoteState!.steps : PREVIEW_STEPS;
-  const total = useServerState ? remoteState!.totalCount || steps.length : PREVIEW_STEPS.length;
-  const doneCount = useServerState ? remoteState!.doneCount : localDone.size;
-  const nextId = useServerState ? (remoteState!.nextStepId ?? undefined) : steps.find((s) => !localDone.has(TEST_ID_ALIAS[s.id]))?.id;
+  const rawSteps: readonly OnboardingStepState[] = useServerState ? remoteState!.steps : PREVIEW_STEPS;
+  const steps: readonly OnboardingStepState[] = tasksEnabled ? rawSteps : rawSteps.filter((s) => !TASK_OWNED_STEPS.has(s.id));
+  const total = useServerState ? (tasksEnabled ? remoteState!.totalCount || steps.length : steps.length) : steps.length;
+  const doneCount = useServerState
+    ? tasksEnabled
+      ? remoteState!.doneCount
+      : steps.filter((s) => s.status === "done").length
+    : steps.filter((s) => localDone.has(TEST_ID_ALIAS[s.id])).length;
+  const nextId = useServerState
+    ? remoteState!.nextStepId && (tasksEnabled || !TASK_OWNED_STEPS.has(remoteState!.nextStepId))
+      ? remoteState!.nextStepId
+      : steps.find((s) => s.status === "todo")?.id
+    : steps.find((s) => !localDone.has(TEST_ID_ALIAS[s.id]))?.id;
 
   const qrValue =
     pairing?.link ??

@@ -347,6 +347,7 @@ impl Hut for FakeHut {
             id: Some(MessageId::new(100)),
             client_id: None,
             queued: None,
+            scheduled_id: None,
         })
     }
 

@@ -1,5 +1,7 @@
 import {
   Fragment,
+  Suspense,
+  lazy,
   useEffect,
   useMemo,
   useRef,
@@ -11,9 +13,9 @@ import {
 } from "react";
 import type { MentionCandidatesResponse, RoomMentionCandidate } from "@/api/types.ts";
 import {
+  CastTile,
   Icon,
   MENTION_CHIP_PALETTE,
-  MentionAvatar,
   cn,
   mentionTagColor,
   useTheme,
@@ -21,13 +23,18 @@ import {
   type MentionChipRole,
   type MentionPresence,
 } from "@/design-system/index.ts";
-import { AddExternalPeopleDialog } from "@/features/shell/ChannelDialogs.tsx";
+const LazyAddExternalPeopleDialog = lazy(() =>
+  import("@/features/shell/ChannelDialogs.tsx").then((m) => ({ default: m.AddExternalPeopleDialog })),
+);
+import { useAgentsPluginEnabled, useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
+import { useComposerMentionProviders } from "@/plugins/contributionSockets.tsx";
 import {
+  AGENT_MODE_LABEL,
   activeMention,
   channelIcon,
   isBoundedScope,
-  mentionCandidates,
   mentionNames,
+  normalizeAgentMode,
   roomRoster,
   rosterName,
   spaceAgents,
@@ -39,7 +46,6 @@ import { useScopeActions } from "@/features/shell/useScopeActions.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { activeAgentIds } from "@/state/liveStore.ts";
-import { AddTeammateAsk } from "./AddTeammateAsk.tsx";
 import { modeBadgeLabel } from "./groupInfoModel.ts";
 import {
   RTL_RE,
@@ -94,6 +100,10 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   const { scheme } = useTheme();
   const { pushToast } = useToast();
   const store = useWorkspaceStoreApi();
+  const agentsEnabled = useAgentsPluginEnabled();
+  const agentsRuntime = useAgentsRuntime();
+  const mentionProviders = useComposerMentionProviders();
+  const mentionsAllowed = agentsEnabled || mentionProviders.length > 0;
   const state = useWorkspace((s) => s.state);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const client = useWorkspace((s) => s.getClient());
@@ -112,6 +122,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   const [index, setIndex] = useState(0);
   const [asking, setAsking] = useState<MentionCandidate | null>(null);
   const [inviting, setInviting] = useState(false);
+  const [hatching, setHatching] = useState(false);
   const [serverCandidates, setServerCandidates] = useState<MentionCandidatesResponse | null>(null);
   const [addedProfiles, setAddedProfiles] = useState<RoomMentionCandidate[]>([]);
   const prevSelRef = useRef<[number, number] | null>(null);
@@ -202,9 +213,45 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
       }));
       return [...fromIn, ...fromAdd];
     }
-    return mentionCandidates({ query: at.query, roster, agents, people, channelLabel, bounded });
+    const q = at.query.trim().toLowerCase();
+    const match = (s: string) => !q || (/\s/.test(q) ? s.toLowerCase().startsWith(q) : s.toLowerCase().includes(q));
+    const inRoster = new Set(roster.map((r) => r.agent));
+    const out: MentionCandidate[] = [];
+    for (const r of roster) {
+      const label = rosterName(r, agents);
+      if (match(label) || match(r.agent)) {
+        out.push({
+          key: `a-${r.agent}`,
+          label,
+          detail: AGENT_MODE_LABEL[normalizeAgentMode(r.mode)] ?? "Agent",
+          kind: "agent",
+          agentId: r.agent,
+        });
+      }
+    }
+    for (const p of people) {
+      const label = p.name?.trim() || p.address;
+      if (match(label) || match(p.address)) {
+        out.push({ key: `p-${p.id}`, label, detail: p.role === "thread_guest" ? "Guest in this thread" : "External", kind: "person" });
+      }
+    }
+    for (const a of agents) {
+      if (inRoster.has(a.id) || (!match(a.name) && !match(a.id))) continue;
+      out.push({
+        key: `o-${a.id}`,
+        label: a.name,
+        detail: bounded ? "Invite as a guest" : `Add to ${channelLabel}`,
+        kind: "agent",
+        outside: true,
+        agentId: a.id,
+      });
+    }
+    if (bounded && (out.length > 0 || !q)) {
+      out.push({ key: "invite", label: "Invite someone outside…", detail: "Share this thread", kind: "invite" });
+    }
+    return out;
   }, [at, serverCandidates, roster, agents, people, channelLabel, bounded]);
-  const open = roomId !== null && at !== null && candidates.length > 0;
+  const open = mentionsAllowed && roomId !== null && at !== null;
 
   const names = useMemo(() => {
     const extra = [
@@ -359,7 +406,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   }, [mentionEntries, textareaRef]);
 
   const track = (text: string, caret: number | null) => {
-    if (lastActionRef.current !== "type") {
+    if (!mentionsAllowed || lastActionRef.current !== "type") {
       setAt(null);
       return;
     }
@@ -369,6 +416,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   };
 
   const openAt = (text: string, caret: number) => {
+    if (!mentionsAllowed) return;
     lastActionRef.current = "type";
     const next = activeMention(text, caret, names);
     setAt(next);
@@ -537,8 +585,10 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
     if (open) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        const step = e.key === "ArrowDown" ? 1 : -1;
-        setIndex((i) => (i + step + candidates.length) % candidates.length);
+        if (candidates.length > 0) {
+          const step = e.key === "ArrowDown" ? 1 : -1;
+          setIndex((i) => (i + step + candidates.length) % candidates.length);
+        }
         return true;
       }
       if (e.key === "Enter" || e.key === "Tab") {
@@ -653,7 +703,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
       role="listbox"
       aria-label="Mention someone"
       data-testid="mention-typeahead"
-      className="eh-typeahead-enter absolute right-3 bottom-full left-3 z-30 mb-2 max-h-[280px] overflow-y-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-1 shadow-[var(--eh-shadow-lg)]"
+      className="eh-typeahead-enter absolute right-3 bottom-full left-3 z-30 mb-2 max-h-[260px] overflow-y-auto rounded-[var(--eh-radius-md)] border border-[var(--eh-border)] bg-[var(--eh-surface-raised)] p-1 pb-0 shadow-[var(--eh-shadow-lg)]"
     >
       {candidates.map((c, i) => {
         const firstIn = serverCandidates != null && !c.outside && i === 0;
@@ -695,14 +745,21 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
               onClick={() => choose(c)}
               style={selected && c.kind !== "invite" ? { backgroundColor: tone.fill, color: tone.ink } : undefined}
               className={cn(
-                "flex h-9 w-full items-center gap-2.5 rounded-[var(--eh-radius-row)] px-2 text-left transition-colors duration-[90ms]",
+                "flex h-8 w-full items-center gap-2.5 rounded-[var(--eh-radius-row)] px-2 text-left transition-colors duration-[90ms]",
                 selected ? "font-medium text-[var(--eh-text)]" : "text-[var(--eh-text-muted)] hover:bg-[var(--eh-nav-hover)]",
               )}
             >
               {c.kind === "invite" ? (
                 <Icon name="user-plus" className="h-4 w-4 shrink-0 text-[var(--eh-text-muted)]" />
+              ) : agentsRuntime ? (
+                <agentsRuntime.MentionAvatar
+                  role={role}
+                  name={c.label}
+                  size={20}
+                  presence={c.kind === "agent" ? presenceFor(c.agentId) : undefined}
+                />
               ) : (
-                <MentionAvatar role={role} name={c.label} size={20} presence={c.kind === "agent" ? presenceFor(c.agentId) : undefined} />
+                <CastTile role={role === "human" ? "lead" : role} name={c.label} size={20} radius={10} />
               )}
               <span className="min-w-0 flex-1 truncate text-list font-medium">{c.label}</span>
               {liveMeta?.isCrossSpaceGuest && (
@@ -726,6 +783,21 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
           </div>
         );
       })}
+      <div className="sticky bottom-0 mt-1 border-t border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] py-1">
+        <button
+          type="button"
+          data-testid="mention-new-bot-btn"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setAt(null);
+            setHatching(true);
+          }}
+          className="flex h-8 w-full items-center gap-2 rounded-[var(--eh-radius-row)] px-2 text-left text-list font-medium text-[var(--eh-text)] hover:bg-[var(--eh-nav-hover)]"
+        >
+          <Icon name="plus" className="h-3.5 w-3.5 shrink-0" />
+          <span>New bot</span>
+        </button>
+      </div>
     </div>
   ) : null;
 
@@ -771,8 +843,8 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   };
 
   const ask: ReactNode =
-    roomId !== null && asking ? (
-      <AddTeammateAsk
+    roomId !== null && asking && agentsRuntime ? (
+      <agentsRuntime.AddTeammateAsk
         name={asking.label}
         role={castRoleFor({ id: asking.agentId ?? asking.label, name: asking.label })}
         channelLabel={bounded ? null : channelLabel}
@@ -781,10 +853,25 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
       />
     ) : null;
 
-  const dialogs: ReactNode =
-    roomId === null ? null : <AddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />;
+  const dialogs: ReactNode = (
+    <>
+      {roomId !== null && inviting && (
+        <Suspense fallback={null}>
+          <LazyAddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />
+        </Suspense>
+      )}
+      {hatching && agentsRuntime && (
+        <agentsRuntime.HatchBotDialog
+          open={hatching}
+          onOpenChange={setHatching}
+          roomId={roomId}
+          onNavigate={(route) => store.getState().navigate(route)}
+        />
+      )}
+    </>
+  );
 
-  const canMention = roomId !== null && !bounded && roster.some((r) => r.agent !== MAIN_AGENT_ID);
+  const canMention = mentionsAllowed && roomId !== null && (agents.length > 0 || roster.length > 0);
 
   return {
     open,

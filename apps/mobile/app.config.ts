@@ -47,6 +47,8 @@ export const cameraReason =
   "OpenSecond uses the camera when you take a photo, record a video or scan a document to attach to a message, and to scan the QR code that pairs this phone with your server.";
 /** Why the microphone is asked for: dictation into the message box, and the sound of videos you record. */
 export const microphoneReason = "OpenSecond uses the microphone when you dictate a message and to record sound in videos you take.";
+/** Why the photo library is asked for on iOS: showing recent photos in the composer's inline gallery. */
+export const photoLibraryReason = "OpenSecond shows your recent photos in the message composer so you can pick and attach them.";
 /** Why Health is asked for: Share Health sends daily totals, never raw samples, and nothing is written to Health. */
 export const healthReason = "With Share Health on, OpenSecond sends your daily steps, sleep, heart and workouts to your own server.";
 /** App Store Connect requires Health's write reason too whenever the HealthKit entitlement is there, though nothing is written. */
@@ -128,6 +130,7 @@ export function createExpoConfig(config: ConfigContext["config"], env: Record<st
       },
       infoPlist: {
         NSAppTransportSecurity: { NSExceptionDomains: plainHttpExceptions },
+        NSPhotoLibraryUsageDescription: photoLibraryReason,
         NSHealthShareUsageDescription: healthReason,
         NSHealthUpdateUsageDescription: healthWriteReason,
         // What a task is doing shows in the Dynamic Island and on the Lock Screen (plugins/withLiveActivities.js).

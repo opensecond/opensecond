@@ -1,6 +1,7 @@
 import { parseDeepLink, routeKey, sameRoute, teammateImportCode } from "@/app/routes.ts";
 import type { ChatMsg, PinnedMessage } from "@/api/types.ts";
 import { initRoomSidebarForDemo, isRightSidebarDemo } from "@/features/chat/sidebar/roomSidebarStore.ts";
+import { isLabExtensionRoute } from "@/plugins/lab/labRouteIds.ts";
 import { desktopPerf } from "../clientPerf.ts";
 import { readRoomFromMirrorOrCache } from "../offlineCache.ts";
 import {
@@ -25,7 +26,6 @@ type NavigationSlice = Pick<
   | "setQuickNoteOpen"
   | "openTeammateImport"
   | "closeTeammateImport"
-  | "openTaskLauncher"
   | "setHutStatus"
   | "setSidebarOpen"
   | "toggleSidebar"
@@ -56,7 +56,6 @@ export function createNavigationSlice(
     setQuickNoteOpen: (quickNoteOpen) => set({ quickNoteOpen }),
     openTeammateImport: (code = "") => set({ teammateImport: { code } }),
     closeTeammateImport: () => set({ teammateImport: null }),
-    openTaskLauncher: (taskLauncher) => set({ taskLauncher }),
 
     setHutStatus: (hutStatus) => set({ hutStatus }),
     setSidebarOpen: (sidebarOpen) => {
@@ -78,7 +77,7 @@ export function createNavigationSlice(
       set((s) => ({
         developerMode,
         // Leaving Developer Mode leaves the Lab too.
-        ...(!developerMode && s.route.kind === "lab" ? { route: { kind: "room" as const, roomId: s.activeRoom } } : {}),
+        ...(!developerMode && isLabExtensionRoute(s.route) ? { route: { kind: "room" as const, roomId: s.activeRoom } } : {}),
       }));
     },
     setSpotlightOpen: (spotlightOpen) => set({ spotlightOpen }),
@@ -303,10 +302,9 @@ export function createNavigationSlice(
         roomNotificationsByRoom: extractRoomNotificationsMap(preview),
         roomNotificationsLoading: {},
         liveTurn: demoMode === "live" || demoMode === "queue" ? PREVIEW_LIVE_TURN : null,
-        taskLiveById: {},
-        taskLiveSeq: 0,
         plugins: [],
         pluginsLoaded: false,
+        pluginState: preview.pluginState ?? {},
         pluginEvents: [],
         onboardingState: null,
         onboardingVersion: 0,

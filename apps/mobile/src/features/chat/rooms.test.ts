@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { ASSISTANT, OWNER, type AgentRow, type Approval, type OpenSecondState, type RoomRow, type WorkRow } from "@/api";
-import { needsCount, needsRows } from "@/features/needsYou/model";
 import { goalColors } from "@/theme/goalColors";
 import {
   dayFromNow,
@@ -49,8 +48,6 @@ describe("rooms", () => {
     const rows = [
       ask("task:1", { task: 1, pid: 20 }),
       ask("task:7", { task: 7, pid: 20 }),
-      // Not on Needs you (no task of its own), so in no room either.
-      ask("thread:a", { kind: "thread", pid: 20 }),
       ask("task:2", { task: 2, pid: null }),
       // An archived project's room isn't in the switcher: its asks are Main's.
       ask("task:3", { task: 3, pid: 40 }),
@@ -60,11 +57,9 @@ describe("rooms", () => {
       ask("task:5", { task: 5, pid: 30, paused: true }),
       ask("task:6", { task: 6, pid: 20, decideBy: "2027-03-01" }),
     ];
-    const state = { working: rows, issues: [] } as unknown as OpenSecondState;
-    const counts = roomNeeds(rooms, needsRows(state, new Set()), now);
+    const counts = roomNeeds(rooms, rows, now);
     expect(Object.fromEntries(counts)).toEqual({ 1: 3, 2: 2 });
-    const badge = needsCount(state, new Set(), now);
-    expect([...counts.values()].reduce((a, b) => a + b, 0)).toBe(badge);
+    expect([...counts.values()].reduce((a, b) => a + b, 0)).toBe(5);
   });
 
   it("lists each agent's room apart, under the agent's name, never as Main; the default agent stays Main", () => {
@@ -107,10 +102,9 @@ describe("rooms", () => {
     });
     const approvals = [pending(1, "client-a"), pending(2, "client-a"), pending(3, "client-a", false), pending(4, "main")];
     const rows = [ask("task:1", { task: 1, pid: 20 })];
-    const state = { working: rows, issues: [], approvals, agents } as unknown as OpenSecondState;
-    const counts = roomNeeds(rooms, needsRows(state, new Set()), now, approvals, agents);
+    const counts = roomNeeds(rooms, rows, now, approvals, agents);
     expect(Object.fromEntries(counts)).toEqual({ 1: 1, 2: 1, 9: 2 });
-    expect([...counts.values()].reduce((a, b) => a + b, 0)).toBe(needsCount(state, new Set(), now));
+    expect([...counts.values()].reduce((a, b) => a + b, 0)).toBe(4);
   });
 
   it("keeps Main and active rooms open, folds paused ones, leaves archived out", () => {

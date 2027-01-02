@@ -1,4 +1,19 @@
 import {
+  CONTRIBUTION_POINT_AVATAR_DECORATORS,
+  CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS,
+  CONTRIBUTION_POINT_MESSAGE_DECORATORS,
+  CONTRIBUTION_POINT_ROOM_HEADER_EXTENSIONS,
+  CONTRIBUTION_POINT_ROOM_INSPECTOR_PANELS,
+  CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES,
+  matchRouteAliasPattern,
+  type AvatarDecoratorContribution,
+  type ComposerMentionProviderContribution,
+  type MessageDecoratorContribution,
+  type RoomHeaderExtensionContribution,
+  type RoomInspectorPanelContribution,
+  type RoomViewOverrideContribution,
+} from "./contributions";
+import {
   CompositeDisposable,
   createNamespacedStorage,
   matchesClientEventFilter,
@@ -7,6 +22,7 @@ import {
   type ClientContributionEntry,
   type ClientEventFilter,
   type ClientLiveEvent,
+  type ClientRouteAliasMatch,
   type ClientRouteEntry,
   type Disposable,
   type HostStorage,
@@ -81,9 +97,28 @@ export interface ClientKernel {
   resolveSlots<TComponent = unknown>(slotKind: ClientSlotKind): readonly ClientSlotEntry<TComponent>[];
   resolveRoute<TComponent = unknown>(routeId: string): ClientRouteEntry<TComponent> | undefined;
   resolveRoutes<TComponent = unknown>(): readonly ClientRouteEntry<TComponent>[];
+  resolveRouteByAlias<TComponent = unknown>(pathOrUri: string): ClientRouteAliasMatch<TComponent> | undefined;
   listCommands(): readonly ClientCommandEntry[];
   executeCommand(commandId: string, context?: Readonly<Record<string, unknown>>): Promise<boolean>;
   resolveContributions<T = unknown>(point: string): readonly ClientContributionEntry<T>[];
+  resolveRoomViewOverrides<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    RoomViewOverrideContribution<TContext, TOutput>
+  >[];
+  resolveAvatarDecorators<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    AvatarDecoratorContribution<TContext, TOutput>
+  >[];
+  resolveMessageDecorators<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    MessageDecoratorContribution<TContext, TOutput>
+  >[];
+  resolveComposerMentionProviders<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    ComposerMentionProviderContribution<TContext, TOutput>
+  >[];
+  resolveRoomHeaderExtensions<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    RoomHeaderExtensionContribution<TContext, TOutput>
+  >[];
+  resolveRoomInspectorPanels<TContext = unknown, TOutput = unknown>(): readonly ClientContributionEntry<
+    RoomInspectorPanelContribution<TContext, TOutput>
+  >[];
   emitEvent(event: ClientLiveEvent): number;
   dispatchLifecycle(event: ClientLifecycleEvent): Promise<LifecycleDispatchResult>;
   subscribe(listener: () => void): () => void;
@@ -735,6 +770,52 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     return matched.map((item) => item.entry);
   };
 
+  const resolveRouteByAlias = <TComponent = unknown>(pathOrUri: string): ClientRouteAliasMatch<TComponent> | undefined => {
+    const candidates: { pluginId: string; order: number; routes: readonly import("./host").ClientRouteDecl[] }[] = [];
+    for (const entry of plugins.values()) {
+      if (!entry.enabled || !entry.plugin.manifest.routes?.length) continue;
+      candidates.push({ pluginId: entry.plugin.manifest.id, order: entry.order, routes: entry.plugin.manifest.routes });
+    }
+    for (const entry of lazyPlugins.values()) {
+      if (!entry.enabled || !entry.manifest.routes?.length) continue;
+      candidates.push({ pluginId: entry.manifest.id, order: entry.order, routes: entry.manifest.routes });
+    }
+    candidates.sort((a, b) => a.order - b.order);
+    for (const candidate of candidates) {
+      for (const decl of candidate.routes) {
+        if (!decl.aliases?.length) continue;
+        for (const alias of decl.aliases) {
+          const params = matchRouteAliasPattern(alias, pathOrUri);
+          if (params !== null) {
+            const entry = resolveRoute<TComponent>(decl.routeId);
+            return entry !== undefined
+              ? { pluginId: candidate.pluginId, routeId: decl.routeId, declaration: decl, params, entry }
+              : { pluginId: candidate.pluginId, routeId: decl.routeId, declaration: decl, params };
+          }
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const resolveRoomViewOverrides = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<RoomViewOverrideContribution<TContext, TOutput>>(CONTRIBUTION_POINT_ROOM_VIEW_OVERRIDES);
+
+  const resolveAvatarDecorators = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<AvatarDecoratorContribution<TContext, TOutput>>(CONTRIBUTION_POINT_AVATAR_DECORATORS);
+
+  const resolveMessageDecorators = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<MessageDecoratorContribution<TContext, TOutput>>(CONTRIBUTION_POINT_MESSAGE_DECORATORS);
+
+  const resolveComposerMentionProviders = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<ComposerMentionProviderContribution<TContext, TOutput>>(CONTRIBUTION_POINT_COMPOSER_MENTION_PROVIDERS);
+
+  const resolveRoomHeaderExtensions = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<RoomHeaderExtensionContribution<TContext, TOutput>>(CONTRIBUTION_POINT_ROOM_HEADER_EXTENSIONS);
+
+  const resolveRoomInspectorPanels = <TContext = unknown, TOutput = unknown>() =>
+    resolveContributions<RoomInspectorPanelContribution<TContext, TOutput>>(CONTRIBUTION_POINT_ROOM_INSPECTOR_PANELS);
+
   const emitEvent = (event: ClientLiveEvent): number => {
     let delivered = 0;
     const snapshot = [...eventSubs.values()];
@@ -766,7 +847,7 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
   };
 
   const resolveSlots = <TComponent = unknown>(slotKind: ClientSlotKind): readonly ClientSlotEntry<TComponent>[] => {
-    const matched: { entry: ClientSlotEntry<TComponent>; order: number }[] = [];
+    const matched: { entry: ClientSlotEntry<TComponent>; pluginOrder: number; order: number }[] = [];
     for (const stored of slots.values()) {
       const pluginEntry = plugins.get(stored.pluginId);
       if (!pluginEntry || !pluginEntry.enabled) continue;
@@ -779,10 +860,13 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
           declaration: decl,
           loader: stored.loader as ClientSlotLoader<TComponent>,
         },
+        pluginOrder: pluginEntry.order,
         order: stored.order,
       });
     }
-    matched.sort((a, b) => b.entry.declaration.priority - a.entry.declaration.priority || a.order - b.order);
+    matched.sort(
+      (a, b) => b.entry.declaration.priority - a.entry.declaration.priority || a.pluginOrder - b.pluginOrder || a.order - b.order,
+    );
     return matched.map((item) => item.entry);
   };
 
@@ -832,9 +916,16 @@ export function createClientKernel(options: ClientKernelOptions): ClientKernel {
     resolveSlots,
     resolveRoute,
     resolveRoutes,
+    resolveRouteByAlias,
     listCommands,
     executeCommand,
     resolveContributions,
+    resolveRoomViewOverrides,
+    resolveAvatarDecorators,
+    resolveMessageDecorators,
+    resolveComposerMentionProviders,
+    resolveRoomHeaderExtensions,
+    resolveRoomInspectorPanels,
     emitEvent,
     dispatchLifecycle,
     subscribe,

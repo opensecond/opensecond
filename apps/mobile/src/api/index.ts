@@ -1,6 +1,6 @@
-import { createWorkItemsClient, isWorkItemRefusalError, WORK_ITEM_ERROR_CODES, type WorkItemsClient } from "@opensecond/client-api";
+import { createPluginsClient, type PluginsClient } from "@opensecond/client-api/endpoints/plugins";
+import { createScheduledClient, type ScheduledClient } from "@opensecond/client-api/endpoints/scheduled";
 import { agentProviderEndpoints } from "./endpoints/agentProvider";
-import { agentEndpoints } from "./endpoints/agents";
 import { approvalEndpoints } from "./endpoints/approvals";
 import { authEndpoints } from "./endpoints/auth";
 import { browserEndpoints } from "./endpoints/browser";
@@ -10,9 +10,7 @@ import { deviceEndpoints } from "./endpoints/devices";
 import { emberEndpoints } from "./endpoints/ember";
 import { engineSetupEndpoints } from "./endpoints/engineSetup";
 import { fileEndpoints } from "./endpoints/files";
-import { focusEndpoints } from "./endpoints/focus";
 import { healthDataEndpoints } from "./endpoints/healthData";
-import { issueEndpoints } from "./endpoints/issues";
 import { liveScreenEndpoints } from "./endpoints/liveScreen";
 import { machineEndpoints } from "./endpoints/machines";
 import { noteEndpoints } from "./endpoints/notes";
@@ -24,8 +22,6 @@ import { sessionEndpoints } from "./endpoints/sessions";
 import { spaceEndpoints } from "./endpoints/spaces";
 import { settingsEndpoints } from "./endpoints/settings";
 import { stateEndpoints } from "./endpoints/state";
-import { taskEndpoints } from "./endpoints/tasks";
-import { taskViewEndpoints } from "./endpoints/taskViews";
 import { themeEndpoints } from "./endpoints/theme";
 import { threadEndpoints } from "./endpoints/threads";
 import type { OpenSecondHttp } from "./http";
@@ -43,11 +39,9 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     state: stateEndpoints(http),
     chat: chatEndpoints(http, options.liteToken),
     files: fileEndpoints(http),
-    tasks: taskEndpoints(http),
-    issues: issueEndpoints(http),
-    workItems: createWorkItemsClient(http),
+    plugins: createPluginsClient(http),
+    scheduled: createScheduledClient(http),
     threads: threadEndpoints(http),
-    taskViews: taskViewEndpoints(http),
     settings: settingsEndpoints(http),
     sessions: sessionEndpoints(http),
     browser: browserEndpoints(http),
@@ -59,8 +53,6 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     theme: themeEndpoints(http),
     ember: emberEndpoints(http),
     engineSetup: engineSetupEndpoints(http),
-    focus: focusEndpoints(http),
-    agents: agentEndpoints(http),
     agentProvider: agentProviderEndpoints(http),
     approvals: approvalEndpoints(http),
     notes: noteEndpoints(http),
@@ -107,7 +99,7 @@ export { ApiError, StorageError, errorCodeOf, failureKindOf, type ApiErrorOption
 export { SCOPES_UNSUPPORTED } from "./endpoints/scopes";
 export { IMPORT_UNSUPPORTED, SPACES_CREATE_UNSUPPORTED, isMissingRoute } from "./endpoints/spaces";
 export { isUnsupportedThreadRoute } from "./endpoints/threads";
-export { isWorkItemRefusalError, WORK_ITEM_ERROR_CODES, type WorkItemsClient };
+export { type PluginsClient, type ScheduledClient };
 export {
   CELLULAR_UPLOAD_CHUNK_BYTES,
   CHUNK_UPLOAD_THRESHOLD_BYTES,

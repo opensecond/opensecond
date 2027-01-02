@@ -2,7 +2,7 @@
 
 use opensecond_core::message::{Author, HistoryQuery, Message, NewMessage, PAGE_SIZE, ReplyQuote};
 use opensecond_core::{FileId, MessageId, RoomId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use jiff::Timestamp;
 use sea_orm::sea_query::Expr;
@@ -247,6 +247,97 @@ impl MessageStore {
             .filter(message::Column::Id.eq(id.get()))
             .exec(&self.conn)
             .await?;
+        Ok(())
+    }
+
+    /// Loads the persisted `recalled_from_json` payload for a single message, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn recalled_from(&self, id: MessageId) -> Result<Option<String>, DbError> {
+        let row = message::Entity::find_by_id(id.get())
+            .select_only()
+            .column(message::Column::RecalledFromJson)
+            .into_tuple::<Option<String>>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(row.flatten())
+    }
+
+    /// Loads persisted `recalled_from_json` payloads for `ids` in a single query, returning only
+    /// messages where `recalled_from_json IS NOT NULL`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn recalled_from_for_messages(
+        &self,
+        ids: &[MessageId],
+    ) -> Result<HashMap<MessageId, String>, DbError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let raw_ids: Vec<i64> = ids.iter().map(|id| id.get()).collect();
+        let rows = message::Entity::find()
+            .select_only()
+            .column(message::Column::Id)
+            .column(message::Column::RecalledFromJson)
+            .filter(message::Column::Id.is_in(raw_ids))
+            .filter(message::Column::RecalledFromJson.is_not_null())
+            .into_tuple::<(i64, Option<String>)>()
+            .all(&self.read_conn)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, raw)| raw.map(|json| (MessageId::new(id), json)))
+            .collect())
+    }
+
+    /// Persists or clears the JSON-serialized `MemoryAttribution` list on an existing message row.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn set_recalled_from(
+        &self,
+        id: MessageId,
+        recalled_from_json: Option<&str>,
+    ) -> Result<(), DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let room_id = message::Entity::find_by_id(id.get())
+            .select_only()
+            .column(message::Column::RoomId)
+            .into_tuple::<i64>()
+            .one(&txn)
+            .await?;
+        let updated = message::Entity::update_many()
+            .col_expr(
+                message::Column::RecalledFromJson,
+                Expr::value(recalled_from_json.map(str::to_owned)),
+            )
+            .filter(message::Column::Id.eq(id.get()))
+            .exec(&txn)
+            .await?;
+        if updated.rows_affected > 0
+            && let Some(rid) = room_id
+        {
+            let room = RoomId::new(rid);
+            let space_id = crate::sync_changes::room_space_in_tx(&txn, room).await?;
+            crate::sync_changes::SyncChangeStore::record_in_tx(
+                &txn,
+                &crate::sync_changes::NewSyncChange::new(
+                    opensecond_core::sync::SyncEntityKind::Message,
+                    id.get().to_string(),
+                    Some(room),
+                    space_id,
+                    opensecond_core::sync::SyncOp::Upsert,
+                    Timestamp::now(),
+                ),
+            )
+            .await?;
+        }
+        txn.commit().await?;
         Ok(())
     }
 
@@ -815,6 +906,80 @@ impl MessageStore {
             has_later: false,
         })
     }
+
+    /// Returns `true` if `room` contains any non-user, non-event, non-trace message (an
+    /// assistant/bot reply) with `id > after_id`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn has_non_user_reply_after(
+        &self,
+        room: RoomId,
+        after_id: MessageId,
+    ) -> Result<bool, DbError> {
+        let found = message::Entity::find()
+            .select_only()
+            .column(message::Column::Id)
+            .filter(message::Column::RoomId.eq(room.get()))
+            .filter(message::Column::Id.gt(after_id.get()))
+            .filter(message::Column::Author.eq(message::Author::Assistant))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(message::Column::EventKind.is_null())
+                    .add(message::Column::EventKind.ne("trace")),
+            )
+            .into_tuple::<i64>()
+            .one(&self.read_conn)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    /// Deletes the message `id` inside a write transaction and records a `sync_changes` delete
+    /// event. Returns `Ok(true)` if the row existed and was deleted, or `Ok(false)` if not found.
+    ///
+    /// Child rows in `message_files`, `message_blocks`, `message_quotes`, `message_reply_quotes`,
+    /// `pinned_messages`, `message_traces`, `message_suggested_replies`,
+    /// `message_hops`, and `message_refs` cascade-delete, while `messages.reply_to_id` and
+    /// `thread_delegation_groups.rollup_message_id` are set to `NULL` by SQLite foreign keys.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn delete_message(&self, id: MessageId) -> Result<bool, DbError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(room_id) = message::Entity::find_by_id(id.get())
+            .select_only()
+            .column(message::Column::RoomId)
+            .into_tuple::<i64>()
+            .one(&txn)
+            .await?
+        else {
+            txn.commit().await?;
+            return Ok(false);
+        };
+        let deleted = message::Entity::delete_by_id(id.get()).exec(&txn).await?;
+        if deleted.rows_affected == 0 {
+            txn.commit().await?;
+            return Ok(false);
+        }
+        let room = RoomId::new(room_id);
+        let space_id = crate::sync_changes::room_space_in_tx(&txn, room).await?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Message,
+                id.get().to_string(),
+                Some(room),
+                space_id,
+                opensecond_core::sync::SyncOp::Delete,
+                Timestamp::now(),
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(true)
+    }
 }
 
 /// [`MessageStore::page`] on `conn`.
@@ -1284,5 +1449,275 @@ impl From<message::Author> for Author {
             message::Author::Assistant => Self::Assistant,
             message::Author::Event => Self::Event,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::{file, message_block};
+    use crate::{Database, DatabaseUrl};
+
+    async fn count_rows(conn: &impl ConnectionTrait, sql: &str, id: i64) -> i64 {
+        conn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            sql,
+            [id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single integration test covering non-user reply filtering across message kinds and rooms"
+    )]
+    async fn has_non_user_reply_after_ignores_user_event_trace_and_other_rooms() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("replies.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        db.conn
+            .execute_unprepared(
+                "INSERT INTO rooms (id, name, created_at, space_id, visibility, kind) \
+                 VALUES (2, 'Other', 1, 1, 'private', 'ongoing')",
+            )
+            .await
+            .unwrap();
+        let store = db.messages();
+        let now = Timestamp::from_millisecond(1_800_000_000_000).unwrap();
+        let main = opensecond_core::agents::AgentId::parse("main").unwrap();
+
+        let u1 = store
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: "hello".to_owned(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        assert!(
+            !store
+                .has_non_user_reply_after(RoomId::MAIN, u1.id)
+                .await
+                .unwrap()
+        );
+
+        // Subsequent user message, event line, and trace line do not count.
+        store
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: "follow up".to_owned(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        store
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::Event,
+                    text: "note".to_owned(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        message::ActiveModel {
+            room_id: Set(RoomId::MAIN.get()),
+            author: Set(message::Author::Assistant),
+            text: Set("trace".to_owned()),
+            created_at: Set(millis(now)),
+            event_kind: Set(Some("trace".to_owned())),
+            author_agent_id: Set(Some("main".to_owned())),
+            author_is_guest: Set(false),
+            hop: Set(0),
+            ..Default::default()
+        }
+        .insert(&db.conn)
+        .await
+        .unwrap();
+        assert!(
+            !store
+                .has_non_user_reply_after(RoomId::MAIN, u1.id)
+                .await
+                .unwrap()
+        );
+
+        // Assistant reply in another room does not count.
+        store
+            .append_attributed(
+                NewMessage {
+                    room: RoomId::new(2),
+                    author: Author::Assistant,
+                    text: "elsewhere".to_owned(),
+                    reply_to: None,
+                },
+                Some(&main),
+                0,
+                None,
+                now,
+            )
+            .await
+            .unwrap();
+        assert!(
+            !store
+                .has_non_user_reply_after(RoomId::MAIN, u1.id)
+                .await
+                .unwrap()
+        );
+
+        // Real assistant reply in the same room flips it to true.
+        let reply = store
+            .append_attributed(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::Assistant,
+                    text: "hi there".to_owned(),
+                    reply_to: Some(u1.id),
+                },
+                Some(&main),
+                0,
+                None,
+                now,
+            )
+            .await
+            .unwrap();
+        assert!(
+            store
+                .has_non_user_reply_after(RoomId::MAIN, u1.id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .has_non_user_reply_after(RoomId::MAIN, reply.id)
+                .await
+                .unwrap()
+        );
+
+        db.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_message_cascades_children_and_clears_reply_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = DatabaseUrl::from_path(&dir.path().join("delete.db")).unwrap();
+        let db = Database::connect(&url).await.unwrap();
+        let store = db.messages();
+        let now = Timestamp::from_millisecond(1_800_000_000_000).unwrap();
+        let main = opensecond_core::agents::AgentId::parse("main").unwrap();
+
+        assert!(!store.delete_message(MessageId::new(999)).await.unwrap());
+
+        let stored_file = file::ActiveModel {
+            stored_name: Set("1-doc.txt".to_owned()),
+            name: Set("doc.txt".to_owned()),
+            kind: Set(file::Kind::File),
+            size: Set(12),
+            created_at: Set(millis(now)),
+            ..Default::default()
+        }
+        .insert(&db.conn)
+        .await
+        .unwrap();
+
+        let target = store
+            .append(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: "original".to_owned(),
+                    reply_to: None,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        let sent = store
+            .append_with_files_and_quotes(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::User,
+                    text: "pull me back".to_owned(),
+                    reply_to: Some(target.id),
+                },
+                &[FileId::new(stored_file.id)],
+                &[ReplyQuote {
+                    target: target.id,
+                    excerpt: Some("orig".to_owned()),
+                    comment: None,
+                }],
+                now,
+            )
+            .await
+            .unwrap();
+        message_block::ActiveModel {
+            message_id: Set(sent.id.get()),
+            position: Set(0),
+            kind: Set("action_prompt".to_owned()),
+            payload_json: Set("{}".to_owned()),
+            created_at: Set(millis(now)),
+            ..Default::default()
+        }
+        .insert(&db.conn)
+        .await
+        .unwrap();
+        let child_reply = store
+            .append_attributed(
+                NewMessage {
+                    room: RoomId::MAIN,
+                    author: Author::Assistant,
+                    text: "replying to sent".to_owned(),
+                    reply_to: Some(sent.id),
+                },
+                Some(&main),
+                0,
+                None,
+                now,
+            )
+            .await
+            .unwrap();
+
+        assert!(store.delete_message(sent.id).await.unwrap());
+        assert!(!store.delete_message(sent.id).await.unwrap());
+        assert_eq!(store.get(sent.id).await.unwrap(), None);
+        assert_eq!(
+            store.get(child_reply.id).await.unwrap().unwrap().reply_to,
+            None
+        );
+
+        for sql in [
+            "SELECT COUNT(*) FROM message_files WHERE message_id = ?",
+            "SELECT COUNT(*) FROM message_blocks WHERE message_id = ?",
+            "SELECT COUNT(*) FROM message_quotes WHERE message_id = ?",
+            "SELECT COUNT(*) FROM message_reply_quotes WHERE message_id = ?",
+        ] {
+            assert_eq!(count_rows(&db.conn, sql, sent.id.get()).await, 0, "{sql}");
+        }
+
+        let fk_rows = db
+            .conn
+            .query_all_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "PRAGMA foreign_key_check;",
+            ))
+            .await
+            .unwrap();
+        assert!(fk_rows.is_empty());
+
+        db.close().await.unwrap();
     }
 }

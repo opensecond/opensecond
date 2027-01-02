@@ -134,6 +134,43 @@ impl Server {
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
+
+    /// Enables a built-in extension live on `self` using the signed-in CLI's access token.
+    fn enable_builtin_plugin(&self, cli: &Cli, plugin_id: &str) {
+        use std::io::Read as _;
+        let session_path = std::fs::read_dir(cli.config.path().join("sessions"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let session: Value =
+            serde_json::from_slice(&std::fs::read(&session_path).unwrap()).unwrap();
+        let token = session["access"]
+            .as_str()
+            .or_else(|| session["tokens"]["access"].as_str())
+            .expect("saved session carries an access token");
+        let body = r#"{"enabled":true}"#;
+        let address = self.url.trim_start_matches("http://");
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let request = format!(
+            "PATCH /api/plugins/builtin/{plugin_id} HTTP/1.0\r\n\
+             Host: localhost\r\n\
+             Authorization: Bearer {token}\r\n\
+             Content-Type: application/json\r\n\
+             Content-Length: {}\r\n\
+             \r\n\
+             {body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(
+            answer.starts_with("HTTP/1.0 200") || answer.starts_with("HTTP/1.1 200"),
+            "PATCH /api/plugins/builtin/{plugin_id} failed: {answer}"
+        );
+    }
 }
 
 impl Drop for Server {
@@ -267,6 +304,9 @@ fn pairs_reads_asks_chats_and_signs_out() {
 
     let rooms = cli.json(&["rooms"], 0);
     assert!(rooms.as_array().unwrap().iter().any(|room| room["id"] == 1));
+    // Fresh installs start clean with Tasks off; enabling it live mounts /api/tasks immediately.
+    assert_eq!(cli.json(&["tasks"], 5)["error"]["kind"], "notFound");
+    server.enable_builtin_plugin(&cli, "tasks");
     assert!(cli.json(&["tasks"], 0).is_array());
     assert!(cli.json(&["tasks", "--closed"], 0).is_array());
     assert!(

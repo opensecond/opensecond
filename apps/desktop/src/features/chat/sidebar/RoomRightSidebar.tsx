@@ -15,7 +15,9 @@ import { Icon, IconButton, cn } from "@/design-system/index.ts";
 import { clampFixedPaneWidth } from "@/design-system/primitives/splitPaneMath.ts";
 import { isDirectDmRoom, roomAgent } from "@/features/shell/sidebarRooms.ts";
 import { useWorkspaceSpaces } from "@/features/shell/spaces.ts";
-import { isIssuesChannel } from "@/features/issues/issuesChannel.ts";
+import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
+import { safeContributionCall, safeContributionMatch, useRoomInspectorPanels } from "@/plugins/contributionSockets.tsx";
+import { useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { ContextTabView } from "./ContextTabView.tsx";
 import { demoThreadsForRoom } from "./demoData.ts";
@@ -43,7 +45,6 @@ import { tryThreadRoute } from "./sendToThread.ts";
 import { collectChannelThreads, collectSpaceIssues, filterAndGroupThreads, synthesizeActiveThread } from "./threadModel.ts";
 
 const LazyGroupInfoInspector = lazy(() => import("./GroupInfoInspector.tsx").then((m) => ({ default: m.GroupInfoInspector })));
-const LazyAgentInfoInspector = lazy(() => import("./AgentInfoInspector.tsx").then((m) => ({ default: m.AgentInfoInspector })));
 
 const EMPTY_ISSUES: readonly Issue[] = [];
 const EMPTY_SESSIONS: readonly RunnerSession[] = [];
@@ -64,7 +65,7 @@ function useRoomCollectedThreads(
   edits?: ReturnType<typeof useRoomPreviewEdits>,
 ) {
   const state = useWorkspace((s) => s.state);
-  const taskLiveById = useWorkspace((s) => s.taskLiveById);
+  const taskLiveById = useTasksState((s) => s.taskLiveById);
   const roomMessages = useWorkspace((s) => s.roomMessages[roomId]);
   const threads = useMemo(
     () =>
@@ -136,14 +137,16 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const [canonicalThreads, setCanonicalThreads] = useState<ThreadSummary[] | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [scopeOverride, setScopeOverride] = useState<"room" | "issues" | null>(null);
-  const taskLiveById = useWorkspace((s) => s.taskLiveById);
+  const taskLiveById = useTasksState((s) => s.taskLiveById);
   const { sharedSpaces, activeSpaceId } = useWorkspaceSpaces();
 
   const isPreview = connectionMode === "preview";
   const isDemo = isPreview && isRightSidebarDemo(demoVariant);
   const { state, threads: collectedThreads } = useRoomCollectedThreads(roomId, extraTasks, extraSessions, canonicalThreads, edits);
   const currentRoom = state?.rooms?.find((r) => r.id === roomId);
-  const isIssuesRoom = isIssuesChannel(currentRoom);
+  const isIssuesRoom = Boolean(
+    currentRoom && currentRoom.task == null && currentRoom.kind !== "direct" && currentRoom.name.trim().toLowerCase() === "issues",
+  );
   const effectiveScope: "room" | "issues" = isIssuesRoom ? "issues" : (scopeOverride ?? "room");
   const spaceIssues = useMemo(
     () =>
@@ -162,17 +165,52 @@ export function RoomRightSidebarSplit({ roomId, onOpenExternal, linuxControls, h
   const isDirectDm = isDirectDmRoom(currentRoom, state?.agents);
   const dmAgent = roomAgent(roomId, state?.rooms ?? [], state?.agents);
   const roomName = currentRoom?.name ?? (roomId === 1 ? "OpenSecond" : `Channel ${roomId}`);
+  const inspectorPanels = useRoomInspectorPanels();
+
+  const inspectorCtx = useMemo(
+    () => ({
+      roomId,
+      agentId: roomState.inspectAgentId ?? (isDirectDm && dmAgent ? dmAgent.id : null),
+      isDirectDm,
+      canReturnToGroup: !isDirectDm && roomState.inspectAgentId !== null,
+    }),
+    [dmAgent, isDirectDm, roomId, roomState.inspectAgentId],
+  );
+  const matchedInspector = useMemo(
+    () => inspectorPanels.find((entry) => safeContributionMatch(entry.value, inspectorCtx)) ?? null,
+    [inspectorCtx, inspectorPanels],
+  );
+  const inspectorNode = useMemo(() => {
+    if (!matchedInspector) return null;
+    const res = safeContributionCall(() => matchedInspector.value.render(inspectorCtx));
+    return res === false ? null : res;
+  }, [inspectorCtx, matchedInspector]);
 
   const infoPanel =
-    roomState.inspectAgentId || (isDirectDm && dmAgent) ? (
-      <Suspense fallback={<div className="p-5 text-caption text-[var(--eh-text-faint)]">Loading…</div>}>
-        <LazyAgentInfoInspector
-          roomId={roomId}
-          agentId={roomState.inspectAgentId ?? dmAgent!.id}
-          canReturnToGroup={!isDirectDm && roomState.inspectAgentId !== null}
-          onBackToGroup={() => clearRoomSidebarInspectAgent(roomId)}
-        />
-      </Suspense>
+    matchedInspector && inspectorNode !== null ? (
+      <PluginErrorBoundary
+        pluginId={matchedInspector.pluginId}
+        pluginName={matchedInspector.pluginId}
+        slotId={`room-inspector:${matchedInspector.value.id}`}
+      >
+        {inspectorNode}
+      </PluginErrorBoundary>
+    ) : roomState.inspectAgentId || (isDirectDm && dmAgent) ? (
+      <div data-testid="agent-info-unavailable" className="flex flex-col gap-2 p-5 text-caption text-[var(--eh-text-muted)]">
+        <div className="flex items-center justify-between">
+          <span className="text-list font-semibold text-[var(--eh-text)]">{dmAgent?.name ?? roomName}</span>
+          {!isDirectDm && roomState.inspectAgentId !== null && (
+            <button
+              type="button"
+              onClick={() => clearRoomSidebarInspectAgent(roomId)}
+              className="text-caption font-medium text-[var(--eh-text)] hover:underline"
+            >
+              Back to group
+            </button>
+          )}
+        </div>
+        <p>Enable Bots &amp; Teammates in Settings &gt; Extensions to inspect teammate profiles.</p>
+      </div>
     ) : (
       <Suspense fallback={<div className="p-5 text-caption text-[var(--eh-text-faint)]">Loading…</div>}>
         <LazyGroupInfoInspector roomId={roomId} roomName={roomName} />

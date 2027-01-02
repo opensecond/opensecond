@@ -4,6 +4,7 @@ import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
 import { Linking, Platform } from "react-native";
+import { shouldSuppressForegroundPush, type AnswerPeekEvent } from "@opensecond/client-sync/chatMotions";
 import type { ApnsEnv, OpenSecondState, RoomRow } from "@/api";
 import { isSsoCallbackUrl } from "@/navigation/opensecondLink";
 import { roomIdFromAppLink } from "@/state/roomSync";
@@ -15,18 +16,89 @@ import { apnsEnv, type PushPlatform } from "./registration";
 // expo-notifications behind PushPlatform. getDevicePushTokenAsync gives the native token, which is what the server sends
 // to (not Expo's push service): FCM's on Android, the APNs device token (hex) on an iPhone.
 
-// One of the server's alerts while the app is open still shows: the server already holds those for the room on screen.
-Notifications.setNotificationHandler({
-  handleNotification: async (notification) => {
-    const metadata = parsePushMetadata(notification.request.content.data, notification.request.trigger);
-    const quiet = metadata?.sound === "silent" || metadata?.priority === "passive";
+const MAX_RECENT_PEEKS = 50;
+const PEEK_RETENTION_MS = 60_000;
+const recentAnswerPeeks: AnswerPeekEvent[] = [];
+
+/** Records an in-app answer peek banner so duplicate foreground OS pushes are suppressed. */
+export function recordAnswerPeek(event: AnswerPeekEvent): void {
+  const cutoff = event.receivedAtMs - PEEK_RETENTION_MS;
+  while (recentAnswerPeeks.length > 0 && recentAnswerPeeks[0]!.receivedAtMs < cutoff) {
+    recentAnswerPeeks.shift();
+  }
+  recentAnswerPeeks.push(event);
+  if (recentAnswerPeeks.length > MAX_RECENT_PEEKS) {
+    recentAnswerPeeks.splice(0, recentAnswerPeeks.length - MAX_RECENT_PEEKS);
+  }
+}
+
+/** Returns true when a foreground OS push duplicates a recently shown answer peek banner. */
+export function shouldSuppressForegroundPushForRoom(
+  roomId: number,
+  messageId: number | null | undefined,
+  nowMs = Date.now(),
+  windowMs?: number,
+): boolean {
+  return shouldSuppressForegroundPush(recentAnswerPeeks, roomId, messageId, nowMs, windowMs);
+}
+
+/** Clears recorded in-app answer peek events (used by tests and sign-out cleanup). */
+export function clearAnswerPeekHistory(): void {
+  recentAnswerPeeks.length = 0;
+}
+
+function readPushMessageId(data: unknown, trigger?: unknown): number | null {
+  const candidates: unknown[] = [data];
+  if (typeof trigger === "object" && trigger !== null && !Array.isArray(trigger)) {
+    const rec = trigger as Record<string, unknown>;
+    if ("payload" in rec) candidates.push(rec.payload);
+    if ("remoteMessage" in rec && typeof rec.remoteMessage === "object" && rec.remoteMessage !== null) {
+      candidates.push((rec.remoteMessage as Record<string, unknown>).data);
+    }
+  }
+  for (const candidate of candidates) {
+    if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) continue;
+    const rec = candidate as Record<string, unknown>;
+    for (const key of ["message_id", "messageId"] as const) {
+      const raw = rec[key];
+      if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
+      if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (/^\d+$/.test(trimmed)) {
+          const parsed = Number.parseInt(trimmed, 10);
+          if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Foreground OS notification policy: suppresses banners that duplicate a recent in-app answer peek. */
+export async function handleForegroundNotification(notification: Notifications.Notification): Promise<Notifications.NotificationBehavior> {
+  const metadata = parsePushMetadata(notification.request.content.data, notification.request.trigger);
+  const messageId = readPushMessageId(notification.request.content.data, notification.request.trigger);
+  const suppressed = metadata?.roomId != null && shouldSuppressForegroundPushForRoom(metadata.roomId, messageId);
+  if (suppressed) {
     return {
-      shouldShowBanner: true,
+      shouldShowBanner: false,
       shouldShowList: true,
-      shouldPlaySound: !quiet,
+      shouldPlaySound: false,
       shouldSetBadge: false,
     };
-  },
+  }
+  const quiet = metadata?.sound === "silent" || metadata?.priority === "passive";
+  return {
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: !quiet,
+    shouldSetBadge: false,
+  };
+}
+
+// One of the server's alerts while the app is open still shows unless an in-app peek banner already announced it.
+Notifications.setNotificationHandler({
+  handleNotification: handleForegroundNotification,
 });
 
 const ios = Platform.OS === "ios";

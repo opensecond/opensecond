@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeCliStatus } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { CLAUDE_INSTALL_DOCS_URL } from "@/features/onboarding/ClaudeSubscriptionCard.tsx";
@@ -8,6 +8,9 @@ import { ONBOARDING_API_PROVIDERS } from "@/features/onboarding/providerCatalog.
 import { resetIntakePrivacyStores } from "@/features/privacy/useIntakePrivacy.ts";
 import { SettingsCredentialsPane } from "@/features/settings/SettingsCredentialsAndAgentsPanes.tsx";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { DESKTOP_STORE_TOKEN, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { getDesktopKernel } from "@/plugins/kernelRef.ts";
 import type { AccountAuthState, HutStatusSnapshot } from "@/shared/ipc.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
@@ -17,12 +20,17 @@ function selectProviderOption(label: string) {
   fireEvent.click(screen.getByRole("option", { name: label }));
 }
 
+beforeEach(async () => {
+  await enableAgentsPluginForTest();
+});
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
   delete window.opensecond;
   vi.unstubAllGlobals();
   resetIntakePrivacyStores();
+  resetDesktopKernelForTests();
 });
 
 const NOOP_HUT: HutStatusSnapshot = {
@@ -151,6 +159,7 @@ interface RenderOptions {
 
 async function renderOnboarding(fetchImpl: typeof fetch, opts: RenderOptions = {}) {
   const store = createWorkspaceStore({ fetchImpl, demoMode: null });
+  getDesktopKernel()?.registerService(DESKTOP_STORE_TOKEN, store);
   if (opts.connected !== false) {
     await store.getState().connect({ primaryUrl: "http://127.0.0.1:18990", accessToken: "tok" });
   } else {

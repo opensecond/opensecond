@@ -18,7 +18,7 @@ use opensecond_core::{RoomId, SpaceId};
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
-    QueryFilter, QueryOrder,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 
 #[cfg(feature = "legacy-import")]
@@ -29,10 +29,7 @@ pub(crate) use lists::{
 };
 pub use threads::{AgentThread, ThreadPlace};
 
-use crate::entity::{
-    approval_request, configured_agent, message, project, room, space, thread_work,
-    work_item_assignment,
-};
+use crate::entity::{approval_request, configured_agent, message, room, room_thread, space};
 use crate::time::millis;
 use crate::{DbError, begin_write};
 
@@ -458,6 +455,48 @@ impl AgentStore {
         Ok(())
     }
 
+    /// Updates an agent's persisted `avatar` and `accent` appearance fields without modifying
+    /// any other column, recording an `agent` upsert in `sync_changes`.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentStoreError::NoAgent`] or [`AgentStoreError::Db`].
+    pub async fn set_appearance(
+        &self,
+        id: &AgentId,
+        avatar: Option<&str>,
+        accent: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Agent, AgentStoreError> {
+        let txn = begin_write(&self.conn).await?;
+        let Some(row) = configured_agent::Entity::find_by_id(id.as_str())
+            .one(&txn)
+            .await?
+        else {
+            return Err(AgentStoreError::NoAgent(id.clone()));
+        };
+        let mut active: configured_agent::ActiveModel = row.into();
+        active.avatar = Set(avatar.map(str::to_owned));
+        active.accent = Set(accent.map(str::to_owned));
+        active.updated_at = Set(millis(now));
+        let saved = active.update(&txn).await?;
+        let agent = rows::agent(saved)?;
+        crate::sync_changes::SyncChangeStore::record_in_tx(
+            &txn,
+            &crate::sync_changes::NewSyncChange::new(
+                opensecond_core::sync::SyncEntityKind::Agent,
+                agent.id.as_str().to_owned(),
+                agent.dm_room_id,
+                Some(agent.home_space),
+                opensecond_core::sync::SyncOp::Upsert,
+                now,
+            ),
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(agent)
+    }
+
     /// Deletes the agent `id`, what is configured around it (its lists, threads, policies and
     /// trusted requesters) and, when the room was made with it, its room, in one transaction;
     /// `false` when there was no such agent. An agent that has done anything is kept, so
@@ -494,18 +533,11 @@ impl AgentStore {
         if history.is_some() {
             return Err(AgentStoreError::HasHistory(id.clone()));
         }
-        let assigned_tasks = thread_work::Entity::find()
-            .filter(thread_work::Column::AssigneeAgentId.eq(id.as_str()))
+        let assigned_threads = room_thread::Entity::find()
+            .filter(room_thread::Column::AssigneeAgentId.eq(id.as_str()))
             .one(&txn)
             .await?;
-        if assigned_tasks.is_some() {
-            return Err(AgentStoreError::HasTasks(id.clone()));
-        }
-        let assigned_work_items = work_item_assignment::Entity::find()
-            .filter(work_item_assignment::Column::AgentId.eq(id.as_str()))
-            .one(&txn)
-            .await?;
-        if assigned_work_items.is_some() {
+        if assigned_threads.is_some() {
             return Err(AgentStoreError::HasTasks(id.clone()));
         }
         let authored = message::Entity::find()
@@ -516,11 +548,12 @@ impl AgentStore {
             return Err(AgentStoreError::HasConversation(id.clone()));
         }
         if let Some(dm_room_id) = agent.dm_room_id {
-            let tasks = thread_work::Entity::find()
-                .filter(thread_work::Column::OriginRoom.eq(dm_room_id))
+            let child_threads = room::Entity::find()
+                .filter(room::Column::Parent.eq(dm_room_id))
+                .filter(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
                 .one(&txn)
                 .await?;
-            if tasks.is_some() {
+            if child_threads.is_some() {
                 return Err(AgentStoreError::HasTasks(id.clone()));
             }
             let said = message::Entity::find()
@@ -587,24 +620,34 @@ pub(crate) async fn create_in(
     if !agent.id.is_main()
         && let Some(dm_room_id) = agent.dm_room_id
     {
-        // Reclaim historical or quarantined work threads that were parked under the
-        // archived-agent tombstone when their DM room is mapped to a concrete agent.
-        thread_work::Entity::update_many()
-            .col_expr(
-                thread_work::Column::AssigneeKind,
-                sea_orm::sea_query::Expr::value("agent"),
-            )
-            .col_expr(
-                thread_work::Column::AssigneeAgentId,
-                sea_orm::sea_query::Expr::value(agent.id.as_str()),
-            )
-            .filter(thread_work::Column::OriginRoom.eq(dm_room_id.get()))
-            .filter(
-                thread_work::Column::AssigneeAgentId
-                    .eq(opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID),
-            )
-            .exec(conn)
+        // Reclaim historical or quarantined bounded threads under this DM room that were parked
+        // under the archived-agent tombstone when their DM room is mapped to a concrete agent.
+        let child_ids: Vec<i64> = room::Entity::find()
+            .select_only()
+            .column(room::Column::Id)
+            .filter(room::Column::Parent.eq(dm_room_id.get()))
+            .filter(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
+            .into_tuple()
+            .all(conn)
             .await?;
+        if !child_ids.is_empty() {
+            room_thread::Entity::update_many()
+                .col_expr(
+                    room_thread::Column::AssigneeKind,
+                    sea_orm::sea_query::Expr::value("agent"),
+                )
+                .col_expr(
+                    room_thread::Column::AssigneeAgentId,
+                    sea_orm::sea_query::Expr::value(agent.id.as_str()),
+                )
+                .filter(room_thread::Column::RoomId.is_in(child_ids))
+                .filter(
+                    room_thread::Column::AssigneeAgentId
+                        .eq(opensecond_core::agents::LEGACY_ORPHANED_AGENT_ID),
+                )
+                .exec(conn)
+                .await?;
+        }
     }
     Ok(())
 }
@@ -652,14 +695,6 @@ async fn check_room_and_project(
                 agent: rows::agent_id(&owner.id)?,
             });
         }
-    }
-    if let Some(project) = agent.project
-        && project::Entity::find_by_id(project.get())
-            .one(conn)
-            .await?
-            .is_none()
-    {
-        return Err(AgentStoreError::NoProject(project));
     }
     Ok(())
 }

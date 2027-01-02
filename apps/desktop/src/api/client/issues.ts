@@ -1,19 +1,24 @@
-import { createIssuesClient } from "@opensecond/client-api/endpoints/issues";
-import { toOpenSecondHttp } from "./httpAdapter.ts";
+import { loadTasksDomainApi } from "./tasksApiLazy.ts";
+import type { DesktopTasksApi } from "./tasksApiRuntime.ts";
 import type { ApiTransport } from "./transport.ts";
 
 /** Space `# issues` tracker endpoints: idempotent channel ensure, duplicate check, tracking, and resolution. */
 export function createIssuesEndpoints(t: ApiTransport) {
-  const issues = createIssuesClient(toOpenSecondHttp(t));
+  const call =
+    <K extends keyof DesktopTasksApi["issues"]>(key: K) =>
+    async (...args: Parameters<DesktopTasksApi["issues"][K]>): Promise<Awaited<ReturnType<DesktopTasksApi["issues"][K]>>> => {
+      const api = await loadTasksDomainApi(t);
+      return (api.issues[key] as (...a: unknown[]) => unknown)(...args) as Awaited<ReturnType<DesktopTasksApi["issues"][K]>>;
+    };
   return {
     /** POST /api/issues/channel: ensures the Space's `# issues` channel exists (restoring if archived). */
-    ensureIssuesChannel: issues.ensureChannel,
+    ensureIssuesChannel: call("ensureChannel"),
     /** POST /api/issues/check-duplicate: checks candidate text against open issues. */
-    checkIssueDuplicate: issues.checkDuplicate,
+    checkIssueDuplicate: call("checkDuplicate"),
     /** POST /api/issues/track: tracks a message or report in `# issues` (or pauses when a duplicate matches). */
-    trackIssue: issues.track,
+    trackIssue: call("track"),
     /** POST /api/issues/resolve-duplicate: resolves an inline `issue_duplicate` prompt in `# issues`. */
-    resolveIssueDuplicate: issues.resolveDuplicate,
+    resolveIssueDuplicate: call("resolveDuplicate"),
   };
 }
 

@@ -59,11 +59,6 @@ mod fake_mac;
     dead_code,
     reason = "shared harness across server, server_routes, and services test binaries"
 )]
-mod fake_model;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_routes, and services test binaries"
-)]
 mod fake_personal;
 mod fake_push;
 #[expect(
@@ -71,11 +66,6 @@ mod fake_push;
     reason = "shared harness across server, server_routes, and services test binaries"
 )]
 mod fake_runner;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_routes, and services test binaries"
-)]
-mod fake_workers;
 mod family;
 mod health_routes;
 mod history_route;
@@ -92,10 +82,11 @@ mod mcp;
     reason = "shared harness across server, server_routes, and services test binaries"
 )]
 mod messaging_fakes;
-mod needs_you_digest;
 mod openapi;
 mod openapi_common;
 mod ops_report;
+mod phase3a_routes;
+mod phase5a_routes;
 mod plugins;
 mod probe;
 mod provisioning;

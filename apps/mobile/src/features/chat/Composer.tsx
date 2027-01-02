@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,12 +25,16 @@ import {
   type TextInputSelectionChangeEvent,
 } from "react-native";
 import * as RN from "react-native";
+import type { ClientKernel } from "@opensecond/client-kernel";
+import type { ScheduledMessageItem, SendOption } from "@opensecond/client-sync/scheduledAndGestures";
 import type { BusySendMode, ChatFile, ChatQuote } from "@/api";
 import { inBackground } from "@/log";
+import { PluginSlot } from "@/plugins/PluginSlot";
 import { monoFont, useTheme } from "@/theme";
 import { ActionSheet, GlassPill, Icon, Text, castRoleFor, mentionTagColor, type IconName, type MentionChipRole } from "@/ui";
 import { appendSaid, busySendHint, composerActions, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
 import {
+  LazyAgentsMentionList,
   RTL_RE,
   applyMentionTextChange,
   findMentionSpans,
@@ -41,11 +46,11 @@ import {
   snapSelectionOutsideMentions,
   tidyMentionText,
   type MentionCandidate,
-} from "./mentions";
-import { MentionList } from "./MentionList";
+} from "@/plugins/agents/mentionsBridge";
 import { errorBannerSurfaceStyle, sendButtonTone, uploadStripSurfaceStyle } from "./composerSurface";
 import { ComposerImageLightbox } from "./ComposerImageLightbox";
 import { QuoteView } from "./QuoteView";
+import { ScheduledMessagesBar, SendOptionsSheet } from "./SendOptionsSheet";
 import type { Upload } from "./uploads";
 import { useDictation } from "./useDictation";
 import { useUploads, type UploadError } from "./useUploads";
@@ -106,6 +111,26 @@ export interface ComposerProps {
   onMentionOutside?: (candidate: MentionCandidate) => void;
   /** In a Thread or Task: `Invite someone outside…` closes the typeahead's list. */
   onInviteOutside?: () => void;
+  /** Opens the zero-form `+ New bot` hatching sheet from the `@` mention footer. */
+  onNewBot?: () => void;
+  /** Scheduled delivery callback invoked when the user picks "Tonight" from the send options sheet. */
+  onScheduleSend?: (sendAt: string) => void;
+  /** Busy send mode override invoked when picking "Now" (interrupt) or "After this one" (queue). */
+  onSendWithMode?: (mode: "interrupt" | "queue") => void;
+  /** Pending scheduled messages displayed in a compact tray above the composer. */
+  scheduledMessages?: ScheduledMessageItem[];
+  /** Cancels a pending scheduled message by id. */
+  onCancelScheduled?: (id: number) => void;
+  /** Opens the iOS-only in-app keyboard-slot photo gallery when provided. */
+  onOpenGallery?: () => void;
+  /** Local photo URIs picked from the iOS in-app gallery to feed into the upload pipeline. */
+  pendingPhotoUris?: readonly string[];
+  /** Called after `pendingPhotoUris` have been handed to the upload pipeline. */
+  onConsumedPendingPhotoUris?: () => void;
+  /** Optional context passed to `composer_action` extension slot plugins. */
+  slotContext?: Readonly<Record<string, unknown>>;
+  /** Optional client kernel override for testing. */
+  kernel?: ClientKernel;
 }
 
 /** What a running turn's composer does with a message, and its Stop. */
@@ -149,10 +174,21 @@ export function Composer({
   onMentionQueryChange,
   onMentionOutside,
   onInviteOutside,
+  onNewBot,
+  onScheduleSend,
+  onSendWithMode,
+  scheduledMessages,
+  onCancelScheduled,
+  onOpenGallery,
+  pendingPhotoUris,
+  onConsumedPendingPhotoUris,
+  slotContext,
+  kernel,
 }: ComposerProps) {
   const { colors, scheme, spacing } = useTheme();
   const resolvedScheme: "light" | "dark" = scheme === "dark" ? "dark" : "light";
   const [attaching, setAttaching] = useState(false);
+  const [sendOptionsOpen, setSendOptionsOpen] = useState(false);
   const [previewUploadId, setPreviewUploadId] = useState<string | null>(null);
   const localInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const assignInputRef = useCallback(
@@ -194,6 +230,11 @@ export function Composer({
     a11y?.announceForAccessibility?.(message);
   }, []);
   const uploads = useUploads();
+  useEffect(() => {
+    if (!pendingPhotoUris || pendingPhotoUris.length === 0) return;
+    uploads.addFromUris?.(pendingPhotoUris);
+    onConsumedPendingPhotoUris?.();
+  }, [pendingPhotoUris, onConsumedPendingPhotoUris, uploads]);
   const seenUploadUrls = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!onDraftAttachmentsChange || uploads.files.length === 0) return;
@@ -519,8 +560,37 @@ export function Composer({
     else clear();
   };
 
+  const handleOpenSendOptions = useCallback(() => {
+    if (disabled || action !== "send") return;
+    inBackground(Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light), "Composer: send options haptic");
+    setSendOptionsOpen(true);
+  }, [disabled, action]);
+
+  const handleSelectSendOption = (option: SendOption) => {
+    if (option.id === "tonight" && option.sendAt) {
+      onScheduleSend?.(option.sendAt);
+      return;
+    }
+    if (option.id === "after_this") {
+      if (onSendWithMode) {
+        onSendWithMode("queue");
+        return;
+      }
+      send(turn ? "queue" : "send");
+      return;
+    }
+    if (option.mode === "interrupt" && onSendWithMode) {
+      onSendWithMode("interrupt");
+      return;
+    }
+    send(turn && option.mode === "interrupt" ? "now" : "send");
+  };
+
   return (
     <View style={[styles.dock, { gap: spacing.xs + 2 }]}>
+      {scheduledMessages && scheduledMessages.length > 0 && onCancelScheduled ? (
+        <ScheduledMessagesBar items={scheduledMessages} onCancel={onCancelScheduled} />
+      ) : null}
       {shortcuts.length > 0 && (
         <Shortcuts
           items={shortcuts}
@@ -532,38 +602,41 @@ export function Composer({
           }}
         />
       )}
-      {typing && (mentions.length > 0 || onInviteOutside) && (
-        <MentionList
-          items={mentions}
-          onPick={(c) => {
-            lastActionRef.current = "pick";
-            setCanShowMentions(false);
-            setText((now) => {
-              const curCaret = Math.min(caretRef.current, now.length);
-              const at = mentionAt(now, curCaret, allCandidates);
-              if (!at) return now;
-              const token = formatMentionToken(c.name, {
-                keepTogether: keepTogether(c.name),
-                rtl: RTL_RE.test(now),
+      {typing && (mentions.length > 0 || onInviteOutside || onNewBot) && (
+        <Suspense fallback={null}>
+          <LazyAgentsMentionList
+            items={mentions}
+            onPick={(c) => {
+              lastActionRef.current = "pick";
+              setCanShowMentions(false);
+              setText((now) => {
+                const curCaret = Math.min(caretRef.current, now.length);
+                const at = mentionAt(now, curCaret, allCandidates);
+                if (!at) return now;
+                const token = formatMentionToken(c.name, {
+                  keepTogether: keepTogether(c.name),
+                  rtl: RTL_RE.test(now),
+                });
+                const updated = insertMention(now, at.start, token, curCaret);
+                const rawNextCaret = at.start + token.length + 1;
+                const tidied = tidyMentionText(updated, allCandidates, rawNextCaret, keepTogether);
+                caretRef.current = tidied.caret;
+                setCaret(tidied.caret);
+                prevSelRef.current = [tidied.caret, tidied.caret];
+                autoSpacePosRef.current = tidied.caret;
+                pendingSelectionRef.current = tidied.caret;
+                pendingOutOfBandEchoRef.current = null;
+                setSyncedInput((prev) => ({ text: tidied.text, rev: prev.rev, tick: prev.tick }));
+                setNativeSelection(tidied.caret, tidied.caret);
+                return tidied.text;
               });
-              const updated = insertMention(now, at.start, token, curCaret);
-              const rawNextCaret = at.start + token.length + 1;
-              const tidied = tidyMentionText(updated, allCandidates, rawNextCaret, keepTogether);
-              caretRef.current = tidied.caret;
-              setCaret(tidied.caret);
-              prevSelRef.current = [tidied.caret, tidied.caret];
-              autoSpacePosRef.current = tidied.caret;
-              pendingSelectionRef.current = tidied.caret;
-              pendingOutOfBandEchoRef.current = null;
-              setSyncedInput((prev) => ({ text: tidied.text, rev: prev.rev, tick: prev.tick }));
-              setNativeSelection(tidied.caret, tidied.caret);
-              return tidied.text;
-            });
-            announce(`${c.name} tagged`);
-            if (!c.here) onMentionOutside?.(c);
-          }}
-          onInviteOutside={onInviteOutside}
-        />
+              announce(`${c.name} tagged`);
+              if (!c.here) onMentionOutside?.(c);
+            }}
+            onInviteOutside={onInviteOutside}
+            onNewBot={onNewBot}
+          />
+        </Suspense>
       )}
       {uploads.uploads.length > 0 && (
         <UploadStrip uploads={uploads.uploads} onRemove={handleRemoveUpload} onPreviewImage={setPreviewUploadId} />
@@ -634,6 +707,9 @@ export function Composer({
               onPress={() => setAttaching(true)}
               disabled={disabled}
             />
+            {slotContext !== undefined || kernel !== undefined ? (
+              <PluginSlot slot="composer_action" kernel={kernel} context={slotContext} inline bare />
+            ) : null}
             <TextInput
               ref={assignInputRef}
               {...(mentionables && inputText.length > 0 ? { children: inlineMentionNodes } : { value: inputText })}
@@ -690,13 +766,21 @@ export function Composer({
                 >
                   <Icon name="stop" size={14} color={colors.text} weight="fill" />
                 </Pressable>
-                <SendButton action={action} onPress={() => send()} stopLabel={stopLabel} sendLabel={workingHint} disabled={disabled} />
+                <SendButton
+                  action={action}
+                  onPress={() => send()}
+                  onLongPress={handleOpenSendOptions}
+                  stopLabel={stopLabel}
+                  sendLabel={workingHint}
+                  disabled={disabled}
+                />
               </View>
             )}
             {!choosing && !stopOnly && !showDualStopAndSend && (
               <SendButton
                 action={action}
                 onPress={() => send()}
+                onLongPress={handleOpenSendOptions}
                 stopLabel={turn ? "Stop this turn" : stopLabel}
                 sendLabel={workingHint}
                 disabled={disabled}
@@ -739,11 +823,27 @@ export function Composer({
                 },
               ]
             : []),
-          { label: "Photo or video", icon: "images-outline", onPress: () => inBackground(uploads.pickMedia(), "Composer: pickMedia") },
+          {
+            label: "Photo or video",
+            icon: "images-outline",
+            onPress: () => {
+              if (onOpenGallery && RN.Platform?.OS === "ios") {
+                onOpenGallery();
+              } else {
+                inBackground(uploads.pickMedia(), "Composer: pickMedia");
+              }
+            },
+          },
           { label: "File", icon: "document-outline", onPress: () => inBackground(uploads.pickFile(), "Composer: pickFile") },
           ...(onQuickNote ? [{ label: "Quick note", icon: "create-outline" as const, onPress: onQuickNote }] : []),
         ]}
         onClose={() => setAttaching(false)}
+      />
+      <SendOptionsSheet
+        visible={sendOptionsOpen}
+        isBusy={working || turn !== null}
+        onSelect={handleSelectSendOption}
+        onClose={() => setSendOptionsOpen(false)}
       />
       {activePreviewId !== null && (
         <ComposerImageLightbox
@@ -865,12 +965,14 @@ function ErrorLine({ text, onHide, settings }: { text: string; onHide: () => voi
 function SendButton({
   action,
   onPress,
+  onLongPress,
   stopLabel,
   sendLabel,
   disabled,
 }: {
   action: ReturnType<typeof sendAction>;
   onPress: () => void;
+  onLongPress?: () => void;
   stopLabel: string;
   sendLabel?: string;
   disabled: boolean;
@@ -884,6 +986,8 @@ function SendButton({
     <Pressable
       testID="composer-send"
       onPress={onPress}
+      onLongPress={send ? onLongPress : undefined}
+      delayLongPress={320}
       disabled={off}
       accessibilityRole="button"
       accessibilityLabel={stop ? stopLabel : action === "wait" ? "Sending your files" : (sendLabel ?? "Send")}

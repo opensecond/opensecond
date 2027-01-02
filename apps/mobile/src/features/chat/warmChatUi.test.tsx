@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ListedThread } from "./roomThreads";
-import type { AnchorThread, LivePlanItem, TaskProposal } from "@/api";
+import type { AnchorThread } from "@/api";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
@@ -78,7 +78,7 @@ vi.mock("react-native-reanimated", () => {
   };
 });
 
-vi.mock("@/features/tasks/CircularProgressRing", () => ({ CircularProgressRing: () => <i data-ring="true" /> }));
+vi.mock("@/ui/CircularProgressRing", () => ({ CircularProgressRing: () => <i data-ring="true" /> }));
 vi.mock("react-native-svg", () => {
   const mark = (props: { testID?: string; fill?: string; stroke?: string; children?: ReactNode }) => (
     <i data-testid={props.testID} data-fill={props.fill} data-stroke={props.stroke}>
@@ -180,9 +180,7 @@ vi.mock("@/ui", () => ({
 const { ChatTopBar } = await import("./ChatTopBar");
 
 const { ChatTitle } = await import("./ChatTitle");
-const { LivePlanDock } = await import("./LivePlanDock");
 const { AnchorThreadLine } = await import("./AnchorThreadLine");
-const { ProposalCards } = await import("./ProposalCards");
 const { ThreadsView, flattenThreadSections, getThreadListItemType, threadListItemKey } = await import("./ThreadsView");
 const { ThreadGlyph } = await import("./ThreadGlyphs");
 const { chatMenuItems } = await import("./chatHeader");
@@ -306,29 +304,6 @@ describe("the room's floating top bar", () => {
   });
 });
 
-describe("the plan card", () => {
-  const items: LivePlanItem[] = [
-    { id: "1", title: "Add the yearly plan", status: "done" },
-    { id: "2", title: "Prorate upgrades", status: "in_progress", activeLabel: "Prorating upgrades" },
-    { id: "3", title: "Open the PR for Maya", status: "pending" },
-  ];
-
-  it("heads with how far the plan is, Stop while it runs, a live-blue bar, and the step on now", () => {
-    const html = renderToStaticMarkup(<LivePlanDock items={items} onStop={noop} />);
-    expect(html).toContain("Plan · 1 of 3 steps");
-    expect(html).toContain('data-testid="live-plan-stop"');
-    expect(html).toContain("&quot;width&quot;:&quot;33%&quot;");
-    expect(html).toContain("#2F7FCB");
-    expect(html).toContain("Prorating upgrades");
-    // Folded: only the step on now shows under the bar.
-    expect(html).not.toContain("Add the yearly plan");
-  });
-
-  it("has no Stop once nothing runs it", () => {
-    expect(renderToStaticMarkup(<LivePlanDock items={items} />)).not.toContain("live-plan-stop");
-  });
-});
-
 describe("a thread's whisper line", () => {
   it("says where the thread stands with its face and ticks, centred and quiet", () => {
     const thread: AnchorThread = {
@@ -348,26 +323,6 @@ describe("a thread's whisper line", () => {
     expect(html).toContain("Billing PR (4/5)");
     expect(html).toContain("&quot;fontSize&quot;:13.5");
     expect(html).toContain("&quot;alignSelf&quot;:&quot;center&quot;");
-  });
-});
-
-describe("the in-chat choice card", () => {
-  it("draws a proposal with its Waiting pill, its scope quoted, an outlined Not now and a sun Start", () => {
-    const proposal: TaskProposal = {
-      id: 5,
-      kind: "task",
-      title: "Email Maya Patel at Northstar",
-      summary: "Ask to move the Toronto kickoff to Tuesday at 2 PM.",
-      state: "proposed",
-    };
-    const html = renderToStaticMarkup(<ProposalCards room={1} proposals={[proposal]} />);
-    expect(html).toContain('data-testid="proposal-waiting-5"');
-    expect(html).toContain("Waiting");
-    expect(html).toContain("Proposed thread");
-    expect(html).toContain("Ask to move the Toronto kickoff");
-    expect(html).toContain('data-testid="proposal-dismiss-5"');
-    expect(html).toContain('data-testid="proposal-start-5"');
-    expect(html).toContain("#FFB84D");
   });
 });
 

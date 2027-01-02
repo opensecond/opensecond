@@ -90,13 +90,10 @@ pub struct ClaudeAssistant {
     pub(super) spawner: Arc<dyn CliSpawner>,
     pub(super) settings: SettingStore,
     pub(super) rooms: RoomStore,
-    pub(super) tasks: Option<opensecond_db::TaskStore>,
     pub(super) clock: Arc<dyn Clock>,
     state: Mutex<Rooms>,
-    /// Where the sessions' background tasks are kept (the state's `tasks`), once set.
-    pub(super) jobs: Option<crate::services::plan::PlanService>,
     /// The owner's standing and trial rules, for each session's prompt, once set.
-    pub(super) rules: Option<crate::services::learning::LearningService>,
+    pub(super) rules: Option<opensecond_plugin_memory::LearningService>,
     /// What the assistant always knows about the owner, for each session's prompt, once set.
     pub(super) profile: Option<crate::services::profile::ProfileService>,
     /// The configured agents, whose rooms' sessions are theirs, once set.
@@ -113,6 +110,8 @@ pub struct ClaudeAssistant {
     pub(super) compute: OnceLock<crate::services::compute::ComputeService>,
     /// Per-room conversation context window tracker, once set.
     pub(super) room_context: OnceLock<crate::services::room_context::RoomContextService>,
+    /// Activity log for noting finished CLI background jobs, once set.
+    pub(super) activity: OnceLock<crate::services::activity::ActivityLog>,
     /// Where each session's frozen prefix and what it has seen are kept (ADR 0045): the
     /// database once set, memory until then.
     pub(super) ledger: Ledger,
@@ -145,13 +144,11 @@ impl ClaudeAssistant {
             spawner,
             settings,
             rooms,
-            tasks: None,
             clock,
             state: Mutex::new(Rooms {
                 fallback_pool,
                 ..Rooms::default()
             }),
-            jobs: None,
             rules: None,
             profile: None,
             agents: None,
@@ -161,6 +158,7 @@ impl ClaudeAssistant {
             pools: OnceLock::new(),
             compute: OnceLock::new(),
             room_context: OnceLock::new(),
+            activity: OnceLock::new(),
             ledger: Ledger::default(),
         }
     }
@@ -177,32 +175,26 @@ impl ClaudeAssistant {
     /// envelope of every session of the default agent, on this engine or another.
     #[must_use]
     pub fn envelope(&self) -> SessionEnvelope {
-        let envelope = SessionEnvelope::new(
+        SessionEnvelope::new(
             self.rooms.clone(),
             self.rules.clone(),
             self.profile.clone(),
             self.nodes.get().cloned(),
             self.ledger.clone(),
             Arc::clone(&self.clock),
-        );
-        match &self.tasks {
-            Some(tasks) => envelope.with_tasks(tasks.clone()),
-            None => envelope,
-        }
-    }
-
-    /// Binds [`TaskStore`](opensecond_db::TaskStore) so session envelopes filter open task
-    /// threads by active work status.
-    #[must_use]
-    pub fn with_tasks(mut self, tasks: opensecond_db::TaskStore) -> Self {
-        self.tasks = Some(tasks);
-        self
+        )
     }
 
     /// Binds [`RoomContextService`](crate::services::room_context::RoomContextService) to
     /// persist and broadcast real per-room context window usage.
     pub fn use_room_context(&self, context: crate::services::room_context::RoomContextService) {
         drop(self.room_context.set(context));
+    }
+
+    /// Binds [`ActivityLog`](crate::services::activity::ActivityLog) to record finished CLI
+    /// background jobs in the activity feed.
+    pub fn use_activity(&self, activity: crate::services::activity::ActivityLog) {
+        drop(self.activity.set(activity));
     }
 
     /// Binds [`NodeService`](crate::services::nodes::NodeService) for node cards, sideways links,
@@ -251,7 +243,7 @@ impl ClaudeAssistant {
     /// Puts the owner's standing rules and the rules on trial (`learning`'s) in each session's
     /// prompt as it starts.
     #[must_use]
-    pub fn with_rules(mut self, learning: crate::services::learning::LearningService) -> Self {
+    pub fn with_rules(mut self, learning: opensecond_plugin_memory::LearningService) -> Self {
         self.rules = Some(learning);
         self
     }
@@ -263,20 +255,12 @@ impl ClaudeAssistant {
         self.profile = Some(profile);
         self
     }
-
-    /// Keeps the sessions' background tasks (their background agents and commands) in
-    /// `plan`'s jobs as the sessions report them: the running ones, and each one's end.
-    #[must_use]
-    pub fn with_jobs(mut self, plan: crate::services::plan::PlanService) -> Self {
-        self.jobs = Some(plan);
-        self
-    }
 }
 
-impl crate::services::workers_view::AssistantTasks for ClaudeAssistant {
+impl crate::services::switches::AssistantTasks for ClaudeAssistant {
     fn stop<'a>(&'a self, id: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async move {
-            let Some(room) = self.room_of_task(id).await else {
+            let Some(room) = self.room_of_task(id) else {
                 return false;
             };
             let mut state = self.state();
@@ -420,6 +404,14 @@ impl Assistant for ClaudeAssistant {
 
     fn use_room_context(&self, context: crate::services::room_context::RoomContextService) {
         Self::use_room_context(self, context);
+    }
+
+    fn use_activity(&self, activity: crate::services::activity::ActivityLog) {
+        Self::use_activity(self, activity);
+    }
+
+    fn background_tasks(&self) -> Vec<opensecond_api::background::BackgroundTask> {
+        Self::background_tasks(self)
     }
 
     /// As the saved provider and the CLI's turns say

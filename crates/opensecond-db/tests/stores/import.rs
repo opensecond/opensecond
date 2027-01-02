@@ -10,8 +10,8 @@ use opensecond_core::message::{Author, HistoryQuery, NewMessage};
 use opensecond_core::upload::FileKind;
 use opensecond_core::{DeviceDetails, RoomId};
 use opensecond_db::import::{
-    ArchivedRow, FileRecord, ImportTarget, ImportedFile, ImportedMessage, ImportedNote,
-    ImportedTask, Numbered, Row, RunRecord, Scrub, SqlValue, keep_devices,
+    ArchivedRow, FileRecord, ImportTarget, ImportedFile, ImportedMessage, ImportedNote, Numbered,
+    Row, RunRecord, Scrub, SqlValue, keep_devices,
 };
 use opensecond_db::{Database, DatabaseUrl, DbError, MACHINE_ID};
 use sea_orm::ConnectionTrait;
@@ -268,20 +268,21 @@ async fn devices_sessions_and_browser_profiles_are_kept_into_an_unused_database_
         )
         .await
         .unwrap();
-    let work = old
-        .chrome()
-        .insert("Work", "Work profile", "hash-work", at(2))
-        .await
-        .unwrap();
-    old.chrome()
-        .insert("Home", "Home profile", "hash-home", at(3))
-        .await
-        .unwrap();
-    old.chrome()
-        .set_task_browser(7, work.id, at(4))
-        .await
-        .unwrap();
     old.close().await.unwrap();
+    let old_conn = sea_orm::Database::connect(url(&old_dir).to_string())
+        .await
+        .unwrap();
+    old_conn
+        .execute_unprepared(&format!(
+            "INSERT INTO chrome_devices (id, name, label, token, created_at) VALUES \
+             (1, 'Work', 'Work profile', 'hash-work', {}), \
+             (2, 'Home', 'Home profile', 'hash-home', {})",
+            at(2).as_millisecond(),
+            at(3).as_millisecond()
+        ))
+        .await
+        .unwrap();
+    old_conn.close().await.unwrap();
     Database::connect(&url(&new_dir))
         .await
         .unwrap()
@@ -300,14 +301,22 @@ async fn devices_sessions_and_browser_profiles_are_kept_into_an_unused_database_
     );
     let new = Database::open_existing(&url(&new_dir)).await.unwrap();
     assert_eq!(new.sessions().signed_in(at(2)).await.unwrap().len(), 2);
-    // A profile keeps its id and its token, so the extension stays paired.
-    let kept_work = new.chrome().by_token("hash-work").await.unwrap().unwrap();
-    assert_eq!(kept_work.id, work.id);
-    assert_eq!(new.chrome().profiles().await.unwrap().len(), 2);
-    // A task's browser choice is not carried: the import makes the tasks again, and task 7 of the
-    // old file may be another task in the new one.
-    assert_eq!(new.chrome().task_browser(7).await.unwrap(), None);
     new.close().await.unwrap();
+    // A profile keeps its id and its token, so the extension stays paired.
+    let new_conn = sea_orm::Database::connect(url(&new_dir).to_string())
+        .await
+        .unwrap();
+    let rows = new_conn
+        .query_all_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT id, token FROM chrome_devices WHERE revoked_at IS NULL ORDER BY id ASC",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].try_get_by_index::<i64>(0).unwrap(), 1);
+    assert_eq!(rows[0].try_get_by_index::<String>(1).unwrap(), "hash-work");
+    new_conn.close().await.unwrap();
 
     assert!(matches!(
         keep_devices(&url(&old_dir), &url(&new_dir)).await,
@@ -365,57 +374,6 @@ async fn the_machine_the_old_database_was_served_as_is_kept_too() {
     let other = Database::open_existing(&url("other.db")).await.unwrap();
     assert_eq!(other.sessions().signed_in(at(1)).await.unwrap().len(), 0);
     other.close().await.unwrap();
-}
-
-/// A task with only what the test reads set.
-fn task(id: i64, status: &str, updated: i64) -> ImportedTask {
-    ImportedTask {
-        id,
-        title: format!("Task {id}"),
-        body: None,
-        owner: "owner".into(),
-        status: status.into(),
-        goal: None,
-        project: None,
-        pid: None,
-        hard: false,
-        size: None,
-        priority: 3,
-        due: None,
-        today: false,
-        parked_until: None,
-        decide_by: None,
-        decision: None,
-        last_ask: None,
-        action: None,
-        created: 1_000,
-        updated,
-        done_at: None,
-        last_note: None,
-        parent: None,
-        progress: None,
-        total: None,
-        count_unit: None,
-        tracked: false,
-        eta: None,
-        ultra: false,
-        ultra_parallel: None,
-        ultra_budget: None,
-        model: None,
-        area: None,
-        kind: None,
-        landed: None,
-        fixed_by: None,
-        runner: None,
-        next: None,
-        unit: None,
-        session: None,
-        requested: None,
-        room: None,
-        ultra_run: None,
-        turn_file: None,
-        requested_by: None,
-    }
 }
 
 fn said_by_owner(text: &str) -> NewMessage {
@@ -483,7 +441,6 @@ async fn a_later_import_adds_to_a_database_in_use() {
         }])
         .await
         .unwrap();
-    store.insert_tasks(&[task(4, "todo", 1_000)]).await.unwrap();
     store
         .archive("source", "notes", &exact_rows())
         .await
@@ -543,12 +500,6 @@ async fn a_later_import_adds_to_a_database_in_use() {
         [note]
     );
     assert_eq!(store.next_id(Numbered::Notes).await.unwrap(), 4);
-    store.update_tasks(&[task(4, "done", 2_000)]).await.unwrap();
-    assert_eq!(
-        store.tasks_by_id(&[4]).await.unwrap(),
-        [task(4, "done", 2_000)]
-    );
-    assert!(store.update_tasks(&[task(5, "done", 2_000)]).await.is_err());
     let mut changed = exact_rows();
     changed.truncate(1);
     let mut values = Row::new();

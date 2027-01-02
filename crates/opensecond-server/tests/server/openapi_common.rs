@@ -38,8 +38,8 @@ pub(crate) fn documented_statuses() -> BTreeSet<(String, String, u16)> {
     listed
 }
 
-/// Paths assigned to the `server_tasks` `OpenAPI` integration test shard (tasks, task views,
-/// task threads, node cards/links, pins, and dark mode).
+/// Paths assigned to the `server_tasks` `OpenAPI` integration test shard (Core bounded threads,
+/// delegation, build provenance, scheduled items, node cards/links, pins, and dark mode).
 const TASKS_SHARD_PATHS: &[&str] = &[
     "/api/dark",
     "/api/messages/{id}/pin",
@@ -48,22 +48,31 @@ const TASKS_SHARD_PATHS: &[&str] = &[
     "/api/rooms/{id}/links/{link_id}",
     "/api/runner/sessions/r-{id}/track",
     opensecond_api::threads::ACTIVITY,
-    paths::ARTIFACT,
-    paths::ARTIFACT_THUMB,
-    paths::GOALS_COMPASS,
-    paths::GOAL,
-    paths::GOAL_LINKS,
-    paths::GOAL_NUDGE_SNOOZE,
     paths::MESSAGE_BRANCH,
-    paths::ROOM_PROPOSAL_DISMISS,
-    paths::ROOM_PROPOSAL_START,
-    paths::ROOM_STEER,
     paths::SCHEDULED,
     paths::THREADS,
     paths::THREAD,
     paths::THREAD_MESSAGES,
     paths::THREAD_SEND_NOW,
     paths::THREAD_REPLY,
+    paths::BUILDS_PROVENANCE,
+    "/api/threads/{id}/assign",
+    "/api/threads/{id}/delegate",
+    "/api/threads/{id}/delegations",
+    "/api/threads/{id}/delegation/cancel",
+];
+
+/// Domain paths served by `opensecond-plugin-tasks` (tested inside the tasks plugin crate).
+const PLUGIN_TASKS_PATHS: &[&str] = &[
+    paths::ARTIFACT,
+    paths::ARTIFACT_THUMB,
+    paths::GOALS_COMPASS,
+    paths::GOAL,
+    paths::GOAL_LINKS,
+    paths::GOAL_NUDGE_SNOOZE,
+    paths::ROOM_PROPOSAL_DISMISS,
+    paths::ROOM_PROPOSAL_START,
+    paths::ROOM_STEER,
     paths::THREAD_WORK,
     paths::ISSUES_BOARD,
     paths::THREAD_WORK_STAGE,
@@ -76,11 +85,6 @@ const TASKS_SHARD_PATHS: &[&str] = &[
     paths::THREAD_WORK_RELATION,
     paths::THREAD_WORK_REVERT_BEFORE_SHIP,
     paths::THREAD_WORK_LINK_PR,
-    paths::BUILDS_PROVENANCE,
-    "/api/threads/{id}/assign",
-    "/api/threads/{id}/delegate",
-    "/api/threads/{id}/delegations",
-    "/api/threads/{id}/delegation/cancel",
     paths::TASK,
     paths::TASKS,
     paths::TASKS_PARSE,
@@ -233,17 +237,14 @@ pub(crate) enum OpenApiShard {
     Routes,
     Agents,
     Sealed,
-    PluginBriefings,
-    PluginFocus,
+    PluginProactive,
     PluginMemory,
     PluginHealth,
-    PluginDark,
-    PluginPerceive,
     PluginJisr,
     PluginBeliefs,
-    PluginWake,
     PluginCompact,
     PluginTasks,
+    PluginAgents,
     PluginOnboarding,
     PluginExternal,
     PluginRuntime,
@@ -258,28 +259,22 @@ pub(crate) fn shard_for_path(path: &str) -> OpenApiShard {
             | opensecond_api::sealed::PAIR_ACCOUNT
     ) {
         OpenApiShard::Sealed
-    } else if path.starts_with("/api/plugins/briefings/") {
-        OpenApiShard::PluginBriefings
-    } else if path.starts_with("/api/plugins/focus/") {
-        OpenApiShard::PluginFocus
+    } else if path.starts_with("/api/plugins/proactive/") {
+        OpenApiShard::PluginProactive
     } else if path.starts_with("/api/plugins/memory/") {
         OpenApiShard::PluginMemory
     } else if path.starts_with("/api/plugins/health/") {
         OpenApiShard::PluginHealth
-    } else if path.starts_with("/api/plugins/dark/") {
-        OpenApiShard::PluginDark
-    } else if path.starts_with("/api/plugins/perceive/") {
-        OpenApiShard::PluginPerceive
     } else if path.starts_with("/api/plugins/jisr/") {
         OpenApiShard::PluginJisr
     } else if path.starts_with("/api/plugins/beliefs/") {
         OpenApiShard::PluginBeliefs
-    } else if path.starts_with("/api/plugins/wake/") {
-        OpenApiShard::PluginWake
     } else if path.starts_with("/api/plugins/compact/") {
         OpenApiShard::PluginCompact
-    } else if path.starts_with("/api/plugins/tasks/") {
+    } else if path.starts_with("/api/plugins/tasks/") || PLUGIN_TASKS_PATHS.contains(&path) {
         OpenApiShard::PluginTasks
+    } else if path.starts_with("/api/plugins/agents/") {
+        OpenApiShard::PluginAgents
     } else if path == paths::ONBOARDING || path.starts_with("/api/onboarding/") {
         OpenApiShard::PluginOnboarding
     } else if path == paths::EXTERNAL_PLUGINS || path.starts_with("/api/plugins/external/") {

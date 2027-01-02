@@ -43,6 +43,8 @@ pub(crate) async fn agent_in_own_room(db: &Database, id: &str) -> Agent {
         escalation_note: None,
         max_concurrent_threads: 4,
         role: None,
+        avatar: None,
+        accent: None,
         notification_mode: opensecond_core::room_notifications::NotificationMode::All,
     };
     db.agents().create(&agent, at(0)).await.unwrap();
@@ -133,12 +135,6 @@ async fn rooms_and_projects_are_checked() {
     assert!(matches!(
         agents.create(&second, at(1)).await,
         Err(AgentStoreError::NoRoom(_))
-    ));
-    second.dm_room_id = Some(db.rooms().create("Room 3", at(0)).await.unwrap().id);
-    second.project = Some(opensecond_core::task::ProjectId::new(42));
-    assert!(matches!(
-        agents.create(&second, at(1)).await,
-        Err(AgentStoreError::NoProject(_))
     ));
     second.dm_room_id = Some(RoomId::MAIN);
     second.project = None;
@@ -502,6 +498,8 @@ async fn an_agent_made_with_a_room_of_its_own_gets_one() {
         escalation_note: None,
         max_concurrent_threads: 4,
         role: None,
+        avatar: None,
+        accent: None,
         notification_mode: opensecond_core::room_notifications::NotificationMode::All,
     };
     let made = agents.create_in_new_room(&asked, at(0)).await.unwrap();
@@ -538,20 +536,19 @@ async fn an_agent_that_did_anything_is_kept_and_its_empty_room_goes_with_it() {
     let agents = db.agents();
     let busy = agent_in_own_room(&db, "client-a").await;
     let busy_room = busy.dm_room_id.unwrap();
-    let task = db
-        .tasks()
-        .create(
-            opensecond_db::NewTask {
-                title: "Its job".to_owned(),
-                room: Some(busy_room),
-                ..opensecond_db::NewTask::default()
+    db.rooms()
+        .create_bounded_thread(
+            opensecond_db::NewBoundedThread {
+                parent: busy_room,
+                anchor: None,
+                name: "Its job".to_owned(),
+                assignee: opensecond_core::task::ThreadAssignee::Agent(busy.id.clone()),
+                root_thread_id: None,
             },
-            opensecond_core::task::Who::Assistant,
             at(1),
         )
         .await
         .unwrap();
-    assert_eq!(db.tasks().room_of(task.id).await.unwrap(), Some(busy_room));
     assert!(matches!(
         agents.delete(&busy.id).await,
         Err(AgentStoreError::HasTasks(_))
@@ -623,70 +620,6 @@ async fn an_agent_given_an_existing_room_leaves_it_as_it_was() {
     assert!(db.rooms().get(made).await.unwrap().is_some());
 }
 
-#[tokio::test]
-async fn a_subtask_and_a_finding_of_an_agents_task_are_the_agents() {
-    let (_dir, db) = database().await;
-    let agent = agent_in_own_room(&db, "client-a").await;
-    let tasks = db.tasks();
-    let agent_room = agent.dm_room_id.unwrap();
-    let scan = tasks
-        .create(
-            opensecond_db::NewTask {
-                title: "Its scan".to_owned(),
-                room: Some(agent_room),
-                ..opensecond_db::NewTask::default()
-            },
-            opensecond_core::task::Who::Assistant,
-            at(1),
-        )
-        .await
-        .unwrap();
-    for finding in [false, true] {
-        let kid = tasks
-            .create(
-                opensecond_db::NewTask {
-                    title: format!("Under it ({finding})"),
-                    parent: Some(scan.id),
-                    finding,
-                    ..opensecond_db::NewTask::default()
-                },
-                opensecond_core::task::Who::Worker,
-                at(2),
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            tasks.room_of(kid.id).await.unwrap(),
-            Some(agent_room),
-            "finding: {finding}"
-        );
-    }
-    let owners = tasks
-        .create(
-            opensecond_db::NewTask {
-                title: "The owner's".to_owned(),
-                ..opensecond_db::NewTask::default()
-            },
-            opensecond_core::task::Who::Person,
-            at(3),
-        )
-        .await
-        .unwrap();
-    let kid = tasks
-        .create(
-            opensecond_db::NewTask {
-                title: "Under the owner's".to_owned(),
-                parent: Some(owners.id),
-                ..opensecond_db::NewTask::default()
-            },
-            opensecond_core::task::Who::Person,
-            at(4),
-        )
-        .await
-        .unwrap();
-    assert_eq!(tasks.room_of(kid.id).await.unwrap(), None);
-}
-
 fn scoped_agent(
     id: &str,
     name: &str,
@@ -714,6 +647,8 @@ fn scoped_agent(
         escalation_note: None,
         max_concurrent_threads: 4,
         role: None,
+        avatar: None,
+        accent: None,
         notification_mode: opensecond_core::room_notifications::NotificationMode::All,
     }
 }

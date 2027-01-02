@@ -3,6 +3,7 @@
     "Your ember",
     "Appearance",
     "Devices",
+    "Extensions",
     "Connections",
     "Sharing",
     "Privacy",
@@ -78,6 +79,9 @@
     },
     {
       "id": "machines"
+    },
+    {
+      "id": "extensions"
     },
     {
       "id": "sources"

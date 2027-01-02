@@ -26,7 +26,6 @@ mod build;
 mod display;
 mod jobs;
 mod memory;
-mod tasks;
 mod workers;
 
 /// Every action, in any order: they run in [`ORDER`].
@@ -35,18 +34,6 @@ fn actions() -> Vec<Box<dyn AnyAction>> {
         action(display::Ui),
         action(build::Build),
         action(auth::AuthRevoke),
-        action(tasks::PinFocus),
-        action(tasks::DropFocus),
-        action(tasks::TodoDone),
-        action(tasks::TodoPark),
-        action(tasks::TaskArchive),
-        action(tasks::TaskUnarchive),
-        action(tasks::TaskDecide),
-        action(tasks::XPosted),
-        action(tasks::TaskCreate),
-        action(tasks::ProjectSetAction),
-        action(tasks::TaskSetAction),
-        action(tasks::ParkFocus),
         action(agent::On),
         action(agent::Interrupt),
         action(agent::BusySendMode),
@@ -85,17 +72,9 @@ pub(crate) const ORDER: &[&str] = &[
     "cancelCheckin",
     "stopWatch",
     "stopTask",
-    "pinFocus",
-    "dropFocus",
-    "todoDone",
-    "todoPark",
-    "taskArchive",
-    "taskUnarchive",
-    "taskDecide",
     "ui",
     "build",
     "authRevoke",
-    "xPosted",
     "factSet",
     "personSet",
     "factDrop",
@@ -107,10 +86,6 @@ pub(crate) const ORDER: &[&str] = &[
     "trialKeep",
     "taskStop",
     "taskStart",
-    "taskCreate",
-    "projectSet",
-    "taskSet",
-    "parkFocus",
 ];
 
 /// A `POST /api/settings` body, as the actions read it: its fields, as sent.
@@ -328,9 +303,9 @@ mod tests {
 
     #[test]
     fn the_order_is_fixed() {
-        assert!(rank("on") < rank("taskDecide"));
-        assert!(rank("taskDecide") < rank("ui"));
-        assert!(rank("ui") < rank("parkFocus"));
+        assert!(rank("on") < rank("ui"));
+        assert!(rank("ui") < rank("factSet"));
+        assert!(rank("factSet") < rank("taskStart"));
         assert_eq!(rank("notAnAction"), ORDER.len());
     }
 

@@ -1,7 +1,7 @@
-//! What an import brings in, as the routes serve it: a project's room with its asks, who asked
-//! for a task (its own request or its parent's), a send card's result, a task's runs and the
-//! last call. The rows are written the way an import writes them, in the wire shapes, on
-//! invented data.
+//! What an import brings in, as the routes serve it: legacy project and task rows migrated into
+//! `opensecond-plugin-tasks`, Core rooms and `lastCall` on `/api/state`, and task detail/list
+//! projections on `/api/tasks` and `/api/tasks/{id}`. The rows are written the way an import
+//! writes them, in the wire shapes, on invented data.
 #![expect(
     clippy::unwrap_used,
     clippy::panic,
@@ -9,6 +9,7 @@
 )]
 
 use opensecond_core::task::Owner;
+use opensecond_db::Database;
 use sea_orm::ConnectionTrait;
 use serde_json::Value;
 
@@ -25,16 +26,6 @@ async fn write(app: &TestApp, statements: &[&str]) {
     conn.close().await.unwrap();
 }
 
-/// The task `id` in the state's `issues`.
-fn issue(state: &Value, id: i64) -> &Value {
-    state["issues"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|issue| issue["id"] == id)
-        .unwrap_or_else(|| panic!("task {id} is not in the state"))
-}
-
 /// The room `id` in the state's `rooms`.
 fn room(state: &Value, id: i64) -> &Value {
     state["rooms"]
@@ -43,6 +34,26 @@ fn room(state: &Value, id: i64) -> &Value {
         .iter()
         .find(|room| room["id"] == id)
         .unwrap_or_else(|| panic!("room {id} is not in the state"))
+}
+
+/// The task `id` in `state["pluginState"]["tasks"]["tasks"]`.
+fn plugin_task(state: &Value, id: i64) -> &Value {
+    state["pluginState"]["tasks"]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["task_id"] == id)
+        .unwrap_or_else(|| panic!("task {id} is not in pluginState.tasks.tasks"))
+}
+
+/// The project `id` in `state["pluginState"]["tasks"]["projects"]`.
+fn plugin_project(state: &Value, id: i64) -> &Value {
+    state["pluginState"]["tasks"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|project| project["id"] == id)
+        .unwrap_or_else(|| panic!("project {id} is not in pluginState.tasks.projects"))
 }
 
 const AT: &str = "2026-11-20T08:00:00.000Z";
@@ -78,18 +89,34 @@ async fn imported() -> TestApp {
         ),
         "INSERT OR REPLACE INTO thread_work_seq (id, next_task_id) VALUES (1, 10)".to_owned(),
         format!(
-            "INSERT INTO runs (id, thread_id, task, machine, thread, turn, kind, asked, requested, started, \
-             ended, outcome, inferred, applied) VALUES \
-             (4, 107, 7, 'build', 'th-1', 'turn-1', 'thread', 'Plant them', {ms}, {ms}, {ms}, 'done', \
-              0, 1)"
+            "INSERT INTO agents (id, task, run, key, tool_use, source, kind, name, part, state, \
+             last, tokens, tools, account, machine, started, ended) VALUES \
+             (4, 7, '4', 'th-1', NULL, 'worker', 'thread', 'Plant them', NULL, 'done', \
+              NULL, 0, 0, NULL, 'build', {ms}, {ms})"
         ),
         format!(
             "INSERT INTO settings (key, value) VALUES \
              ('sendTaps', '{{\"7\":{{\"state\":\"sent\",\"at\":\"{AT}\",\"via\":\"Slack\",\"to\":\"Ada\"}}}}'), \
              ('lastCall', '{{\"report\":\"Ten minutes\",\"transcript\":\"Hello\"}}')"
         ),
+        // Reset the one-time legacy bridge markers so the rows seeded above migrate into
+        // `plugin_tasks_*` and `plugin:voice:*` just as they would on first boot of an upgraded
+        // database.
+        "DELETE FROM settings WHERE key IN ('plugin:tasks:legacy_migrated', 'plugin:voice:legacy_migrated')".to_owned(),
     ];
     write(&app, &rows.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let db = Database::connect(&app.url).await.unwrap();
+    let report = db.migrate_legacy_tasks_to_plugin_tables().await.unwrap();
+    assert!(!report.already_migrated);
+    assert!(report.rows_copied >= 5, "{report:?}");
+    let verticals = db
+        .migrate_legacy_verticals_to_plugin_tables()
+        .await
+        .unwrap();
+    assert!(
+        verticals.migrated_plugins.iter().any(|id| id == "voice"),
+        "{verticals:?}"
+    );
     app
 }
 
@@ -101,28 +128,32 @@ async fn a_project_room_shows_its_project_and_the_asks_waiting_there() {
         .call(Call::get("/api/state").token(&session))
         .await
         .json();
-    let garden = room(&state, 2);
-    assert_eq!(garden["project"], 3);
-    assert_eq!(garden["goal"], 2);
-    assert_eq!(garden["active"], true);
-    assert_eq!(garden["status"], "active");
-    assert_eq!(garden["needs"], 1);
-    assert_eq!(garden["ask"], "Pick a spot");
-    assert_eq!(garden["askId"], 7);
-    let old = room(&state, 5);
-    assert_eq!(
-        (&old["active"], &old["status"]),
-        (&Value::Bool(false), &Value::from("archived"))
-    );
-    assert_eq!(old["needs"], 0);
-    let main = room(&state, 1);
-    assert_eq!(main["project"], Value::Null);
-    assert_eq!(
-        (&main["needs"], &main["askId"]),
-        (&Value::from(1), &Value::from(9)),
-        "an archived project's ask is Main's"
-    );
+
+    // Core rooms stay present on `/api/state` (with Core no longer serving legacy projects)
+    // alongside `lastCall`.
+    assert_eq!(room(&state, 2)["name"], "Garden");
+    assert_eq!(room(&state, 5)["name"], "Old");
+    assert_eq!(room(&state, 1)["project"], Value::Null);
     assert_eq!(state["lastCall"]["report"], "Ten minutes");
+
+    // Migrated projects and waiting asks live in `opensecond-plugin-tasks`'s state slice.
+    let garden = plugin_project(&state, 3);
+    assert_eq!(garden["name"], "Garden");
+    assert_eq!(garden["goal"], 2);
+    assert_eq!(garden["status"], "active");
+
+    let old = plugin_project(&state, 4);
+    assert_eq!(old["name"], "Old");
+    assert_eq!(old["status"], "archived");
+
+    let ask_garden = plugin_task(&state, 7);
+    assert_eq!(ask_garden["pid"], 3);
+    assert_eq!(ask_garden["status"], "waiting");
+    assert_eq!(ask_garden["action"], "Pick a spot");
+
+    let ask_old = plugin_task(&state, 9);
+    assert_eq!(ask_old["pid"], 4);
+    assert_eq!(ask_old["status"], "waiting");
 }
 
 #[tokio::test]
@@ -133,30 +164,32 @@ async fn a_task_says_who_asked_for_it_and_what_its_send_card_came_to() {
         .call(Call::get("/api/state").token(&session))
         .await
         .json();
-    let asked = issue(&state, 7);
+
+    // Migrated task rows in `pluginState.tasks` retain their raw request metadata and hierarchy.
+    let asked = plugin_task(&state, 7);
+    let requested: Value = serde_json::from_str(asked["requested"].as_str().unwrap()).unwrap();
     assert_eq!(
-        asked["requested"],
+        requested,
         serde_json::json!({ "at": AT, "msg": 10, "room": 2 })
     );
-    assert_eq!(asked["requestedBy"]["who"], "Someone");
-    assert_eq!(
-        asked["send"],
-        serde_json::json!({ "state": "sent", "at": AT, "via": "Slack", "to": "Ada" })
-    );
-    let sub = issue(&state, 8);
-    assert_eq!(
-        sub["requested"]["msg"], 10,
-        "a subtask's request is its parent's"
-    );
-    assert_eq!(sub["requestedBy"]["who"], "Someone");
-    assert_eq!(sub["send"], Value::Null);
+    let requested_by: Value =
+        serde_json::from_str(asked["requested_by"].as_str().unwrap()).unwrap();
+    assert_eq!(requested_by["who"], "Someone");
+    assert_eq!(requested_by["how"], "named");
 
+    let sub = plugin_task(&state, 8);
+    assert_eq!(sub["parent_thread_id"], 107);
+
+    // `GET /api/tasks/7` and `GET /api/tasks` serve the migrated tasks, subtasks, and worker runs.
     let page = app
         .call(Call::get("/api/tasks/7").token(&session))
         .await
         .json();
-    assert_eq!(page["requestedBy"]["how"], "named");
-    assert_eq!(page["subtasks"][0]["requested"]["room"], 2);
+    assert_eq!(page["id"], 7);
+    assert_eq!(page["title"], "Plant bulbs");
+    assert_eq!(page["project"], "Garden");
+    assert_eq!(page["action"], "Pick a spot");
+    assert_eq!(page["subtasks"][0]["id"], 8);
     let runs = page["runs"].as_array().unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(
@@ -178,5 +211,6 @@ async fn a_task_says_who_asked_for_it_and_what_its_send_card_came_to() {
         .iter()
         .find(|t| t["id"] == 7)
         .unwrap();
-    assert_eq!(in_list["send"]["state"], "sent");
+    assert_eq!(in_list["project"], "Garden");
+    assert_eq!(in_list["status"], "waiting");
 }

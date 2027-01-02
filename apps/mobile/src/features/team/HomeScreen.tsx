@@ -38,18 +38,34 @@ import { useOpenSecondState, usePrioritizeVisibleRooms } from "@/state/queries";
 import { queryClient } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { useCreateSpace, useSpaces } from "@/state/spaces";
+import {
+  renderIsolatedContribution,
+  useAvatarDecorators,
+  usePluginEnabled,
+  type ActiveAvatarDecoratorPopover,
+} from "@/plugins/contributions";
 import { minTap, useTheme } from "@/theme";
 import { Button, EmptyState, GlassCircle, Icon, ListRow, Sheet, TeammateAvatar, Text, TextField, WarmGlow, usePullRefresh } from "@/ui";
-import { ChatsSearchBar, HomeRowView, SpaceChipsRow } from "./HomeParts";
+import { ChatsSearchBar, FinishedFold, HomeRowView, QuietBotsFold, SpaceChipsRow } from "./HomeParts";
 import { HomeStandIn } from "./HomeStates";
 import { IssueStoryModal } from "./IssueStoryModal";
-import { buildChatList, chatCountsSummary, duplicateChatNames, homeRows, homeStage, isMainRow, type ChatListEntry } from "./model";
+import {
+  buildChatList,
+  buildUnifiedHomePartition,
+  chatCountsSummary,
+  duplicateChatNames,
+  homeStage,
+  isMainRow,
+  type ChatListEntry,
+  type HomeRow,
+} from "./model";
 import { buildTeammateRings, buildGroupRings, type TeammateRingSummary } from "./rings";
 import { openGroupStory, openTeammateStory, stepStory, storyConfirmationText, type StorySession } from "./storyModel";
 
-/** Splits Home chat rows by row kind and whether a search snippet is shown. */
-export function getHomeListItemType(entry: { row: { kind: string }; matchedSnippet?: string | null }): string {
-  return `${entry.row.kind}:${entry.matchedSnippet ? "match" : "plain"}`;
+/** Splits Home chat rows by circle owner and whether a search snippet is shown. */
+export function getHomeListItemType(entry: { row: { kind: string; circleOwner?: string }; matchedSnippet?: string | null }): string {
+  const owner = entry.row.circleOwner ?? entry.row.kind;
+  return `${owner}:${entry.matchedSnippet ? "match" : "plain"}`;
 }
 
 /** Runs cached SQLite FTS message search while recording a passive `fts_search` perf span. */
@@ -82,7 +98,6 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const registerScrollTop = useContext(TabScrollTopContext);
   const listRef = useRef<FlashListRef<ChatListEntry>>(null);
   const searchInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
-  const ensuredSpacesRef = useRef<Set<string>>(new Set());
   const confirmTokenRef = useRef(0);
 
   const state = useOpenSecondState();
@@ -111,6 +126,11 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState("");
   const [storySession, setStorySession] = useState<StorySession | null>(null);
+  const [activeAvatarPopover, setActiveAvatarPopover] = useState<ActiveAvatarDecoratorPopover | null>(null);
+  const [quietBotsOpen, setQuietBotsOpen] = useState(false);
+  const [finishedOpen, setFinishedOpen] = useState(false);
+  const avatarDecorators = useAvatarDecorators();
+  const agentsEnabled = usePluginEnabled("agents");
 
   const searching = searchFocused || query !== "";
   const trimmedQuery = query.trim();
@@ -124,7 +144,16 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   );
   const mainName = assistantName(state.data);
 
-  const allRows = useMemo(() => homeRows(state.data, gone, null), [state.data, gone]);
+  const globalPartition = useMemo(() => buildUnifiedHomePartition(state.data, gone, null), [state.data, gone]);
+  const spacePartition = useMemo(
+    () => (space === null ? globalPartition : buildUnifiedHomePartition(state.data, gone, space)),
+    [globalPartition, state.data, gone, space],
+  );
+  const allRows = useMemo(() => [...(globalPartition.main ? [globalPartition.main] : []), ...globalPartition.active], [globalPartition]);
+  const searchableRows = useMemo(
+    () => [...allRows, ...globalPartition.quietBots, ...globalPartition.finished],
+    [allRows, globalPartition.quietBots, globalPartition.finished],
+  );
   const rings = useMemo(() => buildTeammateRings(state.data, gone, null), [state.data, gone]);
   const groupRings = useMemo(() => buildGroupRings(state.data, gone, null), [state.data, gone]);
   const mutedRooms = useMemo(() => {
@@ -147,30 +176,39 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
       }),
     [allRows, spaceList, mainRoomId, rings, mutedRooms],
   );
-  const dupNames = useMemo(() => duplicateChatNames(allRows), [allRows]);
+  const dupNames = useMemo(() => duplicateChatNames(searchableRows), [searchableRows]);
 
   const candidateRoomIds = useMemo(() => {
     if (space === null) return undefined;
-    return allRows.filter((r) => isMainRow(r, mainRoomId) || r.space === null || r.space === space).map((r) => r.room);
-  }, [allRows, mainRoomId, space]);
+    return searchableRows.filter((r) => isMainRow(r, mainRoomId) || r.space === null || r.space === space).map((r) => r.room);
+  }, [searchableRows, mainRoomId, space]);
 
   const mirrorHits = useMemo(() => {
     if (trimmedQuery === "" || mirrorRevision < 0) return undefined;
     return searchHomeCachedMessages(syncEngine?.searchCachedMessages, trimmedQuery, candidateRoomIds);
   }, [trimmedQuery, mirrorRevision, candidateRoomIds]);
 
-  const listResult = useMemo(
-    () =>
-      buildChatList({
-        allRows,
-        space,
-        query,
-        mainRoomId,
-        chatMessages,
-        mirrorHits,
-      }),
-    [allRows, space, query, mainRoomId, chatMessages, mirrorHits],
-  );
+  const listResult = useMemo(() => {
+    if (trimmedQuery === "") {
+      return {
+        entries: spacePartition.active.map((row) => ({
+          row,
+          matchedName: false,
+          matchedSnippet: null,
+          matchedMessageId: null,
+        })),
+        otherSpacesCount: 0,
+      };
+    }
+    return buildChatList({
+      allRows: searchableRows,
+      space,
+      query,
+      mainRoomId,
+      chatMessages,
+      mirrorHits,
+    });
+  }, [trimmedQuery, spacePartition.active, searchableRows, space, query, mainRoomId, chatMessages, mirrorHits]);
 
   const orderedTeammates = useMemo(
     () =>
@@ -182,13 +220,13 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
 
   const newChatTeammates = useMemo(
     () =>
-      allRows.filter(
+      [...allRows, ...globalPartition.quietBots].filter(
         (row) => row.kind === "teammate" && !isMainRow(row, mainRoomId) && (space === null || row.space === null || row.space === space),
       ),
-    [allRows, mainRoomId, space],
+    [allRows, globalPartition.quietBots, mainRoomId, space],
   );
 
-  const importSlug = teammateImportSlug(query);
+  const importSlug = agentsEnabled ? teammateImportSlug(query) : null;
   const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline, noInternet, slowConnecting });
   const visibleRoomIds = useMemo(() => listResult.entries.map((entry) => entry.row.room), [listResult.entries]);
   usePrioritizeVisibleRooms(visibleRoomIds, stage === "ready" && !offline && !noInternet && !slowConnecting);
@@ -202,21 +240,6 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     registerScrollTop("Home", scrollToTop);
     return () => registerScrollTop("Home", null);
   }, [registerScrollTop, scrollToTop]);
-
-  useEffect(() => {
-    if (stage !== "ready" || !hasServer || offline || noInternet) return;
-    const ensure = api?.issues?.ensureChannel;
-    if (!ensure) return;
-    const targetSpace = space ?? spaceList[0]?.id ?? 1;
-    if (allRows.some((r) => r.isIssues && (r.space === targetSpace || r.space === null))) return;
-    const key = `${activeServerKey}:${targetSpace}`;
-    if (ensuredSpacesRef.current.has(key)) return;
-    ensuredSpacesRef.current.add(key);
-    inBackground(
-      ensure({ spaceId: targetSpace }).then((res) => (res.created ? refetchState() : undefined)),
-      "HomeScreen: ensure # issues",
-    );
-  }, [stage, hasServer, offline, noInternet, allRows, space, spaceList, activeServerKey, refetchState]);
 
   const openRoomChat = useCallback(
     (room: number, unread = 0, matchedMessageId: number | null = null) => {
@@ -327,6 +350,67 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
       </View>
     ) : null;
 
+  const renderHomeRow = useCallback(
+    (row: HomeRow, matchedSnippet: string | null = null, matchedMessageId: number | null = null) => {
+      const ring = row.agentId ? rings.get(row.agentId) : undefined;
+      const groupRing = row.circleOwner === "group" || row.kind === "channel" ? groupRings.get(row.room) : undefined;
+      const showSpaceTag = space === null && row.space != null && dupNames.has(row.name.trim().toLowerCase());
+      const spaceTag = showSpaceTag ? (spaceNameById.get(row.space!) ?? null) : null;
+      return (
+        <HomeRowView
+          key={row.key}
+          row={row}
+          ring={ring}
+          groupRing={groupRing}
+          spaceTag={spaceTag}
+          query={trimmedQuery}
+          matchedSnippet={matchedSnippet}
+          muted={mutedRooms.has(row.room)}
+          draftPreview={formatDraftPreview(serverDrafts[row.room]?.text ?? "")}
+          avatarDecorators={avatarDecorators}
+          onOpenAvatarPopover={setActiveAvatarPopover}
+          onPress={() => openRoomChat(row.room, row.unread, matchedMessageId)}
+          onRingPress={
+            row.agentId
+              ? () => {
+                  const opened = openTeammateStory(row.agentId!, rings);
+                  if (opened) setStorySession(opened);
+                  else openRoomChat(row.room, row.unread);
+                }
+              : row.circleOwner === "model"
+                ? () => openRoomChat(row.room, row.unread)
+                : () => {
+                    const opened = openGroupStory(row.room, groupRings);
+                    if (opened) setStorySession(opened);
+                    else openRoomChat(row.room, row.unread);
+                  }
+          }
+        />
+      );
+    },
+    [rings, groupRings, space, dupNames, spaceNameById, trimmedQuery, mutedRooms, serverDrafts, avatarDecorators, openRoomChat],
+  );
+
+  const showFolds = trimmedQuery === "" && ((agentsEnabled && spacePartition.quietBots.length > 0) || spacePartition.finished.length > 0);
+  const listFooter = showFolds ? (
+    <View testID="home-folds" style={styles.folds}>
+      {agentsEnabled ? (
+        <QuietBotsFold
+          rows={spacePartition.quietBots}
+          open={quietBotsOpen}
+          onToggle={() => setQuietBotsOpen((cur) => !cur)}
+          renderRow={(row) => renderHomeRow(row)}
+        />
+      ) : null}
+      <FinishedFold
+        rows={spacePartition.finished}
+        open={finishedOpen}
+        onToggle={() => setFinishedOpen((cur) => !cur)}
+        renderRow={(row) => renderHomeRow(row)}
+      />
+    </View>
+  ) : undefined;
+
   return (
     <View testID="chats-screen" style={[styles.fill, { backgroundColor: warm.paper }]}>
       <WarmGlow />
@@ -371,41 +455,21 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
           data={listResult.entries}
           keyExtractor={(entry) => entry.row.key}
           getItemType={getHomeListItemType}
-          extraData={{ rings, groupRings, mutedRooms, serverDrafts, trimmedQuery, space, dupNames }}
-          renderItem={({ item }) => {
-            const { row, matchedSnippet, matchedMessageId } = item;
-            const ring = row.agentId ? rings.get(row.agentId) : undefined;
-            const groupRing = row.kind === "channel" ? groupRings.get(row.room) : undefined;
-            const showSpaceTag = space === null && row.space != null && dupNames.has(row.name.trim().toLowerCase());
-            const spaceTag = showSpaceTag ? (spaceNameById.get(row.space!) ?? null) : null;
-            return (
-              <HomeRowView
-                row={row}
-                ring={ring}
-                groupRing={groupRing}
-                spaceTag={spaceTag}
-                query={trimmedQuery}
-                matchedSnippet={matchedSnippet}
-                muted={mutedRooms.has(row.room)}
-                draftPreview={formatDraftPreview(serverDrafts[row.room]?.text ?? "")}
-                onPress={() => openRoomChat(row.room, row.unread, matchedMessageId)}
-                onRingPress={
-                  row.agentId
-                    ? () => {
-                        const opened = openTeammateStory(row.agentId!, rings);
-                        if (opened) setStorySession(opened);
-                        else openRoomChat(row.room, row.unread);
-                      }
-                    : () => {
-                        const opened = openGroupStory(row.room, groupRings);
-                        if (opened) setStorySession(opened);
-                        else openRoomChat(row.room, row.unread);
-                      }
-                }
-              />
-            );
+          extraData={{
+            rings,
+            groupRings,
+            mutedRooms,
+            serverDrafts,
+            trimmedQuery,
+            space,
+            dupNames,
+            quietBotsOpen,
+            finishedOpen,
+            avatarDecorators,
           }}
+          renderItem={({ item }) => renderHomeRow(item.row, item.matchedSnippet, item.matchedMessageId)}
           ListHeaderComponent={listHeader ?? undefined}
+          ListFooterComponent={listFooter}
           ListEmptyComponent={
             trimmedQuery !== "" ? (
               <View testID="chats-search-empty" style={styles.emptySearch}>
@@ -460,33 +524,60 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
 
       <Sheet visible={newChatOpen} title="New chat" onClose={() => setNewChatOpen(false)}>
         <View style={styles.sheetBody}>
-          {newChatTeammates.map((mate) => (
-            <Pressable
-              key={mate.key}
-              testID={`new-chat-teammate-${mate.room}`}
-              onPress={() => {
-                setNewChatOpen(false);
-                openRoomChat(mate.room, mate.unread);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Message ${mate.name}`}
-              style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
-            >
-              <View style={styles.sheetIcon}>
-                <TeammateAvatar role={mate.role ?? "coder"} name={mate.name} state={mate.state === "sleep" ? "sleep" : "idle"} size={36} />
-              </View>
-              <View style={styles.flex}>
-                <Text numberOfLines={1} style={[styles.sheetRowTitle, { color: colors.text }]}>
-                  {mate.name}
-                </Text>
-                {space === null && mate.space != null && spaceNameById.has(mate.space) ? (
-                  <Text variant="footnote" tone="secondary" numberOfLines={1}>
-                    {spaceNameById.get(mate.space)}
-                  </Text>
-                ) : null}
-              </View>
-            </Pressable>
-          ))}
+          <Pressable
+            testID="new-chat-thread"
+            onPress={() => {
+              setNewChatOpen(false);
+              navigation.navigate("Chat", { newThread: true, spaceId: space ?? undefined, autoFocus: true });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="New thread"
+            style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+          >
+            <View style={[styles.sheetCircle, { backgroundColor: colors.accent }]}>
+              <Icon name="create-outline" size={20} color={colors.onAccent} />
+            </View>
+            <View style={styles.flex}>
+              <Text style={[styles.sheetRowTitle, { color: colors.text, fontWeight: "600" }]}>New thread</Text>
+              <Text variant="footnote" tone="secondary" numberOfLines={1}>
+                Pick a project, device, or model
+              </Text>
+            </View>
+          </Pressable>
+          {agentsEnabled
+            ? newChatTeammates.map((mate) => (
+                <Pressable
+                  key={mate.key}
+                  testID={`new-chat-teammate-${mate.room}`}
+                  onPress={() => {
+                    setNewChatOpen(false);
+                    openRoomChat(mate.room, mate.unread);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Message ${mate.name}`}
+                  style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+                >
+                  <View style={styles.sheetIcon}>
+                    <TeammateAvatar
+                      role={mate.role ?? "coder"}
+                      name={mate.name}
+                      state={mate.state === "sleep" ? "sleep" : "idle"}
+                      size={36}
+                    />
+                  </View>
+                  <View style={styles.flex}>
+                    <Text numberOfLines={1} style={[styles.sheetRowTitle, { color: colors.text }]}>
+                      {mate.name}
+                    </Text>
+                    {space === null && mate.space != null && spaceNameById.has(mate.space) ? (
+                      <Text variant="footnote" tone="secondary" numberOfLines={1}>
+                        {spaceNameById.get(mate.space)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              ))
+            : null}
           <Pressable
             testID="new-chat-channel"
             onPress={() => {
@@ -502,28 +593,30 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
             </View>
             <Text style={[styles.sheetRowTitle, { color: colors.text }]}>New channel</Text>
           </Pressable>
-          <Pressable
-            testID="new-chat-teammate"
-            onPress={() => {
-              setNewChatOpen(false);
-              navigation.navigate("Chat", {
-                room: mainRoomId,
-                autoFocus: true,
-                teammateContext: {
-                  kind: "create",
-                  spaceName: space === null ? (spaceList[0]?.name ?? "Personal") : activeSpaceName,
-                },
-              });
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="New teammate"
-            style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
-          >
-            <View style={[styles.sheetCircle, { backgroundColor: colors.surfaceL3 }]}>
-              <Icon name="add-outline" size={20} color={colors.text} />
-            </View>
-            <Text style={[styles.sheetRowTitle, { color: colors.text }]}>New teammate</Text>
-          </Pressable>
+          {agentsEnabled ? (
+            <Pressable
+              testID="new-chat-teammate"
+              onPress={() => {
+                setNewChatOpen(false);
+                navigation.navigate("Chat", {
+                  room: mainRoomId,
+                  autoFocus: true,
+                  teammateContext: {
+                    kind: "create",
+                    spaceName: space === null ? (spaceList[0]?.name ?? "Personal") : activeSpaceName,
+                  },
+                });
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="New teammate"
+              style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+            >
+              <View style={[styles.sheetCircle, { backgroundColor: colors.surfaceL3 }]}>
+                <Icon name="add-outline" size={20} color={colors.text} />
+              </View>
+              <Text style={[styles.sheetRowTitle, { color: colors.text }]}>New teammate</Text>
+            </Pressable>
+          ) : null}
         </View>
       </Sheet>
 
@@ -576,6 +669,15 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
         onOpenChat={handleStoryOpenChat}
         onAutoAdvance={handleStoryAutoAdvance}
       />
+      {activeAvatarPopover && activeAvatarPopover.entry.value.renderPopover
+        ? renderIsolatedContribution(activeAvatarPopover.entry.pluginId, `avatar-popover:${activeAvatarPopover.entry.id}`, () =>
+            activeAvatarPopover.entry.value.renderPopover!({
+              ...activeAvatarPopover.context,
+              isOpen: true,
+              onClose: () => setActiveAvatarPopover(null),
+            }),
+          )
+        : null}
     </View>
   );
 }
@@ -604,6 +706,10 @@ const styles = StyleSheet.create({
   listNotice: {
     gap: 8,
     paddingVertical: 8,
+  },
+  folds: {
+    paddingTop: 6,
+    gap: 2,
   },
   emptySearch: {
     alignItems: "center",

@@ -825,6 +825,11 @@ pub const APPROVALS_SLACK: &str = "/api/approvals/slack";
 pub const APPROVE_PAGE: &str = "/approve/{token}";
 /// `GET`: registered microkernel plugins, their health, routes, and UI slots ([`crate::plugins::PluginsPage`]).
 pub const PLUGINS: &str = "/api/plugins";
+/// Base path for built-in official extension toggles (`PATCH /api/plugins/builtin/{id}`).
+pub const BUILTIN_PLUGINS: &str = "/api/plugins/builtin";
+/// `PATCH`: enable or disable a built-in official extension live
+/// ([`crate::plugins::UpdateBuiltinPluginRequest`] → [`crate::plugins::UpdateBuiltinPluginResponse`]).
+pub const BUILTIN_PLUGIN: &str = "/api/plugins/builtin/{id}";
 /// `GET`: installed external out-of-process plugins ([`crate::plugins::ExternalPluginsPage`]).
 pub const EXTERNAL_PLUGINS: &str = "/api/plugins/external";
 /// `POST`: probe a loopback external plugin manifest and optionally install it fail-closed
@@ -1017,6 +1022,12 @@ pub fn approval_withdraw(id: crate::ids::ApprovalId) -> String {
 #[must_use]
 pub fn approval_use(id: crate::ids::ApprovalId) -> String {
     format!("{APPROVALS}/{id}/use")
+}
+
+/// [`BUILTIN_PLUGIN`] for built-in extension `id`.
+#[must_use]
+pub fn builtin_plugin(id: &str) -> String {
+    format!("{BUILTIN_PLUGINS}/{id}")
 }
 
 /// [`EXTERNAL_PLUGIN`] for plugin `id`.

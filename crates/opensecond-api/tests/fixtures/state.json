@@ -6,6 +6,10 @@
       "unread": 0, "needs": 1, "ask": "Pick a name for the example report", "askId": 12, "busy": false, "doing": null,
       "last": "Done: the example report is in your files.", "lastAt": "2026-11-24T21:57:53.410Z", "lastMine": false, "lastId": 50,
       "space": 1, "visibility": "private", "kind": "ongoing", "starred": true,
+      "assignedAgentId": "eng-lead", "providerDriver": "claude", "projectName": "example",
+      "deviceName": "Cloud", "deviceOnline": true, "deviceLastSeen": "2026-11-24T21:57:00.000Z", "deviceIsCloud": true,
+      "branch": "main", "worktree": true, "diffAdded": 12, "diffRemoved": 4, "diffFiles": 2,
+      "prNumber": 42, "prState": "open", "settled": true,
       "agents": [{ "agent": "main", "name": "Main", "mode": "active", "isLead": false, "lanePolicy": "per_channel", "role": "member", "sharePastMessages": true, "isGuest": false, "homeSpace": 1, "homeSpaceName": "Personal", "joinedAt": "2026-11-24T21:57:53.410Z", "principalKind": "internal_specialist" }],
       "externalConnections": [{ "id": 1, "room": 1, "address": "guest@example.com", "name": "Guest", "role": "member", "createdAt": "2026-11-24T21:57:53.410Z" }]
     },
@@ -356,6 +360,46 @@
   ],
   "apiVersion": 1,
   "minApiVersion": 1,
+  "pluginState": {
+    "agents": {
+      "summary": {
+        "totalAgents": 1,
+        "enabledAgents": 1,
+        "activeDelegationGroups": 0,
+        "scopeMemberships": 0
+      },
+      "agents": [
+        {
+          "id": "main",
+          "name": "OpenSecond",
+          "role": null,
+          "avatar": null,
+          "accent": null,
+          "enabled": true,
+          "dmRoomId": null,
+          "homeSpace": 1,
+          "reportsTo": null,
+          "visibilityMode": "auto",
+          "escalationPolicy": "one_hop"
+        }
+      ]
+    },
+    "tasks": {
+      "summary": {
+        "activeCount": 0,
+        "waitingCount": 0,
+        "doneCount": 0,
+        "goalsCount": 0,
+        "issuesCount": 0,
+        "openProposalsCount": 0
+      },
+      "tasks": [],
+      "projects": [],
+      "goals": [],
+      "savedViews": [],
+      "openProposals": []
+    }
+  },
   "features": ["scope_rosters", "intake_privacy", "browser_handback_unclaimed", "agent_brain_roles", "live_activities", "cloud_vm", "live_screen", "canonical_threads"],
   "cloudVms": {
     "total": 1,
@@ -398,6 +442,9 @@
       "principal": "owner",
       "room": 2,
       "homeSpace": 1,
+      "avatar": "compass",
+      "accent": "#2563EB",
+      "lastActiveAt": "2026-11-24T21:57:53.410Z",
       "principalKind": "internal_specialist",
       "enabled": true,
       "maxConcurrentThreads": 4,

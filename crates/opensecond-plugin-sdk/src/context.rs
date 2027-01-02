@@ -8,13 +8,14 @@ use opensecond_core::{Clock, SystemClock};
 use crate::asks::AskResolver;
 use crate::error::PluginError;
 use crate::events::KernelEventPublisher;
+use crate::fleet_batch::FleetBatchPort;
 use crate::manifest::{Capability, PluginManifest};
 use crate::ops::OpsReportHost;
 use crate::readers::{
     CalendarReader, DarkStatusReader, HealthReader, MemoryReader, OnboardingHost, OutageReader,
     RoomReader, TaskReader, TurnReader, WorkspaceReadinessReader,
 };
-use crate::sockets::{CoreRunService, RoomBadgePort, SearchIndexPort};
+use crate::sockets::{CoreRunService, RoomBadgePort, RoomWriter, SearchIndexPort};
 use crate::storage::PluginStoreHandle;
 use crate::work_evidence::WorkEvidenceSink;
 
@@ -41,8 +42,10 @@ pub struct PluginContext {
     work_evidence_sink: Option<Arc<dyn WorkEvidenceSink>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     core_runs: Option<Arc<dyn CoreRunService>>,
+    room_writer: Option<Arc<dyn RoomWriter>>,
     search_index: Option<Arc<dyn SearchIndexPort>>,
     room_badges: Option<Arc<dyn RoomBadgePort>>,
+    fleet_batch_port: Option<Arc<dyn FleetBatchPort>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
 }
@@ -399,6 +402,18 @@ impl PluginContext {
         self.core_runs.clone()
     }
 
+    /// Returns the optional narrow [`RoomWriter`] socket, if provided by the host.
+    #[must_use]
+    pub fn room_writer(&self) -> Option<&dyn RoomWriter> {
+        self.room_writer.as_deref()
+    }
+
+    /// Returns a shared handle to the narrow [`RoomWriter`] socket, if provided.
+    #[must_use]
+    pub fn room_writer_arc(&self) -> Option<Arc<dyn RoomWriter>> {
+        self.room_writer.clone()
+    }
+
     /// Returns the optional shared FTS5 search index socket, if provided by the host.
     #[must_use]
     pub fn search_index(&self) -> Option<&dyn SearchIndexPort> {
@@ -421,6 +436,41 @@ impl PluginContext {
     #[must_use]
     pub fn room_badges_arc(&self) -> Option<Arc<dyn RoomBadgePort>> {
         self.room_badges.clone()
+    }
+
+    /// Returns the fleet batch execution port when [`Capability::FleetDispatch`] is declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::CapabilityDenied`] or [`PluginError::Internal`].
+    pub fn fleet_batch_port(&self) -> Result<&dyn FleetBatchPort, PluginError> {
+        if !self.manifest.has_capability(Capability::FleetDispatch) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: self.manifest.id.to_string(),
+                capability: Capability::FleetDispatch,
+            });
+        }
+        self.fleet_batch_port.as_deref().ok_or_else(|| {
+            PluginError::Internal("fleet batch port not configured by kernel".to_owned())
+        })
+    }
+
+    /// Returns a shared handle to the fleet batch execution port when
+    /// [`Capability::FleetDispatch`] is declared.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::CapabilityDenied`] or [`PluginError::Internal`].
+    pub fn fleet_batch_port_arc(&self) -> Result<Arc<dyn FleetBatchPort>, PluginError> {
+        if !self.manifest.has_capability(Capability::FleetDispatch) {
+            return Err(PluginError::CapabilityDenied {
+                plugin_id: self.manifest.id.to_string(),
+                capability: Capability::FleetDispatch,
+            });
+        }
+        self.fleet_batch_port.clone().ok_or_else(|| {
+            PluginError::Internal("fleet batch port not configured by kernel".to_owned())
+        })
     }
 }
 
@@ -445,8 +495,10 @@ pub struct PluginContextBuilder {
     work_evidence_sink: Option<Arc<dyn WorkEvidenceSink>>,
     ask_resolver: Option<Arc<dyn AskResolver>>,
     core_runs: Option<Arc<dyn CoreRunService>>,
+    room_writer: Option<Arc<dyn RoomWriter>>,
     search_index: Option<Arc<dyn SearchIndexPort>>,
     room_badges: Option<Arc<dyn RoomBadgePort>>,
+    fleet_batch_port: Option<Arc<dyn FleetBatchPort>>,
     plugin_store: Option<PluginStoreHandle>,
     event_publisher: Option<KernelEventPublisher>,
 }
@@ -473,8 +525,10 @@ impl PluginContextBuilder {
             work_evidence_sink: None,
             ask_resolver: None,
             core_runs: None,
+            room_writer: None,
             search_index: None,
             room_badges: None,
+            fleet_batch_port: None,
             plugin_store: None,
             event_publisher: None,
         }
@@ -633,6 +687,13 @@ impl PluginContextBuilder {
         self
     }
 
+    /// Supplies the optional narrow [`RoomWriter`] socket.
+    #[must_use]
+    pub fn with_room_writer(mut self, writer: Arc<dyn RoomWriter>) -> Self {
+        self.room_writer = Some(writer);
+        self
+    }
+
     /// Supplies the optional shared FTS5 search index socket.
     #[must_use]
     pub fn with_search_index(mut self, index: Arc<dyn SearchIndexPort>) -> Self {
@@ -644,6 +705,15 @@ impl PluginContextBuilder {
     #[must_use]
     pub fn with_room_badges(mut self, badges: Arc<dyn RoomBadgePort>) -> Self {
         self.room_badges = Some(badges);
+        self
+    }
+
+    /// Supplies the fleet batch execution port only if [`Capability::FleetDispatch`] is declared.
+    #[must_use]
+    pub fn with_fleet_batch_port(mut self, port: Arc<dyn FleetBatchPort>) -> Self {
+        if self.manifest.has_capability(Capability::FleetDispatch) {
+            self.fleet_batch_port = Some(port);
+        }
         self
     }
 
@@ -668,8 +738,10 @@ impl PluginContextBuilder {
             work_evidence_sink: self.work_evidence_sink,
             ask_resolver: self.ask_resolver,
             core_runs: self.core_runs,
+            room_writer: self.room_writer,
             search_index: self.search_index,
             room_badges: self.room_badges,
+            fleet_batch_port: self.fleet_batch_port,
             plugin_store: self.plugin_store,
             event_publisher: self.event_publisher,
         }

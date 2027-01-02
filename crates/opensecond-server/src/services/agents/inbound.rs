@@ -192,7 +192,9 @@ impl AgentConversations {
         {
             Ok(_) => Ok(()),
             Err(TalkError::Busy | TalkError::ShuttingDown) => {
-                Ok(self.inner.wake.event(room, WAITING_KIND, &text).await?)
+                let event = opensecond_core::event::NewEvent::new(room, WAITING_KIND, text);
+                self.inner.events.add(event, self.inner.clock.now()).await?;
+                Ok(())
             }
             Err(error) => Err(error.into()),
         }

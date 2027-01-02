@@ -1,8 +1,74 @@
+import { formatLocationLine } from "@opensecond/client-sync/unifiedList";
 import type { AgentRow, RoomNotificationIcon, RoomRow, ScopeAgent, ThreadMeta } from "@/api";
 import type { CastRole } from "@/theme/warm";
-import { castRoleFor } from "@/ui/cast";
+import { castRoleFor } from "@/ui/coreCast";
 import { resolveGroupFaces, type GroupAvatarFace } from "@/ui/groupAvatarModel";
 import type { IconName } from "@/ui/Icon";
+
+export interface SessionMetaLine {
+  locationLabel: string | null;
+  branch: string | null;
+  diffLabel: string | null;
+  prLabel: string | null;
+  prState: string | null;
+  deviceOnline: boolean | null;
+  deviceIsCloud: boolean;
+}
+
+export type SessionMetaRoomInput = Pick<
+  RoomRow,
+  "projectName" | "deviceName" | "deviceIsCloud" | "deviceOnline" | "branch" | "diffAdded" | "diffRemoved" | "prNumber" | "prState"
+>;
+
+/** Formats the compact in-session metadata strip shown under a thread's title. */
+export function formatSessionMetaLine(room: SessionMetaRoomInput | null | undefined): SessionMetaLine {
+  if (!room) {
+    return {
+      locationLabel: null,
+      branch: null,
+      diffLabel: null,
+      prLabel: null,
+      prState: null,
+      deviceOnline: null,
+      deviceIsCloud: false,
+    };
+  }
+
+  const deviceIsCloud = Boolean(room.deviceIsCloud);
+  const deviceOnline = typeof room.deviceOnline === "boolean" ? room.deviceOnline : null;
+  const locationLabel = formatLocationLine({
+    projectName: room.projectName ?? null,
+    deviceName: room.deviceName ?? null,
+    deviceIsCloud,
+  });
+
+  const rawBranch = typeof room.branch === "string" ? room.branch.trim() : "";
+  const branch = rawBranch.length > 0 ? rawBranch : null;
+
+  const added =
+    typeof room.diffAdded === "number" && Number.isFinite(room.diffAdded) && room.diffAdded > 0 ? Math.floor(room.diffAdded) : 0;
+  const removed =
+    typeof room.diffRemoved === "number" && Number.isFinite(room.diffRemoved) && room.diffRemoved > 0 ? Math.floor(room.diffRemoved) : 0;
+  const diffParts: string[] = [];
+  if (added > 0) diffParts.push(`+${added}`);
+  if (removed > 0) diffParts.push(`-${removed}`);
+  const diffLabel = diffParts.length > 0 ? diffParts.join(" ") : null;
+
+  const prLabel =
+    typeof room.prNumber === "number" && Number.isFinite(room.prNumber) && room.prNumber > 0 ? `#${Math.floor(room.prNumber)}` : null;
+  const rawPrState = typeof room.prState === "string" ? room.prState.trim().toLowerCase() : "";
+  const prState = rawPrState.length > 0 ? rawPrState : null;
+
+  return {
+    locationLabel,
+    branch,
+    diffLabel,
+    prLabel,
+    prState,
+    deviceOnline,
+    deviceIsCloud,
+  };
+}
 
 export type ChatHeaderLeftState =
   | {

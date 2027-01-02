@@ -30,7 +30,6 @@ import type {
   SpacePatch,
   SpaceView,
   SpaceWrite,
-  TaskLiveEvent,
 } from "@/api/types.ts";
 import type { ThemeChange, ThemePage } from "@/design-system/theme/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
@@ -43,9 +42,6 @@ import type { LiveState } from "../liveStore.ts";
 export type ConnectionMode = "preview" | "live" | "fallback" | "reconnecting" | "offline" | "no_internet" | "signed_out";
 
 export type { ReplyTarget };
-
-/** What the task launcher opens: a new task, or a run on a device for a task (a new one when `taskId` is absent). */
-export type TaskLauncherState = { mode: "create"; owner?: "owner" | "assistant" } | { mode: "run"; taskId?: number; title?: string };
 
 export interface ComposerAttachment {
   id: string;
@@ -162,16 +158,14 @@ export interface WorkspaceState {
   quickNoteOpen: boolean;
   /** The Import teammate window, with the code it opens with (empty when opened by hand). */
   teammateImport: { code: string } | null;
-  /** The New Task / Run on device launcher (ADR 0038): a run on a device always belongs to a task. */
-  taskLauncher: TaskLauncherState | null;
   runtime: WorkspaceRuntimeData;
 
   liveState: LiveState;
   liveTurn: Live | null;
-  taskLiveById: Record<number, TaskLiveEvent>;
-  taskLiveSeq: number;
   plugins: PluginDescriptor[];
   pluginsLoaded: boolean;
+  /** Generic plugin-owned state slices mirrored from `state.pluginState`, keyed by `pluginId`. */
+  pluginState: Record<string, unknown>;
   pluginEvents: PluginLiveEvent[];
   onboardingState: OnboardingStateResponse | null;
   onboardingVersion: number;
@@ -185,7 +179,6 @@ export interface WorkspaceState {
   /** Preview only: how many apps the demo's teammates reach, for the sidebar's Apps count. */
   previewAppsCount: number | null;
   activeSpaceId: number;
-  goalsVersion: number;
   connectionsCache: ConnectionView[];
   connectionsVersion: number;
   deepLinkSeq: number;
@@ -199,7 +192,6 @@ export interface WorkspaceState {
   /** Opens the Import teammate window, filled with an import code (or a teammate's name) when there is one. */
   openTeammateImport: (code?: string) => void;
   closeTeammateImport: () => void;
-  openTaskLauncher: (launcher: TaskLauncherState | null) => void;
   setHutStatus: (status: HutStatusSnapshot | null) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
@@ -295,9 +287,10 @@ export interface WorkspaceState {
   loadRoomNotifications: (roomId: number) => Promise<RoomNotificationPage>;
   updateRoomNotifications: (roomId: number, patch: RoomNotificationPatch) => Promise<RoomNotificationPage>;
   applyRoomNotificationsEvent: (event: RoomNotificationsEvent) => void;
-  applyTaskLiveEvent: (event: TaskLiveEvent) => void;
   refreshPlugins: () => Promise<void>;
+  setBuiltinPluginEnabled: (id: string, enabled: boolean) => Promise<PluginDescriptor | null>;
   applyPluginEvent: (event: PluginLiveEvent) => void;
+  notifyRoom: (opts: WorkspaceNotifyRoomOptions) => void;
   setOnboardingState: (state: OnboardingStateResponse | null) => void;
   applyOnboardingChanged: (event: OnboardingChangedEvent) => void;
   setSpaces: (spaces: SpaceView[]) => void;
@@ -307,7 +300,6 @@ export interface WorkspaceState {
   updateSpace: (id: number, patch: SpacePatch) => Promise<SpaceView>;
   deleteSpace: (id: number) => Promise<void>;
   refreshConnections: () => Promise<ConnectionView[]>;
-  bumpGoalsVersion: () => void;
   appendRoomMessages: (roomId: number, messages: readonly ChatMsg[]) => void;
 
   syncThemeToServer: (change: ThemeChange) => Promise<ThemePage | null>;
@@ -366,7 +358,6 @@ export interface WorkspaceRuntime {
   pollTimer: ReturnType<typeof setInterval> | null;
   previewHistoryPage: number;
   notifiedMsgIds: Set<number>;
-  seenNeedTaskIds: Set<number>;
   seenApprovalIds: Set<number>;
   hasBaselineState: boolean;
   connectGeneration: number;

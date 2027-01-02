@@ -17,14 +17,16 @@ use opensecond_api::setup::{SetupItem, SetupItemId as Id, SetupPage, SetupState 
 use opensecond_core::messaging::mail::{CLIENT_ID_SECRET, CLIENT_SECRET_SECRET};
 use opensecond_db::DbError;
 
+use crate::plugins::PluginRegistry;
 use crate::services::accounts::AccountService;
 use crate::services::agent_provider::{AgentProviderService, Provider, ThinksWith};
 use crate::services::auth::{AuthError, AuthService};
-use crate::services::chrome::ChromeService;
-use crate::services::messaging::Messaging;
 use crate::services::push::PushService;
 use crate::services::runners::RunnerService;
+use opensecond_plugin_hands::HANDS_PLUGIN_ID;
+use opensecond_plugin_hands::chrome::ChromeService;
 use opensecond_plugin_hands::mac::{MacError, MacService};
+use opensecond_plugin_messaging::Messaging;
 
 /// Why the checklist couldn't be made.
 #[derive(Debug, thiserror::Error)]
@@ -62,6 +64,8 @@ pub struct SetupParts {
     pub mac: MacService,
     /// The paired Chrome profiles.
     pub chrome: ChromeService,
+    /// Plugin registry used to check whether optional storage-backed plugins are active.
+    pub plugins: PluginRegistry,
     /// Gmail, Slack and the assistant's WhatsApp number.
     pub messaging: Messaging,
 }
@@ -399,12 +403,15 @@ impl SetupService {
     }
 
     async fn chrome(&self) -> Result<SetupItem, SetupError> {
-        let profiles = self
-            .parts
-            .chrome
-            .summary()
-            .await
-            .map_err(|err| SetupError::Storage(err.to_string()))?;
+        let profiles = if self.parts.plugins.is_plugin_enabled(HANDS_PLUGIN_ID) {
+            self.parts
+                .chrome
+                .summary()
+                .await
+                .map_err(|err| SetupError::Storage(err.to_string()))?
+        } else {
+            Vec::new()
+        };
         let online = profiles.iter().filter(|profile| profile.connected).count();
         Ok(if profiles.is_empty() {
             SetupItem::new(Id::Chrome, State::Missing, "No Chrome profile is paired.")

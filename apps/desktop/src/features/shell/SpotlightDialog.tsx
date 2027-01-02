@@ -1,5 +1,5 @@
 import type { MirrorMessageSearchHit } from "@opensecond/client-sync/mirrorDb";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { PHASE_ROUTE_META, type DesktopRoute, type RouteKind, type SettingsPane } from "@/app/routes.ts";
 import { CastTile, Dialog, Icon, InitialsTile, cn, useTheme, type IconName } from "@/design-system/index.ts";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
@@ -9,6 +9,16 @@ import { desktopPerf } from "@/state/clientPerf.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { isAgentsPluginEnabled, TEAMMATES_PAGE_ROUTE_ID } from "@/plugins/agents/agentsRouteIds.ts";
+import { BROWSER_PAGE_ROUTE_ID, isBrowserPluginEnabled } from "@/plugins/browser/index.ts";
+import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled } from "@/plugins/calendar/index.ts";
+import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID, isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
+import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
+import { isLabPluginEnabled, LAB_PAGE_ROUTE_ID } from "@/plugins/lab/labRouteIds.ts";
+import { isMemoryPluginEnabled, MEMORY_PAGE_ROUTE_ID } from "@/plugins/memory/memoryRouteIds.ts";
+import { isOnboardingPluginEnabled, ONBOARDING_PAGE_ROUTE_ID } from "@/plugins/onboarding/onboardingRouteIds.ts";
+import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
+import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { listSidebarRooms } from "./sidebarRooms.ts";
 import type { RecallDemo, RecallDemoRow } from "./spotlightRecallDemo.ts";
 import "./spotlight.css";
@@ -18,6 +28,7 @@ interface SpotlightEntry {
   section: "Channels" | "Messages" | "Commands" | "Tasks" | "Projects & Goals" | "Views";
   label: string;
   subtitle?: string;
+  keywords?: string;
   badge?: string;
   icon: ReactNode;
   run: () => void;
@@ -126,6 +137,9 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
   const busySendMode = useWorkspace((s) => s.busySendMode);
   const showContextIndicator = useWorkspace((s) => s.showContextIndicator);
   const developerMode = useWorkspace((s) => s.developerMode);
+  const plugins = useWorkspace((s) => s.plugins);
+  const pluginsLoaded = useWorkspace((s) => s.pluginsLoaded);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
   const { scheme, setAppearance } = useTheme();
 
   const [query, setQuery] = useState("");
@@ -189,11 +203,16 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
   const allItems = useMemo<SpotlightEntry[]>(() => {
     const items: SpotlightEntry[] = [];
     for (const room of state?.rooms ?? []) {
+      const device = room.deviceName?.trim() || (room.deviceIsCloud ? "Cloud" : "");
+      const pr = room.prNumber != null ? `#${room.prNumber}` : "";
+      const meta = [room.projectName?.trim(), device, room.branch?.trim(), pr].filter(Boolean);
+      const base = room.doing ?? (room.unread > 0 ? `${room.unread} unread` : null);
       items.push({
         id: `room-${room.id}`,
         section: "Channels",
         label: room.name,
-        subtitle: room.doing ?? (room.unread > 0 ? `${room.unread} unread` : "Channel"),
+        subtitle: [base, meta.join(" · ")].filter(Boolean).join(" · ") || "Channel",
+        keywords: room.prNumber != null ? `${room.prNumber} ${pr}` : undefined,
         badge: room.busy ? "Active" : undefined,
         icon: roomBadge(room.id, room.name, room.notifications),
         run: () => openRoom(room.id),
@@ -202,27 +221,40 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
 
     items.push(
       {
-        id: "cmd-new-task",
+        id: "cmd-new-thread",
         section: "Commands",
-        label: "New Task",
-        subtitle: "Add a task to your own list",
-        icon: <Icon name="plus" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
-        run: () => {
-          close();
-          store.getState().openTaskLauncher({ mode: "create" });
-        },
+        label: "New Thread",
+        subtitle: "Start a new thread with a chosen project, device, and model",
+        badge: isMac ? "⌘N" : "Ctrl+N",
+        icon: <Icon name="square-pen" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
+        run: () => go({ kind: "newThread", spaceId: activeSpaceId ?? undefined }),
       },
-      {
-        id: "cmd-run-task-on-device",
-        section: "Commands",
-        label: "Run on Device",
-        subtitle: "Start agent work on one of your devices, in a channel, folder or worktree",
-        icon: <Icon name="laptop" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
-        run: () => {
-          close();
-          store.getState().openTaskLauncher({ mode: "run" });
-        },
-      },
+      ...(isTasksPluginEnabled()
+        ? [
+            {
+              id: "cmd-new-task",
+              section: "Commands" as const,
+              label: "New Task",
+              subtitle: "Add a task to your own list",
+              icon: <Icon name="plus" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
+              run: () => {
+                close();
+                tasksStateStore.getState().openTaskLauncher({ mode: "create" });
+              },
+            },
+            {
+              id: "cmd-run-task-on-device",
+              section: "Commands" as const,
+              label: "Run on Device",
+              subtitle: "Start agent work on one of your devices, in a channel, folder or worktree",
+              icon: <Icon name="laptop" className="h-3.5 w-3.5 text-[var(--eh-text)]" />,
+              run: () => {
+                close();
+                tasksStateStore.getState().openTaskLauncher({ mode: "run" });
+              },
+            },
+          ]
+        : []),
       {
         id: "cmd-sidebar",
         section: "Commands",
@@ -301,71 +333,132 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         : []),
     );
 
-    for (const issue of state?.issues ?? []) {
-      items.push({
-        id: `task-${issue.id}`,
-        section: "Tasks",
-        label: `${issue.key} · ${issue.title}`,
-        subtitle: issue.project ?? issue.status,
-        badge: issue.status,
-        icon: mutedIcon("check-square"),
-        run: () => {
-          openThreadInPane(store, { kind: "task", taskId: issue.id });
-          close();
-        },
-      });
-    }
+    const tasksEnabled = isTasksPluginEnabled();
+    if (tasksEnabled) {
+      for (const issue of state?.issues ?? []) {
+        items.push({
+          id: `task-${issue.id}`,
+          section: "Tasks",
+          label: `${issue.key} · ${issue.title}`,
+          subtitle: issue.project ?? issue.status,
+          badge: issue.status,
+          icon: mutedIcon("check-square"),
+          run: () => {
+            openThreadInPane(store, { kind: "task", taskId: issue.id });
+            close();
+          },
+        });
+      }
 
-    for (const project of state?.projects ?? []) {
-      items.push({
-        id: `project-${project.id}`,
-        section: "Projects & Goals",
-        label: project.name,
-        subtitle: `${project.open} open tasks · ${project.status}`,
-        icon: mutedIcon("folder-kanban"),
-        run: () => go({ kind: "project", projectId: project.id }),
-      });
-    }
+      for (const project of state?.projects ?? []) {
+        items.push({
+          id: `project-${project.id}`,
+          section: "Projects & Goals",
+          label: project.name,
+          subtitle: `${project.open} open tasks · ${project.status}`,
+          icon: mutedIcon("folder-kanban"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.projectDetail, params: { projectId: String(project.id) } }),
+        });
+      }
 
-    for (const goal of state?.goals ?? []) {
-      items.push({
-        id: `goal-${goal.id}`,
-        section: "Projects & Goals",
-        label: goal.title,
-        subtitle: goal.why,
-        icon: mutedIcon("target"),
-        run: () => go({ kind: "goal", goalId: goal.id }),
-      });
+      for (const goal of state?.goals ?? []) {
+        items.push({
+          id: `goal-${goal.id}`,
+          section: "Projects & Goals",
+          label: goal.title,
+          subtitle: goal.why,
+          icon: mutedIcon("target"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.goalDetail, params: { goalId: String(goal.id) } }),
+        });
+      }
     }
 
     const emberName = state?.emberName?.name?.trim() || "OpenSecond";
-    items.push(
-      {
-        id: "view-agent-activity",
-        section: "Views",
-        label: `What ${emberName} is doing`,
-        subtitle: "Running and scheduled agent work, across channels",
-        icon: mutedIcon("activity"),
-        run: () => go({ kind: "settings", pane: "activity" }),
-      },
-      {
-        id: "view-my-tasks",
-        section: "Views",
-        label: "Today",
-        subtitle: "Your tasks pinned, due today or late",
-        icon: mutedIcon("sun"),
-        run: () => go({ kind: "tasks", viewId: "today" }),
-      },
-    );
+    items.push({
+      id: "view-agent-activity",
+      section: "Views",
+      label: `What ${emberName} is doing`,
+      subtitle: "Running and scheduled agent work, across channels",
+      icon: mutedIcon("activity"),
+      run: () => go({ kind: "settings", pane: "activity" }),
+    });
+    if (tasksEnabled) {
+      items.push(
+        {
+          id: "view-my-tasks",
+          section: "Views",
+          label: "Today",
+          subtitle: "Your tasks pinned, due today or late",
+          icon: mutedIcon("sun"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks, params: { viewId: "today" } }),
+        },
+        {
+          id: "view-needs",
+          section: "Views",
+          label: "Needs You",
+          subtitle: "Prioritized decisions, asks, and inline approval cards grouped by urgency.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.needsYou }),
+        },
+        {
+          id: "view-tasks",
+          section: "Views",
+          label: "Tasks",
+          subtitle: "Your own tasks: Today, Upcoming, Anytime and Done.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.tasks }),
+        },
+        {
+          id: "view-projects",
+          section: "Views",
+          label: "Projects",
+          subtitle: "Active, paused, and archived projects with areas, priorities, and deadlines.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.projects }),
+        },
+        {
+          id: "view-goals",
+          section: "Views",
+          label: "Goals",
+          subtitle: "Ultimate concern and ranked goals with weekly progress rings.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.goals }),
+        },
+        {
+          id: "view-report",
+          section: "Views",
+          label: "Weekly Report",
+          subtitle: "Eight-week throughput trend, goal rollups, and finished work.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: TASKS_ROUTE_IDS.weekly }),
+        },
+      );
+    }
 
+    const agentsEnabled = isAgentsPluginEnabled();
     // Settings panes that used to sit in the sidebar: each opens straight to its pane.
     const settingsPanes: Array<[SettingsPane, string, string, IconName]> = [
+      ["extensions", "Extensions", "Enable or disable official extensions like Tasks, Calendar, Diary, Browser, and Focus.", "layers"],
       ["connections", "Connections", "Connected apps, model accounts, plugins, and integrations.", "plug-zap"],
       ["devices", "Devices & servers", "Your home device, paired computers, and pairing codes.", "laptop"],
-      ["agents", "Teammates & approvals", "Teammates and agents, approval policies, trusted approvers.", "bot"],
+      ...(agentsEnabled
+        ? ([["agents", "Teammates & approvals", "Teammates and agents, approval policies, trusted approvers.", "bot"]] as Array<
+            [SettingsPane, string, string, IconName]
+          >)
+        : []),
       ["aboutYou", "Memory", "What OpenSecond remembers about you, lessons, and exports.", "heart-handshake"],
       ["activity", "Activity & scheduled", "Background jobs, workers, services, watches, and scheduled runs.", "activity"],
     ];
+    if (agentsEnabled) {
+      items.push({
+        id: "view-teammates",
+        section: "Views",
+        label: "Teammates",
+        subtitle: "Who works with you, what each one knows, and what it may do.",
+        icon: mutedIcon("users"),
+        run: () => go({ kind: "extension", routeId: TEAMMATES_PAGE_ROUTE_ID }),
+      });
+    }
     for (const [pane, label, subtitle, icon] of settingsPanes) {
       items.push({
         id: pane === "connections" ? "view-connections" : `settings-${pane}`,
@@ -377,23 +470,84 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
       });
     }
 
-    const simpleViews: RouteKind[] = [
-      "needs",
-      "tasks",
-      "approvals",
-      "projects",
-      "goals",
-      "people",
-      "environment",
-      "report",
-      "calendar",
-      "diary",
-      "note",
-      "browser",
-      "onboarding",
-      "settings",
-      ...(developerMode ? (["lab"] as const) : []),
-    ];
+    void kernelVersion;
+    const loadedPlugins = pluginsLoaded ? plugins : null;
+    const isServerPluginActive = (pluginId: string): boolean => {
+      if (!loadedPlugins || loadedPlugins.length === 0) return true;
+      const found = loadedPlugins.find((p) => p.id === pluginId);
+      return found ? found.enabled : true;
+    };
+    if (isCalendarPluginEnabled() && isServerPluginActive("calendar")) {
+      items.push({
+        id: "view-calendar",
+        section: "Views",
+        label: "Calendar",
+        subtitle: "Day, week, and month view of calendar events and task deadlines.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID }),
+      });
+    }
+    if (isDiaryPluginEnabled() && isServerPluginActive("notes") && isServerPluginActive("diary")) {
+      items.push(
+        {
+          id: "view-diary",
+          section: "Views",
+          label: "Diary",
+          subtitle: "Daily notes and assistant journal entries.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID }),
+        },
+        {
+          id: "view-note",
+          section: "Views",
+          label: "Quick Note",
+          subtitle: "Fast distraction-free note capture saved directly to the diary.",
+          icon: mutedIcon("arrow-right"),
+          run: () => go({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID }),
+        },
+      );
+    }
+    if (isBrowserPluginEnabled() && isServerPluginActive("hands") && isServerPluginActive("browser")) {
+      items.push({
+        id: "view-browser",
+        section: "Views",
+        label: "Live Browser",
+        subtitle: "Remote browser viewport with live frames and Take Over controls.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID }),
+      });
+    }
+    if (isMemoryPluginEnabled() && isServerPluginActive("memory")) {
+      items.push({
+        id: "view-memory",
+        section: "Views",
+        label: "Memory",
+        subtitle: "What OpenSecond knows, what waits for a check, and what it is learning.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: MEMORY_PAGE_ROUTE_ID }),
+      });
+    }
+    if (isOnboardingPluginEnabled() && isServerPluginActive("onboarding")) {
+      items.push({
+        id: "view-onboarding",
+        section: "Views",
+        label: "Setup Wizard",
+        subtitle: "Guided setup for your Home device, remote pairing, model provider, and mobile reach.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID }),
+      });
+    }
+    if (developerMode && isLabPluginEnabled() && isServerPluginActive("lab")) {
+      items.push({
+        id: "view-lab",
+        section: "Views",
+        label: "Lab",
+        subtitle: "Developer Mode: the math behind each gate, the scoreboard, labels and a 7-day replay.",
+        icon: mutedIcon("arrow-right"),
+        run: () => go({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID }),
+      });
+    }
+    const simpleViews: RouteKind[] = ["approvals", "people", "environment", "settings"];
     for (const kind of simpleViews) {
       const meta = PHASE_ROUTE_META[kind];
       items.push({
@@ -421,6 +575,10 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     go,
     devToolsEnabled,
     developerMode,
+    activeSpaceId,
+    plugins,
+    pluginsLoaded,
+    kernelVersion,
   ]);
 
   const trimmedQuery = query.trim();
@@ -492,13 +650,13 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     const trimmed = query.trim();
     if (!trimmed) {
       const preferredIds = [
+        "cmd-new-thread",
         "room-1",
         "cmd-new-task",
         "cmd-run-task-on-device",
         "view-needs",
         "view-tasks",
-        "settings-devices",
-        ...(devToolsEnabled ? ["view-settings", "cmd-gallery"] : ["view-note", "view-settings"]),
+        ...(devToolsEnabled ? ["view-settings", "cmd-gallery"] : ["settings-devices", "view-note"]),
       ];
       const byId = new Map(allItems.map((item) => [item.id, item]));
       const curated: SpotlightEntry[] = [];
@@ -517,7 +675,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
       return curated.slice(0, 8).filter((item) => inFilter(item.section, filter));
     }
     const matched = allItems.filter(
-      (item) => inFilter(item.section, filter) && fuzzyMatch(trimmed, [item.label, item.subtitle, item.section, item.badge]),
+      (item) => inFilter(item.section, filter) && fuzzyMatch(trimmed, [item.label, item.subtitle, item.keywords, item.section, item.badge]),
     );
     return matched.slice(0, 24);
   }, [allItems, devToolsEnabled, filter, query]);
@@ -551,7 +709,7 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     const st = store.getState();
     if (row.open.kind === "person") st.navigate({ kind: "person", personId: row.open.personId });
     else if (row.open.kind === "room") st.selectRoom(row.open.roomId);
-    else st.navigate({ kind: row.open.kind });
+    else st.navigate(row.open);
     close();
   };
 
@@ -585,7 +743,8 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
     }
   };
 
-  const filters = demo ? DEMO_FILTERS : LIVE_FILTERS;
+  const tasksEnabled = !pluginsLoaded || isTasksPluginEnabled();
+  const filters = demo ? DEMO_FILTERS : tasksEnabled ? LIVE_FILTERS : LIVE_FILTERS.filter((f) => f !== "tasks");
   const scope =
     demo && recallDemo
       ? recallDemo.scope
@@ -617,7 +776,9 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
               setQuery(e.target.value);
               setSelectedIdx(0);
             }}
-            placeholder="Search or ask: chats, notes, tasks, people, files"
+            placeholder={
+              tasksEnabled ? "Search or ask: chats, notes, tasks, people, files" : "Search or ask: chats, commands, pages, settings"
+            }
             aria-label="Search channels, commands, tasks, projects, and views"
             data-testid="spotlight-input"
           />

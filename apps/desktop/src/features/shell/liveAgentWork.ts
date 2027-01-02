@@ -11,8 +11,9 @@ import type {
   TaskLiveEvent,
 } from "@/api/types.ts";
 import type { DesktopRoute } from "@/app/routes.ts";
-import { applyTaskLiveOverlay } from "@/features/tasks/taskHierarchy.ts";
-import { hasActiveRun, hasActiveRunner, threadState } from "@/features/tasks/threadState.ts";
+import { applyTaskLiveOverlay, hasActiveRun, hasActiveRunner, threadState } from "@/features/chat/sidebar/threadHelpers.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
+import { useTasksState } from "@/plugins/tasks/tasksStateStore.ts";
 import { useWorkspace } from "@/state/WorkspaceContext.tsx";
 
 const EMPTY_ISSUES: readonly Issue[] = [];
@@ -349,7 +350,7 @@ export function useLiveWorkInput(): LiveWorkInput {
   const executions = useWorkspace((s) => s.state?.executions ?? null);
   const rooms = useWorkspace((s) => s.state?.rooms ?? EMPTY_ROOMS);
   const taskThreads = useWorkspace((s) => s.state?.taskThreads ?? EMPTY_THREADS);
-  const taskLiveById = useWorkspace((s) => s.taskLiveById);
+  const taskLiveById = useTasksState((s) => s.taskLiveById);
   const mainName = useWorkspace((s) => s.state?.emberName?.name?.trim() || "Main");
   return useMemo(
     () => ({ issues, sessions: [...sessions, ...mySessions], executions, rooms, taskThreads, taskLiveById, mainName }),
@@ -374,15 +375,19 @@ export function useRoomAgentThreads(roomId: number): RoomAgentThread[] {
  * the person's own tasks live in Tasks (null).
  */
 export function navRoomOf(route: DesktopRoute, input: LiveWorkInput): number | null {
-  if (route.kind === "task") {
-    const issue = input.issues.find((i) => i.id === route.taskId);
+  if (route.kind === "extension" && route.routeId === TASKS_ROUTE_IDS.taskDetail) {
+    const taskId = Number.parseInt(route.params?.taskId ?? "", 10);
+    if (!Number.isFinite(taskId)) return null;
+    const issue = input.issues.find((i) => i.id === taskId);
     if (!issue || issue.owner === "owner") return null;
     return input.executions?.find((e) => e.task === issue.id)?.room ?? agentTaskRoomId(issue, input.rooms, input.taskThreads);
   }
-  if (route.kind === "session") {
-    const listed = input.executions?.find((e) => e.session === route.sessionId)?.room;
+  if (route.kind === "extension" && route.routeId === TASKS_ROUTE_IDS.session) {
+    const sessionId = route.params?.sessionId;
+    if (!sessionId) return null;
+    const listed = input.executions?.find((e) => e.session === sessionId)?.room;
     if (listed != null) return listed;
-    const session = input.sessions.find((s) => s.id === route.sessionId);
+    const session = input.sessions.find((s) => s.id === sessionId);
     const room = session?.threadRoom ?? session?.room;
     return room ? hostRoomId(room, new Map(input.rooms.map((r) => [r.id, r]))) : null;
   }

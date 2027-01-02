@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
-use opensecond_server::services::family::FamilyDirectory;
+use opensecond_plugin_family::FamilyDirectory;
 
 /// One family member's device key.
 pub(crate) const SAM: &str = "sam-device-key-0123456789abcdef0123456789";

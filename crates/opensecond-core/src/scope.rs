@@ -1260,6 +1260,8 @@ mod tests {
             id: agent(id),
             name: id.to_owned(),
             role: None,
+            avatar: None,
+            accent: None,
             persona: None,
             principal: "team".to_owned(),
             dm_room_id: Some(RoomId::new(100 + home_space)),

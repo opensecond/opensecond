@@ -1,7 +1,9 @@
 import { createChatClient } from "@opensecond/client-api/endpoints/chat";
-import type { ChatFile } from "../types.ts";
+import type { RoomProposalAction } from "@opensecond/ext-tasks/api";
+import type { ChatFile, ProposalReply } from "../types.ts";
 import { ApiError } from "./errors.ts";
 import { toOpenSecondHttp } from "./httpAdapter.ts";
+import { loadTasksDomainApi } from "./tasksApiLazy.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T60 } from "./types.ts";
 
@@ -15,7 +17,10 @@ export function createChatEndpoints(t: ApiTransport) {
     steerThread: chat.steerThread,
     branchMessage: chat.branchMessage,
     /** Starts (`start`) or sets aside (`dismiss`) a task the assistant proposed in a room. */
-    settleProposal: chat.settleProposal,
+    async settleProposal(roomId: number, proposalId: number, action: RoomProposalAction): Promise<ProposalReply> {
+      const api = await loadTasksDomainApi(t);
+      return api.settleProposal(roomId, proposalId, action);
+    },
     pinMessage: chat.pinMessage,
     unpinMessage: chat.unpinMessage,
     markSeen: chat.seen,

@@ -75,7 +75,7 @@ describe("OpenSecondApiClient Phase 2 endpoints", () => {
     expect(calls[2]?.body).toEqual({ token: null });
   });
 
-  it("reads and writes the built-in AI setting and Focus on/off", async () => {
+  it("reads and writes the built-in AI setting", async () => {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
     const client = new OpenSecondApiClient({
       baseUrl: "http://127.0.0.1:18990/",
@@ -90,17 +90,14 @@ describe("OpenSecondApiClient Phase 2 endpoints", () => {
     await client.setBuiltinAi({ mode: "custom", customUrl: "https://models.example/v1", customKey: "k" });
     await client.testBuiltinAi();
     await client.testBuiltinAi({ mode: "local" });
-    await client.setFocusConfig({ enabled: false });
     expect(calls.map((c) => `${c.method} ${c.url.replace("http://127.0.0.1:18990", "")}`)).toEqual([
       "GET /api/settings/builtin-ai",
       "PUT /api/settings/builtin-ai",
       "POST /api/settings/builtin-ai/test",
       "POST /api/settings/builtin-ai/test",
-      "PUT /api/plugins/focus/config",
     ]);
     expect(calls[1]?.body).toEqual({ mode: "custom", customUrl: "https://models.example/v1", customKey: "k" });
     expect(calls[3]?.body).toEqual({ mode: "local" });
-    expect(calls[4]?.body).toEqual({ enabled: false });
   });
 
   it("lists providers and patches one by device and id", async () => {
@@ -1305,17 +1302,6 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
     await client.upsertMemoryGraphLink({ fromConceptId: "a", toConceptId: "b", kind: "requires", spaceId: 2 });
     await client.getMemoryRetention({ spaceId: 2, belowThreshold: true, health: "due", limit: 20 });
     await client.reviewMemoryRetention("fact:prefs/editor", { outcome: "good", spaceId: 2 });
-    await client.probePerceivePlugin();
-    await client.reloadPerceiveCalibration({ resetOnlinePlatt: true });
-    await client.getPerceiveDecisions({ roomId: 1, limit: 10 });
-    await client.analyzePerceive({ roomId: 1, text: "hello" });
-    await client.submitPerceiveFeedback({ roomId: 1, decisionId: "dec:1", wasCorrect: true });
-    await client.getPerceiveGrammar();
-    await client.getWakeSummary({ days: 7 });
-    await client.getWakeReceipts({ days: 7, limit: 50 });
-    await client.getWakeFit({ days: 7 });
-    await client.applyWakeFit({ days: 7, minSamples: 20 });
-    await client.updateWakeConfig({ mode: "active", baseCost: 1.5 });
     await client.deleteRoom(12);
 
     expect(calls).toEqual([
@@ -1334,17 +1320,6 @@ describe("OpenSecondApiClient P4 pools & provider preferences", () => {
       "POST /api/plugins/memory/graph/links",
       "GET /api/plugins/memory/retention?spaceId=2&belowThreshold=true&health=due&limit=20",
       "POST /api/plugins/memory/retention/fact%3Aprefs%2Feditor/review",
-      "GET /api/plugins/perceive/probe",
-      "POST /api/plugins/perceive/calibration/reload",
-      "GET /api/plugins/perceive/decisions?roomId=1&limit=10",
-      "POST /api/plugins/perceive/analyze",
-      "POST /api/plugins/perceive/feedback",
-      "GET /api/plugins/perceive/grammar",
-      "GET /api/plugins/wake/summary?days=7",
-      "GET /api/plugins/wake/receipts?days=7&limit=50",
-      "GET /api/plugins/wake/fit?days=7",
-      "POST /api/plugins/wake/fit/apply",
-      "POST /api/plugins/wake/config",
       "DELETE /api/rooms/12",
     ]);
   });

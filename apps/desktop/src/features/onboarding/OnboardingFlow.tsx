@@ -37,12 +37,7 @@ import {
 } from "@/features/onboarding/providerCatalog.ts";
 import { PERSONAL_MESSAGE_SOURCES, withSourceLocalOnly } from "@/features/privacy/intakePrivacy.ts";
 import { useIntakePrivacy } from "@/features/privacy/useIntakePrivacy.ts";
-import {
-  DEFAULT_STARTER_PICKS,
-  STARTER_TEAMMATES,
-  importStarterTeammates,
-  type StarterId,
-} from "@/features/onboarding/starterTeammates.ts";
+import { useAgentsPluginEnabled, useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import {
   AppsStep,
   HomeStep,
@@ -237,10 +232,19 @@ export function OnboardingFlow({
     setDirection(dir);
     setStageRaw(next);
   };
-  // OB3–OB6: where it lives, the AI it thinks with, the first teammates and the first apps.
+  // OB3–OB6: where it lives, the AI it thinks with, optional starter teammates (when `agents` enabled), and first apps.
+  const agentsEnabled = useAgentsPluginEnabled();
+  const agentsRuntime = useAgentsRuntime();
   const [home, setHome] = useState<HomeChoice>("local");
   const [brain, setBrain] = useState<string | null>(null);
-  const [picks, setPicks] = useState<StarterId[]>(() => [...DEFAULT_STARTER_PICKS]);
+  const [picks, setPicks] = useState<string[]>(() => (agentsRuntime ? [...agentsRuntime.defaultStarterPicks] : []));
+  const [picksInitialized, setPicksInitialized] = useState(() => Boolean(agentsRuntime));
+  useEffect(() => {
+    if (!picksInitialized && agentsRuntime) {
+      setPicks([...agentsRuntime.defaultStarterPicks]);
+      setPicksInitialized(true);
+    }
+  }, [agentsRuntime, picksInitialized]);
   const [addingTeammates, setAddingTeammates] = useState(false);
   const [appStates, setAppStates] = useState<Record<string, AppConnectState>>({});
   const [connectingApp, setConnectingApp] = useState<CatalogEntry | null>(null);
@@ -428,10 +432,10 @@ export function OnboardingFlow({
     return () => ctrl.abort();
   }, [accountSignedIn, liteUrl]);
 
-  /** Your AI is set: on to the first teammates. */
+  /** Your AI is set: on to starter teammates when `agents` is enabled, else straight to first apps. */
   const enterFirstChat = (chosen: string) => {
     setBrain(chosen);
-    setStage("teammates");
+    setStage(agentsEnabled && agentsRuntime ? "teammates" : "apps");
   };
 
   /** The last step: keep personal messages where the person said, then into the main room with its greeting. */
@@ -474,15 +478,15 @@ export function OnboardingFlow({
     store.getState().navigate({ kind: "room", roomId: 1 });
   };
 
-  /** OB5 → OB6: brings the picked teammates in. A server without ready-made teammates just carries on. */
+  /** OB5 → OB6: brings the picked teammates in when `agents` is enabled. */
   const addTeammates = async () => {
     const liveClient = store.getState().connectionMode === "preview" ? null : store.getState().getClient();
-    if (liveClient && picks.length > 0) {
+    if (liveClient && agentsRuntime && picks.length > 0) {
       setAddingTeammates(true);
       try {
-        const outcome = await importStarterTeammates(liveClient, picks);
+        const outcome = await agentsRuntime.importStarterTeammates(picks);
         if (outcome.failed.length > 0) {
-          const names = outcome.failed.map((f) => STARTER_TEAMMATES.find((t) => t.id === f.id)?.name ?? f.id).join(", ");
+          const names = outcome.failed.map((f) => agentsRuntime.starterTeammates.find((t) => t.id === f.id)?.name ?? f.id).join(", ");
           pushToast({ title: `Couldn't add ${names} yet`, description: "Add it any time from Teammates.", tone: "warn" });
         }
       } finally {
@@ -710,8 +714,8 @@ export function OnboardingFlow({
     );
   }
 
-  // ── OB5 · Pick your first teammates ────────────────────────────────────────────────────────────────────────
-  if (stage === "teammates") {
+  // ── OB5 · Pick your first teammates (only when `agents` extension is enabled) ───────────────────────────────
+  if (stage === "teammates" && agentsRuntime) {
     return (
       <SetupShell
         windowChrome={windowChrome}
@@ -726,6 +730,7 @@ export function OnboardingFlow({
         note="They always ask before anything important."
       >
         <TeammatesStep
+          starters={agentsRuntime.starterTeammates}
           picks={picks}
           onToggle={(id) => setPicks((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]))}
         />
@@ -734,7 +739,7 @@ export function OnboardingFlow({
   }
 
   // ── OB6 · Plug in your first apps, private by default ──────────────────────────────────────────────────────
-  if (stage === "apps") {
+  if (stage === "apps" || stage === "teammates") {
     const privacyNote =
       privacy.status === "unsupported"
         ? "Your server will keep them local once it's updated."
@@ -747,7 +752,7 @@ export function OnboardingFlow({
         step={5}
         view="apps"
         direction={direction}
-        onBack={() => setStage("teammates", "back")}
+        onBack={() => setStage(agentsEnabled && agentsRuntime ? "teammates" : "think", "back")}
         onContinue={() => {
           finishSetup().catch(() => undefined);
         }}

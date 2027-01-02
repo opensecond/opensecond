@@ -5,6 +5,15 @@ import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/inde
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { OnboardingFlow } from "@/features/onboarding/OnboardingFlow.tsx";
 import { PREVIEW_SAMPLE_FILES } from "@/features/phase4PreviewData.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { BROWSER_PAGE_ROUTE_ID } from "@/plugins/browser/index.ts";
+import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
+import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "@/plugins/diary/index.ts";
+import { DESKTOP_STORE_TOKEN, resetDesktopKernelForTests } from "@/plugins/kernel.ts";
+import { LAB_PAGE_ROUTE_ID } from "@/plugins/lab/index.ts";
+import { MEMORY_PAGE_ROUTE_ID } from "@/plugins/memory/index.ts";
+import { ONBOARDING_PAGE_ROUTE_ID } from "@/plugins/onboarding/index.ts";
+import { TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { SettingsAppearancePane, SettingsEmberPane } from "./SettingsEmberAndAppearancePanes.tsx";
@@ -15,6 +24,7 @@ import { resolveMachineRole } from "./hutRole.ts";
 
 afterEach(() => {
   cleanup();
+  resetDesktopKernelForTests();
 });
 
 const NOOP_HUT = {
@@ -32,6 +42,8 @@ const NOOP_HUT = {
 function renderInApp(node: React.ReactNode, customize?: (store: ReturnType<typeof createWorkspaceStore>) => void) {
   const store = createWorkspaceStore({ demoMode: "preview" });
   customize?.(store);
+  const kernel = resetDesktopKernelForTests();
+  kernel.registerService(DESKTOP_STORE_TOKEN, store);
   return {
     store,
     ...render(
@@ -91,14 +103,22 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
   });
 
   it("holds what left the sidebar: Devices, Connections, Teammates & approvals, Memory, and Activity & scheduled", async () => {
-    const { store } = renderInApp(
-      <SettingsPage
-        isMac={false}
-        onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
-        onStopHut={() => Promise.resolve(NOOP_HUT)}
-        onMintLocalPairCode={() => Promise.resolve("PAIR-1122")}
-        onSyncServerTheme={vi.fn()}
-      />,
+    const store = createWorkspaceStore({ demoMode: "preview" });
+    await enableAgentsPluginForTest(store);
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <SettingsPage
+              isMac={false}
+              onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
+              onStopHut={() => Promise.resolve(NOOP_HUT)}
+              onMintLocalPairCode={() => Promise.resolve("PAIR-1122")}
+              onSyncServerTheme={vi.fn()}
+            />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
     );
 
     for (const pane of ["devices", "connections", "agents", "aboutYou", "activity"]) {
@@ -131,9 +151,9 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     fireEvent.click(screen.getByTestId("settings-nav-ember"));
     expect(screen.getByTestId("settings-weekly-review")).toHaveTextContent("Weekly Review & Goals");
     fireEvent.click(screen.getByTestId("settings-open-weekly-report"));
-    expect(store.getState().route).toEqual({ kind: "report" });
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.weekly });
     fireEvent.click(screen.getByTestId("settings-open-goals"));
-    expect(store.getState().route).toEqual({ kind: "goals" });
+    expect(store.getState().route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.goals });
 
     // Searching Settings for the report finds the pane that holds it.
     fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "weekly report" } });
@@ -157,8 +177,8 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(screen.queryByTestId("onboarding-step-ready")).toBeNull();
     fireEvent.click(screen.getByTestId("onboarding-choice-ollama"));
     fireEvent.click(screen.getByRole("button", { name: /Save & start chatting/i }));
-    await screen.findByTestId("onboarding-step-teammates");
-    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    // Minimal Core default (`agents` disabled): skips the optional Teammates step straight to Apps.
+    expect(screen.queryByTestId("onboarding-step-teammates")).toBeNull();
     await screen.findByTestId("onboarding-step-apps");
     fireEvent.click(screen.getByTestId("onboarding-continue"));
     await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));
@@ -189,14 +209,23 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
   });
 
   it("parses all Phase 4 opensecond:// deep links cleanly", () => {
-    expect(parseDeepLink("opensecond://projects")?.route).toEqual({ kind: "projects" });
-    expect(parseDeepLink("opensecond://project/10")?.route).toEqual({ kind: "project", projectId: 10 });
-    expect(parseDeepLink("opensecond://goals")?.route).toEqual({ kind: "goals" });
-    expect(parseDeepLink("opensecond://goal/2")?.route).toEqual({ kind: "goal", goalId: 2 });
+    resetDesktopKernelForTests();
+    expect(parseDeepLink("opensecond://projects")?.route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.projects });
+    expect(parseDeepLink("opensecond://project/10")?.route).toEqual({
+      kind: "extension",
+      routeId: TASKS_ROUTE_IDS.projectDetail,
+      params: { projectId: "10" },
+    });
+    expect(parseDeepLink("opensecond://goals")?.route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.goals });
+    expect(parseDeepLink("opensecond://goal/2")?.route).toEqual({
+      kind: "extension",
+      routeId: TASKS_ROUTE_IDS.goalDetail,
+      params: { goalId: "2" },
+    });
     expect(parseDeepLink("opensecond://people")?.route).toEqual({ kind: "people" });
     expect(parseDeepLink("opensecond://person/alex")?.route).toEqual({ kind: "person", personId: "alex" });
-    expect(parseDeepLink("opensecond://report")?.route).toEqual({ kind: "report" });
-    expect(parseDeepLink("opensecond://weekly")?.route).toEqual({ kind: "report" });
+    expect(parseDeepLink("opensecond://report")?.route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.weekly });
+    expect(parseDeepLink("opensecond://weekly")?.route).toEqual({ kind: "extension", routeId: TASKS_ROUTE_IDS.weekly });
     expect(parseDeepLink("opensecond://machines")?.route).toEqual({ kind: "machines" });
     expect(parseDeepLink("opensecond://huts")?.route).toEqual({ kind: "machines" });
     expect(parseDeepLink("opensecond://environment/env-local")?.route).toEqual({ kind: "environment", environmentId: "env-local" });
@@ -206,12 +235,15 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(parseDeepLink("opensecond://scheduled")?.route).toEqual({ kind: "scheduled" });
     expect(parseDeepLink("opensecond://node/4")?.route).toEqual({ kind: "nodeDetails", roomId: 4 });
     expect(parseDeepLink("opensecond://settings/devices")?.route).toEqual({ kind: "settings", pane: "devices" });
-    expect(parseDeepLink("opensecond://calendar")?.route).toEqual({ kind: "calendar" });
-    expect(parseDeepLink("opensecond://diary")?.route).toEqual({ kind: "diary" });
-    expect(parseDeepLink("opensecond://note")?.route).toEqual({ kind: "note" });
+    expect(parseDeepLink("opensecond://calendar")?.route).toEqual({ kind: "extension", routeId: CALENDAR_PAGE_ROUTE_ID });
+    expect(parseDeepLink("opensecond://diary")?.route).toEqual({ kind: "extension", routeId: DIARY_PAGE_ROUTE_ID });
+    expect(parseDeepLink("opensecond://note")?.route).toEqual({ kind: "extension", routeId: DIARY_QUICK_NOTE_ROUTE_ID });
     expect(parseDeepLink("opensecond://dark")?.route).toEqual({ kind: "room", roomId: 1 });
-    expect(parseDeepLink("opensecond://browser")?.route).toEqual({ kind: "browser" });
-    expect(parseDeepLink("opensecond://onboarding")?.route).toEqual({ kind: "onboarding" });
+    expect(parseDeepLink("opensecond://browser")?.route).toEqual({ kind: "extension", routeId: BROWSER_PAGE_ROUTE_ID });
+    expect(parseDeepLink("opensecond://lab")?.route).toEqual({ kind: "extension", routeId: LAB_PAGE_ROUTE_ID });
+    expect(parseDeepLink("opensecond://memory")?.route).toEqual({ kind: "extension", routeId: MEMORY_PAGE_ROUTE_ID });
+    expect(parseDeepLink("opensecond://onboarding")?.route).toEqual({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID });
+    expect(parseDeepLink("opensecond://setup")?.route).toEqual({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID });
     expect(parseDeepLink("opensecond://connect")?.route).toEqual({ kind: "connect" });
     expect(parseDeepLink("opensecond://gallery")?.route).toEqual({ kind: "gallery" });
   });

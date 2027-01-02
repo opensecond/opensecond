@@ -285,6 +285,51 @@ pub struct RoomRow {
     /// Whether the owner can report messages in this room to the configured `#ops` channel.
     #[serde(default, skip_serializing_if = "crate::serde_util::is_false")]
     pub can_report: bool,
+    /// Optional bot/agent currently owning or assigned to this thread (`None` for direct model threads).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_agent_id: Option<crate::ids::ConfiguredAgentId>,
+    /// AI model provider family slug (`claude`, `openai`, `gemini`, `openrouter`, `ollama`) for direct threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_driver: Option<String>,
+    /// Short project/repo folder label shown on unified list rows (e.g. `acme-billing`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    /// Execution device/machine label shown on unified list rows (e.g. `MacBook`, `Office PC`, `Cloud`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    /// Whether the execution device is currently online, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_online: Option<bool>,
+    /// Last seen timestamp of the execution device when offline, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_last_seen: Option<Timestamp>,
+    /// Whether the thread executes on the always-on server/Cloud host rather than a personal device.
+    #[serde(default, skip_serializing_if = "crate::serde_util::is_false")]
+    pub device_is_cloud: bool,
+    /// Active git branch name when running in a repository workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Whether the thread uses an isolated git worktree ("Own copy").
+    #[serde(default, skip_serializing_if = "crate::serde_util::is_false")]
+    pub worktree: bool,
+    /// Cumulative lines added in the active workspace diff, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added: Option<u32>,
+    /// Cumulative lines removed in the active workspace diff, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed: Option<u32>,
+    /// Number of modified files in the active workspace diff, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_files: Option<u32>,
+    /// Linked pull request number (e.g. `412`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_number: Option<u64>,
+    /// Linked pull request state (`open`, `merged`, `closed`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_state: Option<String>,
+    /// Whether this thread is settled/finished and belongs in the `Finished (N)` fold.
+    #[serde(default, skip_serializing_if = "crate::serde_util::is_false")]
+    pub settled: bool,
 }
 
 #[expect(
@@ -302,10 +347,10 @@ impl RoomRow {
         self.id.is_main()
     }
 
-    /// Whether this room is a task thread (`task` is set).
+    /// Whether this room is a bounded thread (`kind == "bounded"` or legacy `task` is set).
     #[must_use]
     pub fn is_thread(&self) -> bool {
-        self.task.is_some()
+        self.kind.as_deref() == Some("bounded") || self.task.is_some()
     }
 
     /// Whether its project is paused: folded away, no badges, back on `paused_until`.
@@ -399,6 +444,21 @@ mod tests {
             group_brief_updated_by: None,
             lead_agent_id: None,
             can_report: false,
+            assigned_agent_id: None,
+            provider_driver: None,
+            project_name: None,
+            device_name: None,
+            device_online: None,
+            device_last_seen: None,
+            device_is_cloud: false,
+            branch: None,
+            worktree: false,
+            diff_added: None,
+            diff_removed: None,
+            diff_files: None,
+            pr_number: None,
+            pr_state: None,
+            settled: false,
         }
     }
 
@@ -432,6 +492,103 @@ mod tests {
     fn main_stays_open_whatever_it_says() {
         let rooms = [room(1, false, "paused")];
         assert_eq!(Switcher::new(&rooms).open.len(), 1);
+    }
+
+    #[test]
+    fn legacy_room_row_defaults_and_omits_new_fields() {
+        let legacy: RoomRow = serde_json::from_value(serde_json::json!({
+            "id": 2,
+            "name": "Legacy Room",
+            "project": 2,
+            "goal": null,
+            "active": true,
+            "unread": 0,
+            "needs": 0,
+            "ask": null,
+            "busy": false,
+            "doing": null,
+            "last": null,
+            "lastAt": null
+        }))
+        .unwrap();
+
+        assert_eq!(legacy.assigned_agent_id, None);
+        assert_eq!(legacy.provider_driver, None);
+        assert_eq!(legacy.project_name, None);
+        assert_eq!(legacy.device_name, None);
+        assert_eq!(legacy.device_online, None);
+        assert_eq!(legacy.device_last_seen, None);
+        assert!(!legacy.device_is_cloud);
+        assert_eq!(legacy.branch, None);
+        assert!(!legacy.worktree);
+        assert_eq!(legacy.diff_added, None);
+        assert_eq!(legacy.diff_removed, None);
+        assert_eq!(legacy.diff_files, None);
+        assert_eq!(legacy.pr_number, None);
+        assert_eq!(legacy.pr_state, None);
+        assert!(!legacy.settled);
+
+        let encoded = serde_json::to_value(&legacy).unwrap();
+        for key in [
+            "assignedAgentId",
+            "providerDriver",
+            "projectName",
+            "deviceName",
+            "deviceOnline",
+            "deviceLastSeen",
+            "deviceIsCloud",
+            "branch",
+            "worktree",
+            "diffAdded",
+            "diffRemoved",
+            "diffFiles",
+            "prNumber",
+            "prState",
+            "settled",
+        ] {
+            assert!(
+                encoded.get(key).is_none(),
+                "expected default/empty field {key} to be omitted"
+            );
+        }
+    }
+
+    #[test]
+    fn unified_list_room_row_round_trips_with_camel_case_keys() {
+        let mut row = room(12, true, "active");
+        row.assigned_agent_id = Some(crate::ids::ConfiguredAgentId::new("billing-bot"));
+        row.provider_driver = Some("claude".to_owned());
+        row.project_name = Some("acme-billing".to_owned());
+        row.device_name = Some("MacBook".to_owned());
+        row.device_online = Some(true);
+        row.device_last_seen = Some(Timestamp::new("2026-12-31T10:00:00.000Z"));
+        row.device_is_cloud = true;
+        row.branch = Some("feat/unified-list".to_owned());
+        row.worktree = true;
+        row.diff_added = Some(142);
+        row.diff_removed = Some(37);
+        row.diff_files = Some(5);
+        row.pr_number = Some(412);
+        row.pr_state = Some("open".to_owned());
+        row.settled = true;
+
+        let encoded = serde_json::to_value(&row).unwrap();
+        assert_eq!(encoded["assignedAgentId"], "billing-bot");
+        assert_eq!(encoded["providerDriver"], "claude");
+        assert_eq!(encoded["projectName"], "acme-billing");
+        assert_eq!(encoded["deviceName"], "MacBook");
+        assert_eq!(encoded["deviceOnline"], true);
+        assert_eq!(encoded["deviceLastSeen"], "2026-12-31T10:00:00.000Z");
+        assert_eq!(encoded["deviceIsCloud"], true);
+        assert_eq!(encoded["branch"], "feat/unified-list");
+        assert_eq!(encoded["worktree"], true);
+        assert_eq!(encoded["diffAdded"], 142);
+        assert_eq!(encoded["diffRemoved"], 37);
+        assert_eq!(encoded["diffFiles"], 5);
+        assert_eq!(encoded["prNumber"], 412);
+        assert_eq!(encoded["prState"], "open");
+        assert_eq!(encoded["settled"], true);
+        assert_eq!(serde_json::from_value::<RoomRow>(encoded).unwrap(), row);
     }
 
     #[test]

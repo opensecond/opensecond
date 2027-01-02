@@ -1,13 +1,13 @@
+import { aboutYouTitle } from "@opensecond/ext-memory/aboutYou";
 import { useNavigation } from "@react-navigation/native";
 import Constants from "expo-constants";
 import { useState } from "react";
 import { Alert, Linking, Platform, View } from "react-native";
-import { aboutYouTitle } from "@/features/aboutYou/facts";
 import { emberCalled } from "@/features/ember/name";
 import { LookPicker } from "@/features/ember/LookPicker";
 import { inBackground } from "@/log";
 import type { RootScreenProps } from "@/navigation/types";
-import { PluginSlot } from "@/plugins";
+import { PluginSlot, usePluginEnabled } from "@/plugins";
 import { sessionStore } from "@/services";
 import { getMobilePerfSnapshot, mobilePerf, type ClientPerfSnapshot } from "@/state/clientPerf";
 import { connectionDiagnosis, offlineReason } from "@/state/connection";
@@ -24,6 +24,7 @@ import { Devices, PairAnother } from "./Devices";
 import { EmberHero } from "./EmberHero";
 import { calledIn, groupStatus, type GroupId, type Now, type SettingsFocus } from "./entries";
 import { Environments } from "./Environments";
+import { ExtensionsSection } from "./ExtensionsSection";
 import { FallbackServer } from "./FallbackServer";
 import { PushRow } from "./PushRow";
 import { Switches } from "./Switches";
@@ -119,6 +120,8 @@ function GroupRows({ group, now, focus }: { group: GroupId; now: Now; focus?: Se
       );
     case "devices":
       return <DevicesRows />;
+    case "extensions":
+      return <ExtensionsRows />;
     case "connections":
       return <ConnectionsRows />;
     case "sharing":
@@ -147,6 +150,8 @@ function LookSection() {
 /** What it thinks with and what it knows, each called by the ember's name: rows that open their screens. */
 function OpensRows({ now }: { now: Now }) {
   const navigate = useNavigate();
+  const memoryEnabled = usePluginEnabled("memory");
+  const agentsEnabled = usePluginEnabled("agents");
   const called = calledIn(now);
   const knows = now.facts === undefined ? "Facts, and lessons from your corrections" : `${now.facts} things`;
   return (
@@ -181,24 +186,28 @@ function OpensRows({ now }: { now: Now }) {
           onPress={() => navigate("FailoverHistory")}
         />
       </Section>
-      <Section title={`What ${called} knows`}>
-        <ListRow
-          key="about"
-          icon="book-outline"
-          title="About you"
-          subtitle={now.lessons > 0 ? `${knows} · ${now.lessons} lessons to review` : knows}
-          onPress={() => navigate("AboutYou")}
-        />
-      </Section>
-      <Section title="Agents">
-        <ListRow
-          key="agents"
-          icon="people-outline"
-          title="Agents"
-          subtitle="Personas, approvers, approval policies and trusted requesters"
-          onPress={() => navigate("Agents")}
-        />
-      </Section>
+      {memoryEnabled ? (
+        <Section title={`What ${called} knows`}>
+          <ListRow
+            key="about"
+            icon="book-outline"
+            title="About you"
+            subtitle={now.lessons > 0 ? `${knows} · ${now.lessons} lessons to review` : knows}
+            onPress={() => navigate("AboutYou")}
+          />
+        </Section>
+      ) : null}
+      {agentsEnabled ? (
+        <Section title="Agents">
+          <ListRow
+            key="agents"
+            icon="people-outline"
+            title="Agents"
+            subtitle="Personas, approvers, approval policies and trusted requesters"
+            onPress={() => navigate("Agents")}
+          />
+        </Section>
+      ) : null}
     </>
   );
 }
@@ -208,6 +217,25 @@ function useNavigate() {
   const navigation = useNavigation();
   return (screen: "Credentials" | "EmberModel" | "Providers" | "FailoverHistory" | "AboutYou" | "Agents" | "Machines" | "Notifications") =>
     navigation.navigate(screen);
+}
+
+function ExtensionsRows() {
+  const serverUrl = useSession((s) => s.serverUrl);
+  const navigation = useNavigation();
+  if (serverUrl === null) {
+    return (
+      <Section title="Extensions" footer="Official extensions live on your Home computer and turn on or off without restarting.">
+        <ListRow
+          key="link-home"
+          icon="qr-code-outline"
+          title="Link a Home computer"
+          subtitle="Pair your Mac, Windows, or Linux computer to manage Tasks, Calendar, Diary, and other extensions"
+          onPress={() => navigation.navigate("AddServer", { role: "server" })}
+        />
+      </Section>
+    );
+  }
+  return <ExtensionsSection />;
 }
 
 function ConnectionsRows() {
@@ -304,18 +332,25 @@ function SharingRows() {
 function PrivacyRows({ now, builtinAi }: { now: Now; builtinAi: boolean }) {
   const navigate = useNavigate();
   const serverUrl = useSession((s) => s.serverUrl);
+  const memoryEnabled = usePluginEnabled("memory");
   return (
     <>
       {serverUrl !== null ? <BuiltinAiSection highlight={builtinAi} /> : null}
-      <Section footer={dataFlow}>
-        <ListRow
-          key="about"
-          icon="book-outline"
-          title={aboutYouTitle}
-          subtitle={now.facts === undefined ? "Fix or forget any of it" : `${now.facts} things · fix or forget any`}
-          onPress={() => navigate("AboutYou")}
-        />
-      </Section>
+      {memoryEnabled ? (
+        <Section footer={dataFlow}>
+          <ListRow
+            key="about"
+            icon="book-outline"
+            title={aboutYouTitle}
+            subtitle={now.facts === undefined ? "Fix or forget any of it" : `${now.facts} things · fix or forget any`}
+            onPress={() => navigate("AboutYou")}
+          />
+        </Section>
+      ) : (
+        <Text variant="footnote" tone="secondary">
+          {dataFlow}
+        </Text>
+      )}
     </>
   );
 }

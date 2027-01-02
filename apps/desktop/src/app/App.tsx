@@ -8,19 +8,23 @@ import { getDesktopBridge } from "@/platform/bridge.ts";
 import type { PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
 import { WorkspaceStoreProvider, useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
+import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled, navigateToCalendarRoute } from "@/plugins/calendar/index.ts";
+import { DIARY_PAGE_ROUTE_ID, isDiaryPluginEnabled, navigateToDiaryRoute } from "@/plugins/diary/index.ts";
+import { isOnboardingExtensionRoute, navigateToOnboardingRoute } from "@/plugins/onboarding/onboardingRouteIds.ts";
+import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { parseDeepLink, type DesktopRoute } from "./routes.ts";
 import { startupServerOrder } from "./startupServers.ts";
 import { TitleBar, type AppRoute } from "./TitleBar.tsx";
 import { WorkspaceShell } from "./WorkspaceShell.tsx";
-import { requestCloseTab } from "@/features/workStrip/WorkStrip.tsx";
 
 // Dev-only: production builds drop the gallery chunk entirely.
 const LazyDesignSystemGallery = import.meta.env.DEV
   ? lazy(() => import("@/features/gallery/DesignSystemGallery.tsx").then((m) => ({ default: m.DesignSystemGallery })))
   : null;
 const LazyConnectScreen = lazy(() => import("./ConnectScreen.tsx").then((m) => ({ default: m.ConnectScreen })));
-import type { OnboardingDemoStage } from "@/features/onboarding/OnboardingFlow.tsx";
-const LazyOnboardingFlow = lazy(() => import("@/features/onboarding/OnboardingFlow.tsx").then((m) => ({ default: m.OnboardingFlow })));
+const LazyPluginRouteView = lazy(() => import("@/plugins/PluginRouteView.tsx").then((m) => ({ default: m.PluginRouteView })));
+
+const ONBOARDING_DEMO_STAGES = ["welcome", "home", "think", "teammates", "apps"] as const;
 
 interface StartupParams {
   view: AppRoute;
@@ -29,6 +33,7 @@ interface StartupParams {
   reducedMotion: boolean | null;
   demoMode: string | null;
   routeOverride?: DesktopRoute;
+  pendingRouteDeepLink?: string;
   openFileViewer: boolean;
 }
 
@@ -56,13 +61,16 @@ function readStartupParams(): StartupParams {
   const paneParam = params.get("pane")?.trim() ?? "";
   const openFileViewer = rawRoute === "fileviewer" || demoMode === "fileviewer";
   let routeOverride: DesktopRoute | undefined;
+  let pendingRouteDeepLink: string | undefined;
   if (rawRoute && rawRoute !== "fileviewer") {
     const host = rawRoute === "room" ? "chat" : rawRoute;
     const suffix = idParam ? `/${encodeURIComponent(idParam)}` : paneParam ? `/${encodeURIComponent(paneParam)}` : "";
-    routeOverride = parseDeepLink(`opensecond://${encodeURIComponent(host)}${suffix}`)?.route;
+    const url = `opensecond://${encodeURIComponent(host)}${suffix}`;
+    routeOverride = parseDeepLink(url)?.route;
+    if (!routeOverride) pendingRouteDeepLink = url;
   }
 
-  return { view, roomId, appearance, reducedMotion, demoMode, routeOverride, openFileViewer };
+  return { view, roomId, appearance, reducedMotion, demoMode, routeOverride, pendingRouteDeepLink, openFileViewer };
 }
 
 function topRouteFromDesktopRoute(route: DesktopRoute): AppRoute {
@@ -117,7 +125,14 @@ function AppInner({ startup }: { startup: StartupParams }) {
         hut = null;
       }
 
-      if (!active || startup.demoMode || startup.openFileViewer || startup.routeOverride || startup.view !== "workspace") {
+      if (
+        !active ||
+        startup.demoMode ||
+        startup.openFileViewer ||
+        startup.routeOverride ||
+        startup.pendingRouteDeepLink ||
+        startup.view !== "workspace"
+      ) {
         return;
       }
 
@@ -190,7 +205,11 @@ function AppInner({ startup }: { startup: StartupParams }) {
 
       await pendingDeepLinkPromise;
       if (active && !handledDeepLink) {
-        store.getState().navigate({ kind: "onboarding" });
+        await import("@/plugins/kernel.ts").catch(() => undefined);
+        if (!active) return;
+        if (!navigateToOnboardingRoute(store.getState().navigate)) {
+          store.getState().navigate({ kind: "connect" });
+        }
       }
     };
 
@@ -205,6 +224,16 @@ function AppInner({ startup }: { startup: StartupParams }) {
       .catch(() => {
         if (active) setPlatformResolved(true);
       });
+
+    if (startup.pendingRouteDeepLink) {
+      import("@/plugins/kernel.ts")
+        .then(() => {
+          if (active && startup.pendingRouteDeepLink) {
+            store.getState().handleDeepLink(startup.pendingRouteDeepLink);
+          }
+        })
+        .catch(() => undefined);
+    }
 
     if (startup.openFileViewer && PREVIEW_SAMPLE_FILES[0]) {
       store.getState().openFileViewer(PREVIEW_SAMPLE_FILES[0], "modal");
@@ -238,13 +267,13 @@ function AppInner({ startup }: { startup: StartupParams }) {
           st.selectRoom(1);
           break;
         case "quickNote":
-          st.setQuickNoteOpen(true);
+          if (isDiaryPluginEnabled()) st.setQuickNoteOpen(true);
           break;
         case "diary":
-          st.navigate({ kind: "diary" });
+          navigateToDiaryRoute(st.navigate, DIARY_PAGE_ROUTE_ID);
           break;
         case "calendar":
-          st.navigate({ kind: "calendar" });
+          navigateToCalendarRoute(st.navigate, CALENDAR_PAGE_ROUTE_ID);
           break;
         case "toggleSidebar":
           st.toggleSidebar();
@@ -253,10 +282,10 @@ function AppInner({ startup }: { startup: StartupParams }) {
           st.selectRoom(1);
           break;
         case "needs":
-          st.navigate({ kind: "needs" });
+          navigateToTasksRoute(st.navigate, TASKS_ROUTE_IDS.needsYou);
           break;
         case "tasks":
-          st.navigate({ kind: "tasks" });
+          navigateToTasksRoute(st.navigate, TASKS_ROUTE_IDS.tasks);
           break;
         case "machines":
           st.navigate({ kind: "machines" });
@@ -273,8 +302,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
           window.dispatchEvent(new CustomEvent("opensecond:task-shortcut", { detail: { kind: action.kind } }));
           break;
         case "closeTab":
-          // ⌘W closes the room strip's active tab (never the task); with none, the window, as before.
-          if (!requestCloseTab()) bridge.window.close().catch(() => undefined);
+          bridge.window.close().catch(() => undefined);
           break;
         default:
           break;
@@ -369,23 +397,29 @@ function AppInner({ startup }: { startup: StartupParams }) {
       // Quick Capture & Workspace shortcuts
       if (mod && e.shiftKey && !e.altKey) {
         if (lower === "n") {
-          e.preventDefault();
-          store.getState().setQuickNoteOpen(!store.getState().quickNoteOpen);
+          if (isDiaryPluginEnabled()) {
+            e.preventDefault();
+            store.getState().setQuickNoteOpen(!store.getState().quickNoteOpen);
+          }
           return;
         }
         if (lower === "d") {
-          e.preventDefault();
-          store.getState().navigate({ kind: "diary" });
+          if (isDiaryPluginEnabled()) {
+            e.preventDefault();
+            navigateToDiaryRoute(store.getState().navigate, DIARY_PAGE_ROUTE_ID);
+          }
           return;
         }
         if (lower === "y") {
-          e.preventDefault();
-          store.getState().navigate({ kind: "calendar" });
+          if (isCalendarPluginEnabled()) {
+            e.preventDefault();
+            navigateToCalendarRoute(store.getState().navigate, CALENDAR_PAGE_ROUTE_ID);
+          }
           return;
         }
         if (lower === "t") {
           e.preventDefault();
-          store.getState().navigate({ kind: "tasks" });
+          navigateToTasksRoute(store.getState().navigate, TASKS_ROUTE_IDS.tasks);
           return;
         }
       }
@@ -468,15 +502,30 @@ function AppInner({ startup }: { startup: StartupParams }) {
     bridge.shell.openExternal(href).catch(() => undefined);
   };
 
+  const isOnboarding = isOnboardingExtensionRoute(route);
+
   // Onboarding fills the window: no workspace (or its preview rooms) behind Day-0.
-  const isStandaloneRoute = route.kind === "connect" || route.kind === "onboarding" || (route.kind === "gallery" && devToolsEnabled);
+  const isStandaloneRoute = route.kind === "connect" || isOnboarding || (route.kind === "gallery" && devToolsEnabled);
 
   // On macOS the setup header is the window's top bar (the traffic lights sit in its inset), as on the canvas.
-  const onboardingOwnsChrome = route.kind === "onboarding" && platform.isElectron && platform.platform === "darwin";
+  const onboardingOwnsChrome = isOnboarding && platform.isElectron && platform.platform === "darwin";
   // The browser preview can open setup on a later step: `?route=onboarding&demo=setup-teammates`.
-  const onboardingDemoStage = (["welcome", "home", "think", "teammates", "apps"] as const satisfies readonly OnboardingDemoStage[]).find(
-    (s) => startup.demoMode === `setup-${s}`,
-  );
+  const onboardingDemoStage = ONBOARDING_DEMO_STAGES.find((s) => startup.demoMode === `setup-${s}`);
+  const onboardingParams = useMemo(() => {
+    const base = route.kind === "extension" ? route.params : undefined;
+    const merged: Record<string, string> = {
+      ...(base ?? {}),
+      ...(onboardingOwnsChrome ? { windowChrome: "1" } : {}),
+      ...(onboardingDemoStage ? { stage: onboardingDemoStage } : {}),
+    };
+    return Object.keys(merged).length > 0 ? merged : undefined;
+  }, [onboardingDemoStage, onboardingOwnsChrome, route]);
+
+  useEffect(() => {
+    if (!isOnboarding) return;
+    import("@/plugins/kernel.ts").catch(() => undefined);
+  }, [isOnboarding]);
+
   useEffect(() => {
     if (!platform.isElectron || platform.platform !== "darwin") return;
     // The setup header is 72px tall; everywhere else the window's own 36px strip holds the traffic lights.
@@ -492,7 +541,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
         <TitleBar
           route={topRoute}
           onRouteChange={handleTopRouteChange}
-          canGoBack={route.kind !== "onboarding"}
+          canGoBack={!isOnboarding}
           onThemeChange={(appearance) => {
             store
               .getState()
@@ -521,16 +570,7 @@ function AppInner({ startup }: { startup: StartupParams }) {
           }
         >
           {route.kind === "gallery" && devToolsEnabled && LazyDesignSystemGallery && <LazyDesignSystemGallery />}
-          {route.kind === "onboarding" && (
-            <LazyOnboardingFlow
-              onStartHut={handleStartHut}
-              onMintLocalPairCode={handleMintCode}
-              onSaveSession={handleSaveSession}
-              onSyncServerTheme={applyServerThemePage}
-              windowChrome={onboardingOwnsChrome}
-              {...(onboardingDemoStage ? { initialStage: onboardingDemoStage } : {})}
-            />
-          )}
+          {isOnboarding && route.kind === "extension" && <LazyPluginRouteView routeId={route.routeId} params={onboardingParams} />}
           {route.kind === "connect" && (
             <LazyConnectScreen
               initialServerUrl={hutStatus?.url ?? "http://127.0.0.1:18990"}
@@ -539,7 +579,15 @@ function AppInner({ startup }: { startup: StartupParams }) {
               onStopHut={handleStopHut}
               onMintLocalPairCode={handleMintCode}
               onSaveSession={handleSaveSession}
-              onStartOnboarding={() => store.getState().navigate({ kind: "onboarding" })}
+              onStartOnboarding={() => {
+                import("@/plugins/kernel.ts")
+                  .then(() => {
+                    if (!navigateToOnboardingRoute(store.getState().navigate)) {
+                      store.getState().navigate({ kind: "room", roomId: 1 });
+                    }
+                  })
+                  .catch(() => undefined);
+              }}
               onConnected={(url, nextSession) => {
                 store
                   .getState()

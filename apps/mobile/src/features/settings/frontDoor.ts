@@ -23,18 +23,25 @@ export interface FrontDoorSection {
   rows: FrontDoorRow[];
 }
 
-/** What the front door shows beyond `Now`: the home computer's name and how many channels have their own alerts. */
+/** What the front door shows beyond `Now`: the home computer's name, customized channel count, and optional extension flags. */
 export interface FrontDoorExtras {
   homeDeviceName: string | null;
   customRooms: number;
+  /** Whether the `memory` extension is enabled; defaults to `true` when omitted. */
+  memoryEnabled?: boolean;
+  /** Whether the `agents` extension is enabled; defaults to `false` on Minimal Core installs when omitted. */
+  agentsEnabled?: boolean;
 }
 
 /**
  * Settings' front door in the frames' order: General (your assistant, Appearance with its switch), Where it runs (Apps,
- * the computer and relay, agents and approvals, connections, models and providers), Memory & privacy, Notifications (this
+ * the computer and relay, optional agents and approvals, connections, models and providers), Memory & privacy, Notifications (this
  * phone's push, then per chat), and System. Every group and screen the front door opened before is still here.
  */
-export function frontDoorSections(now: Now, { homeDeviceName, customRooms }: FrontDoorExtras): FrontDoorSection[] {
+export function frontDoorSections(
+  now: Now,
+  { homeDeviceName, customRooms, memoryEnabled = true, agentsEnabled = false }: FrontDoorExtras,
+): FrontDoorSection[] {
   const devices = [homeDeviceName ? `Home: ${homeDeviceName}` : null, groupStatus("devices", now) || "Phones, Home, and pairing"]
     .filter(Boolean)
     .join(" · ");
@@ -74,12 +81,25 @@ export function frontDoorSections(now: Now, { homeDeviceName, customRooms }: Fro
           to: { screen: "Apps" },
         },
         { key: "devices", icon: "server-outline", title: groupName.devices, subtitle: devices, to: { group: "devices" } },
+        ...(agentsEnabled
+          ? [
+              {
+                key: "agents",
+                icon: "shield-outline" as const,
+                title: "Agents & Approvals",
+                subtitle: "Personas, approvers, and approval policies",
+                to: { screen: "Agents" as const },
+              },
+            ]
+          : []),
         {
-          key: "agents",
-          icon: "shield-outline",
-          title: "Agents & Approvals",
-          subtitle: "Personas, approvers, and approval policies",
-          to: { screen: "Agents" },
+          key: "extensions",
+          icon: "cube-outline",
+          title: groupName.extensions,
+          subtitle: groupStatus("extensions", now),
+          meta:
+            now.pluginsEnabled !== undefined && now.pluginsTotal !== undefined ? `${now.pluginsEnabled}/${now.pluginsTotal}` : undefined,
+          to: { group: "extensions" },
         },
         {
           key: "connections",
@@ -125,16 +145,20 @@ export function frontDoorSections(now: Now, { homeDeviceName, customRooms }: Fro
     {
       title: "Memory & privacy",
       rows: [
-        {
-          key: "about-you",
-          icon: "book-outline",
-          title: "About You & Memory",
-          subtitle:
-            now.facts === undefined
-              ? "Facts, and lessons from your corrections"
-              : `${now.facts} ${now.facts === 1 ? "thing" : "things"} known`,
-          to: { screen: "AboutYou" },
-        },
+        ...(memoryEnabled
+          ? [
+              {
+                key: "about-you",
+                icon: "book-outline" as const,
+                title: "About You & Memory",
+                subtitle:
+                  now.facts === undefined
+                    ? "Facts, and lessons from your corrections"
+                    : `${now.facts} ${now.facts === 1 ? "thing" : "things"} known`,
+                to: { screen: "AboutYou" as const },
+              },
+            ]
+          : []),
         {
           key: "privacy",
           icon: "lock-closed-outline",

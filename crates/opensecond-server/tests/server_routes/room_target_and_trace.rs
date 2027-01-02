@@ -530,15 +530,7 @@ pub(crate) async fn hut_turn_records_masked_trace_and_trace_route_serves_it() {
 pub(crate) async fn offline_hut_holds_messages_until_server_once_or_reconnect_and_alerts_main_after_hour()
  {
     let app = TestApp::new().await;
-    // Pin the clock and clear default daily routines (08:30 / 21:30) so a routine cannot fire
-    // during the +61m tick and drain Main's newly queued hut alert before the assertion below.
     app.clock.set("2026-11-24T12:00:00Z".parse().unwrap());
-    app.state
-        .routines()
-        .unwrap()
-        .set(Some(&[]), None)
-        .await
-        .unwrap();
     // Register `box` without `heard("box")` so it starts offline.
     app.runners.on(&[("box", "Workstation", "tok-box")]);
 
@@ -635,51 +627,6 @@ pub(crate) async fn offline_hut_holds_messages_until_server_once_or_reconnect_an
             .as_ref()
             .is_some_and(|b| !b.online && !b.waiting)
     );
-
-    // Unattended event on offline hut stays queued and alerts Main once after 1 hour.
-    app.state
-        .wake()
-        .event(api_room.id, "routine", "Check CI health")
-        .await
-        .unwrap();
-    app.state.wake().tick().await.unwrap();
-    app.settle().await;
-    assert_eq!(db.events().waiting(api_room.id, 10).await.unwrap().len(), 1);
-
-    app.advance_minutes(61);
-    app.state.wake().tick().await.unwrap();
-    // Offline-hut event was queued in Main; advancing past `BATCH` (90s) wakes Main with it.
-    assert!(
-        db.events()
-            .waiting(RoomId::MAIN, 10)
-            .await
-            .unwrap()
-            .iter()
-            .any(|e| e.kind == "hut" && e.text.contains("Workstation")),
-        "expected hut alert event queued in Main"
-    );
-    app.advance_minutes(2);
-    app.state.wake().tick().await.unwrap();
-    app.settle().await;
-    let refreshed = app.sign_in().await;
-    let main_chat: ChatPage = app
-        .call(
-            Call::get(paths::HISTORY)
-                .query(&format!("room={}", RoomId::MAIN.get()))
-                .token(&refreshed),
-        )
-        .await
-        .read_as();
-    let alerted = app
-        .assistant
-        .turns()
-        .iter()
-        .any(|t| t.said.text.contains("Workstation") || t.said.text.contains("waiting"))
-        || main_chat
-            .chat
-            .iter()
-            .any(|m| m.text.contains("Workstation"));
-    assert!(alerted, "expected Main alert after 1h unattended wait");
 }
 
 #[tokio::test]

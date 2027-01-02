@@ -12,7 +12,7 @@
 use opensecond_core::RoomId;
 use serde_json::{Value, json};
 
-use opensecond_server::services::messaging::whatsapp::DaemonError;
+use opensecond_plugin_messaging::whatsapp::DaemonError;
 
 use crate::common::{Call, text};
 use crate::messaging_fakes::Kit;
@@ -518,7 +518,7 @@ pub(crate) async fn whatsapp_send_types_the_draft_and_sends_only_after_the_owner
         .await;
     assert!(text(&missing).contains("needs task_id"));
     kit.web
-        .refuses(opensecond_server::services::messaging::whatsapp_web::WebSendError::NotAvailable);
+        .refuses(opensecond_plugin_messaging::whatsapp_web::WebSendError::NotAvailable);
     let no_browser = kit
         .app
         .call_tool(
@@ -532,7 +532,7 @@ pub(crate) async fn whatsapp_send_types_the_draft_and_sends_only_after_the_owner
 
 #[tokio::test]
 async fn a_whatsapp_draft_kept_as_a_card_is_sent_on_the_owner_s_tap() {
-    use opensecond_server::services::messaging::guard::{CardAnswer, Draft};
+    use opensecond_plugin_messaging::guard::{CardAnswer, Draft};
     let kit = Kit::new().await;
     kit.mac.answers(
         "/wa-contact",
@@ -571,7 +571,7 @@ async fn a_whatsapp_draft_kept_as_a_card_is_sent_on_the_owner_s_tap() {
 
 #[tokio::test]
 async fn a_press_of_send_that_fails_is_never_a_send() {
-    use opensecond_server::services::messaging::whatsapp_web::WebSendError;
+    use opensecond_plugin_messaging::whatsapp_web::WebSendError;
     let kit = Kit::new().await;
     kit.mac.answers(
         "/wa-contact",
@@ -620,60 +620,6 @@ async fn a_press_of_send_that_fails_is_never_a_send() {
         );
         assert_eq!(kit.tasks.asks(task).len(), 2);
     }
-}
-
-#[tokio::test]
-async fn the_owner_s_allow_on_the_server_s_own_task_card_lets_the_group_in() {
-    use opensecond_api::paths;
-    use opensecond_core::task::{Status, TaskId};
-
-    let kit = Kit::with(|deps| deps.tasks = None).await;
-    kit.secret("whatsapp-token", "daemon-token");
-    let added = tell(
-        &kit,
-        &json!({ "kind": "group", "chat": GROUP, "name": "Book Club", "by": "15550100777@s.whatsapp.net" }),
-    )
-    .await;
-    assert_eq!(added.json(), json!({ "ok": true }));
-    let tasks = kit.app.state.tasks();
-    let board = tasks.plan_state().await.unwrap().issues;
-    let card = board
-        .iter()
-        .find(|issue| issue.title == "The assistant's WhatsApp: the group \"Book Club\"")
-        .expect("the ask is a task of the server's");
-    let task = TaskId::new(card.id.get());
-    assert_eq!(
-        card.decision.as_ref().unwrap().question,
-        "The assistant was added to \"Book Club\" by +15550100777: allow?"
-    );
-    let room = kit
-        .app
-        .state
-        .rooms()
-        .find(opensecond_server::services::messaging::whatsapp::ROOM)
-        .await
-        .unwrap();
-    assert!(room.is_some(), "its project's room was made");
-    let before = tell(&kit, &message("g0", "Nova, when do we meet?", false)).await;
-    assert!(before.json()["dropped"].is_string(), "not allowed yet");
-
-    let session = kit.app.sign_in().await;
-    let tapped = kit
-        .app
-        .call(
-            Call::post(paths::SETTINGS)
-                .token(&session)
-                .json(&json!({ "taskDecide": task.get(), "choice": "Allow" })),
-        )
-        .await;
-    assert_eq!(tapped.status, 200);
-    assert_eq!(
-        tasks.status_of(task).await.unwrap(),
-        Some(Status::Done),
-        "the WhatsApp number took the answer and closed its task"
-    );
-    let asked = tell(&kit, &message("g2", "Nova, when do we meet?", false)).await;
-    assert_eq!(asked.json(), json!({ "kept": true, "asked": true }));
 }
 
 #[tokio::test]
@@ -786,23 +732,33 @@ async fn a_chat_bound_to_a_room_an_agent_was_given_still_wakes_only_the_owners_a
         .unwrap();
     let now = kit.app.clock_now();
     let room = db.rooms().create("Garden", now).await.unwrap();
-    db.whatsapp()
-        .change(
-            GROUP,
-            opensecond_db::messaging::ChatChange {
-                room: Some(Some(room.id)),
-                ..opensecond_db::messaging::ChatChange::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
+    let wa_store = opensecond_plugin_messaging::PluginWhatsAppStorage::new(
+        opensecond_plugin_sdk::PluginStoreHandle::new(std::sync::Arc::new(
+            opensecond_server::plugins::DbPluginStorage::new(
+                db.plugin_store(opensecond_plugin_messaging::MESSAGING_PLUGIN_ID)
+                    .unwrap(),
+            ),
+        )),
+    );
+    opensecond_plugin_messaging::WhatsAppStorage::change(
+        &wa_store,
+        GROUP,
+        opensecond_plugin_messaging::WaChatChange {
+            room: Some(Some(room.id)),
+            ..opensecond_plugin_messaging::WaChatChange::default()
+        },
+        now,
+    )
+    .await
+    .unwrap();
     // The room is given to a configured agent after the chat was bound to it.
     db.agents()
         .create(
             &opensecond_core::agents::Agent {
                 id: opensecond_core::agents::AgentId::parse("client-a").unwrap(),
                 name: "Example helper".to_owned(),
+                avatar: None,
+                accent: None,
                 persona: None,
                 principal: "Example Ltd".to_owned(),
                 dm_room_id: Some(room.id),

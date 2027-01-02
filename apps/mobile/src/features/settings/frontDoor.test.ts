@@ -17,13 +17,25 @@ describe("Settings' front door", () => {
     ]);
   });
 
-  it("keeps every group and screen it opened, adds Apps, and the account only in builds with one", () => {
+  it("keeps every Core group and screen it opened, hides Agents by default, and adds Account only in builds with one", () => {
     const without = keys(frontDoorSections(now(), { homeDeviceName: null, customRooms: 0 }));
-    for (const key of ["ember", "appearance", "apps", "devices", "agents", "connections", "credentials", "providers", "failover-history"])
+    for (const key of [
+      "ember",
+      "appearance",
+      "apps",
+      "devices",
+      "extensions",
+      "connections",
+      "credentials",
+      "providers",
+      "failover-history",
+    ])
       expect(without).toContain(key);
     for (const key of ["about-you", "privacy", "sharing", "push", "notifications", "advanced"]) expect(without).toContain(key);
+    expect(without).not.toContain("agents");
     expect(without).not.toContain("account");
     expect(keys(frontDoorSections(now({ hasAccount: true }), { homeDeviceName: null, customRooms: 0 }))).toContain("account");
+    expect(keys(frontDoorSections(now(), { homeDeviceName: null, customRooms: 0, agentsEnabled: true }))).toContain("agents");
   });
 
   it("puts the light switch on Appearance, the home computer on Devices, and counts customized chats", () => {
@@ -34,5 +46,12 @@ describe("Settings' front door", () => {
     expect(row("notifications").meta).toBe("4");
     expect(row("notifications").subtitle).toBe("4 channels customized");
     expect(row("apps").to).toEqual({ screen: "Apps" });
+  });
+
+  it("hides the About You & Memory row when the memory plugin is disabled", () => {
+    const disabled = keys(frontDoorSections(now(), { homeDeviceName: null, customRooms: 0, memoryEnabled: false }));
+    expect(disabled).not.toContain("about-you");
+    expect(disabled).toContain("privacy");
+    expect(disabled).toContain("sharing");
   });
 });

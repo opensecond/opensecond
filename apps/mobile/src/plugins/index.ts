@@ -29,8 +29,10 @@ export {
   dispatchMobileLifecycle,
   initMobileKernel,
   mobileKernel,
+  normalizeServerPluginsForMobile,
   resetMobileKernelForTests,
   resolveMobileKernelMessageBlockRenderer,
+  syncMobileServerPlugins,
   toClientNetworkLink,
   type CreateMobileKernelOptions,
   type MobileLifecycleObserverDeps,
@@ -46,15 +48,41 @@ export {
 export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary";
 export { PluginRouteScreen, type PluginRouteScreenProps } from "./PluginRouteScreen";
 export { PluginSlot, type PluginSlotProps } from "./PluginSlot";
+export {
+  getMobileHostUiPrimitives,
+  toMobileHostNavigation,
+  useMobileHostUiKit,
+  type MobileHostUiKit,
+  type MobileHostUiPrimitives,
+} from "./mobileHostUiKit";
+export {
+  isRenderableNode,
+  matchAvatarDecorators,
+  matchMessageDecorators,
+  matchRoomViewOverride,
+  renderIsolatedContribution,
+  resolveAvatarDecoratorBadge,
+  useAvatarDecorators,
+  useMessageDecorators,
+  usePluginEnabled,
+  useRoomViewOverrides,
+  type ActiveAvatarDecoratorPopover,
+  type MobileAvatarDecoratorContext,
+  type MobileAvatarDecoratorEntry,
+  type MobileMessageDecoratorContext,
+  type MobileMessageDecoratorEntry,
+  type MobileRoomViewOverrideContext,
+  type MobileRoomViewOverrideEntry,
+} from "./contributions";
 export { agentsManifest, agentsPlugin } from "./agents";
 export { browserManifest, browserPlugin } from "./browser";
 export { chatManifest, chatPlugin } from "./chat";
 export { cloudVmManifest, cloudVmPlugin } from "./cloud-vm";
 export { diaryManifest, diaryPlugin } from "./diary";
-export { focusManifest, focusPlugin } from "./focus";
 export { healthManifest, healthPlugin } from "./health";
-export { needsYouManifest, needsYouPlugin } from "./needs-you";
 export { opsManifest, opsPlugin } from "./ops";
+export { PROACTIVE_PAGE_ROUTE_ID, proactiveManifest, proactivePlugin } from "./proactive";
 export { roomsManifest, roomsPlugin } from "./rooms";
 export { settingsManifest, settingsPlugin } from "./settings";
+export { TASKS_ROUTE_IDS, tasksManifest, tasksPlugin } from "./tasks";
 export { threadsManifest, threadsPlugin } from "./threads";

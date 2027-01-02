@@ -213,7 +213,10 @@ fn writes_the_state_shape() {
 #[test]
 fn tolerates_unknown_fields_everywhere() {
     let mut body = fixture("state.json");
+    let orig_plugin_state = body["pluginState"].clone();
     with_unknown_fields(&mut body);
+    // `pluginState` is an open `BTreeMap<String, Value>` map whose values are opaque plugin JSON.
+    body["pluginState"] = orig_plugin_state;
     let state: State = from_value(body);
     assert_eq!(state, read::<State>("state.json"));
 }

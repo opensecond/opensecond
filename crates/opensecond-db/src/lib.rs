@@ -6,7 +6,7 @@
 //! the server reaches it through stores ([`SessionStore`], [`PairingStore`], [`RoomStore`],
 //! [`MessageStore`], [`SnapshotStore`], [`SettingStore`], [`LogStore`], [`EventStore`],
 //! [`FileStore`], [`PushStore`], [`SecretLinkStore`], [`BuildStore`], [`BackupStore`],
-//! [`NoteStore`], [`CorrectionStore`], [`RecallStore`], [`ConversationStore`], [`AgentStore`],
+//! [`RecallStore`], [`ConversationStore`], [`AgentStore`],
 //! [`ApprovalStore`]) that take
 //! and return `opensecond-core`'s types. Every operation that changes more than one row runs in one
 //! transaction, and the app state is read in one.
@@ -26,47 +26,32 @@ mod accounts;
 mod agents;
 mod approvals;
 mod archive_imports;
-mod areas;
-mod artifacts;
 mod backup;
 mod budget_ledger;
 mod builds;
-mod calendar;
-mod calls;
-mod chrome;
 mod compute;
 mod connections;
 mod connectors;
 mod conversation;
-mod corrections;
-mod dark;
 mod delegation;
 mod dependencies;
 mod device_keys;
 mod entity;
 mod events;
 mod external_plugins;
-mod family;
 mod files;
-mod goal_links;
-mod health_data;
 #[cfg(feature = "legacy-import")]
 pub mod import;
 mod inbound;
-mod lab;
-mod links;
 mod live_activities;
 mod log_lines;
 mod machines;
 mod message_blocks;
-mod message_proposals;
 mod message_refs;
 mod message_suggested_replies;
 mod message_traces;
 mod messages;
-pub mod messaging;
 mod migration;
-mod notes;
 mod paired_runners;
 mod pairing;
 mod pinned_messages;
@@ -74,7 +59,6 @@ pub mod plugin_sockets;
 mod plugins;
 mod pools;
 mod prefix_ledger;
-mod projects;
 mod pulls;
 mod push;
 mod queued_messages;
@@ -86,6 +70,7 @@ mod room_links;
 mod room_notifications;
 mod rooms;
 mod runs;
+mod scheduled_messages;
 mod scopes;
 mod secret_links;
 mod sessions;
@@ -93,16 +78,12 @@ mod settings;
 mod snapshot;
 mod spaces;
 mod sync_changes;
-mod task_views;
-mod tasks;
 mod threads;
 mod time;
 mod token_leases;
 mod turn_usage;
 mod url;
 mod vectors;
-mod work_items;
-mod workers;
 
 pub use accounts::UsageStore;
 pub use agents::{AgentStore, AgentStoreError, AgentThread, ThreadPlace};
@@ -113,8 +94,6 @@ pub use approvals::{
 pub use archive_imports::{
     ArchiveImportsError, ArchiveImportsOptions, ArchiveImportsSummary, archive_imports,
 };
-pub use areas::{AreaChange, AreaStore, AreaStoreError};
-pub use artifacts::{ArtifactStore, AttachedBatch, NewArtifact, StoredArtifact, X_REPLY, is_media};
 pub use backup::{BackupStore, verify_sqlite_integrity};
 pub use budget_ledger::{
     BudgetLedgerError, BudgetLedgerStore, ReleasedBudgetReservation, ReservationKind,
@@ -122,9 +101,6 @@ pub use budget_ledger::{
     period_month,
 };
 pub use builds::BuildStore;
-pub use calendar::{CalendarStore, DayEvent};
-pub use calls::{CallStore, LiveCall};
-pub use chrome::{ChromeAbout, ChromeProfileRow, ChromeStore};
 pub use compute::{ComputeStore, StoredComputePolicy};
 pub use connections::{
     ConnectionStore, LedgerCounts, LedgerEntry, LedgerRow, StoredConnectionState,
@@ -132,8 +108,6 @@ pub use connections::{
 };
 pub use connectors::{ConnectorStore, StoredConnector};
 pub use conversation::{ConversationStore, Said};
-pub use corrections::{CorrectionStore, TrialEnd};
-pub use dark::{DARK_FILE, DarkLine, DarkStore};
 pub use delegation::{
     CancelDelegationDbResult, ClaimSlotOutcome, ClaimedRollupWake, ClaimedThread,
     CreateDelegationBatch, CreatedDelegationBatch, CreatedDelegationChild,
@@ -150,27 +124,21 @@ pub use external_plugins::{
     ExternalPluginProbeUpdate, ExternalPluginStore, ExternalPluginStoreError, NewExternalPlugin,
     StoredExternalPlugin,
 };
-pub use family::{FamilyStore, HOME_ROOM};
 pub use files::FileStore;
-pub use goal_links::GoalLinkStore;
-pub use health_data::HealthStore;
 pub use inbound::{
     ConnectorRequest, ConnectorRequestStore, InboundClient, InboundClientStore,
     NewConnectorRequest, NewInboundClient, REQUEST_STATUSES,
 };
-pub use lab::{LabLabel, LabStore, MAX_LAB_LABELS, WakeCounts};
-pub use links::{Link, LinkStore};
 pub use live_activities::{LiveActivityDevice, LiveActivityStore};
-pub use log_lines::LogStore;
+pub use log_lines::{LogStore, WakeCounts};
 pub use machines::{MachineStore, StoredSample};
 pub use message_blocks::{MessageBlockStore, NewMessageBlock, StoredMessageBlock};
-pub use message_proposals::{MessageProposalStore, StoredProposal};
 pub use message_refs::MessageRefStore;
 pub use message_suggested_replies::SuggestedReplyStore;
 pub use message_traces::{MessageTraceStore, StoredTrace};
 pub use messages::{AroundPage, MessageStore, TurnMark};
-pub use messaging::{MailStore, SlackStore, VoiceNoteStore, WhatsAppStore};
-pub use notes::{NoteStore, OwnerNote};
+pub use migration::legacy_tasks_bridge::LegacyTasksMigrationReport;
+pub use migration::legacy_verticals_bridge::LegacyVerticalsMigrationReport;
 pub use paired_runners::{PairedRunner, PairedRunnerStore, RunnerPairing, RunnerRedemption};
 pub use pairing::{PairingStore, Redemption};
 pub use pinned_messages::{PinError, PinnedMessageStore};
@@ -183,7 +151,6 @@ pub use plugins::{
 };
 pub use pools::{FailoverEventStore, FailoverQuery, PoolStore, StoredPool};
 pub use prefix_ledger::{PrefixLedgerRow, PrefixLedgerStore, prefix_sha256};
-pub use projects::{ProjectStore, ProjectStoreError};
 pub use pulls::{PullStore, RemoteFile};
 pub use push::PushStore;
 pub use queued_messages::{HeldMessage, QueuedMessageStore};
@@ -197,9 +164,11 @@ pub use room_context::RoomContextStore;
 pub use room_links::{RoomLinkStore, StoredRoomLink};
 pub use room_notifications::{RoomNotificationStore, StoredRoomNotificationPrefs};
 pub use rooms::{
-    DeletedRoom, NewThreadRoom, RoomOwnerUpdate, RoomStore, RoomStoreError, ThreadStats,
+    DeletedRoom, NewBoundedThread, NewThreadRoom, RoomOwnerUpdate, RoomStore, RoomStoreError,
+    ThreadStats,
 };
 pub use runs::{RunForensics, RunStore};
+pub use scheduled_messages::{NewScheduledMessage, ScheduledMessageStore, StoredScheduledMessage};
 pub use scopes::{NewChannel, NewExternal, ScopeStore, ScopeStoreError};
 pub use secret_links::SecretLinkStore;
 pub use sessions::SessionStore;
@@ -214,11 +183,6 @@ pub use spaces::{NewSpace, SpaceChange, SpaceRemoval, SpaceStore};
 pub use sync_changes::{
     NewSyncChange, PruneOutcome, StoredSyncChange, SyncChangeStore, SyncMetadata,
 };
-pub use task_views::{StoredView, TaskViewStore, ViewChange};
-pub use tasks::{
-    AskHydrationRow, HistoryLine, LineKind, NewTask, NewTaskThread, StoredPlan, TaskLine,
-    TaskStore, TaskStoreError, TrackedSessionCreated, TrackedSessionTask,
-};
 pub use threads::{Recorded, ThreadStore};
 pub use token_leases::{
     DEFAULT_PRUNE_BATCH_SIZE, ExecutionTokenLeaseStore, LEASE_RETENTION_MS, TokenLeaseRecord,
@@ -229,16 +193,6 @@ pub use vectors::{
     VECS_FILE, VecDatabase, VecMigrationReport, migrate_legacy_vecs, vecs_path_for,
     verify_and_clear_legacy_vecs,
 };
-pub use work_items::{
-    ActivePrBinding, AddRelationInput, LinkPrBindingInput, LinkPrBindingOutcome, NewWorkCheck,
-    NewWorkEvent, OwnerAcceptInput, OwnerAcceptOutcome, RecordEvidenceInput, RecordEvidenceOutcome,
-    ResolveDoneInput, ResolveDoneOutcome, RevertBeforeShipInput, RevertBeforeShipOutcome,
-    StoredWorkAssignment, StoredWorkCheck, StoredWorkEvent, StoredWorkEvidence, StoredWorkItem,
-    StoredWorkRelation, TransitionStageInput, TransitionStageOutcome, UpdateWorkCheck,
-    UpsertAssignmentInput, WorkItemBoardData, WorkItemBoardQuery, WorkItemChildSnapshot,
-    WorkItemDetailRecord, WorkItemSnapshot, WorkItemStore, WorkItemStoreError,
-};
-pub use workers::{Agent, AgentSeen, StreamPlace, WorkerStore, WorkingUnit};
 
 /// Connections in the writer pool. SQLite runs one writer at a time; reads use the dedicated
 /// read-only pool (`read_conn`) so burst reads do not queue behind writers.
@@ -608,6 +562,12 @@ impl Database {
         QueuedMessageStore::new(self.conn.clone())
     }
 
+    /// The store of messages scheduled for future delivery.
+    #[must_use]
+    pub fn scheduled_messages(&self) -> ScheduledMessageStore {
+        ScheduledMessageStore::new(self.conn.clone(), self.read_conn.clone())
+    }
+
     /// The store of settings.
     #[must_use]
     pub fn settings(&self) -> SettingStore {
@@ -650,12 +610,6 @@ impl Database {
         SecretLinkStore::new(self.conn.clone())
     }
 
-    /// The store of task views.
-    #[must_use]
-    pub fn task_views(&self) -> TaskViewStore {
-        TaskViewStore::new(self.conn.clone())
-    }
-
     /// The reader of the app state's snapshots.
     #[must_use]
     pub fn snapshots(&self) -> SnapshotStore {
@@ -693,46 +647,10 @@ impl Database {
         BackupStore::new(self.conn.clone(), self.path.clone())
     }
 
-    /// The store of tasks and their history.
-    #[must_use]
-    pub fn tasks(&self) -> TaskStore {
-        TaskStore::new(self.conn.clone(), self.read_conn.clone())
-    }
-
-    /// The store of projects.
-    #[must_use]
-    pub fn projects(&self) -> ProjectStore {
-        ProjectStore::new(self.conn.clone())
-    }
-
-    /// The store of projects' areas.
-    #[must_use]
-    pub fn areas(&self) -> AreaStore {
-        AreaStore::new(self.conn.clone())
-    }
-
-    /// The store of what tasks produced.
-    #[must_use]
-    pub fn artifacts(&self) -> ArtifactStore {
-        ArtifactStore::new(self.conn.clone())
-    }
-
-    /// The store of the work linked to tasks.
-    #[must_use]
-    pub fn links(&self) -> LinkStore {
-        LinkStore::new(self.conn.clone())
-    }
-
-    /// The store of every turn of work on a task.
+    /// The store of every turn of work on a thread.
     #[must_use]
     pub fn runs(&self) -> RunStore {
         RunStore::new(self.conn.clone())
-    }
-
-    /// The tasks the assistant proposed with its answers.
-    #[must_use]
-    pub fn message_proposals(&self) -> MessageProposalStore {
-        MessageProposalStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
     /// Structured interactive blocks attached to chat messages.
@@ -753,12 +671,6 @@ impl Database {
         MessageRefStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
-    /// The Lab's reads of the gates' receipts, and its labels (developer mode).
-    #[must_use]
-    pub fn lab(&self) -> LabStore {
-        LabStore::new(self.conn.clone())
-    }
-
     /// The answers' tool traces.
     #[must_use]
     pub fn message_traces(&self) -> MessageTraceStore {
@@ -769,12 +681,6 @@ impl Database {
     #[must_use]
     pub fn spaces(&self) -> SpaceStore {
         SpaceStore::new(self.conn.clone(), self.read_conn.clone())
-    }
-
-    /// Goal links (`goal_links`): the Spaces, Channels and task subtrees serving each goal.
-    #[must_use]
-    pub fn goal_links(&self) -> GoalLinkStore {
-        GoalLinkStore::new(self.conn.clone())
     }
 
     /// Persisted compute policies, Space compute configurations/grants, Agent Brains, and target
@@ -849,29 +755,10 @@ impl Database {
         RoomLinkStore::new(self.conn.clone())
     }
 
-    /// Canonical work-item lifecycle store (`work_item_*` tables and `thread_work` lifecycle
-    /// columns).
-    #[must_use]
-    pub fn work_items(&self) -> WorkItemStore {
-        WorkItemStore::new(self.conn.clone(), self.read_conn.clone())
-    }
-
     /// Per-room notification preferences (`room_notification_prefs`).
     #[must_use]
     pub fn room_notifications(&self) -> RoomNotificationStore {
         RoomNotificationStore::new(self.conn.clone(), self.read_conn.clone())
-    }
-
-    /// The owner's quick notes and the assistant's diary.
-    #[must_use]
-    pub fn notes(&self) -> NoteStore {
-        NoteStore::new(self.conn.clone())
-    }
-
-    /// What the assistant was corrected on.
-    #[must_use]
-    pub fn corrections(&self) -> CorrectionStore {
-        CorrectionStore::new(self.conn.clone())
     }
 
     /// Recall's index.
@@ -884,12 +771,6 @@ impl Database {
     #[must_use]
     pub fn conversation(&self) -> ConversationStore {
         ConversationStore::new(self.conn.clone())
-    }
-
-    /// The owner's paired Chrome profiles and the tasks' browsers.
-    #[must_use]
-    pub fn chrome(&self) -> ChromeStore {
-        ChromeStore::new(self.conn.clone())
     }
 
     /// The store of coding threads and their follows.
@@ -934,12 +815,6 @@ impl Database {
         PullStore::new(self.conn.clone())
     }
 
-    /// The store of recorded and shared calls.
-    #[must_use]
-    pub fn calls(&self) -> CallStore {
-        CallStore::new(self.conn.clone())
-    }
-
     /// The store of durable SHA-256 execution token leases.
     #[must_use]
     pub fn token_leases(&self) -> ExecutionTokenLeaseStore {
@@ -958,48 +833,6 @@ impl Database {
         DelegationStore::new(self.conn.clone())
     }
 
-    /// The store of the calendar's days.
-    #[must_use]
-    pub fn calendar(&self) -> CalendarStore {
-        CalendarStore::new(self.conn.clone())
-    }
-
-    /// The store of health and screen-time days.
-    #[must_use]
-    pub fn health_data(&self) -> HealthStore {
-        HealthStore::new(self.conn.clone())
-    }
-
-    /// The owner's Slack messages.
-    #[must_use]
-    pub fn slack(&self) -> SlackStore {
-        SlackStore::new(self.conn.clone())
-    }
-
-    /// The owner's mail.
-    #[must_use]
-    pub fn mail(&self) -> MailStore {
-        MailStore::new(self.conn.clone())
-    }
-
-    /// Voice notes and what they said.
-    #[must_use]
-    pub fn voice_notes(&self) -> VoiceNoteStore {
-        VoiceNoteStore::new(self.conn.clone())
-    }
-
-    /// The assistant's own WhatsApp number's chats, messages and log.
-    #[must_use]
-    pub fn whatsapp(&self) -> WhatsAppStore {
-        WhatsAppStore::new(self.conn.clone())
-    }
-
-    /// The workers' and ultra runs' sub-agents, streams and runs.
-    #[must_use]
-    pub fn workers(&self) -> WorkerStore {
-        WorkerStore::new(self.conn.clone())
-    }
-
     /// The store of agents, their lists, approvers, policies, trusted requesters and threads.
     #[must_use]
     pub fn agents(&self) -> AgentStore {
@@ -1012,12 +845,6 @@ impl Database {
         ApprovalStore::new(self.conn.clone(), self.read_conn.clone())
     }
 
-    /// The store of family members' rooms and phones.
-    #[must_use]
-    pub fn family(&self) -> FamilyStore {
-        FamilyStore::new(self.conn.clone())
-    }
-
     /// Namespace-isolated SQL and settings store bound to `plugin_id`'s `plugin_<id>_*` tables.
     ///
     /// # Errors
@@ -1025,6 +852,143 @@ impl Database {
     /// [`PluginStoreError::InvalidPluginId`] when `plugin_id` violates `[a-z0-9][a-z0-9_-]*`.
     pub fn plugin_store(&self, plugin_id: &str) -> Result<PluginStore, PluginStoreError> {
         PluginStore::new(self.conn.clone(), plugin_id)
+    }
+
+    /// Counts Core chat event turns and quiet-turn activity lines recorded at or after `since`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Query`].
+    pub async fn wake_counts_since(
+        &self,
+        since: jiff::Timestamp,
+        quiet_line: &str,
+    ) -> Result<WakeCounts, DbError> {
+        self.log().wake_counts_since(since, quiet_line).await
+    }
+
+    /// Copies any legacy Core task/work-item/project/area/plan/view/proposal/worker rows into
+    /// `plugin_tasks_*` once in an atomic transaction when `opensecond-plugin-tasks` tables are
+    /// present. No-op on 0-plugin boots or once `plugin:tasks:legacy_migrated` is recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn migrate_legacy_tasks_to_plugin_tables(
+        &self,
+    ) -> Result<LegacyTasksMigrationReport, DbError> {
+        migration::legacy_tasks_bridge::migrate_legacy_tasks_to_plugin_tables(&self.conn).await
+    }
+
+    /// Copies any legacy Core vertical rows and settings (`notes`, `calendar`, `health`,
+    /// `family`, `routines`, `hands`, `calls`, `voice`, `messaging`, `lab`, `memory`, `theme`)
+    /// into their plugin-owned `plugin_*` tables and namespaced settings.
+    ///
+    /// Each vertical runs once in an atomic `BEGIN IMMEDIATE` transaction guarded by its own
+    /// `plugin:<id>:legacy_migrated` marker and target-table existence check. No-op on 0-plugin
+    /// boots or repeated boots.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn migrate_legacy_verticals_to_plugin_tables(
+        &self,
+    ) -> Result<LegacyVerticalsMigrationReport, DbError> {
+        migration::legacy_verticals_bridge::migrate_legacy_verticals_to_plugin_tables(&self.conn)
+            .await
+    }
+
+    /// Copies legacy Core `provisioningRuns` and `cloudVms` settings into `plugin:provisioning:*`
+    /// once in an atomic `BEGIN IMMEDIATE` transaction when the `provisioning` plugin initializes.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn migrate_legacy_provisioning_settings(
+        &self,
+    ) -> Result<LegacyVerticalsMigrationReport, DbError> {
+        migration::legacy_verticals_bridge::migrate_legacy_provisioning_settings(&self.conn).await
+    }
+
+    /// Returns `true` when this database already contains prior workspace state (at least one
+    /// applied plugin migration, message, or paired device), distinguishing an upgrading database
+    /// from a brand-new install (which already seeds the default room #1 during schema migration).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn has_existing_workspace_state(&self) -> Result<bool, DbError> {
+        use sea_orm::{ConnectionTrait as _, DatabaseBackend, Statement};
+        let row = self
+            .read_conn
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT (EXISTS(SELECT 1 FROM plugin_migrations) \
+                    OR EXISTS(SELECT 1 FROM messages) \
+                    OR EXISTS(SELECT 1 FROM devices)) AS existing",
+            ))
+            .await?;
+        let existing = row
+            .and_then(|r| r.try_get_by_index::<i64>(0).ok())
+            .unwrap_or(0);
+        Ok(existing != 0)
+    }
+
+    /// Returns `true` when legacy custom bot or delegation state exists in SQLite (custom rows in
+    /// `configured_agents` beyond `"main"`, or any row in `thread_delegation_groups`), used to
+    /// preserve the `agents` plugin enabled across upgrades even when `plugins:defaults_seeded`
+    /// was written by an earlier release before `agents` was extracted.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] if SQLite fails.
+    pub async fn has_legacy_custom_agents(&self) -> Result<bool, DbError> {
+        use sea_orm::{ConnectionTrait as _, DatabaseBackend, Statement};
+        let has_configured = self
+            .read_conn
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'configured_agents'",
+            ))
+            .await?
+            .is_some();
+        if has_configured {
+            let custom = self
+                .read_conn
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Sqlite,
+                    "SELECT EXISTS(SELECT 1 FROM configured_agents WHERE id != 'main')",
+                ))
+                .await?
+                .and_then(|r| r.try_get_by_index::<i64>(0).ok())
+                .unwrap_or(0);
+            if custom != 0 {
+                return Ok(true);
+            }
+        }
+        let has_delegations = self
+            .read_conn
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_delegation_groups'",
+            ))
+            .await?
+            .is_some();
+        if has_delegations {
+            let groups = self
+                .read_conn
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Sqlite,
+                    "SELECT EXISTS(SELECT 1 FROM thread_delegation_groups)",
+                ))
+                .await?
+                .and_then(|r| r.try_get_by_index::<i64>(0).ok())
+                .unwrap_or(0);
+            if groups != 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Generic plugin-owned FTS5 document store (`search_docs` / `search_docs_fts`).
@@ -1085,7 +1049,7 @@ pub async fn migrate_pre_phase4_for_test(url: &DatabaseUrl) -> Result<(), DbErro
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(16))
+    migration::Migrator::down(&txn, Some(20))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1105,7 +1069,7 @@ pub async fn migrate_pre_agent_first_for_test(url: &DatabaseUrl) -> Result<(), D
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(15))
+    migration::Migrator::down(&txn, Some(19))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1125,7 +1089,7 @@ pub async fn migrate_pre_drop_agent_project_fk_for_test(url: &DatabaseUrl) -> Re
     migration::Migrator::up(&txn, None)
         .await
         .map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(1))
+    migration::Migrator::down(&txn, Some(5))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;
@@ -1158,7 +1122,7 @@ pub async fn run_agent_first_up_again_for_test(url: &DatabaseUrl) -> Result<(), 
 pub async fn run_agent_first_down_for_test(url: &DatabaseUrl) -> Result<(), DbError> {
     let conn = open(url, true, Timing::SERVER).await?;
     let txn = begin_write(&conn).await.map_err(DbError::Migrate)?;
-    migration::Migrator::down(&txn, Some(15))
+    migration::Migrator::down(&txn, Some(19))
         .await
         .map_err(DbError::Migrate)?;
     txn.commit().await.map_err(DbError::Migrate)?;

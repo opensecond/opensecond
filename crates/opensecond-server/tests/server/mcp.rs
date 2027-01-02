@@ -385,8 +385,8 @@ pub(crate) async fn mcp_room_enforces_disabled_agent_and_stale_fence() {
     use opensecond_core::execution::{
         EndpointKind, ExecutionIdentity, ExecutionLaneKey, ExecutionPolicy, RuntimeKind,
     };
-    use opensecond_core::task::Who;
-    use opensecond_db::{Database, NewTask};
+    use opensecond_core::task::ThreadAssignee;
+    use opensecond_db::{Database, NewBoundedThread};
 
     let app = TestApp::new().await;
     let session = app.sign_in().await;
@@ -455,22 +455,24 @@ pub(crate) async fn mcp_room_enforces_disabled_agent_and_stale_fence() {
         .await;
     assert_eq!(forbidden.status, 403, "{}", forbidden.text);
 
-    // 409 when a room token's bound fence lags behind thread_work.fence_token.
-    let task = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Stale fence room mcp".to_owned(),
-                ..NewTask::default()
+    // 409 when a room token's bound fence lags behind room_threads.fence_token.
+    let thread_room = db
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::MAIN,
+                anchor: None,
+                name: "Stale fence room mcp".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             app.clock_now(),
         )
         .await
-        .unwrap();
-    let thread_room = db.rooms().of_task(task.id).await.unwrap().unwrap().id;
+        .unwrap()
+        .id;
     let stale_tok = app.issue_room_token(thread_room).await;
-    db.tasks().bump_fence_token_for_task(task.id).await.unwrap();
+    db.rooms().bump_fence_token(thread_room).await.unwrap();
     let conflict = app
         .call(
             Call::post(MCP)
@@ -509,7 +511,7 @@ async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool
         "task_work",
         "tasks",
     ];
-    const KEPT_EAGER: [&str; 29] = [
+    const KEPT_EAGER: [&str; 19] = [
         "thread_open",
         "thread_reply",
         "thread_ask",
@@ -519,10 +521,6 @@ async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool
         "thread_propose",
         "thread_assign",
         "thread_delegate",
-        "projects",
-        "project_set",
-        "area_set",
-        "goal_set",
         "room_send",
         "agent_send",
         "rooms",
@@ -530,12 +528,6 @@ async fn slimmed_room_tools_demotes_legacy_aliases_and_keeps_direct_and_use_tool
         "thread_start",
         "thread_send",
         "follow",
-        "watch",
-        "watch_note",
-        "stop_watch",
-        "plan_set",
-        "plan_step",
-        "plan_read",
         "send_file",
         "machines",
         "assistant_account",

@@ -11,6 +11,8 @@ import type {
   InstallExternalPluginResponse,
   PluginsPage,
   ProbeExternalPluginResponse,
+  UpdateBuiltinPluginRequest,
+  UpdateBuiltinPluginResponse,
   UpdateExternalPluginRequest,
 } from "@opensecond/api-types";
 import type { OpenSecondHttp } from "../http";
@@ -21,11 +23,19 @@ export type PluginsHttp = Pick<OpenSecondHttp, "get" | "post" | "patch" | "delet
 /** Route for listing registered microkernel plugins (`GET /api/plugins`). */
 export const PLUGINS_PATH = "/api/plugins";
 
+/** Base route for live built-in official extension toggles (`PATCH /api/plugins/builtin/{id}`). */
+export const BUILTIN_PLUGINS_PATH = "/api/plugins/builtin";
+
 /** Route for listing installed external out-of-process plugins (`GET /api/plugins/external`). */
 export const EXTERNAL_PLUGINS_PATH = "/api/plugins/external";
 
 /** Route for probing and installing a loopback external plugin (`POST /api/plugins/external/install`). */
 export const EXTERNAL_PLUGIN_INSTALL_PATH = "/api/plugins/external/install";
+
+/** Path helper for `PATCH /api/plugins/builtin/{id}`. */
+export function builtinPluginPath(id: string): string {
+  return `${BUILTIN_PLUGINS_PATH}/${encodeURIComponent(id)}`;
+}
 
 /** Path helper for `PATCH` / `DELETE /api/plugins/external/{id}`. */
 export function externalPluginPath(id: string): string {
@@ -47,11 +57,66 @@ export function externalPluginProxyPath(id: string): string {
   return `${externalPluginPath(id)}/proxy`;
 }
 
+/** Category bucket for grouping official and external extensions in Settings -> Extensions. */
+export type ExtensionCategoryId = "productivity" | "tools" | "wellbeing" | "assistant" | "developer";
+
+/** Display metadata for an extension category filter/group. */
+export interface ExtensionCategoryMeta {
+  readonly id: ExtensionCategoryId;
+  readonly label: string;
+  readonly description: string;
+}
+
+/** Ordered extension categories shared between Desktop and Mobile Settings -> Extensions. */
+export const EXTENSION_CATEGORIES: readonly ExtensionCategoryMeta[] = [
+  { id: "productivity", label: "Productivity & Work", description: "Tasks, calendar, diary, and family." },
+  { id: "tools", label: "Tools & Channels", description: "Browser automation, cloud VMs, voice, calls, messaging, and connectors." },
+  { id: "wellbeing", label: "Wellbeing", description: "Health summaries and screen time." },
+  {
+    id: "assistant",
+    label: "Assistant & Cognition",
+    description: "Memory, onboarding, compaction, proactive engine, beliefs, and theme.",
+  },
+  { id: "developer", label: "Developer & Ops", description: "Incident reports and gate diagnostics." },
+];
+
+const EXTENSION_CATEGORY_BY_ID: Readonly<Record<string, ExtensionCategoryId>> = {
+  tasks: "productivity",
+  calendar: "productivity",
+  notes: "productivity",
+  family: "productivity",
+  hands: "tools",
+  screen: "tools",
+  provisioning: "tools",
+  voice: "tools",
+  calls: "tools",
+  messaging: "tools",
+  jisr: "tools",
+  connections: "tools",
+  health: "wellbeing",
+  onboarding: "assistant",
+  memory: "assistant",
+  compact: "assistant",
+  theme: "assistant",
+  proactive: "assistant",
+  beliefs: "assistant",
+  ops: "developer",
+  lab: "developer",
+};
+
+/** Maps a plugin identifier to its display category in Settings -> Extensions. */
+export function extensionCategoryFor(pluginId: string): ExtensionCategoryId {
+  return EXTENSION_CATEGORY_BY_ID[pluginId] ?? "tools";
+}
+
 /** Creates a typed client facade bound to `http` covering core microkernel plugin registry and external plugin routes. */
 export function createPluginsClient(http: PluginsHttp) {
   return {
     /** GET /api/plugins: lists registered microkernel plugins, health, routes, and declarative UI slots. */
     list: (signal?: AbortSignal): Promise<PluginsPage> => http.get<PluginsPage>(PLUGINS_PATH, undefined, signal ? { signal } : undefined),
+    /** PATCH /api/plugins/builtin/{id}: enables or disables a built-in official extension live without server restart. */
+    setBuiltinEnabled: (id: string, request: UpdateBuiltinPluginRequest): Promise<UpdateBuiltinPluginResponse> =>
+      http.patch<UpdateBuiltinPluginResponse>(builtinPluginPath(id), request),
     /** GET /api/plugins/external: lists installed external out-of-process plugins. */
     listExternal: (signal?: AbortSignal): Promise<ExternalPluginsPage> =>
       http.get<ExternalPluginsPage>(EXTERNAL_PLUGINS_PATH, undefined, signal ? { signal } : undefined),

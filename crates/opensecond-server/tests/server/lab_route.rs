@@ -35,6 +35,31 @@ async fn seed(app: &TestApp) {
 
 async fn seed_perceive(db: &opensecond_db::Database, now: i64) {
     let perceive = db.plugin_store("perceive").unwrap();
+    perceive
+        .execute(
+            "CREATE TABLE IF NOT EXISTS plugin_perceive_decisions (
+                decision_id TEXT PRIMARY KEY,
+                scope TEXT NOT NULL,
+                room_id INTEGER NOT NULL,
+                envelope_id TEXT NOT NULL,
+                message_id INTEGER,
+                social_tone TEXT NOT NULL,
+                summary_notes TEXT NOT NULL,
+                dialogue_act TEXT,
+                modality TEXT,
+                cascade_action TEXT NOT NULL,
+                calibrated_confidence REAL NOT NULL,
+                mutated_claims INTEGER NOT NULL,
+                quarantined_claims INTEGER NOT NULL,
+                requires_escalation INTEGER NOT NULL,
+                saturated INTEGER NOT NULL,
+                decision_json TEXT NOT NULL,
+                created_at_secs INTEGER NOT NULL
+            )",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
     for (id, action, confidence, ago) in [
         ("d-accept", "accept_local", 0.93, 60),
         ("d-escalate", "escalate", 0.61, 120),
@@ -81,6 +106,20 @@ async fn seed_perceive(db: &opensecond_db::Database, now: i64) {
 
 async fn seed_focus(db: &opensecond_db::Database, now: i64) {
     let focus = db.plugin_store("focus").unwrap();
+    focus
+        .execute(
+            "CREATE TABLE IF NOT EXISTS plugin_focus_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scope_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at_secs INTEGER NOT NULL
+            )",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
     let gate = json!({
         "decision": "attach",
         "frameId": "f-b",

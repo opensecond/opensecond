@@ -1,11 +1,10 @@
-//! Transactional delegation engine persistence (`thread_delegation_groups`, `thread_work`,
+//! Transactional delegation engine persistence (`thread_delegation_groups`, `room_threads`,
 //! `rooms`, `room_links(kind='depends_on')`, `messages`, `message_blocks`, and
 //! `execution_budget_reservations`).
 //!
 //! Every mutating operation executes inside `begin_write(&self.conn)` (`BEGIN IMMEDIATE`):
-//! - Acyclicity over BOTH `parent_thread_id` and `room_links(kind='depends_on')`.
+//! - Acyclicity over BOTH bounded `rooms.parent` and `room_links(kind='depends_on')`.
 //! - Direct active child cap (`<= 12`) and subtree active Thread cap (`<= 24`) by `root_thread_id`.
-//! - Bijective `thread_work` assignee writes via [`crate::tasks::apply_assignee_to_active_model`].
 //! - Two-phase outbox rollup fan-in (`rollup_claimed_at` -> `rollup_message_id` -> `rollup_wake_acked_at`).
 //! - Per-child `OnEachTerminal` idempotency (`child_rollup_notified_at`).
 //! - Dependency failure propagation (`cancel_dependents` / `block_dependents`) and reverse-topological
@@ -23,15 +22,12 @@ use opensecond_core::delegation::{
     collect_transitive_dependents, reverse_topological_descendants,
 };
 use opensecond_core::scope::{AgentMode, LanePolicy, ScopeLifetime, ScopeRole};
-use opensecond_core::task::{Status, ThreadAssignee};
-use opensecond_core::work_item::{
-    ActorKind, ClosureKind, DodOutcome, RelationKind, WorkActor, WorkEventKind, WorkKind,
-    WorkStatus, evaluate_dod, resolve_first_done_at,
-};
+use opensecond_core::task::ThreadAssignee;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
+    DatabaseConnection, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use serde_json::json;
 
@@ -40,9 +36,8 @@ use crate::budget_ledger::{
 };
 use crate::entity::{
     approval_request, configured_agent, execution_budget_reservation, message, message_block, room,
-    room_link, scope_agent, thread_delegation_group, thread_work,
+    room_link, room_thread, scope_agent, thread_delegation_group,
 };
-use crate::tasks::{apply_assignee_to_active_model, next_task_id};
 use crate::time::{instant, millis};
 use crate::{DbError, begin_write};
 
@@ -112,7 +107,7 @@ pub struct CreatedDelegationChild {
     pub index: usize,
     /// Created bounded Thread room id.
     pub thread_id: RoomId,
-    /// Paired legacy task id.
+    /// Paired legacy task id (`0` for Core task-free bounded threads).
     pub task_id: i64,
     /// Child title.
     pub title: String,
@@ -363,8 +358,8 @@ pub enum DelegationDbError {
     /// Target room does not exist.
     #[error("thread-{0} not found")]
     NotFound(i64),
-    /// Target room is not a bounded Thread with `thread_work`.
-    #[error("room {0} is not a bounded work thread")]
+    /// Target room is not a bounded Thread with `room_threads`.
+    #[error("room {0} is not a bounded thread")]
     NotBounded(i64),
     /// Referenced Agent does not exist.
     #[error("agent '{0}' not found")]
@@ -420,31 +415,36 @@ impl DelegationStore {
         if parent_room.kind != ScopeLifetime::Bounded.as_str() {
             return Err(DelegationDbError::NotBounded(parent_room.id));
         }
-        let parent_tw = thread_work::Entity::find_by_id(parent_room.id)
+        let parent_rt = room_thread::Entity::find_by_id(parent_room.id)
             .one(&txn)
             .await
             .map_err(DbError::Query)?
             .ok_or(DelegationDbError::NotBounded(parent_room.id))?;
 
-        let root_thread_id = RoomId::new(parent_tw.root_thread_id.unwrap_or(parent_room.id));
-        let parent_depth = u8::try_from(parent_tw.delegation_depth).unwrap_or(0);
+        let root_thread_id = RoomId::new(parent_rt.root_thread_id.unwrap_or(parent_room.id));
+        let parent_depth = u8::try_from(parent_rt.delegation_depth).unwrap_or(0);
 
-        let all_work = thread_work::Entity::find()
+        let all_rt = room_thread::Entity::find()
             .all(&txn)
             .await
             .map_err(DbError::Query)?;
+        let bounded_rooms = load_bounded_parents(&txn).await?;
         let all_depends = load_depends_on_edges(&txn).await?;
 
-        let existing_direct_active = all_work
+        let existing_direct_active = all_rt
             .iter()
-            .filter(|tw| tw.parent_thread_id == Some(parent_room.id) && is_row_active(tw))
+            .filter(|rt| {
+                parent_bounded_thread_of(rt.room_id, &bounded_rooms)
+                    == Some(params.parent_thread_id)
+                    && is_row_active(rt)
+            })
             .count();
-        let existing_subtree_active = all_work
+        let existing_subtree_active = all_rt
             .iter()
-            .filter(|tw| {
-                let tw_root = tw.root_thread_id.unwrap_or(tw.room_id);
-                (tw_root == root_thread_id.get() || tw.room_id == root_thread_id.get())
-                    && is_row_active(tw)
+            .filter(|rt| {
+                let rt_root = rt.root_thread_id.unwrap_or(rt.room_id);
+                (rt_root == root_thread_id.get() || rt.room_id == root_thread_id.get())
+                    && is_row_active(rt)
             })
             .count();
 
@@ -455,7 +455,7 @@ impl DelegationStore {
             params.children.len(),
         )?;
 
-        let graph_nodes = build_graph_nodes(&all_work);
+        let graph_nodes = build_graph_nodes(&all_rt, &bounded_rooms);
         let child_assignees: Vec<AgentId> = params
             .children
             .iter()
@@ -483,10 +483,10 @@ impl DelegationStore {
             .filter_map(|c| c.budget_allocated_cents)
             .fold(0u64, u64::saturating_add);
         if total_reserved_cents > 0 {
-            let parent_alloc = parent_tw
+            let parent_alloc = parent_rt
                 .budget_allocated_cents
                 .and_then(|v| u64::try_from(v).ok());
-            let parent_spent = u64::try_from(parent_tw.budget_spent_cents).unwrap_or(0);
+            let parent_spent = u64::try_from(parent_rt.budget_spent_cents).unwrap_or(0);
             let sibling_holds =
                 sum_active_child_delegation_holds(&txn, params.parent_thread_id).await?;
             check_budget_headroom(
@@ -513,7 +513,7 @@ impl DelegationStore {
         }
 
         // Validate parent transition if suspending.
-        let current_parent_state = parent_tw
+        let current_parent_state = parent_rt
             .delegation_state
             .as_deref()
             .and_then(DelegationState::parse)
@@ -551,17 +551,15 @@ impl DelegationStore {
         .await
         .map_err(DbError::Query)?;
 
-        // Create child rooms, thread_work rows, scope_agents rows, and delegation_hold rows.
+        // Create child rooms, room_threads rows, scope_agents rows, and delegation_hold rows.
         let mut child_room_ids: Vec<RoomId> = Vec::with_capacity(params.children.len());
-        let mut child_task_ids: Vec<i64> = Vec::with_capacity(params.children.len());
         for (idx, child) in params.children.iter().enumerate() {
-            let task_id = next_task_id(&txn).await?;
             let inserted_room = room::ActiveModel {
                 name: Set(child.title.trim().to_owned()),
                 created_at: Set(ts),
                 project_id: Set(parent_room.project_id),
                 parent: Set(Some(parent_room.id)),
-                task: Set(Some(task_id.get())),
+                task: Set(None),
                 anchor: Set(None),
                 archived_at: Set(None),
                 space_id: Set(parent_room.space_id),
@@ -575,58 +573,26 @@ impl DelegationStore {
             let child_room_id = RoomId::new(inserted_room.id);
 
             let assignee = ThreadAssignee::Agent(child.assignee_agent_id.clone());
-            let mut work = thread_work::ActiveModel {
+            room_thread::ActiveModel {
                 room_id: Set(child_room_id.get()),
-                task_id: Set(task_id.get()),
-                body: Set((!child.brief.trim().is_empty()).then(|| child.brief.clone())),
-                status: Set(Status::Todo.as_str().to_owned()),
-                priority: Set(3),
-                updated: Set(ts),
-                parent_thread_id: Set(Some(parent_room.id)),
-                origin_room: Set(Some(parent_room.id)),
+                assignee_kind: Set(assignee.kind_str().to_owned()),
+                assignee_agent_id: Set(assignee.agent_id().map(|a| a.as_str().to_owned())),
+                fence_token: Set(1),
+                settled_at: Set(None),
                 delegated_by_agent_id: Set(Some(params.delegated_by_agent_id.as_str().to_owned())),
                 root_thread_id: Set(Some(root_thread_id.get())),
                 delegation_depth: Set(i32::from(child_depth)),
                 delegation_state: Set(Some(DelegationState::Queued.as_str().to_owned())),
                 fanout_group_id: Set(Some(params.group_id.clone())),
                 rollup_policy: Set(params.rollup_policy.as_str().to_owned()),
+                child_rollup_notified_at: Set(None),
                 budget_allocated_cents: Set(child.budget_allocated_cents.map(to_i64_saturating)),
                 budget_spent_cents: Set(0),
-                fence_token: Set(1),
-                work_status: Set(Some(WorkStatus::Todo.as_str().to_owned())),
-                first_done_at: Set(None),
-                child_required: Set(true),
-                work_kind: Set(WorkKind::Subtask.as_str().to_owned()),
-                closure_kind: Set(None),
-                ..Default::default()
-            };
-            apply_assignee_to_active_model(&mut work, &assignee);
-            work.insert(&txn).await.map_err(DbError::Query)?;
-            let _ = Box::pin(crate::work_items::sync_lead_assignment_in_tx(
-                &txn,
-                child_room_id,
-                &assignee,
-                Some("assistant"),
-                now,
-            ))
-            .await?;
-            let _ = Box::pin(crate::work_items::append_event_in_tx(
-                &txn,
-                &crate::work_items::NewWorkEvent {
-                    thread_id: child_room_id,
-                    kind: WorkEventKind::Created,
-                    from_status: None,
-                    to_status: Some(WorkStatus::Todo),
-                    actor_kind: ActorKind::Agent,
-                    actor_id: Some(params.delegated_by_agent_id.as_str().to_owned()),
-                    reason: None,
-                    evidence_id: None,
-                    payload_json: "{}".to_owned(),
-                    idempotency_key: None,
-                    at: now,
-                },
-            ))
-            .await?;
+                updated_at: Set(ts),
+            }
+            .insert(&txn)
+            .await
+            .map_err(DbError::Query)?;
 
             let role = if child.guest {
                 ScopeRole::ThreadGuest
@@ -661,7 +627,6 @@ impl DelegationStore {
             }
 
             child_room_ids.push(child_room_id);
-            child_task_ids.push(task_id.get());
         }
 
         // Insert dependency edges strictly into existing room_links (kind = 'depends_on').
@@ -683,24 +648,12 @@ impl DelegationStore {
                 .insert(&txn)
                 .await
                 .map_err(DbError::Query)?;
-                crate::entity::work_item_relation::ActiveModel {
-                    from_thread_id: Set(from_room.get()),
-                    to_thread_id: Set(to_room.get()),
-                    kind: Set(RelationKind::DependsOn.as_str().to_owned()),
-                    note: Set(Some(format!("delegation group {}", params.group_id))),
-                    created_by: Set("assistant".to_owned()),
-                    created_at_ms: Set(ts),
-                    ..Default::default()
-                }
-                .insert(&txn)
-                .await
-                .map_err(DbError::Query)?;
                 dep_rooms.push(to_room);
             }
             created_children.push(CreatedDelegationChild {
                 index: idx,
                 thread_id: from_room,
-                task_id: child_task_ids[idx],
+                task_id: 0,
                 title: child.title.trim().to_owned(),
                 assignee_agent_id: child.assignee_agent_id.clone(),
                 state: DelegationState::Queued,
@@ -714,13 +667,13 @@ impl DelegationStore {
         }
 
         // Update parent root_thread_id and optionally transition into WaitingChildren.
-        let mut parent_active = parent_tw.into_active_model();
+        let mut parent_active = parent_rt.into_active_model();
         parent_active.root_thread_id = Set(Some(root_thread_id.get()));
         if params.suspend_parent {
             parent_active.delegation_state =
                 Set(Some(DelegationState::WaitingChildren.as_str().to_owned()));
         }
-        parent_active.updated = Set(ts);
+        parent_active.updated_at = Set(ts);
         parent_active.update(&txn).await.map_err(DbError::Query)?;
 
         txn.commit().await.map_err(DbError::Query)?;
@@ -734,7 +687,7 @@ impl DelegationStore {
         })
     }
 
-    /// Enforces DAG acyclicity over BOTH `parent_thread_id` and `room_links(kind='depends_on')`
+    /// Enforces DAG acyclicity over BOTH bounded `rooms.parent` and `room_links(kind='depends_on')`
     /// when reassigning `thread_id` to `target_agent_id`.
     ///
     /// # Errors
@@ -745,12 +698,13 @@ impl DelegationStore {
         thread_id: RoomId,
         target_agent_id: &AgentId,
     ) -> Result<(), DelegationDbError> {
-        let all_work = thread_work::Entity::find()
+        let all_rt = room_thread::Entity::find()
             .all(&self.conn)
             .await
             .map_err(DbError::Query)?;
+        let bounded_rooms = load_bounded_parents(&self.conn).await?;
         let all_depends = load_depends_on_edges(&self.conn).await?;
-        let nodes = build_graph_nodes(&all_work);
+        let nodes = build_graph_nodes(&all_rt, &bounded_rooms);
         check_thread_assign_acyclicity(thread_id, target_agent_id, &nodes, &all_depends)?;
         Ok(())
     }
@@ -763,11 +717,11 @@ impl DelegationStore {
     ///
     /// [`DbError`].
     pub async fn running_count_for_agent(&self, agent_id: &AgentId) -> Result<usize, DbError> {
-        let rows: Vec<i64> = thread_work::Entity::find()
+        let rows: Vec<i64> = room_thread::Entity::find()
             .select_only()
-            .column(thread_work::Column::RoomId)
-            .filter(thread_work::Column::AssigneeAgentId.eq(agent_id.as_str()))
-            .filter(thread_work::Column::DelegationState.eq(DelegationState::Running.as_str()))
+            .column(room_thread::Column::RoomId)
+            .filter(room_thread::Column::AssigneeAgentId.eq(agent_id.as_str()))
+            .filter(room_thread::Column::DelegationState.eq(DelegationState::Running.as_str()))
             .into_tuple()
             .all(&self.conn)
             .await?;
@@ -805,13 +759,13 @@ impl DelegationStore {
         now: Timestamp,
     ) -> Result<Option<ClaimedThread>, DelegationDbError> {
         let txn = begin_write(&self.conn).await?;
-        let candidates: Vec<i64> = thread_work::Entity::find()
+        let candidates: Vec<i64> = room_thread::Entity::find()
             .select_only()
-            .column(thread_work::Column::RoomId)
-            .filter(thread_work::Column::AssigneeAgentId.eq(agent_id.as_str()))
-            .filter(thread_work::Column::DelegationState.eq(DelegationState::Queued.as_str()))
-            .order_by_asc(thread_work::Column::Updated)
-            .order_by_asc(thread_work::Column::RoomId)
+            .column(room_thread::Column::RoomId)
+            .filter(room_thread::Column::AssigneeAgentId.eq(agent_id.as_str()))
+            .filter(room_thread::Column::DelegationState.eq(DelegationState::Queued.as_str()))
+            .order_by_asc(room_thread::Column::UpdatedAt)
+            .order_by_asc(room_thread::Column::RoomId)
             .into_tuple()
             .all(&txn)
             .await
@@ -854,17 +808,17 @@ impl DelegationStore {
         &self,
         thread_id: RoomId,
         next: DelegationState,
-        reason: Option<&str>,
+        _reason: Option<&str>,
         now: Timestamp,
     ) -> Result<TransitionResult, DelegationDbError> {
         let txn = begin_write(&self.conn).await?;
-        let tw = thread_work::Entity::find_by_id(thread_id.get())
+        let rt = room_thread::Entity::find_by_id(thread_id.get())
             .one(&txn)
             .await
             .map_err(DbError::Query)?
             .ok_or(DelegationDbError::NotFound(thread_id.get()))?;
 
-        let previous = tw
+        let previous = rt
             .delegation_state
             .as_deref()
             .and_then(DelegationState::parse)
@@ -872,126 +826,25 @@ impl DelegationStore {
         check_transition(previous, next)?;
 
         let ts = millis(now);
-        let parent_thread_id = tw.parent_thread_id.map(RoomId::new);
-        let fanout_group_id = tw.fanout_group_id.clone();
+        let parent_thread_id = parent_bounded_thread_in_tx(&txn, thread_id).await?;
+        let fanout_group_id = rt.fanout_group_id.clone();
 
         let mut self_revoked = None;
         let mut refunded_cents = 0u64;
         let mut propagated_canceled = Vec::new();
         let mut propagated_blocked = Vec::new();
 
-        let previous_work_status = tw
-            .work_status
-            .as_deref()
-            .and_then(WorkStatus::parse)
-            .unwrap_or_else(|| {
-                let legacy = Status::parse(&tw.status).unwrap_or(Status::Todo);
-                WorkStatus::from_legacy_status(legacy, false)
-            });
-        let previous_first_done = tw.first_done_at;
-        let previous_done_at = tw.done_at;
-        let mut active = tw.clone().into_active_model();
+        let previous_settled_at = rt.settled_at;
+        let mut active = rt.into_active_model();
         active.delegation_state = Set(Some(next.as_str().to_owned()));
-        active.updated = Set(ts);
-        let mut logged_work_status = None;
-        match next {
-            DelegationState::Running => {
-                active.status = Set(Status::Working.as_str().to_owned());
-                active.work_status = Set(Some(WorkStatus::Working.as_str().to_owned()));
-                if previous_work_status != WorkStatus::Working {
-                    logged_work_status = Some((previous_work_status, WorkStatus::Working));
-                }
-            }
-            DelegationState::WaitingApproval => {
-                active.status = Set(Status::Waiting.as_str().to_owned());
-                let keep = if previous_work_status == WorkStatus::InReview {
-                    WorkStatus::InReview
-                } else {
-                    WorkStatus::Working
-                };
-                active.work_status = Set(Some(keep.as_str().to_owned()));
-            }
-            DelegationState::Completed => {
-                let dod = Box::pin(evaluate_completed_child_dod_in_txn(&txn, thread_id)).await?;
-                if matches!(dod, DodOutcome::SatisfiedVerified) {
-                    active.work_status = Set(Some(WorkStatus::Done.as_str().to_owned()));
-                    active.status = Set(Status::Done.as_str().to_owned());
-                    active.closure_kind = Set(Some(ClosureKind::Verified.as_str().to_owned()));
-                    active.first_done_at = Set(resolve_first_done_at(
-                        previous_first_done,
-                        WorkStatus::Done,
-                        ts,
-                    ));
-                    active.done_at = Set(previous_done_at.or(Some(ts)));
-                    if previous_work_status != WorkStatus::Done {
-                        logged_work_status = Some((previous_work_status, WorkStatus::Done));
-                    }
-                } else {
-                    active.work_status = Set(Some(WorkStatus::InReview.as_str().to_owned()));
-                    active.status = Set(WorkStatus::InReview
-                        .legacy_status_for_dual_write(false, false)
-                        .as_str()
-                        .to_owned());
-                    active.first_done_at = Set(previous_first_done);
-                    active.done_at = Set(previous_done_at);
-                    if previous_work_status != WorkStatus::InReview {
-                        logged_work_status = Some((previous_work_status, WorkStatus::InReview));
-                    }
-                }
-                if let Some(note) = reason.filter(|s| !s.trim().is_empty()) {
-                    active.last_note = Set(Some(note.trim().to_owned()));
-                }
-            }
-            DelegationState::Failed | DelegationState::Canceled => {
-                active.status = Set(Status::Canceled.as_str().to_owned());
-                active.work_status = Set(Some(WorkStatus::Canceled.as_str().to_owned()));
-                active.first_done_at = Set(previous_first_done);
-                active.done_at = Set(previous_done_at.or(Some(ts)));
-                if previous_work_status != WorkStatus::Canceled {
-                    logged_work_status = Some((previous_work_status, WorkStatus::Canceled));
-                }
-                if let Some(note) = reason.filter(|s| !s.trim().is_empty()) {
-                    active.last_note = Set(Some(note.trim().to_owned()));
-                }
-            }
-            DelegationState::Queued
-            | DelegationState::WaitingChildren
-            | DelegationState::Blocked => {}
-        }
-        active.update(&txn).await.map_err(DbError::Query)?;
-        if let Some((from_ws, to_ws)) = logged_work_status {
-            let _ = Box::pin(crate::work_items::append_event_in_tx(
-                &txn,
-                &crate::work_items::NewWorkEvent {
-                    thread_id,
-                    kind: WorkEventKind::StatusChanged,
-                    from_status: Some(from_ws),
-                    to_status: Some(to_ws),
-                    actor_kind: ActorKind::Agent,
-                    actor_id: tw.assignee_agent_id.clone(),
-                    reason: reason
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                    evidence_id: None,
-                    payload_json: "{}".to_owned(),
-                    idempotency_key: None,
-                    at: now,
-                },
-            ))
-            .await?;
-        }
+        active.updated_at = Set(ts);
         if matches!(
             next,
             DelegationState::Completed | DelegationState::Failed | DelegationState::Canceled
-        ) && let Some(parent_id) = parent_thread_id
-        {
-            Box::pin(crate::work_items::reconcile_parent_in_tx(
-                &txn, parent_id, now, 0,
-            ))
-            .await
-            .map_err(|e| DbError::Query(sea_orm::DbErr::Custom(e.to_string())))?;
+        ) {
+            active.settled_at = Set(previous_settled_at.or(Some(ts)));
         }
+        active.update(&txn).await.map_err(DbError::Query)?;
 
         if next == DelegationState::Completed {
             refunded_cents = release_for_threads_in_txn(&txn, &[thread_id], now).await?;
@@ -1023,8 +876,8 @@ impl DelegationStore {
                 && next == DelegationState::Failed
                 && let Some(ref gid) = fanout_group_id
             {
-                let siblings = thread_work::Entity::find()
-                    .filter(thread_work::Column::FanoutGroupId.eq(gid.as_str()))
+                let siblings = room_thread::Entity::find()
+                    .filter(room_thread::Column::FanoutGroupId.eq(gid.as_str()))
                     .all(&txn)
                     .await
                     .map_err(DbError::Query)?;
@@ -1039,9 +892,7 @@ impl DelegationStore {
                         .and_then(DelegationState::parse)
                         .unwrap_or(DelegationState::Queued);
                     if sib_state.is_active() {
-                        let rec =
-                            cancel_single_in_txn(&txn, sib, "canceled by group fail_fast", now)
-                                .await?;
+                        let rec = cancel_single_in_txn(&txn, sib, now).await?;
                         propagated_canceled.push(rec);
                     }
                 }
@@ -1182,10 +1033,10 @@ impl DelegationStore {
             .await
             .map_err(DbError::Query)?;
         for group in each_groups {
-            let children = thread_work::Entity::find()
-                .filter(thread_work::Column::FanoutGroupId.eq(group.id.as_str()))
-                .filter(thread_work::Column::ChildRollupNotifiedAt.is_null())
-                .order_by_asc(thread_work::Column::RoomId)
+            let children = room_thread::Entity::find()
+                .filter(room_thread::Column::FanoutGroupId.eq(group.id.as_str()))
+                .filter(room_thread::Column::ChildRollupNotifiedAt.is_null())
+                .order_by_asc(room_thread::Column::RoomId)
                 .all(&txn)
                 .await
                 .map_err(DbError::Query)?;
@@ -1250,7 +1101,7 @@ impl DelegationStore {
         now: Timestamp,
     ) -> Result<CancelDelegationDbResult, DelegationDbError> {
         let txn = begin_write(&self.conn).await?;
-        let target_exists = thread_work::Entity::find_by_id(target_thread_id.get())
+        let target_exists = room_thread::Entity::find_by_id(target_thread_id.get())
             .one(&txn)
             .await
             .map_err(DbError::Query)?
@@ -1259,20 +1110,21 @@ impl DelegationStore {
             return Err(DelegationDbError::NotFound(target_thread_id.get()));
         }
 
-        let all_work = thread_work::Entity::find()
+        let all_rt = room_thread::Entity::find()
             .all(&txn)
             .await
             .map_err(DbError::Query)?;
+        let bounded_rooms = load_bounded_parents(&txn).await?;
         let all_depends = load_depends_on_edges(&txn).await?;
 
         let order = match mode {
             CancelMode::Single => vec![target_thread_id],
             CancelMode::Cascade => {
-                let parent_edges: Vec<(RoomId, RoomId)> = all_work
+                let parent_edges: Vec<(RoomId, RoomId)> = all_rt
                     .iter()
-                    .filter_map(|tw| {
-                        tw.parent_thread_id
-                            .map(|p| (RoomId::new(p), RoomId::new(tw.room_id)))
+                    .filter_map(|rt| {
+                        parent_bounded_thread_of(rt.room_id, &bounded_rooms)
+                            .map(|p| (p, RoomId::new(rt.room_id)))
                     })
                     .collect();
                 reverse_topological_descendants(target_thread_id, &parent_edges, &all_depends)
@@ -1282,14 +1134,14 @@ impl DelegationStore {
         let mut canceled = Vec::new();
         let mut touched_groups = BTreeSet::new();
         for rid in &order {
-            let Some(tw) = thread_work::Entity::find_by_id(rid.get())
+            let Some(rt) = room_thread::Entity::find_by_id(rid.get())
                 .one(&txn)
                 .await
                 .map_err(DbError::Query)?
             else {
                 continue;
             };
-            let state = tw
+            let state = rt
                 .delegation_state
                 .as_deref()
                 .and_then(DelegationState::parse)
@@ -1297,20 +1149,20 @@ impl DelegationStore {
             if state.is_terminal() {
                 continue;
             }
-            if let Some(ref gid) = tw.fanout_group_id {
+            if let Some(ref gid) = rt.fanout_group_id {
                 touched_groups.insert(gid.clone());
             }
-            let rec = cancel_single_in_txn(&txn, tw, "delegation canceled", now).await?;
+            let rec = cancel_single_in_txn(&txn, rt, now).await?;
             canceled.push(rec);
         }
 
         let mut blocked_dependents = Vec::new();
         if mode == CancelMode::Single && !canceled.is_empty() {
-            let policy = match thread_work::Entity::find_by_id(target_thread_id.get())
+            let policy = match room_thread::Entity::find_by_id(target_thread_id.get())
                 .one(&txn)
                 .await
                 .map_err(DbError::Query)?
-                .and_then(|tw| tw.fanout_group_id)
+                .and_then(|rt| rt.fanout_group_id)
             {
                 Some(gid) => thread_delegation_group::Entity::find_by_id(&gid)
                     .one(&txn)
@@ -1403,20 +1255,20 @@ impl DelegationStore {
         rollup_policy: Option<RollupPolicy>,
         now: Timestamp,
     ) -> Result<(), DbError> {
-        let Some(tw) = thread_work::Entity::find_by_id(room_id.get())
+        let Some(rt) = room_thread::Entity::find_by_id(room_id.get())
             .one(&self.conn)
             .await?
         else {
             return Ok(());
         };
-        let mut active = tw.into_active_model();
+        let mut active = rt.into_active_model();
         if let Some(budget) = budget_allocated_cents {
             active.budget_allocated_cents = Set(Some(to_i64_saturating(budget)));
         }
         if let Some(policy) = rollup_policy {
             active.rollup_policy = Set(policy.as_str().to_owned());
         }
-        active.updated = Set(millis(now));
+        active.updated_at = Set(millis(now));
         active.update(&self.conn).await?;
         Ok(())
     }
@@ -1430,40 +1282,94 @@ impl DelegationStore {
         &self,
         thread_id: RoomId,
     ) -> Result<Option<ThreadDelegationMeta>, DbError> {
-        let Some(tw) = thread_work::Entity::find_by_id(thread_id.get())
+        let Some(rt) = room_thread::Entity::find_by_id(thread_id.get())
             .one(&self.conn)
             .await?
         else {
             return Ok(None);
         };
-        let assignee_agent_id = tw
+        let parent_thread_id = parent_bounded_thread_in_tx(&self.conn, thread_id).await?;
+        let assignee_agent_id = rt
             .assignee_agent_id
             .as_deref()
             .and_then(|s| AgentId::parse(s).ok());
-        let delegated_by_agent_id = tw
+        let delegated_by_agent_id = rt
             .delegated_by_agent_id
             .as_deref()
             .and_then(|s| AgentId::parse(s).ok());
         Ok(Some(ThreadDelegationMeta {
-            thread_id: RoomId::new(tw.room_id),
-            root_thread_id: tw.root_thread_id.map(RoomId::new),
-            parent_thread_id: tw.parent_thread_id.map(RoomId::new),
+            thread_id: RoomId::new(rt.room_id),
+            root_thread_id: rt.root_thread_id.map(RoomId::new),
+            parent_thread_id,
             assignee_agent_id,
             delegated_by_agent_id,
-            delegation_depth: u8::try_from(tw.delegation_depth).unwrap_or(0),
-            delegation_state: tw
+            delegation_depth: u8::try_from(rt.delegation_depth).unwrap_or(0),
+            delegation_state: rt
                 .delegation_state
                 .as_deref()
                 .and_then(DelegationState::parse),
-            fanout_group_id: tw.fanout_group_id,
-            rollup_policy: RollupPolicy::parse(&tw.rollup_policy).unwrap_or_default(),
-            budget_allocated_cents: tw
+            fanout_group_id: rt.fanout_group_id,
+            rollup_policy: RollupPolicy::parse(&rt.rollup_policy).unwrap_or_default(),
+            budget_allocated_cents: rt
                 .budget_allocated_cents
                 .and_then(|v| u64::try_from(v).ok()),
-            budget_spent_cents: u64::try_from(tw.budget_spent_cents).unwrap_or(0),
-            fence_token: u64::try_from(tw.fence_token).unwrap_or(1),
+            budget_spent_cents: u64::try_from(rt.budget_spent_cents).unwrap_or(0),
+            fence_token: u64::try_from(rt.fence_token).unwrap_or(1),
         }))
     }
+}
+
+async fn load_bounded_parents(
+    conn: &impl ConnectionTrait,
+) -> Result<BTreeMap<i64, Option<i64>>, DbError> {
+    let rows = room::Entity::find()
+        .select_only()
+        .columns([room::Column::Id, room::Column::Parent])
+        .filter(
+            Condition::any()
+                .add(room::Column::Kind.eq(ScopeLifetime::Bounded.as_str()))
+                .add(room::Column::Task.is_not_null()),
+        )
+        .into_tuple::<(i64, Option<i64>)>()
+        .all(conn)
+        .await?;
+    Ok(rows.into_iter().collect())
+}
+
+fn parent_bounded_thread_of(
+    room_id: i64,
+    bounded_rooms: &BTreeMap<i64, Option<i64>>,
+) -> Option<RoomId> {
+    bounded_rooms
+        .get(&room_id)
+        .copied()
+        .flatten()
+        .filter(|pid| bounded_rooms.contains_key(pid))
+        .map(RoomId::new)
+}
+
+async fn parent_bounded_thread_in_tx(
+    conn: &impl ConnectionTrait,
+    thread_id: RoomId,
+) -> Result<Option<RoomId>, DbError> {
+    let parent_id: Option<i64> = room::Entity::find_by_id(thread_id.get())
+        .select_only()
+        .column(room::Column::Parent)
+        .into_tuple::<Option<i64>>()
+        .one(conn)
+        .await?
+        .flatten();
+    let Some(pid) = parent_id else {
+        return Ok(None);
+    };
+    let parent_is_bounded = room::Entity::find_by_id(pid)
+        .select_only()
+        .columns([room::Column::Kind, room::Column::Task])
+        .into_tuple::<(String, Option<i64>)>()
+        .one(conn)
+        .await?
+        .is_some_and(|(kind, task)| kind == ScopeLifetime::Bounded.as_str() || task.is_some());
+    Ok(parent_is_bounded.then_some(RoomId::new(pid)))
 }
 
 #[expect(
@@ -1475,14 +1381,14 @@ async fn try_claim_slot_in_txn(
     thread_id: RoomId,
     now: Timestamp,
 ) -> Result<ClaimSlotOutcome, DelegationDbError> {
-    let Some(tw) = thread_work::Entity::find_by_id(thread_id.get())
+    let Some(rt) = room_thread::Entity::find_by_id(thread_id.get())
         .one(txn)
         .await
         .map_err(DbError::Query)?
     else {
         return Err(DelegationDbError::NotFound(thread_id.get()));
     };
-    let state = tw
+    let state = rt
         .delegation_state
         .as_deref()
         .and_then(DelegationState::parse)
@@ -1492,7 +1398,7 @@ async fn try_claim_slot_in_txn(
             reason: "not_queued",
         });
     }
-    let Some(agent_str) = tw.assignee_agent_id.clone() else {
+    let Some(agent_str) = rt.assignee_agent_id.clone() else {
         return Ok(ClaimSlotOutcome::Deferred {
             reason: "no_agent_assignee",
         });
@@ -1509,11 +1415,11 @@ async fn try_claim_slot_in_txn(
     }
 
     // Slot Release Law: ONLY delegation_state = 'running' consumes a slot.
-    let running_count = thread_work::Entity::find()
+    let running_count = room_thread::Entity::find()
         .select_only()
-        .column(thread_work::Column::RoomId)
-        .filter(thread_work::Column::AssigneeAgentId.eq(&agent_str))
-        .filter(thread_work::Column::DelegationState.eq(DelegationState::Running.as_str()))
+        .column(room_thread::Column::RoomId)
+        .filter(room_thread::Column::AssigneeAgentId.eq(&agent_str))
+        .filter(room_thread::Column::DelegationState.eq(DelegationState::Running.as_str()))
         .into_tuple::<i64>()
         .all(txn)
         .await
@@ -1537,8 +1443,8 @@ async fn try_claim_slot_in_txn(
         .await
         .map_err(DbError::Query)?;
     if !deps.is_empty() {
-        let dep_rows = thread_work::Entity::find()
-            .filter(thread_work::Column::RoomId.is_in(deps.clone()))
+        let dep_rows = room_thread::Entity::find()
+            .filter(room_thread::Column::RoomId.is_in(deps.clone()))
             .all(txn)
             .await
             .map_err(DbError::Query)?;
@@ -1555,10 +1461,9 @@ async fn try_claim_slot_in_txn(
 
     check_transition(state, DelegationState::Running)?;
     let ts = millis(now);
-    let mut active = tw.into_active_model();
+    let mut active = rt.into_active_model();
     active.delegation_state = Set(Some(DelegationState::Running.as_str().to_owned()));
-    active.status = Set(Status::Working.as_str().to_owned());
-    active.updated = Set(ts);
+    active.updated_at = Set(ts);
     active.update(txn).await.map_err(DbError::Query)?;
 
     // Phase-2 ack: parent claiming its slot acknowledges any unacked rollup wakes targeting it.
@@ -1585,7 +1490,7 @@ async fn try_claim_slot_in_txn(
     }
 
     let agent_id = AgentId::parse(&agent_str).map_err(|_| DbError::CorruptValue {
-        column: "thread_work.assignee_agent_id",
+        column: "room_threads.assignee_agent_id",
         value: agent_str,
     })?;
     Ok(ClaimSlotOutcome::Claimed {
@@ -1597,127 +1502,18 @@ async fn try_claim_slot_in_txn(
 
 async fn cancel_single_in_txn(
     txn: &DatabaseTransaction,
-    tw: thread_work::Model,
-    reason: &str,
+    rt: room_thread::Model,
     now: Timestamp,
 ) -> Result<RevokedThreadRecord, DbError> {
-    let tid = RoomId::new(tw.room_id);
+    let tid = RoomId::new(rt.room_id);
     let ts = millis(now);
-    let preserved_first_done = tw.first_done_at;
-    let preserved_done_at = tw.done_at;
-    let from_ws = tw
-        .work_status
-        .as_deref()
-        .and_then(WorkStatus::parse)
-        .unwrap_or_else(|| {
-            let legacy = Status::parse(&tw.status).unwrap_or(Status::Todo);
-            WorkStatus::from_legacy_status(legacy, false)
-        });
-    let mut active = tw.into_active_model();
+    let preserved_settled_at = rt.settled_at;
+    let mut active = rt.into_active_model();
     active.delegation_state = Set(Some(DelegationState::Canceled.as_str().to_owned()));
-    active.status = Set(Status::Canceled.as_str().to_owned());
-    active.work_status = Set(Some(WorkStatus::Canceled.as_str().to_owned()));
-    active.first_done_at = Set(preserved_first_done);
-    active.done_at = Set(preserved_done_at.or(Some(ts)));
-    active.last_note = Set(Some(reason.to_owned()));
-    active.updated = Set(ts);
+    active.settled_at = Set(preserved_settled_at.or(Some(ts)));
+    active.updated_at = Set(ts);
     active.update(txn).await?;
-    if from_ws != WorkStatus::Canceled {
-        let _ = Box::pin(crate::work_items::append_event_in_tx(
-            txn,
-            &crate::work_items::NewWorkEvent {
-                thread_id: tid,
-                kind: WorkEventKind::StatusChanged,
-                from_status: Some(from_ws),
-                to_status: Some(WorkStatus::Canceled),
-                actor_kind: ActorKind::System,
-                actor_id: Some("delegation".to_owned()),
-                reason: Some(reason.to_owned()),
-                evidence_id: None,
-                payload_json: "{}".to_owned(),
-                idempotency_key: None,
-                at: now,
-            },
-        ))
-        .await?;
-    }
     revoke_thread_in_txn(txn, tid, now).await
-}
-
-async fn evaluate_completed_child_dod_in_txn(
-    txn: &DatabaseTransaction,
-    thread_id: RoomId,
-) -> Result<DodOutcome, DbError> {
-    let checks_rows = crate::entity::work_item_check::Entity::find()
-        .filter(crate::entity::work_item_check::Column::ThreadId.eq(thread_id.get()))
-        .all(txn)
-        .await?;
-    let ev_rows = crate::entity::work_item_evidence::Entity::find()
-        .filter(crate::entity::work_item_evidence::Column::ThreadId.eq(thread_id.get()))
-        .all(txn)
-        .await?;
-    let trust_map: std::collections::HashMap<i64, opensecond_core::work_item::EvidenceTrustLevel> =
-        ev_rows
-            .iter()
-            .filter_map(|e| {
-                opensecond_core::work_item::EvidenceTrustLevel::parse(&e.trust_level)
-                    .map(|t| (e.id, t))
-            })
-            .collect();
-    let domain_checks: Vec<opensecond_core::work_item::WorkCheck> = checks_rows
-        .into_iter()
-        .filter_map(|c| {
-            Some(opensecond_core::work_item::WorkCheck {
-                id: c.id,
-                kind: opensecond_core::work_item::CheckKind::parse(&c.kind)?,
-                label: c.label,
-                target_ref: c.target_ref,
-                required: c.required,
-                status: opensecond_core::work_item::CheckStatus::parse(&c.status)?,
-                satisfied_by_evidence_id: c.satisfied_by_evidence_id,
-                satisfied_trust_level: c
-                    .satisfied_by_evidence_id
-                    .and_then(|id| trust_map.get(&id).copied()),
-                satisfied_by_actor_kind: c
-                    .satisfied_by_actor_kind
-                    .as_deref()
-                    .and_then(ActorKind::parse),
-                waive_reason: c.waive_reason,
-            })
-        })
-        .collect();
-    let child_rows = thread_work::Entity::find()
-        .filter(thread_work::Column::ParentThreadId.eq(thread_id.get()))
-        .filter(thread_work::Column::Kind.is_null())
-        .all(txn)
-        .await?;
-    let domain_children: Vec<opensecond_core::work_item::ChildWorkItem> = child_rows
-        .into_iter()
-        .map(|c| {
-            let stage = c
-                .work_status
-                .as_deref()
-                .and_then(WorkStatus::parse)
-                .unwrap_or_else(|| {
-                    let legacy = Status::parse(&c.status).unwrap_or(Status::Todo);
-                    WorkStatus::from_legacy_status(legacy, false)
-                });
-            opensecond_core::work_item::ChildWorkItem {
-                thread_id: c.room_id,
-                key: format!("{}{}", opensecond_core::task::wire::KEY_PREFIX, c.task_id),
-                title: String::new(),
-                stage,
-                required: c.child_required,
-                depends_on_child_ids: Vec::new(),
-            }
-        })
-        .collect();
-    Ok(evaluate_dod(
-        &domain_checks,
-        &domain_children,
-        &WorkActor::system(),
-        false,
-    ))
 }
 
 async fn revoke_thread_in_txn(
@@ -1725,25 +1521,25 @@ async fn revoke_thread_in_txn(
     thread_id: RoomId,
     now: Timestamp,
 ) -> Result<RevokedThreadRecord, DbError> {
-    let tw = thread_work::Entity::find_by_id(thread_id.get())
+    let rt = room_thread::Entity::find_by_id(thread_id.get())
         .one(txn)
         .await?
         .ok_or_else(|| DbError::CorruptValue {
-            column: "thread_work.room_id",
+            column: "room_threads.room_id",
             value: thread_id.get().to_string(),
         })?;
-    let old_fence = u64::try_from(tw.fence_token).unwrap_or(1);
-    let new_fence_i64 = tw.fence_token.saturating_add(1);
+    let old_fence = u64::try_from(rt.fence_token).unwrap_or(1);
+    let new_fence_i64 = rt.fence_token.saturating_add(1);
     let new_fence = u64::try_from(new_fence_i64).unwrap_or(old_fence.saturating_add(1));
-    let assignee_agent_id = tw
+    let assignee_agent_id = rt
         .assignee_agent_id
         .as_deref()
         .and_then(|s| AgentId::parse(s).ok());
     let ts = millis(now);
 
-    let mut active = tw.into_active_model();
+    let mut active = rt.into_active_model();
     active.fence_token = Set(new_fence_i64);
-    active.updated = Set(ts);
+    active.updated_at = Set(ts);
     active.update(txn).await?;
 
     let withdrawn = approval_request::Entity::update_many()
@@ -1785,13 +1581,13 @@ async fn propagate_dependency_failure_in_txn(
     let ts = millis(now);
 
     for dep_id in dependents {
-        let Some(dep_tw) = thread_work::Entity::find_by_id(dep_id.get())
+        let Some(dep_rt) = room_thread::Entity::find_by_id(dep_id.get())
             .one(txn)
             .await?
         else {
             continue;
         };
-        let state = dep_tw
+        let state = dep_rt
             .delegation_state
             .as_deref()
             .and_then(DelegationState::parse)
@@ -1801,15 +1597,13 @@ async fn propagate_dependency_failure_in_txn(
         }
         match policy {
             DependencyFailurePolicy::CancelDependents => {
-                let rec =
-                    cancel_single_in_txn(txn, dep_tw, "upstream_dependency_failed", now).await?;
+                let rec = cancel_single_in_txn(txn, dep_rt, now).await?;
                 canceled.push(rec);
             }
             DependencyFailurePolicy::BlockDependents => {
-                let mut active = dep_tw.into_active_model();
+                let mut active = dep_rt.into_active_model();
                 active.delegation_state = Set(Some(DelegationState::Blocked.as_str().to_owned()));
-                active.last_note = Set(Some("upstream_dependency_failed".to_owned()));
-                active.updated = Set(ts);
+                active.updated_at = Set(ts);
                 active.update(txn).await?;
                 blocked.push(dep_id);
             }
@@ -1825,21 +1619,21 @@ async fn maybe_notify_child_terminal_in_txn(
     now: Timestamp,
 ) -> Result<Option<ClaimedRollupWake>, DbError> {
     let ts = millis(now);
-    let cas = thread_work::Entity::update_many()
-        .col_expr(thread_work::Column::ChildRollupNotifiedAt, Expr::value(ts))
-        .filter(thread_work::Column::RoomId.eq(child_id.get()))
-        .filter(thread_work::Column::ChildRollupNotifiedAt.is_null())
+    let cas = room_thread::Entity::update_many()
+        .col_expr(room_thread::Column::ChildRollupNotifiedAt, Expr::value(ts))
+        .filter(room_thread::Column::RoomId.eq(child_id.get()))
+        .filter(room_thread::Column::ChildRollupNotifiedAt.is_null())
         .exec(txn)
         .await?;
     if cas.rows_affected != 1 {
         return Ok(None);
     }
     let child_room = room::Entity::find_by_id(child_id.get()).one(txn).await?;
-    let child_tw = thread_work::Entity::find_by_id(child_id.get())
+    let child_rt = room_thread::Entity::find_by_id(child_id.get())
         .one(txn)
         .await?;
     let title = child_room.as_ref().map_or("child", |r| r.name.as_str());
-    let state = child_tw
+    let state = child_rt
         .as_ref()
         .and_then(|t| t.delegation_state.as_deref())
         .unwrap_or("completed");
@@ -1985,16 +1779,16 @@ async fn ensure_parent_queued_if_waiting(
     parent_id: RoomId,
     now: Timestamp,
 ) -> Result<(), DbError> {
-    let Some(parent_tw) = thread_work::Entity::find_by_id(parent_id.get())
+    let Some(parent_rt) = room_thread::Entity::find_by_id(parent_id.get())
         .one(txn)
         .await?
     else {
         return Ok(());
     };
-    if parent_tw.delegation_state.as_deref() == Some(DelegationState::WaitingChildren.as_str()) {
-        let mut active = parent_tw.into_active_model();
+    if parent_rt.delegation_state.as_deref() == Some(DelegationState::WaitingChildren.as_str()) {
+        let mut active = parent_rt.into_active_model();
         active.delegation_state = Set(Some(DelegationState::Queued.as_str().to_owned()));
-        active.updated = Set(millis(now));
+        active.updated_at = Set(millis(now));
         active.update(txn).await?;
     }
     Ok(())
@@ -2024,9 +1818,9 @@ async fn load_group_children(
     conn: &impl ConnectionTrait,
     group_id: &str,
 ) -> Result<Vec<StoredGroupChild>, DbError> {
-    let rows = thread_work::Entity::find()
-        .filter(thread_work::Column::FanoutGroupId.eq(group_id))
-        .order_by_asc(thread_work::Column::RoomId)
+    let rows = room_thread::Entity::find()
+        .filter(room_thread::Column::FanoutGroupId.eq(group_id))
+        .order_by_asc(room_thread::Column::RoomId)
         .all(conn)
         .await?;
     let room_ids: Vec<i64> = rows.iter().map(|r| r.room_id).collect();
@@ -2043,24 +1837,24 @@ async fn load_group_children(
     };
     Ok(rows
         .into_iter()
-        .map(|tw| StoredGroupChild {
-            thread_id: RoomId::new(tw.room_id),
-            title: rooms.get(&tw.room_id).cloned().unwrap_or_default(),
-            assignee_agent_id: tw
+        .map(|rt| StoredGroupChild {
+            thread_id: RoomId::new(rt.room_id),
+            title: rooms.get(&rt.room_id).cloned().unwrap_or_default(),
+            assignee_agent_id: rt
                 .assignee_agent_id
                 .as_deref()
                 .and_then(|s| AgentId::parse(s).ok()),
-            state: tw
+            state: rt
                 .delegation_state
                 .as_deref()
                 .and_then(DelegationState::parse)
                 .unwrap_or(DelegationState::Queued),
-            depth: u8::try_from(tw.delegation_depth).unwrap_or(0),
-            fence_token: u64::try_from(tw.fence_token).unwrap_or(1),
-            budget_allocated_cents: tw
+            depth: u8::try_from(rt.delegation_depth).unwrap_or(0),
+            fence_token: u64::try_from(rt.fence_token).unwrap_or(1),
+            budget_allocated_cents: rt
                 .budget_allocated_cents
                 .and_then(|v| u64::try_from(v).ok()),
-            budget_spent_cents: u64::try_from(tw.budget_spent_cents).unwrap_or(0),
+            budget_spent_cents: u64::try_from(rt.budget_spent_cents).unwrap_or(0),
         })
         .collect())
 }
@@ -2119,16 +1913,19 @@ async fn upsert_scope_agent(
     Ok(())
 }
 
-fn build_graph_nodes(rows: &[thread_work::Model]) -> Vec<DelegationGraphNode> {
+fn build_graph_nodes(
+    rows: &[room_thread::Model],
+    bounded_rooms: &BTreeMap<i64, Option<i64>>,
+) -> Vec<DelegationGraphNode> {
     rows.iter()
-        .map(|tw| DelegationGraphNode {
-            thread_id: RoomId::new(tw.room_id),
-            parent_thread_id: tw.parent_thread_id.map(RoomId::new),
-            assignee_agent_id: tw
+        .map(|rt| DelegationGraphNode {
+            thread_id: RoomId::new(rt.room_id),
+            parent_thread_id: parent_bounded_thread_of(rt.room_id, bounded_rooms),
+            assignee_agent_id: rt
                 .assignee_agent_id
                 .as_deref()
                 .and_then(|s| AgentId::parse(s).ok()),
-            state: tw
+            state: rt
                 .delegation_state
                 .as_deref()
                 .and_then(DelegationState::parse)
@@ -2137,11 +1934,11 @@ fn build_graph_nodes(rows: &[thread_work::Model]) -> Vec<DelegationGraphNode> {
         .collect()
 }
 
-fn is_row_active(tw: &thread_work::Model) -> bool {
-    if matches!(tw.status.as_str(), "done" | "canceled") {
+fn is_row_active(rt: &room_thread::Model) -> bool {
+    if rt.settled_at.is_some() {
         return false;
     }
-    match tw
+    match rt
         .delegation_state
         .as_deref()
         .and_then(DelegationState::parse)

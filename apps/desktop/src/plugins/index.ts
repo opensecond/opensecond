@@ -1,5 +1,26 @@
 export { PluginErrorBoundary, type PluginErrorBoundaryProps } from "./PluginErrorBoundary.tsx";
+export { PluginRouteView, type PluginRouteComponentProps, type PluginRouteViewProps } from "./PluginRouteView.tsx";
 export { PluginSlot, type PluginSlotProps } from "./PluginSlot.tsx";
+export {
+  DecoratedAvatarHost,
+  RoomOverrideHeaderToggle,
+  avatarDecoratorToneClass,
+  resetRoomViewOverrideModesForTests,
+  resolveAvatarDecoratorBadge,
+  safeContributionCall,
+  safeContributionMatch,
+  setRoomViewOverrideMode,
+  useAvatarDecorators,
+  useMessageDecorators,
+  useRoomViewOverride,
+  useRoomViewOverrideMode,
+  type DesktopAvatarDecoratorContext,
+  type DesktopAvatarDecoratorEntry,
+  type DesktopMessageDecoratorContext,
+  type DesktopMessageDecoratorEntry,
+  type DesktopRoomViewOverrideContext,
+  type DesktopRoomViewOverrideEntry,
+} from "./contributionSockets.tsx";
 export {
   DESKTOP_PERF_TOKEN,
   DESKTOP_STORE_TOKEN,

@@ -1,23 +1,20 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { AppState } from "react-native";
+import { syncMobileServerPlugins } from "@/plugins/kernel";
 import {
   ApiError,
   LIVE_DELIVERY_BUFFERED,
   failureKindOf,
   followRoomLive,
+  isMissingRoute,
   isUnsupportedThreadRoute,
   type LiveDeliveryMode,
   type AcpRegistryQuery,
+  type Agent,
   type AgentBrainView,
-  type AgentBrainWrite,
-  type AgentChange,
   type AgentDmRequest,
-  type AgentSupervisionActionRequest,
-  type AgentSupervisionChange,
   type ApprovalsQuery,
-  type Approver,
-  type ApproverChange,
   type AssignThreadRequest,
   type BuiltinAiUpdate,
   type CancelDelegationRequest,
@@ -25,13 +22,11 @@ import {
   type CloudVmSleepRequest,
   type CloudVmWakeRequest,
   type FailoverHistoryQuery,
-  type FocusConfigUpdate,
-  type NewAgentRequest,
   type PinMessageReply,
   type PinnedMessage,
-  type PoliciesRequest,
   type PickerChange,
   type PoolsPage,
+  type PickerPage,
   type PoolWrite,
   type ProviderCreate,
   type ProviderInstance,
@@ -48,19 +43,14 @@ import {
   type RoomRow,
   type RoomTargetChange,
   type OpenSecondState,
-  type NewTaskView,
   type SettingsChange,
-  type TaskQueryRequest,
-  type TasksQuery,
-  type TaskViewPatch,
   type ThreadDetail,
   type ThreadListQuery,
   type TaskPage,
-  type TrustedRequestersPage,
 } from "@/api";
 import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
 import { threadDetailToTaskPage } from "@/features/chat/threadSecondScreen";
-import { isOlderServer } from "@/features/diary/store";
+import { isOlderServer } from "@opensecond/ext-diary/store";
 import { renameEmber, type RenameOutcome } from "@/features/ember/name";
 import { buildBrainWriteForSelection, composePickerPage, roomAgentId } from "@/features/ember/picker";
 import { applyOptimistic, replaceInstance, rollback } from "@/features/providers/list";
@@ -90,6 +80,7 @@ import { isRoomChatStale, shouldRefreshRoomOnOpen, staleRoomIdsFromState, type R
 import { coalesced, effectiveStatePollMs } from "./statePolling";
 import { applyRoomNotificationsToState } from "./roomNotifications";
 import { METADATA_GC_TIME_MS, METADATA_STALE_TIME_MS } from "./metadataCache";
+import { notifyBackgroundRoomAnswers } from "./answerPeek";
 import { spaceKeys } from "./spaces";
 
 /** Patches a committed SSE `chat_message` into cached `/api/state` snapshots so we skip full state refetches. */
@@ -152,7 +143,24 @@ export async function fetchOpenSecondState(room: number, signal?: AbortSignal): 
   try {
     const from = serverKey();
     const raw = await api.state.get({ room, looking: AppState.currentState === "active", signal });
-    const state = reconcilePolledState(liveStore.getState(), room, raw);
+    const reconciled = reconcilePolledState(liveStore.getState(), room, raw);
+    // Preserve bounded/task thread rooms delivered via /api/sync or POST /api/threads because
+    // GET /api/state intentionally excludes task/bounded rooms from state.rooms.
+    const state = (() => {
+      if (!reconciled.rooms) return reconciled;
+      const incomingIds = new Set(reconciled.rooms.map((r) => r.id));
+      const cachedRooms = [
+        ...(syncEngine?.aroundState?.()?.rooms ?? []),
+        ...(queryClient.getQueryData<OpenSecondState>(queryKeys.state(room))?.rooms ?? []),
+      ];
+      const preserved = new Map<number, (typeof reconciled.rooms)[number]>();
+      for (const r of cachedRooms) {
+        if ((r.kind === "bounded" || r.task != null) && !incomingIds.has(r.id) && !preserved.has(r.id)) {
+          preserved.set(r.id, r);
+        }
+      }
+      return preserved.size > 0 ? { ...reconciled, rooms: [...reconciled.rooms, ...preserved.values()] } : reconciled;
+    })();
     // Superseded by a newer request for this room: never roll back timestamps, snapshot, or chat state.
     if (signal?.aborted || stateRequestSeq.get(room) !== seq) {
       return state;
@@ -168,6 +176,7 @@ export async function fetchOpenSecondState(room: number, signal?: AbortSignal): 
     chatStore.getState().syncPinned(room, new Set((state.pinned ?? []).map((entry) => entry.id)));
     themeStore.getState().noteState(state.theme);
     roomNotificationsStore.getState().hydrateFromState(state);
+    notifyBackgroundRoomAnswers(state.rooms);
     inBackground(syncRoomNotificationChannelsFromState(state), "queries: syncAndroidChannels");
     const chats = chatStore.getState().chats;
     const knownChats: Record<number, readonly ChatMsg[] | undefined> = { ...chats };
@@ -324,29 +333,10 @@ export function usePrioritizeVisibleRooms(roomIds: readonly number[], enabled = 
   }, [key, mirrorServerId]);
 }
 
-/** Fetches a task page via canonical `GET /api/threads/task:{id}`, falling back to `GET /api/tasks/{id}` on older servers. */
-export async function fetchTaskPage(
-  id: number,
-  signal?: AbortSignal,
-  client: Pick<typeof api, "threads" | "tasks"> = api,
-): Promise<TaskPage> {
-  try {
-    const detail = await client.threads.get(`task:${id}`, signal);
-    return threadDetailToTaskPage(detail);
-  } catch (err) {
-    if (!isUnsupportedThreadRoute(err)) throw err;
-    return client.tasks.get(id, signal);
-  }
-}
-
-/** One task's page; skipped while `id` is nullish, and a live one asks again every 4 s. */
-export function useTask(id: number | null | undefined, live = false) {
-  return useQuery({
-    queryKey: queryKeys.task(id ?? -1),
-    enabled: id != null,
-    queryFn: ({ signal }) => fetchTaskPage(id!, signal),
-    refetchInterval: live && id != null ? 4_000 : false,
-  });
+/** Fetches a task page via canonical `GET /api/threads/task:{id}`. */
+export async function fetchTaskPage(id: number, signal?: AbortSignal, client: Pick<typeof api, "threads"> = api): Promise<TaskPage> {
+  const detail = await client.threads.get(`task:${id}`, signal);
+  return threadDetailToTaskPage(detail);
 }
 
 export interface ThreadQueryResult {
@@ -373,12 +363,12 @@ export function useThreads(query: ThreadListQuery = {}, enabled = true) {
   });
 }
 
-/** Fetches a canonical unified Thread via `GET /api/threads/{roomId|task:<taskId>}`, falling back to `GET /api/tasks/{taskId}` on older servers. */
+/** Fetches a canonical unified Thread via `GET /api/threads/{roomId|task:<taskId>}`. */
 export async function fetchThreadDetail(
   roomId: number | null | undefined,
   taskId: number | null | undefined,
   signal?: AbortSignal,
-  client: Pick<typeof api, "threads" | "tasks"> = api,
+  client: Pick<typeof api, "threads"> = api,
 ): Promise<ThreadQueryResult> {
   const ref = roomId ?? (taskId != null ? `task:${taskId}` : null);
   if (ref != null) {
@@ -386,12 +376,9 @@ export async function fetchThreadDetail(
       const detail = await client.threads.get(ref, signal);
       return { detail, taskPage: threadDetailToTaskPage(detail) };
     } catch (err) {
-      if (!isUnsupportedThreadRoute(err) || taskId == null) throw err;
+      if (!isUnsupportedThreadRoute(err)) throw err;
+      return { detail: null, taskPage: undefined };
     }
-  }
-  if (taskId != null) {
-    const taskPage = await client.tasks.get(taskId, signal);
-    return { detail: null, taskPage };
   }
   return { detail: null, taskPage: undefined };
 }
@@ -474,7 +461,10 @@ export function useCancelDelegation(parentRoomId?: number | null) {
 export function useOpenAgentDm() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, request }: { id: string; request?: AgentDmRequest }) => api.agents.openDm(id, request),
+    mutationFn: async ({ id, request }: { id: string; request?: AgentDmRequest }) => {
+      const { openAgentDmViaPlugin } = await import("@/plugins/agents/runtime");
+      return openAgentDmViaPlugin(id, request);
+    },
     onSettled: async (_data, _err, vars) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.agents }),
@@ -486,62 +476,14 @@ export function useOpenAgentDm() {
   });
 }
 
-/** Tasks from the server's whole list; `enabled` false asks nothing yet (a search not typed, a fold not opened). */
-export function useTasks(query: TasksQuery, enabled = true) {
-  return useQuery({ queryKey: queryKeys.tasks(query), queryFn: () => api.tasks.list(query), enabled });
-}
-
-/**
- * The tasks a filter keeps, sorted, with each value's count (POST /api/tasks/query); asked again every 10 s while
- * `enabled`, the last answer kept on screen while a changed filter is asked. A 404 (an older server) isn't asked again.
- */
-export function useTaskQuery(request: TaskQueryRequest, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.taskQuery(request),
-    queryFn: ({ signal }) => api.taskViews.query(request, signal),
-    enabled,
-    placeholderData: keepPreviousData,
-    refetchInterval: (q) => (enabled && !notThere(q.state.error) ? 10_000 : false),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/**
- * Typed words read as a filter to offer (POST /api/tasks/parse): `quick` reads known words at once, the other asks the
- * assistant's model, which can take ten seconds. Nothing is asked for empty words; an answer is kept for the same words.
- */
-export function useTaskParse(text: string, quick: boolean) {
-  return useQuery({
-    queryKey: queryKeys.taskParse(text, quick),
-    queryFn: ({ signal }) => api.taskViews.parse(text, quick, signal),
-    enabled: text.trim() !== "",
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
-}
-
-/** Saves, changes or drops a saved view; then the states (which carry the views and their counts) are fetched again. */
-export function useTaskViewChange() {
-  const client = useQueryClient();
-  const settle = () => client.invalidateQueries({ queryKey: queryKeys.allStates });
-  return {
-    save: useMutation({ mutationFn: (view: NewTaskView) => api.taskViews.save(view), onSettled: settle }),
-    change: useMutation({
-      mutationFn: ({ id, patch }: { id: string; patch: TaskViewPatch }) => api.taskViews.change(id, patch),
-      onSettled: settle,
-    }),
-    drop: useMutation({ mutationFn: (id: string) => api.taskViews.drop(id), onSettled: settle }),
-  };
-}
-
 export const useHasServer = () => useSession((s) => s.status !== "starting" && s.serverUrl !== null);
 
-export function useFacts() {
+export function useFacts(enabled = true) {
   const hasServer = useHasServer();
   return useQuery({
     queryKey: queryKeys.facts,
     queryFn: () => api.settings.facts(),
-    enabled: hasServer,
+    enabled: hasServer && enabled,
     staleTime: METADATA_STALE_TIME_MS,
     gcTime: METADATA_GC_TIME_MS,
   });
@@ -568,24 +510,36 @@ export function useSwitches() {
   return useQuery({ queryKey: queryKeys.switches, queryFn: () => api.settings.switches(), enabled: hasServer });
 }
 
+/** Registered microkernel extensions (`GET /api/plugins`); syncs server enablement onto `mobileKernel`. */
+export function usePlugins() {
+  const hasServer = useHasServer();
+  return useQuery({
+    queryKey: queryKeys.plugins,
+    queryFn: async ({ signal }) => {
+      const page = await api.plugins.list(signal);
+      syncMobileServerPlugins(page.plugins ?? []);
+      return page;
+    },
+    enabled: hasServer,
+  });
+}
+
+/** Enables or disables a built-in official extension live (`PATCH /api/plugins/builtin/{id}`). */
+export function useSetBuiltinPluginEnabled() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.plugins.setBuiltinEnabled(id, { enabled }),
+    onSuccess: (res) => {
+      client.setQueryData(queryKeys.plugins, { plugins: res.plugins ?? [] });
+      syncMobileServerPlugins(res.plugins ?? []);
+      client.invalidateQueries({ queryKey: queryKeys.allStates }).catch(() => undefined);
+    },
+  });
+}
+
 /** The model provider saved for the agent; `enabled` false asks nothing (not signed in). */
 export function useAgentProvider(enabled = true) {
   return useQuery({ queryKey: queryKeys.agentProvider, queryFn: ({ signal }) => api.agentProvider.provider(signal), enabled });
-}
-
-/** Whether Focus is on, and how it stands (`GET /api/plugins/focus/config`). */
-export function useFocusConfig(enabled = true) {
-  return useQuery({ queryKey: queryKeys.focusConfig, queryFn: ({ signal }) => api.focus.config(signal), enabled });
-}
-
-/** Turns Focus on or off; the answer is how it stands after. */
-export function useSetFocusConfig() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (update: FocusConfigUpdate) => api.focus.setConfig(update),
-    onSuccess: (config) => client.setQueryData(queryKeys.focusConfig, config),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.focusConfig }),
-  });
 }
 
 /** How the built-in services run (`GET /api/settings/builtin-ai`). */
@@ -593,17 +547,13 @@ export function useBuiltinAi(enabled = true) {
   return useQuery({ queryKey: queryKeys.builtinAi, queryFn: ({ signal }) => api.settings.builtinAi(signal), enabled });
 }
 
-/** Saves how the built-in services run; Focus's status follows it, so it is read again too. */
+/** Saves how the built-in services run. */
 export function useSetBuiltinAi() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (update: BuiltinAiUpdate) => api.settings.setBuiltinAi(update),
     onSuccess: (view) => client.setQueryData(queryKeys.builtinAi, view),
-    onSettled: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.builtinAi }),
-        client.invalidateQueries({ queryKey: queryKeys.focusConfig }),
-      ]),
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.builtinAi }),
   });
 }
 
@@ -815,16 +765,49 @@ export function useComputePolicies(enabled = true) {
   });
 }
 
-/** Composes `room`'s model picker view from canonical providers, preferences, pools, brain, and policies endpoints. */
+function isUnsupportedRoomPickerRoute(error: unknown): boolean {
+  return isUnsupportedThreadRoute(error);
+}
+
+/** Composes `room`'s model picker view. Non-Main rooms read `GET /api/rooms/{id}/picker`, falling back to agent brain on 404/405/501. */
 export function usePicker(room: number, enabled = true) {
+  const hasServer = useHasServer();
+  const isNonMainRoom = room > 1;
+  const roomPicker = useQuery<PickerPage | null>({
+    queryKey: queryKeys.roomPicker(room),
+    enabled: enabled && hasServer && isNonMainRoom,
+    staleTime: 15_000,
+    retry: (failures, error) => !isUnsupportedRoomPickerRoute(error) && failures < 2,
+    queryFn: async ({ signal }): Promise<PickerPage | null> => {
+      try {
+        return await api.http.get<PickerPage>(`/api/rooms/${room}/picker`, undefined, { signal });
+      } catch (err) {
+        if (isUnsupportedRoomPickerRoute(err)) return null;
+        throw err;
+      }
+    },
+  });
+  const needsFallback = !isNonMainRoom || roomPicker.data === null || roomPicker.isError;
   const state = useOpenSecondState();
   const agentId = roomAgentId(state.data, room);
-  const providers = useProviders(enabled);
-  const preferences = useProviderPreferences(enabled);
-  const pools = usePools(enabled);
-  const brain = useAgentBrain(agentId, enabled);
-  const policies = useComputePolicies(enabled);
-  const data = useMemo(
+  const providers = useProviders(enabled && needsFallback);
+  const preferences = useProviderPreferences(enabled && needsFallback);
+  const pools = usePools(enabled && needsFallback);
+  const brain = useQuery({
+    queryKey: queryKeys.agentBrain(agentId),
+    queryFn: async ({ signal }): Promise<AgentBrainView | null> => {
+      try {
+        return await api.http.get<AgentBrainView>(`/api/agents/${encodeURIComponent(agentId)}/brain`, undefined, { signal });
+      } catch (err) {
+        if (isMissingRoute(err)) return null;
+        throw err;
+      }
+    },
+    enabled: enabled && needsFallback && Boolean(agentId),
+    retry: (failures, error) => !notThere(error) && failures < 2,
+  });
+  const policies = useComputePolicies(enabled && needsFallback);
+  const fallbackData = useMemo(
     () =>
       composePickerPage({
         providers: providers.data,
@@ -835,10 +818,32 @@ export function usePicker(room: number, enabled = true) {
       }),
     [providers.data, preferences.data, pools.data, brain.data, policies.data],
   );
-  const refetch = () => Promise.all([providers.refetch(), preferences.refetch(), pools.refetch(), brain.refetch(), policies.refetch()]);
+  const refetch = () =>
+    Promise.all([
+      ...(isNonMainRoom ? [roomPicker.refetch()] : []),
+      ...(needsFallback ? [providers.refetch(), preferences.refetch(), pools.refetch(), brain.refetch(), policies.refetch()] : []),
+    ]);
+  if (isNonMainRoom && roomPicker.data) {
+    return {
+      data: roomPicker.data,
+      isPending: false as const,
+      isError: false as const,
+      error: null,
+      refetch,
+    };
+  }
+  if (isNonMainRoom && roomPicker.isPending) {
+    return {
+      data: undefined,
+      isPending: true as const,
+      isError: false as const,
+      error: null,
+      refetch,
+    };
+  }
   if (providers.isError) {
     return {
-      data,
+      data: fallbackData,
       isPending: false as const,
       isError: true as const,
       error: providers.error,
@@ -846,7 +851,7 @@ export function usePicker(room: number, enabled = true) {
     };
   }
   return {
-    data,
+    data: fallbackData,
     isPending: providers.isPending,
     isError: false as const,
     error: null,
@@ -859,16 +864,27 @@ function syncedPrefsUpdate(change: Pick<PickerChange, "favorites" | "modelOrder"
 }
 
 /**
- * Picks a model, an option or a mode via `PUT /api/agents/{id}/brain`, updates synced favourites/order/hidden models
- * via `PUT /api/providers/preferences`, or resets the room session via `POST /api/rooms/{id}/session/reset`.
+ * Picks a model, an option or a mode. Non-Main rooms write `PUT /api/rooms/{id}/picker` (falling back to
+ * `PUT /api/agents/{id}/brain` on 404/405/501) so per-thread overrides persist in `room_compute_overrides`.
  */
 export function useChangePicker(room: number) {
   const client = useQueryClient();
   const state = useOpenSecondState();
   const agentId = roomAgentId(state.data, room);
   const brainKey = queryKeys.agentBrain(agentId);
+  const roomPickerKey = queryKeys.roomPicker(room);
+  const isNonMainRoom = room > 1;
   return useMutation({
     mutationFn: async (change: PickerChange): Promise<void> => {
+      if (isNonMainRoom) {
+        try {
+          const saved = await api.http.put<PickerPage>(`/api/rooms/${room}/picker`, change);
+          client.setQueryData(roomPickerKey, saved);
+          return;
+        } catch (err) {
+          if (!isUnsupportedRoomPickerRoute(err)) throw err;
+        }
+      }
       if (syncedPrefsUpdate(change)) {
         const cached = client.getQueryData<ProviderPreferences>(queryKeys.providerPreferences);
         const base = cached ?? (await api.providers.preferences());
@@ -884,8 +900,8 @@ export function useChangePicker(room: number) {
       if (change.selection) {
         const providers = client.getQueryData<ProvidersPage>(queryKeys.providers);
         const brain = client.getQueryData<AgentBrainView | null>(brainKey);
-        const savedBrain = await api.agents.setBrain(
-          agentId,
+        const savedBrain = await api.http.put<AgentBrainView>(
+          `/api/agents/${encodeURIComponent(agentId)}/brain`,
           buildBrainWriteForSelection({ selection: change.selection, providers, brain }),
         );
         client.setQueryData(brainKey, savedBrain);
@@ -897,13 +913,28 @@ export function useChangePicker(room: number) {
     onMutate: async (change) => {
       const touchesPrefs = syncedPrefsUpdate(change);
       const cancels: Promise<unknown>[] = [];
+      if (isNonMainRoom) cancels.push(client.cancelQueries({ queryKey: roomPickerKey }));
       if (touchesPrefs) cancels.push(client.cancelQueries({ queryKey: queryKeys.providerPreferences }));
       if (change.selection) cancels.push(client.cancelQueries({ queryKey: brainKey }));
       if (cancels.length > 0) await Promise.all(cancels);
 
+      const previousRoomPicker = isNonMainRoom ? client.getQueryData<PickerPage | null>(roomPickerKey) : undefined;
       const previousPrefs = touchesPrefs ? client.getQueryData<ProviderPreferences>(queryKeys.providerPreferences) : undefined;
       const previousBrain = change.selection ? client.getQueryData<AgentBrainView | null>(brainKey) : undefined;
 
+      if (isNonMainRoom && previousRoomPicker) {
+        client.setQueryData<PickerPage | null>(roomPickerKey, (prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(change.selection ? { selection: change.selection } : {}),
+                ...(change.favorites != null ? { favorites: change.favorites } : {}),
+                ...(change.modelOrder != null ? { modelOrder: change.modelOrder } : {}),
+                ...(change.hiddenModels != null ? { hiddenModels: change.hiddenModels } : {}),
+              }
+            : prev,
+        );
+      }
       if (touchesPrefs) {
         client.setQueryData<ProviderPreferences>(queryKeys.providerPreferences, (prev) =>
           prev
@@ -916,7 +947,7 @@ export function useChangePicker(room: number) {
             : prev,
         );
       }
-      if (change.selection) {
+      if (!isNonMainRoom && change.selection) {
         const providers = client.getQueryData<ProvidersPage>(queryKeys.providers);
         const write = buildBrainWriteForSelection({ selection: change.selection, providers, brain: previousBrain });
         client.setQueryData<AgentBrainView | null>(brainKey, (prev) =>
@@ -936,21 +967,25 @@ export function useChangePicker(room: number) {
               },
         );
       }
-      return { previousPrefs, previousBrain, touchesPrefs, touchedSelection: Boolean(change.selection) };
+      return { previousRoomPicker, previousPrefs, previousBrain, touchesPrefs, touchedSelection: Boolean(change.selection) };
     },
     onError: (_error, _change, context) => {
       if (!context) return;
+      if (isNonMainRoom && context.previousRoomPicker !== undefined) {
+        client.setQueryData(roomPickerKey, context.previousRoomPicker);
+      }
       if (context.touchesPrefs && context.previousPrefs !== undefined) {
         client.setQueryData(queryKeys.providerPreferences, context.previousPrefs);
       }
-      if (context.touchedSelection && context.previousBrain !== undefined) {
+      if (!isNonMainRoom && context.touchedSelection && context.previousBrain !== undefined) {
         client.setQueryData(brainKey, context.previousBrain);
       }
     },
     onSettled: (_data, _error, change) => {
       const tasks: Promise<unknown>[] = [client.invalidateQueries({ queryKey: queryKeys.allStates })];
+      if (isNonMainRoom) tasks.push(client.invalidateQueries({ queryKey: roomPickerKey }));
       if (syncedPrefsUpdate(change)) tasks.push(client.invalidateQueries({ queryKey: queryKeys.providerPreferences }));
-      if (change.selection) tasks.push(client.invalidateQueries({ queryKey: brainKey }));
+      if (!isNonMainRoom && change.selection) tasks.push(client.invalidateQueries({ queryKey: brainKey }));
       if (change.startAfresh) tasks.push(client.invalidateQueries({ queryKey: queryKeys.allFailoverHistory }));
       return Promise.all(tasks);
     },
@@ -1427,13 +1462,14 @@ export function useApproval(id: number) {
   });
 }
 
-/** Every agent with its settings (GET /api/agents): a payment's currency is its agent's. Asked again after a minute. */
+/** Every agent with its settings (GET /api/agents) via `@opensecond/ext-agents/api` when enabled. */
 export function useAgents(enabled = true) {
-  return useQuery({
+  return useQuery<Agent[]>({
     queryKey: queryKeys.agents,
-    initialData: () => syncEngine?.seedAgents?.() as unknown as Awaited<ReturnType<typeof api.agents.list>> | undefined,
+    initialData: () => syncEngine?.seedAgents?.() as unknown as Agent[] | undefined,
     queryFn: async ({ signal }) => {
-      const agents = await api.agents.list(signal);
+      const { listAgentsViaPlugin } = await import("@/plugins/agents/runtime");
+      const agents = await listAgentsViaPlugin(signal);
       const sid = syncEngine?.getActiveServerId?.();
       if (sid) syncEngine.ingestAgents(sid, agents);
       return agents;
@@ -1442,203 +1478,6 @@ export function useAgents(enabled = true) {
     gcTime: METADATA_GC_TIME_MS,
     enabled,
     retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** One configured agent with its channels, tools, accounts and policies (GET /api/agents/{id}). */
-export function useAgent(id: string) {
-  return useQuery({
-    queryKey: queryKeys.agent(id),
-    queryFn: ({ signal }) => api.agents.get(id, signal),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** An agent's two-role model configuration (GET /api/agents/{id}/brain); null on older servers. */
-export function useAgentBrain(id: string, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.agentBrain(id),
-    queryFn: ({ signal }) => api.agents.brain(id, signal),
-    enabled: enabled && Boolean(id),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** Updates an agent's two-role model configuration (PUT /api/agents/{id}/brain). */
-export function useUpdateAgentBrain(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (body: AgentBrainWrite) => api.agents.setBrain(id, body),
-    onSuccess: (saved) => {
-      client.setQueryData(queryKeys.agentBrain(id), saved);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agentBrain(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Creates a configured agent (POST /api/agents). */
-export function useCreateAgent() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: NewAgentRequest) => api.agents.create(request),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.agent(page.agent.id), page);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Deletes a configured agent (DELETE /api/agents/{id}). */
-export function useDeleteAgent() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.agents.remove(id),
-    onSettled: async (_data, _error, id) => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Updates a configured agent's persona or enabled toggle (PATCH /api/agents/{id}). */
-export function useUpdateAgent(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (change: AgentChange) => api.agents.update(id, change),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.agent(id), page);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Updates an agent's supervision hierarchy, budget, visibility, and escalation policy. */
-export function useUpdateAgentSupervision(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (change: AgentSupervisionChange) => api.agents.updateSupervision(id, change),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.agent(id), page);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Runs a supervision action (pause, resume, escalate, takeover, resolve) on an agent. */
-export function useAgentSupervisionAction(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: AgentSupervisionActionRequest) => api.agents.supervisionAction(id, request),
-    onSuccess: (reply) => {
-      client.setQueryData(queryKeys.agent(id), reply.agent);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Replaces an agent's approval policies (PUT /api/agents/{id}/policies). */
-export function useReplaceAgentPolicies(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: PoliciesRequest) => api.agents.replacePolicies(id, request),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.agent(id), page);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.allApprovals }),
-      ]);
-    },
-  });
-}
-
-/** Every external approver (GET /api/approvers). */
-export function useApprovers() {
-  return useQuery({
-    queryKey: queryKeys.approvers,
-    queryFn: ({ signal }) => api.agents.approvers(signal),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** Creates an external approver (POST /api/approvers). */
-export function useCreateApprover() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (approver: Approver) => api.agents.createApprover(approver),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.approvers }),
-  });
-}
-
-/** Updates an external approver (PATCH /api/approvers/{id}). */
-export function useUpdateApprover() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, change }: { id: string; change: ApproverChange }) => api.agents.updateApprover(id, change),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.approvers }),
-  });
-}
-
-/** Deletes an external approver (DELETE /api/approvers/{id}). */
-export function useDeleteApprover() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.agents.deleteApprover(id),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.approvers }),
-  });
-}
-
-/** All configured trusted requesters (GET /api/trusted-requesters). */
-export function useTrustedRequesters() {
-  return useQuery({
-    queryKey: queryKeys.trustedRequesters,
-    queryFn: ({ signal }) => api.agents.trustedRequesters(signal),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** Replaces the trusted requesters list (PUT /api/trusted-requesters). */
-export function useReplaceTrustedRequesters() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: TrustedRequestersPage) => api.agents.replaceTrustedRequesters(request),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.trustedRequesters, page);
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.trustedRequesters }),
   });
 }
 
@@ -1663,44 +1502,6 @@ export function useApplySettings() {
       }
     },
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.allStates }),
-  });
-}
-
-/**
- * Moves a session to another task (a server that keeps plans). Settled, the states and every task page are fetched
- * again: the session leaves the page it was on and joins the new one's.
- */
-export function useMoveSession() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ session, task }: { session: string; task: number }) => api.sessions.moveToTask(session, task),
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-        client.invalidateQueries({ queryKey: queryKeys.allTasks }),
-        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
-      ]);
-    },
-  });
-}
-
-/**
- * Renames a task from its page. Settled, the states, task pages, and canonical threads are fetched again, so the list
- * and the page say the new title.
- */
-export function useRenameTask() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ task, room, title }: { task: number; room?: number | null; title: string }) => api.tasks.rename(task, title, room),
-    onSettled: async (_data, _err, vars) => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-        client.invalidateQueries({ queryKey: queryKeys.allTasks }),
-        client.invalidateQueries({ queryKey: queryKeys.allThreads }),
-        client.invalidateQueries({ queryKey: queryKeys.thread(`task:${vars.task}`) }),
-        ...(vars.room != null ? [client.invalidateQueries({ queryKey: queryKeys.thread(vars.room) })] : []),
-      ]);
-    },
   });
 }
 
@@ -1960,13 +1761,10 @@ export function useRoomLive(room: number, options?: { delivery?: LiveDeliveryMod
 }
 
 export {
-  useAddAgentToGroup,
   useAddGroupMembers,
-  useAgentInfo,
   useGroupInfo,
   useMentionCandidates,
   usePatchRoom,
   useRemoveGroupMember,
-  useUpdateAgentInfo,
   useUpdateGroupMember,
 } from "./w13Queries";

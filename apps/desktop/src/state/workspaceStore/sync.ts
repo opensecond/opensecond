@@ -523,22 +523,8 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     const serverPinned = reconciled.pinned ?? [];
     const syncedChat = syncMessagePinFlags(mergedChat, serverPinned);
 
-    const nextNeedRows = (reconciled.working ?? []).filter((w) => w.kind === "task" && (w.state === "needs_you" || Boolean(w.need)));
     const nextApprovals = (reconciled.approvals ?? []).filter((a) => a.state === "pending");
     if (rt.hasBaselineState && prev.connectionMode !== "preview") {
-      for (const row of nextNeedRows) {
-        const tid = row.task ?? 0;
-        if (tid > 0 && !rt.seenNeedTaskIds.has(tid)) {
-          const targetRoomId = reconciled.rooms?.find((r) => row.pid != null && r.project === row.pid)?.id ?? 1;
-          notifyRoomOs({
-            roomId: targetRoomId,
-            importance: "important",
-            eventTitle: "Needs your input",
-            body: row.title,
-            deepLink: `opensecond://task/${tid}`,
-          });
-        }
-      }
       for (const appr of nextApprovals) {
         if (!rt.seenApprovalIds.has(appr.id)) {
           const targetRoomId = reconciled.agents?.find((a) => a.id === appr.agent)?.room ?? 1;
@@ -553,9 +539,6 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
       }
     }
     rt.hasBaselineState = true;
-    for (const row of nextNeedRows) {
-      if (row.task && row.task > 0) rt.seenNeedTaskIds.add(row.task);
-    }
     for (const appr of nextApprovals) {
       rt.seenApprovalIds.add(appr.id);
     }
@@ -570,11 +553,22 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     }
 
     const nextRoomNotifications = extractRoomNotificationsMap(reconciled);
+    // Preserve bounded/task thread rooms delivered via /api/sync or POST /api/threads because
+    // GET /api/state intentionally excludes task/bounded rooms from state.rooms.
+    const mergedRooms = (() => {
+      const incoming = reconciled.rooms;
+      const prevRooms = prev.state?.rooms;
+      if (!incoming || !prevRooms?.length) return incoming;
+      const incomingIds = new Set(incoming.map((r) => r.id));
+      const preservedThreads = prevRooms.filter((r) => (r.kind === "bounded" || r.task != null) && !incomingIds.has(r.id));
+      return preservedThreads.length > 0 ? [...incoming, ...preservedThreads] : incoming;
+    })();
+    const reconciledWithThreads: OpenSecondState = mergedRooms !== reconciled.rooms ? { ...reconciled, rooms: mergedRooms } : reconciled;
     const matchesActiveRoom = room === prev.activeRoom;
     const nextState: OpenSecondState =
       !matchesActiveRoom && prev.state && prev.state.room === prev.activeRoom
         ? {
-            ...reconciled,
+            ...reconciledWithThreads,
             room: prev.state.room,
             busy: prev.state.busy,
             live: prev.state.live,
@@ -591,7 +585,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
             queued: prev.state.queued,
             t3Running: prev.state.t3Running,
           }
-        : { ...reconciled, chat: syncedChat, queued: nextQueued };
+        : { ...reconciledWithThreads, chat: syncedChat, queued: nextQueued };
 
     const nextHasEarlier =
       existing.length > reconciled.chat.length ? (prev.roomHasEarlier[room] ?? reconciled.earlier) : reconciled.earlier;
@@ -605,6 +599,7 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
     );
     set({
       state: nextState,
+      pluginState: nextState.pluginState ?? {},
       busySendMode: busyMode,
       showContextIndicator,
       roomContextByRoom: { ...prev.roomContextByRoom, [room]: roomContext },
@@ -731,24 +726,23 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
         },
         onTaskLive: (evt) => {
           activeClient.resetStateCache();
-          const curState = get();
-          const prevEvt = curState.taskLiveById[evt.taskId];
-          const seenInStore = Boolean(curState.state?.issues?.some((iss) => iss.id === evt.taskId));
-          const seenInExecutions = Boolean(curState.state?.executions?.some((e) => e.task === evt.taskId));
-          const prevRunning = prevEvt ? prevEvt.state === "running" || prevEvt.state === "queued" : false;
-          const nextRunning = evt.state === "running" || evt.state === "queued";
-          get().applyTaskLiveEvent(evt);
-          if (!seenInStore || prevRunning !== nextRunning || (nextRunning && !seenInExecutions)) {
-            get()
-              .refreshRoomState(room)
-              .catch(() => undefined);
-          }
+          get().applyPluginEvent({
+            pluginId: "tasks",
+            topic: "task_live",
+            payload: evt,
+            emittedAt: evt.updatedAt ?? new Date().toISOString(),
+          });
         },
         onOnboardingChanged: (evt) => {
           get().applyOnboardingChanged(evt);
         },
-        onGoals: () => {
-          get().bumpGoalsVersion();
+        onGoals: (evt) => {
+          get().applyPluginEvent({
+            pluginId: "tasks",
+            topic: "goals",
+            payload: evt,
+            emittedAt: new Date().toISOString(),
+          });
         },
         onPluginEvent: (evt) => {
           get().applyPluginEvent(evt);
@@ -883,25 +877,23 @@ export function createSyncController(rt: WorkspaceRuntime, set: WorkspaceSet, ge
         },
         onTaskLive: (evt) => {
           activeClient.resetStateCache();
-          const curState = get();
-          const room = rt.homeFocusRoom ?? curState.activeRoom;
-          const prevEvt = curState.taskLiveById[evt.taskId];
-          const seenInStore = Boolean(curState.state?.issues?.some((iss) => iss.id === evt.taskId));
-          const seenInExecutions = Boolean(curState.state?.executions?.some((e) => e.task === evt.taskId));
-          const prevRunning = prevEvt ? prevEvt.state === "running" || prevEvt.state === "queued" : false;
-          const nextRunning = evt.state === "running" || evt.state === "queued";
-          get().applyTaskLiveEvent(evt);
-          if (!seenInStore || prevRunning !== nextRunning || (nextRunning && !seenInExecutions)) {
-            get()
-              .refreshRoomState(room)
-              .catch(() => undefined);
-          }
+          get().applyPluginEvent({
+            pluginId: "tasks",
+            topic: "task_live",
+            payload: evt,
+            emittedAt: evt.updatedAt ?? new Date().toISOString(),
+          });
         },
         onOnboardingChanged: (evt) => {
           get().applyOnboardingChanged(evt);
         },
-        onGoals: () => {
-          get().bumpGoalsVersion();
+        onGoals: (evt) => {
+          get().applyPluginEvent({
+            pluginId: "tasks",
+            topic: "goals",
+            payload: evt,
+            emittedAt: new Date().toISOString(),
+          });
         },
         onPluginEvent: (evt) => {
           get().applyPluginEvent(evt);

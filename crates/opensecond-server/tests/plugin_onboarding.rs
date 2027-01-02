@@ -37,7 +37,6 @@ use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::{AuthMode, HostingConfig, HostingModeArg};
 use opensecond_server::plugins::builtin_plugins;
 use opensecond_server::services::agent_provider::{ProviderApi, ProviderCheck, Target};
-use opensecond_server::services::plan::GoalChange;
 use opensecond_server::services::talk::{Assistant, AssistantError, LiveSink, Turn};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -322,7 +321,7 @@ async fn fresh_workspace_evaluates_9_steps_and_live_truth_overrides_skip() {
     let (st, raw) = get_json(&h.router, paths::PLUGINS, &h.bearer).await;
     assert_eq!(st, 200);
     let plugins: PluginsPage = serde_json::from_str(&raw).unwrap();
-    assert_eq!(plugins.plugins.len(), 26);
+    assert_eq!(plugins.plugins.len(), 22);
     let ob = plugins
         .plugins
         .iter()
@@ -697,15 +696,33 @@ async fn first_task_attaches_one_shot_how_tasks_work_and_hook_drops_to_zero_when
         0
     );
 
-    // First task created via /api/settings attaches how_tasks_work once.
+    // First task created via POST /api/tasks + OnTaskEventHook attaches how_tasks_work once.
     let (st, raw) = post_json(
         &h.router,
-        paths::SETTINGS,
+        paths::TASKS,
         &h.bearer,
-        Some(json!({ "taskCreate": "My very first task" })),
+        Some(json!({
+            "title": "My very first task",
+            "body": "Verify first task onboarding card."
+        })),
     )
     .await;
     assert_eq!(st, 200, "{raw}");
+    let first_task_id = serde_json::from_str::<Value>(&raw).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    h.state
+        .plugins()
+        .hooks()
+        .on_task_event(opensecond_plugin_sdk::TaskLifecycleEvent {
+            task_id: opensecond_core::task::TaskId::new(first_task_id),
+            kind: opensecond_plugin_sdk::TaskLifecycleKind::Created,
+            status: Some(opensecond_core::task::Status::Todo),
+            previous_status: None,
+            title: Some("My very first task".to_owned()),
+            summary: None,
+            occurred_at: Timestamp::now(),
+        });
 
     // Allow async OnTaskEventHook post-commit dispatch to complete.
     h.state
@@ -715,14 +732,32 @@ async fn first_task_attaches_one_shot_how_tasks_work_and_hook_drops_to_zero_when
         .await;
 
     // Second task does NOT emit a second how_tasks_work card.
-    let (st, _) = post_json(
+    let (st, raw) = post_json(
         &h.router,
-        paths::SETTINGS,
+        paths::TASKS,
         &h.bearer,
-        Some(json!({ "taskCreate": "Second task" })),
+        Some(json!({
+            "title": "Second task",
+            "body": "Verify second task does not duplicate card."
+        })),
     )
     .await;
-    assert_eq!(st, 200);
+    assert_eq!(st, 200, "{raw}");
+    let second_task_id = serde_json::from_str::<Value>(&raw).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    h.state
+        .plugins()
+        .hooks()
+        .on_task_event(opensecond_plugin_sdk::TaskLifecycleEvent {
+            task_id: opensecond_core::task::TaskId::new(second_task_id),
+            kind: opensecond_plugin_sdk::TaskLifecycleKind::Created,
+            status: Some(opensecond_core::task::Status::Todo),
+            previous_status: None,
+            title: Some("Second task".to_owned()),
+            summary: None,
+            occurred_at: Timestamp::now(),
+        });
     h.state
         .plugins()
         .hooks()
@@ -744,19 +779,21 @@ async fn first_task_attaches_one_shot_how_tasks_work_and_hook_drops_to_zero_when
     assert_eq!(ob.steps[2].id, OnboardingStepId::FirstTask);
     assert_eq!(ob.steps[2].status, OnboardingStepStatus::Done);
 
-    // Dismissing zeroes hook overhead strictly to 0 bytes.
+    // Dismissing zeroes onboarding hook overhead strictly to 0 bytes.
     let (st, raw) = post_json(&h.router, paths::ONBOARDING_DISMISS, &h.bearer, None).await;
     assert_eq!(st, 200, "{raw}");
     let dismissed: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
     assert!(dismissed.dismissed);
-    assert_eq!(
-        h.state
-            .plugins()
-            .hooks()
-            .before_turn_context(&input_main)
-            .await,
-        Vec::new()
-    );
+    let onboarding_frames: Vec<_> = h
+        .state
+        .plugins()
+        .hooks()
+        .before_turn_context(&input_main)
+        .await
+        .into_iter()
+        .filter(|frame| frame.source_plugin == ONBOARDING_PLUGIN_ID)
+        .collect();
+    assert_eq!(onboarding_frames, Vec::new());
 
     // Separate harness: completing all 7 required steps also drops BeforeTurnContextHook to 0 bytes.
     let h_done = TestHarness::new().await;
@@ -896,18 +933,23 @@ async fn show_onboarding_card_tool_and_onboarding_changed_sse() {
     assert!(evt.changed_steps.contains(&OnboardingStepId::MeetAgents));
     assert!(evt.done_count >= 1);
 
-    // Goal creation directly via PlanService + notification increments done count too.
-    h.state
-        .plan()
-        .set_goal(GoalChange {
-            id: None,
-            title: Some("Launch v1".to_owned()),
-            why: Some("Deliver backend readiness".to_owned()),
-            rank: None,
-            status: None,
-            short: None,
-            deadline: None,
-            nudge_snoozed_until: None,
+    // Goal creation directly via TasksPlugin store + notification increments done count too.
+    let tasks_plugin = h
+        .state
+        .plugins()
+        .plugin_as::<opensecond_plugin_tasks::TasksPlugin>(opensecond_plugin_tasks::TASKS_PLUGIN_ID)
+        .expect("tasks plugin registered");
+    tasks_plugin
+        .store()
+        .expect("tasks store initialized")
+        .create_goal(&opensecond_plugin_tasks::store::scopes::NewGoal {
+            space_id: Some(1),
+            title: "Launch v1".to_owned(),
+            description: "Deliver backend readiness".to_owned(),
+            status: "active".to_owned(),
+            created_at_ms: h.state.clock().now().as_millisecond(),
+            updated_at_ms: h.state.clock().now().as_millisecond(),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -1119,4 +1161,106 @@ async fn onboarding_openapi_routes_cover_every_documented_status() {
     check("POST", paths::ONBOARDING_DISMISS, st, &body);
 
     assert_eq!(observed, expected_statuses);
+}
+
+#[tokio::test]
+async fn minimal_core_omits_tasks_steps_and_expands_live_when_tasks_enabled() {
+    let h = TestHarness::with_deps(|mut deps| {
+        deps.plugin_default_policy =
+            opensecond_server::plugins::PluginDefaultPolicy::MinimalFreshInstall;
+        deps
+    })
+    .await;
+
+    assert!(h.state.plugins().is_plugin_enabled(ONBOARDING_PLUGIN_ID));
+    assert!(h.state.plugins().is_plugin_enabled("memory"));
+    assert!(!h.state.plugins().is_plugin_enabled("tasks"));
+    assert!(!h.state.plugins().is_plugin_enabled("agents"));
+
+    let (st, raw) = get_json(&h.router, paths::ONBOARDING, &h.bearer).await;
+    assert_eq!(st, 200, "{raw}");
+    let minimal: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
+    assert_eq!(minimal.total_count, 6);
+    assert_eq!(minimal.required_total_count, 5);
+    assert_eq!(minimal.steps.len(), 6);
+    assert!(
+        !minimal.steps.iter().any(|s| matches!(
+            s.id,
+            OnboardingStepId::FirstTask | OnboardingStepId::Goals | OnboardingStepId::MeetAgents
+        )),
+        "Minimal Core must omit task-owned and agents-owned steps: {:?}",
+        minimal.steps
+    );
+    assert!(
+        minimal
+            .steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::Memory),
+        "Minimal Core keeps memory step because memory is enabled by default"
+    );
+
+    let (st, raw) = post_json(&h.router, paths::ONBOARDING_SEED, &h.bearer, None).await;
+    assert_eq!(st, 200, "{raw}");
+    let seeded: OnboardingSeedResponse = serde_json::from_str(&raw).unwrap();
+    assert!(seeded.seeded);
+    let Some(MessageBlock::FirstSteps(card)) =
+        seeded.message.as_ref().and_then(|m| m.blocks.first())
+    else {
+        panic!("expected FirstSteps block on seed");
+    };
+    assert_eq!(card.total_count, 6);
+    assert!(
+        !card.steps.iter().any(|s| matches!(
+            s.id,
+            OnboardingStepId::FirstTask | OnboardingStepId::Goals | OnboardingStepId::MeetAgents
+        )),
+        "seeded FirstSteps card must omit disabled tasks and agents steps"
+    );
+
+    // Live-enabling `tasks` immediately surfaces `first_task` and `goals` without restart.
+    h.state
+        .plugins()
+        .set_plugin_enabled("tasks", true)
+        .await
+        .unwrap();
+    let (st, raw) = get_json(&h.router, paths::ONBOARDING, &h.bearer).await;
+    assert_eq!(st, 200, "{raw}");
+    let expanded: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
+    assert_eq!(expanded.total_count, 8);
+    assert_eq!(expanded.required_total_count, 6);
+    assert!(
+        expanded
+            .steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::FirstTask)
+    );
+    assert!(
+        expanded
+            .steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::Goals)
+    );
+    assert!(
+        !expanded
+            .steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::MeetAgents)
+    );
+
+    // Live-enabling `agents` immediately surfaces `meet_agents` without restart.
+    h.state
+        .plugins()
+        .set_plugin_enabled("agents", true)
+        .await
+        .unwrap();
+    let (st, raw) = get_json(&h.router, paths::ONBOARDING, &h.bearer).await;
+    assert_eq!(st, 200, "{raw}");
+    let full: OnboardingStateResponse = serde_json::from_str(&raw).unwrap();
+    assert_eq!(full.total_count, 9);
+    assert_eq!(full.required_total_count, 7);
+    assert!(
+        full.steps
+            .iter()
+            .any(|s| s.id == OnboardingStepId::MeetAgents)
+    );
 }

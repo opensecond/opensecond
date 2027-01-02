@@ -5,7 +5,6 @@ use opensecond_api::node::{
 use opensecond_api::paths;
 use opensecond_api::state::State;
 use opensecond_core::RoomId;
-use opensecond_core::task::TaskId;
 use opensecond_core::tree::CARD_MAX_CHARS;
 use opensecond_server::services::claude::{AgentRooms, ClaudeAssistant};
 use serde_json::json;
@@ -21,7 +20,6 @@ async fn card_crud_masks_secrets_enforces_limit_and_writes_room_and_task_history
     let room = create_room(&app, "API").await;
     let thread = branch_thread(&app, &session, room.id, "Track card", "Write spec", false).await;
     let thread_id = RoomId::new(thread.room.get());
-    let task_id = TaskId::new(thread.task.get());
 
     // Initially empty.
     let initial: NodeCardResponse = app
@@ -77,13 +75,6 @@ async fn card_crud_masks_secrets_enforces_limit_and_writes_room_and_task_history
             .chat
             .iter()
             .any(|m| m.event && m.text.contains("Node card updated"))
-    );
-    let history = app.state.tasks().history_of(task_id).await.unwrap();
-    assert!(
-        history
-            .iter()
-            .any(|h| h.text.contains("Node card updated:") && !h.text.contains(&raw_token)),
-        "{history:?}"
     );
 }
 

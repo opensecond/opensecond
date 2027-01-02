@@ -5,8 +5,14 @@ use std::sync::Arc;
 use opensecond_api::live::TurnEndReason;
 use opensecond_core::event::Event;
 use opensecond_core::message::{Author, HistoryQuery, Message, NewMessage};
-use opensecond_core::wake::{PER_WAKE, event_line};
 use opensecond_core::{EventId, MessageId, RoomId};
+
+/// Maximum waiting events folded into one turn.
+const PER_WAKE: u64 = 20;
+
+fn event_line(kind: &str, text: &str) -> String {
+    format!("- [{kind}] {text}")
+}
 use opensecond_db::{DbError, TurnMark};
 use tokio_util::sync::CancellationToken;
 
@@ -26,12 +32,20 @@ struct BuiltTurn {
     turn: Turn,
     taken: Vec<EventId>,
     actor_agent_id: opensecond_core::agents::AgentId,
+    attributions: Vec<opensecond_api::chat::MemoryAttribution>,
+    handover_consumed: bool,
 }
 
 impl TalkService {
     pub(super) async fn with_notes(&self, room: RoomId, mut prompt: String) -> String {
-        if room == RoomId::MAIN {
-            match self.inner.notes.take_new().await {
+        if room == RoomId::MAIN
+            && let Some(notes) = self
+                .inner
+                .notes
+                .as_ref()
+                .and_then(opensecond_plugin_notes::NotesPlugin::service)
+        {
+            match notes.take_new().await {
                 Ok(news) => prompt.push_str(&news),
                 Err(error) => tracing::warn!(%error, "the new quick notes weren't read"),
             }
@@ -317,6 +331,7 @@ impl TalkService {
             }
         };
         let prompt = self.with_notes(room, base_prompt).await;
+        let (prompt, handover_consumed) = self.with_pending_handover(room, prompt).await;
         let (prompt, taken) = if start.from_owner {
             self.with_events(room, prompt).await
         } else {
@@ -325,7 +340,7 @@ impl TalkService {
         let need_context_input = self.inner.hooks.get().is_some_and(|hooks| {
             hooks.has_before_turn_compact_hooks() || hooks.has_before_turn_context_hooks()
         });
-        let (prompt, fresh_session, hook_timeouts) = if need_context_input {
+        let (prompt, attributions, fresh_session, hook_timeouts) = if need_context_input {
             let input = self
                 .turn_context_input_with_scope(
                     room,
@@ -343,12 +358,12 @@ impl TalkService {
                 true
             };
             let (prompt, fresh) = self.with_compact_gate_input(&input, prompt).await;
-            let (prompt, hook_timeouts) = self
+            let (prompt, attributions, hook_timeouts) = self
                 .with_plugin_context_input_with_stats(&input, prompt, space_memory)
                 .await;
-            (prompt, fresh, hook_timeouts)
+            (prompt, attributions, fresh, hook_timeouts)
         } else {
-            (prompt, false, 0)
+            (prompt, Vec::new(), false, 0)
         };
         timing.mark_hooks_done(hook_timeouts);
         let turn = Turn {
@@ -372,7 +387,25 @@ impl TalkService {
             turn,
             taken,
             actor_agent_id,
+            attributions,
+            handover_consumed,
         }
+    }
+
+    async fn with_pending_handover(&self, room: RoomId, prompt: String) -> (String, bool) {
+        let Ok((pending, note)) = self.inner.rooms.handover(room).await else {
+            return (prompt, false);
+        };
+        if !pending {
+            return (prompt, false);
+        }
+        let handover_line = match note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(note) => {
+                format!("[Handover] This thread was just moved to a new device. {note}")
+            }
+            None => "[Handover] This thread was just moved to a new device. Continue seamlessly from the conversation history.".to_owned(),
+        };
+        (format!("{handover_line}\n\n{prompt}"), true)
     }
 
     #[expect(
@@ -449,6 +482,10 @@ impl TalkService {
             .await;
         if !matches!(answered, Ok(Ok(_))) {
             self.put_back(room, &built.taken).await;
+        } else if built.handover_consumed
+            && let Err(error) = self.inner.rooms.set_handover(room, false, None).await
+        {
+            tracing::warn!(%room, %error, "failed to clear room handover flag");
         }
         self.finish_answer(
             room,
@@ -459,6 +496,7 @@ impl TalkService {
             pre_turn_hut,
             prompt_message_id,
             actor_agent_id,
+            built.attributions,
             interrupt_token.is_cancelled(),
             answered,
         )
@@ -471,13 +509,13 @@ impl TalkService {
     ) -> (opensecond_core::SpaceId, Option<RoomId>, u64) {
         let space_id = self
             .inner
-            .tasks
-            .space_of_room(room)
+            .rooms
+            .space_of(room)
             .await
             .ok()
             .flatten()
             .unwrap_or(opensecond_core::SpaceId::PERSONAL);
-        let fence_opt = self.inner.tasks.fence_token_of(room).await.ok().flatten();
+        let fence_opt = self.inner.rooms.fence_token_of(room).await.ok().flatten();
         let thread_id = fence_opt.map(|_| room);
         let fence_token = fence_opt.unwrap_or(1);
         (space_id, thread_id, fence_token)
@@ -559,10 +597,11 @@ impl TalkService {
         input: &opensecond_plugin_sdk::TurnContextInput,
         prompt: String,
         space_memory_allowed: bool,
-    ) -> String {
-        self.with_plugin_context_input_with_stats(input, prompt, space_memory_allowed)
-            .await
-            .0
+    ) -> (String, Vec<opensecond_api::chat::MemoryAttribution>) {
+        let (prompt, attributions, _) = self
+            .with_plugin_context_input_with_stats(input, prompt, space_memory_allowed)
+            .await;
+        (prompt, attributions)
     }
 
     async fn with_plugin_context_input_with_stats(
@@ -570,20 +609,22 @@ impl TalkService {
         input: &opensecond_plugin_sdk::TurnContextInput,
         prompt: String,
         space_memory_allowed: bool,
-    ) -> (String, u32) {
+    ) -> (String, Vec<opensecond_api::chat::MemoryAttribution>, u32) {
         let Some(hooks) = self.inner.hooks.get() else {
-            return (prompt, 0);
+            return (prompt, Vec::new(), 0);
         };
         if !hooks.has_before_turn_context_hooks() {
-            return (prompt, 0);
+            return (prompt, Vec::new(), 0);
         }
         if input.has_guests_in_room
             || input.readable_scope.is_denied()
             || input.readable_scope.is_guest()
         {
-            return (prompt, 0);
+            return (prompt, Vec::new(), 0);
         }
-        let (mut frames, timed_out) = hooks.before_turn_context_with_stats(input).await;
+        let (mut frames, attributions, timed_out) = hooks
+            .before_turn_context_with_attributions_and_stats(input, space_memory_allowed)
+            .await;
         if !space_memory_allowed {
             frames
                 .retain(|frame| frame.source_plugin != opensecond_plugin_memory::MEMORY_PLUGIN_ID);
@@ -596,7 +637,7 @@ impl TalkService {
         } else {
             format!("{plugin_context}\n\n{prompt}")
         };
-        (prompt, timed_out)
+        (prompt, attributions, timed_out)
     }
 
     #[expect(
@@ -613,6 +654,7 @@ impl TalkService {
         pre_turn_hut: Option<String>,
         prompt_message_id: MessageId,
         reply_agent_id: opensecond_core::agents::AgentId,
+        attributions: Vec<opensecond_api::chat::MemoryAttribution>,
         interrupted: bool,
         answered: Result<Result<Option<String>, AssistantError>, tokio::task::JoinError>,
     ) -> Result<(Ended, &'static str), TalkError> {
@@ -672,12 +714,11 @@ impl TalkService {
                 return Err(error);
             }
         };
-        let (sent, proposed, mut replies, blocks) = {
+        let (sent, mut replies, blocks) = {
             let mut turns = self.turns();
             let entry = turns.entry((room, kind)).or_default();
             (
                 std::mem::take(&mut entry.outbox),
-                std::mem::take(&mut entry.proposals),
                 std::mem::take(&mut entry.replies),
                 std::mem::take(&mut entry.blocks),
             )
@@ -694,12 +735,12 @@ impl TalkService {
             pre_turn_hut,
             prompt_message_id,
             reply_agent_id,
+            attributions,
             interrupted,
             if quiet { String::new() } else { reply },
             quiet,
             Outgoing {
                 sent,
-                proposed,
                 replies,
                 blocks,
             },
@@ -721,6 +762,7 @@ impl TalkService {
         pre_turn_hut: Option<String>,
         prompt_message_id: MessageId,
         reply_agent_id: opensecond_core::agents::AgentId,
+        attributions: Vec<opensecond_api::chat::MemoryAttribution>,
         interrupted: bool,
         text: String,
         quiet: bool,
@@ -796,6 +838,7 @@ impl TalkService {
                 pre_turn_hut,
                 text,
                 outgoing,
+                attributions,
             )
             .await
         {

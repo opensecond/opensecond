@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { isMissingRoute } from "@/api/client.ts";
 import type {
   ChatFile,
@@ -27,6 +27,10 @@ import {
   useToast,
 } from "@/design-system/index.ts";
 import { copyToClipboard } from "@/features/phase3Data.ts";
+import { BROWSER_PAGE_ROUTE_ID, isBrowserPluginEnabled, navigateToBrowserRoute } from "@/plugins/browser/index.ts";
+import { isCloudVmPluginEnabled } from "@/plugins/cloudVm/index.ts";
+import { getDesktopKernel, getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
+import { tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import {
   createInitialSessionState,
   followSessionLive,
@@ -57,7 +61,6 @@ const LazyOpsReportReceiptPill = lazy(() => import("../OpsReportReceiptPill.tsx"
 const LazyThreadOutputsPanel = lazy(() => import("./ThreadOutputsPanel.tsx").then((m) => ({ default: m.ThreadOutputsPanel })));
 const LazyLiveScreenModal = lazy(() => import("@opensecond/ext-cloud-vm/desktop").then((m) => ({ default: m.LiveScreenModal })));
 const LazyMessageBlocks = lazy(() => import("../MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
-const LazyDelegationGroupCard = lazy(() => import("../DelegationGroupCard.tsx").then((m) => ({ default: m.DelegationGroupCard })));
 const LazyAssignThreadPopover = lazy(() => import("./AssignThreadPopover.tsx").then((m) => ({ default: m.AssignThreadPopover })));
 const LazyReportToOpsDialog = lazy(() => import("../ReportToOpsDialog.tsx").then((m) => ({ default: m.ReportToOpsDialog })));
 
@@ -630,7 +633,6 @@ function ThreadDetailsPanel({
   fetchedTask: TaskPage | null;
   issue: Issue | undefined;
 }) {
-  const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
 
   const taskId = thread.taskId ?? fetchedTask?.id ?? issue?.id ?? null;
@@ -669,7 +671,7 @@ function ThreadDetailsPanel({
               type="button"
               className={`text-left font-medium ${T_INK} underline decoration-[var(--eh-border-heavy)] underline-offset-2 hover:opacity-80`}
               onClick={() =>
-                store.getState().openTaskLauncher({
+                tasksStateStore.getState().openTaskLauncher({
                   mode: "run",
                   ...(taskId != null ? { taskId } : {}),
                   title: fetchedTask?.title ?? thread.title,
@@ -962,7 +964,18 @@ export function ThreadPane({
   }, [fetchedTask, thread.kind, thread.planSteps]);
 
   const outputs = useMemo(() => collectThreadOutputs(fetchedTask, thread), [fetchedTask, thread]);
-  const liveScreenTarget = useMemo(() => resolveDesktopLiveScreen(state), [state]);
+  const kernelVersion = useSyncExternalStore(subscribeDesktopKernel, getDesktopKernelVersion, getDesktopKernelVersion);
+  const cloudVmEnabled = useMemo(() => {
+    void kernelVersion;
+    return getDesktopKernel() === null || isCloudVmPluginEnabled();
+  }, [kernelVersion]);
+  const liveScreenTarget = useMemo(() => {
+    void kernelVersion;
+    return resolveDesktopLiveScreen(state, {
+      browserEnabled: isBrowserPluginEnabled(),
+      cloudVmEnabled,
+    });
+  }, [cloudVmEnabled, kernelVersion, state]);
 
   const matchingApproval = useMemo(() => {
     if (!approvals?.length || thread.taskId == null) return null;
@@ -1223,9 +1236,10 @@ export function ThreadPane({
   const handleOpenLiveScreen = async () => {
     if (!liveScreenTarget) return;
     if (liveScreenTarget.kind === "browser") {
-      store.getState().navigate({ kind: "browser" });
+      navigateToBrowserRoute(store.getState().navigate, BROWSER_PAGE_ROUTE_ID);
       return;
     }
+    if (!cloudVmEnabled) return;
     let snapshot = fallbackCloudVmSnapshot(liveScreenTarget.vmId, liveScreenTarget.hostname);
     const client = liveClient();
     if (client) {
@@ -1871,18 +1885,20 @@ export function ThreadPane({
             />
           ))}
 
-          {liveDelegationBlocks.map((block) => (
-            <Suspense key={block.groupId} fallback={null}>
-              <LazyDelegationGroupCard
-                block={block}
+          {liveDelegationBlocks.length > 0 && (
+            <Suspense fallback={null}>
+              <LazyMessageBlocks
+                blocks={liveDelegationBlocks.map((block) => ({ kind: "delegation_group", payload: block }))}
                 roomId={roomId}
-                onGroupUpdated={() => {
+                onDecisionAnswered={() => {
                   setTaskReloadTick((t) => t + 1);
                   onRefreshThreads?.();
                 }}
+                onNavigate={(next) => store.getState().navigate(next)}
+                onOpenExternal={onOpenExternal}
               />
             </Suspense>
-          ))}
+          )}
 
           {isWaiting && decision && (!hasInlineDecision || Boolean(matchingApproval)) && (
             <div
@@ -2125,7 +2141,7 @@ export function ThreadPane({
         </div>
       </div>
 
-      {liveScreenOpen && liveScreenVm && (
+      {cloudVmEnabled && liveScreenOpen && liveScreenVm && (
         <Suspense fallback={null}>
           {(() => {
             const client = store.getState().getClient();

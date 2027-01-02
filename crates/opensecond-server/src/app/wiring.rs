@@ -11,6 +11,11 @@ use super::kernels::{
     AgentKernel, AuthKernel, ChatKernel, ExecutionKernel, Inner, KernelCore, RunnerKernel,
     ThreadWorkKernel,
 };
+use super::plugin_bridges_w23::{
+    BrowserWhatsAppWeb, KernelCloudVmRevoker, KernelIntakeRoutingStorage,
+    KernelMessagingCoreStorage, KernelMessagingRoomStore, KernelProvisioningLivePublisher,
+    KernelScreenVmBridge, KernelSignalDispatcher, KernelTransferCodeMinter, plugin_store_handle,
+};
 use super::plugins::{RunnerArea, RunnerInputs, runner_area, wire_state_versioner};
 use crate::config::AuthMode;
 use crate::services::accounts::AccountService;
@@ -23,9 +28,7 @@ use crate::services::guard::desk::GuardHeard;
 use crate::services::health::LoopMonitor;
 use crate::services::jobs::JobService;
 use crate::services::machines::MachineService;
-use crate::services::messaging::hooks::{ServerTasks, WhatsAppAnswers};
 use crate::services::pools::{LivePools, PoolParts, PoolService};
-use crate::services::report::ReportLog;
 use crate::services::runner_dispatch::RunnerTaskDispatcher;
 use crate::services::runner_links::RunnerLinks;
 use crate::services::runner_pairing::RunnerPairingService;
@@ -33,10 +36,17 @@ use crate::services::runners::RunnerService;
 use crate::services::setup::{SetupParts, SetupService};
 use crate::services::state::{Sections, StateService};
 use crate::services::switches::SwitchService;
-use crate::services::task_threads::{TaskThreadParts, TaskThreadService};
 use crate::services::transfer::TransferService;
-use crate::services::workers_view::WorkerSessions;
 use opensecond_plugin_hands::mac::MacService;
+use opensecond_plugin_messaging::{
+    MESSAGING_PLUGIN_ID, Messaging, MessagingParts, PluginMailStorage, PluginMessagingSettings,
+    PluginSlackStorage, PluginVoiceNoteStorage, PluginWhatsAppStorage,
+};
+use opensecond_plugin_provisioning::{
+    CloudVmService, PROVISIONING_PLUGIN_ID, PluginCloudVmStorage, PluginProvisioningStorage,
+    ProvisioningDeps, ProvisioningService,
+};
+use opensecond_plugin_screen::LiveScreenService;
 
 pub(super) struct WiredRunners {
     pub(super) transfer: TransferService,
@@ -52,11 +62,8 @@ pub(super) struct WiredRunners {
     pub(super) runner_turns: Arc<crate::services::runner_turns::RunnerAssistant>,
     pub(super) agent_turns: crate::services::agent_turns::AgentTurns,
     pub(super) runner_dispatch: RunnerTaskDispatcher,
-    pub(super) task_threads: TaskThreadService,
-    pub(super) proposals: crate::services::proposals::ProposalService,
-    pub(super) worker_sessions: Arc<dyn WorkerSessions>,
-    pub(super) cloud_vm: crate::services::cloud_vm::CloudVmService,
-    pub(super) live_screen: crate::services::live_screen::LiveScreenService,
+    pub(super) cloud_vm: CloudVmService,
+    pub(super) live_screen: LiveScreenService,
 }
 
 pub(super) struct StateAndBackups {
@@ -65,7 +72,7 @@ pub(super) struct StateAndBackups {
     pub(super) workspace_transfer: crate::services::workspace_transfer::WorkspaceTransferService,
     pub(super) workspace_transfer_hooks:
         Arc<crate::services::workspace_transfer::KernelWorkspaceHooks>,
-    pub(super) provisioning: crate::services::provisioning::ProvisioningService,
+    pub(super) provisioning: ProvisioningService,
 }
 
 pub(super) struct MessagingAndCompute {
@@ -78,7 +85,7 @@ pub(super) struct MessagingAndCompute {
     pub(super) agent_provider: AgentProviderService,
     pub(super) mac_service: MacService,
     pub(super) setup: SetupService,
-    pub(super) messaging: crate::services::messaging::Messaging,
+    pub(super) messaging: Messaging,
 }
 
 pub(super) struct AssembleInputs {
@@ -88,7 +95,6 @@ pub(super) struct AssembleInputs {
     pub(super) runners: WiredRunners,
     pub(super) state_backups: StateAndBackups,
     pub(super) msg_compute: MessagingAndCompute,
-    pub(super) report_log: ReportLog,
     pub(super) deps: Dependencies,
 }
 
@@ -113,7 +119,7 @@ fn wire_targets_and_talk(
             rooms: db.rooms(),
             messages: db.messages(),
             agents: db.agents(),
-            family: db.family(),
+            family: Arc::clone(&f.family_membership),
             spaces: db.spaces(),
             runners: area.runner_service.clone(),
             links: area.runner_links.clone(),
@@ -164,18 +170,16 @@ fn wire_targets_and_talk(
         .use_heard(Arc::new(GuardHeard(f.core.guard.clone())));
     tm.talk.use_transfer(area.transfer.clone());
     tm.talk.use_hooks(f.plugins.hooks().clone());
+    tm.talk.use_decorators(f.plugins.state_registry().clone());
     tm.talk.use_browser(ui.browser.clone());
     let agent_turns = crate::services::agent_turns::AgentTurns::new(db, Arc::clone(clock));
     if let Some(feed) = f.core.builtin_ai.local_feed() {
         agent_turns.use_perceive(feed);
     }
     tm.talk.use_agent_turns(agent_turns.clone());
+    tm.rooms.use_hooks(f.plugins.hooks().clone());
     tm.rooms.use_agent_turns(agent_turns.clone());
     tm.rooms.use_targets(room_targets.clone());
-    tm.wake.use_targets(room_targets.clone());
-    tm.wake.use_hooks(f.plugins.hooks().clone());
-    f.delegation.use_tasks(f.core.tasks.clone());
-    f.delegation.use_wake(tm.wake.clone());
     f.core
         .guard
         .use_memory(ui.learning.clone(), tm.facts.clone());
@@ -186,11 +190,6 @@ fn wire_targets_and_talk(
         f.core.guard.clone(),
         Arc::clone(&deps.messaging.oks),
     ));
-    f.core
-        .tasks
-        .hand_answers_to(Arc::new(crate::services::guard::send_tap::GuardAnswers(
-            f.core.guard.clone(),
-        )));
     TargetAndTalkWire {
         room_targets,
         runner_turns,
@@ -215,10 +214,9 @@ pub(super) fn build_runners_and_wires(
         home: deps.home.clone(),
         private: f.core.private.clone(),
         runners: Arc::clone(&deps.runners),
-        assistant_tasks: &deps.assistant_tasks,
-        tasks: &f.core.tasks,
         advertised: std::mem::take(&mut deps.runner_routes),
         own: f.core.runner_own.clone(),
+        task_plans: deps.task_plans,
     });
     let wired = wire_targets_and_talk(db, f, ui, tm, &area, deps);
     let clock = &deps.clock;
@@ -229,55 +227,36 @@ pub(super) fn build_runners_and_wires(
         Arc::clone(clock),
         deps.max_working,
     );
-    runner_dispatch.use_tasks(f.core.tasks.clone());
     runner_dispatch.use_live(f.live.clone());
-    f.core.late_dispatch.set(runner_dispatch.clone());
     area.runner_service
         .use_execution_tokens(f.core.execution_tokens.clone());
     area.runner_service
         .use_mcp_base_url(f.core.runner_own.clone());
     area.runner_service
         .use_threads(crate::services::runners::RunnerThreads {
-            db: db.clone(),
             rooms: db.rooms(),
-            messages: db.messages(),
-            blocks: db.message_blocks(),
-            traces: db.message_traces(),
-            settings: db.settings(),
-            live: f.live.clone(),
-            private: f.core.private.clone(),
             scopes: db.scopes(),
         });
-    let task_threads = TaskThreadService::new(TaskThreadParts {
-        db: db.clone(),
-        clock: Arc::clone(clock),
-        tasks: f.core.tasks.clone(),
-        runners: area.runner_service.clone(),
-        ember_models: ui.ember_models.clone(),
-        room_targets: wired.room_targets.clone(),
-        live: f.live.clone(),
-        family: db.family(),
-    });
-    f.history.use_task_threads(task_threads.clone());
-    let proposals =
-        crate::services::proposals::ProposalService::new(db.message_proposals(), db.messages());
-    let worker_sessions: Arc<dyn WorkerSessions> = if deps.worker_sessions.is_noop() {
-        Arc::new(runner_dispatch.clone())
-    } else {
-        Arc::clone(&deps.worker_sessions)
-    };
-    let cloud_vm =
-        crate::services::cloud_vm::build_cloud_vm_service(db.settings(), Arc::clone(clock));
+    let prov_store = plugin_store_handle(db, PROVISIONING_PLUGIN_ID);
+    let cloud_vm = CloudVmService::new(
+        Arc::new(PluginCloudVmStorage::new(prov_store)),
+        Arc::clone(clock),
+    );
     f.core
         .execution_gate
-        .add_revoker(Arc::new(crate::services::cloud_vm::KernelCloudVmRevoker(
-            cloud_vm.clone(),
-        )));
-    let live_screen = crate::services::live_screen::build_live_screen_service(
-        cloud_vm.clone(),
+        .add_revoker(Arc::new(KernelCloudVmRevoker(cloud_vm.clone())));
+    let live_screen = LiveScreenService::new(
+        Arc::new(KernelScreenVmBridge(cloud_vm.clone())),
         Arc::clone(clock),
         Arc::clone(&deps.random),
     );
+    f.plugins.use_fleet_batch_port(Arc::new(
+        crate::plugins::fleet_batch::ServerFleetBatchPort::new(
+            area.machines.clone(),
+            area.runner_service.clone(),
+            opensecond_plugin_sdk::secrets::Secrets::new(f.core.secrets_dir_for_messaging.clone()),
+        ),
+    ));
     WiredRunners {
         transfer: area.transfer,
         runner_service: area.runner_service,
@@ -292,9 +271,6 @@ pub(super) fn build_runners_and_wires(
         runner_turns: wired.runner_turns,
         agent_turns: wired.agent_turns,
         runner_dispatch,
-        task_threads,
-        proposals,
-        worker_sessions,
         cloud_vm,
         live_screen,
     }
@@ -327,27 +303,24 @@ fn build_state_service(
             room_context: ui.room_context.clone(),
             builds: ui.builds.clone(),
             threads: ui.threads.clone(),
-            tasks: f.core.tasks.clone(),
-            plan: f.core.plan.clone(),
-            wake: tm.wake.clone(),
+            events: db.events(),
             log: db.log(),
             awareness: AwarenessService::new(ui.threads.clone()),
+            messages: db.messages(),
             refs: db.message_refs(),
             traces: db.message_traces(),
-            proposals: db.message_proposals(),
             suggested_replies: db.suggested_replies(),
             blocks: db.message_blocks(),
             context: tm.context.clone(),
             runners: wr.runner_service.clone(),
             accounts: wr.accounts.clone(),
-            calls: f.personal.calls.clone(),
-            voice: f.personal.voice.clone(),
-            health_data: f.personal.health_data.clone(),
+            calls: f.calls.clone(),
+            voice: f.voice.clone(),
+            health_reader: Arc::clone(&f.health_reader),
             browser: ui.browser.clone(),
             agents: f.agents.clone(),
             scopes: crate::services::scopes::ScopeService::new(db, Arc::clone(clock)),
             approvals: f.approvals.clone(),
-            task_threads: wr.task_threads.clone(),
             nodes: ui.node_service.clone(),
             talk: tm.talk.clone(),
             cloud_vm: wr.cloud_vm.clone(),
@@ -356,6 +329,8 @@ fn build_state_service(
         },
     )
     .with_push(ui.push.clone())
+    .with_room_badges(db.room_badges())
+    .with_plugin_state_registry(f.plugins.state_registry().clone())
     .with_versioner(versioner.clone());
     wire_state_versioner(
         &versioner,
@@ -364,8 +339,6 @@ fn build_state_service(
         &f.approvals,
         &ui.room_notifications,
         &ui.room_context,
-        &f.core.tasks,
-        &f.core.plan,
         &f.plugins,
         &ui.threads,
         &wr.runner_service,
@@ -408,17 +381,16 @@ pub(super) fn build_state_and_backups(
                 directory_url: deps.directory_url.take(),
             },
         );
-    let provisioning = crate::services::provisioning::build_provisioning_service(
-        crate::services::provisioning::KernelProvisioningParts {
-            settings: db.settings(),
-            workspace_transfer: workspace_transfer.clone(),
-            live: f.live.clone(),
-            clock: Arc::clone(clock),
-            random: Arc::clone(&deps.random),
-            stopping: ui.stopping.clone(),
-            config: deps.provisioning.clone(),
-        },
-    );
+    let prov_store = plugin_store_handle(db, PROVISIONING_PLUGIN_ID);
+    let provisioning = ProvisioningService::new(ProvisioningDeps {
+        storage: Arc::new(PluginProvisioningStorage::new(prov_store)),
+        transfer_codes: Arc::new(KernelTransferCodeMinter(workspace_transfer.clone())),
+        live: Arc::new(KernelProvisioningLivePublisher(f.live.clone())),
+        clock: Arc::clone(clock),
+        random: Arc::clone(&deps.random),
+        stopping: ui.stopping.clone(),
+        config: deps.provisioning.clone(),
+    });
     StateAndBackups {
         state,
         backups,
@@ -431,7 +403,7 @@ pub(super) fn build_state_and_backups(
 struct ConnectionsAndMessaging {
     connections: crate::services::connections::ConnectionService,
     connections_host: Arc<crate::services::connections::KernelConnectionHost>,
-    messaging: crate::services::messaging::Messaging,
+    messaging: Messaging,
 }
 
 fn build_connections_and_messaging(
@@ -455,29 +427,44 @@ fn build_connections_and_messaging(
         },
     );
     if !deps.messaging.wa_web.available() {
-        deps.messaging.wa_web = Arc::new(
-            crate::services::messaging::whatsapp_web::BrowserWhatsAppWeb::new(ui.browser.clone()),
-        );
+        deps.messaging.wa_web = Arc::new(BrowserWhatsAppWeb::new(ui.browser.clone()));
     }
     connections.set_whatsapp_web(deps.messaging.wa_web.available());
-    let messaging = crate::services::messaging::build_messaging(
-        db,
+    let msg_store = plugin_store_handle(db, MESSAGING_PLUGIN_ID);
+    let files_dir = crate::services::uploads::UploadService::folder_beside(db.path())
+        .with_file_name("files")
+        .join("slack");
+    let whatsapp_storage = PluginWhatsAppStorage::new(msg_store.clone());
+    let core = Arc::new(KernelMessagingCoreStorage::new(
+        PluginMessagingSettings::new(msg_store.clone()),
+        db.settings(),
+        db.log(),
+        db.events(),
+        db.messages(),
+        db.agents(),
+        ui.push.clone(),
+        Some(tm.facts.clone()),
+    ));
+    let messaging = Messaging::new(
         std::mem::take(&mut deps.messaging),
-        crate::services::messaging::KernelMessagingParams {
-            card_oks_only: auth_mode == AuthMode::Report,
+        MessagingParts {
             clock: Arc::clone(clock),
             random: Arc::clone(&deps.random),
-            push: ui.push.clone(),
+            core,
+            slack_store: Arc::new(PluginSlackStorage::new(msg_store.clone())),
+            mail_store: Arc::new(PluginMailStorage::new(msg_store.clone())),
+            voice_store: Arc::new(PluginVoiceNoteStorage::new(msg_store)),
+            whatsapp_store: Arc::new(whatsapp_storage.clone()),
+            rooms: Arc::new(KernelMessagingRoomStore(db.rooms())),
+            routing: Arc::new(KernelIntakeRoutingStorage::new(
+                db.clone(),
+                whatsapp_storage,
+            )),
+            files_dir,
             secrets_dir: f.core.secrets_dir_for_messaging.clone(),
             public_url: f.core.public_url_for_messaging.clone(),
-            tasks: Arc::new(ServerTasks::new(
-                f.core.tasks.clone(),
-                db.rooms(),
-                db.events(),
-                ui.push.clone(),
-                Arc::clone(clock),
-            )),
-            facts: Some(tm.facts.clone()),
+            tasks: Arc::new(opensecond_plugin_messaging::hooks::NoTasks),
+            card_oks_only: auth_mode == AuthMode::Report,
             mail_auth: Arc::new(crate::services::connections::KernelConnectionsMailAuth(
                 connections.clone(),
             )),
@@ -489,9 +476,6 @@ fn build_connections_and_messaging(
     messaging.use_ledger(Arc::new(
         crate::services::connections::KernelConnectionsSendLedger(connections.clone()),
     ));
-    f.core
-        .tasks
-        .hand_answers_to(Arc::new(WhatsAppAnswers(messaging.whatsapp().clone())));
     ConnectionsAndMessaging {
         connections,
         connections_host,
@@ -536,10 +520,12 @@ pub(super) fn build_messaging_and_compute(
         push: ui.push.clone(),
         mac: mac_service.clone(),
         chrome: ui.browser.chrome().clone(),
+        plugins: f.plugins.clone(),
         messaging: cm.messaging.clone(),
     });
     f.core.guard.use_messaging(cm.messaging.clone());
-    crate::services::messaging::attach_hooks(&cm.messaging, f.plugins.hooks().clone());
+    cm.messaging
+        .use_hooks(Arc::new(KernelSignalDispatcher(f.plugins.hooks().clone())));
     MessagingAndCompute {
         connections: cm.connections,
         connections_host: cm.connections_host,
@@ -664,27 +650,8 @@ pub(super) fn assemble_inner(
     tm.rooms.use_sync(sync.clone());
     f.agents.use_sync(sync.clone());
     f.approvals.use_sync(sync.clone());
-    inputs.runners.task_threads.use_sync(sync.clone());
     inputs.runners.runner_service.use_sync(sync.clone());
     inputs.runners.runner_dispatch.use_sync(sync.clone());
-    tm.talk
-        .use_issues(crate::services::issues::IssuesService::new(
-            crate::services::issues::IssuesParts {
-                tasks_store: db.tasks(),
-                tasks: f.core.tasks.clone(),
-                task_threads: inputs.runners.task_threads.clone(),
-                rooms_store: db.rooms(),
-                rooms: tm.rooms.clone(),
-                scopes: db.scopes(),
-                agents: db.agents(),
-                messages: db.messages(),
-                blocks: db.message_blocks(),
-                room_notifications: db.room_notifications(),
-                talk: tm.talk.clone(),
-                versioner: sb.state.versioner().clone(),
-                clock: Arc::clone(&deps.clock),
-            },
-        ));
     let waitlist =
         crate::services::waitlist::WaitlistService::new(db.settings(), Arc::clone(&deps.clock));
     let runtime_extensions = if let Some(dir) = deps.runtime_extensions_dir {
@@ -696,15 +663,13 @@ pub(super) fn assemble_inner(
     } else {
         crate::plugins::RuntimeExtensionLoader::default_from_env()
     };
-    let (room_targets, task_threads, proposals, agent_turns, execution, runners) =
-        inputs.runners.into_kernels(
-            f.core.execution_tokens,
-            f.core.execution_gate,
-            f.budget_ledger,
-            f.core.builtin_ai.clone(),
-            deps.assistant_tasks,
-            deps.runner_mcp,
-        );
+    let (room_targets, agent_turns, execution, runners) = inputs.runners.into_kernels(
+        f.core.execution_tokens,
+        f.core.execution_gate,
+        f.budget_ledger,
+        f.core.builtin_ai.clone(),
+        deps.runner_mcp,
+    );
     Arc::new(Inner {
         core: KernelCore {
             clock: Arc::clone(&deps.clock),
@@ -723,7 +688,6 @@ pub(super) fn assemble_inner(
             auth: f.core.auth,
             pairing: f.core.pairing,
             auth_mode,
-            report_log: inputs.report_log,
             secret_links: ui.secret_links,
             machine: deps.machine,
             pairing_routes: deps.pairing_routes,
@@ -738,6 +702,7 @@ pub(super) fn assemble_inner(
             rooms: tm.rooms,
             history: f.history,
             messages: db.messages(),
+            events: db.events(),
             message_traces: db.message_traces(),
             pinned_messages: db.pinned_messages(),
             uploads: f.uploads,
@@ -753,17 +718,10 @@ pub(super) fn assemble_inner(
             sync,
         },
         threads: ThreadWorkKernel {
-            tasks: f.core.tasks,
-            work_items: db.work_items(),
             release_builds: db.release_builds(),
-            task_threads,
-            proposals,
             nodes: ui.node_service,
             threads: ui.threads,
-            plan: f.core.plan,
-            scheduled: tm.scheduled,
             delegation: f.delegation,
-            wake: tm.wake,
             context: tm.context,
             task_plans: deps.task_plans,
         },
@@ -799,12 +757,9 @@ impl WiredRunners {
         execution_gate: crate::services::execution_gate::ExecutionGateService,
         budget_ledger: crate::services::budget_ledger::BudgetLedgerService,
         builtin_ai: crate::services::builtin_ai::BuiltinAi,
-        assistant_tasks: Arc<dyn crate::services::workers_view::AssistantTasks>,
         runner_mcp: Option<std::path::PathBuf>,
     ) -> (
         crate::services::room_target::RoomTargetService,
-        TaskThreadService,
-        crate::services::proposals::ProposalService,
         crate::services::agent_turns::AgentTurns,
         ExecutionKernel,
         RunnerKernel,
@@ -818,8 +773,6 @@ impl WiredRunners {
             execution_gate,
             budget_ledger,
             runner_dispatch: self.runner_dispatch,
-            worker_sessions: self.worker_sessions,
-            assistant_tasks,
             runner_turns: self.runner_turns,
         };
         let runners = RunnerKernel {
@@ -835,13 +788,6 @@ impl WiredRunners {
             switches: self.switches,
             environments: self.environments,
         };
-        (
-            self.room_targets,
-            self.task_threads,
-            self.proposals,
-            self.agent_turns,
-            execution,
-            runners,
-        )
+        (self.room_targets, self.agent_turns, execution, runners)
     }
 }

@@ -42,12 +42,6 @@ mod fake_mac;
     dead_code,
     reason = "shared harness across server, server_tasks, server_routes, and server_agents"
 )]
-#[path = "../server/fake_model.rs"]
-mod fake_model;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_tasks, server_routes, and server_agents"
-)]
 #[path = "../server/fake_personal.rs"]
 mod fake_personal;
 #[expect(
@@ -56,30 +50,14 @@ mod fake_personal;
 )]
 #[path = "../server/fake_runner.rs"]
 mod fake_runner;
-#[expect(
-    dead_code,
-    reason = "shared harness across server, server_tasks, server_routes, and server_agents"
-)]
-#[path = "../server/fake_workers.rs"]
-mod fake_workers;
 #[path = "../server/openapi_common.rs"]
 mod openapi_common;
 
 mod canonical_threads;
-mod dark;
-mod goals;
 mod message_queue;
 mod nodes_openapi;
 mod openapi;
-mod phase4_migration;
 mod pins;
-mod proposals;
 mod room_context;
 mod suggested_replies;
-mod task_rename;
-mod task_states;
-mod task_threads_openapi;
-mod task_views;
-mod tasks;
 mod threads;
-mod work_items_openapi;

@@ -11,7 +11,7 @@ use axum::http::{Method, Request};
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use utoipa::openapi::OpenApi as Document;
-use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
+use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityRequirement, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -20,10 +20,7 @@ use crate::app::AppState;
 use crate::error::ApiError;
 use crate::extract::{SignedIn, Viewer};
 
-mod agent_permissions;
 mod agent_provider;
-mod agents;
-mod agents_inbound;
 mod approvals;
 mod approve;
 mod auth;
@@ -34,21 +31,19 @@ mod canonical_threads;
 mod compute;
 mod connect;
 pub(crate) mod connections;
-mod delegation;
 mod document;
 mod ember_name;
 mod engine_setup;
 mod events;
-mod goals;
 mod health;
 mod history;
 mod inbound;
 mod intake_privacy;
-mod issues;
 mod jobs;
 mod link;
 pub(crate) mod live;
 mod mcp;
+mod message_actions;
 mod nodes;
 mod pair_sealed;
 mod picker;
@@ -57,8 +52,8 @@ mod plugins;
 mod plugins_external;
 mod plugins_runtime;
 mod pools;
-mod proposals;
 mod providers;
+mod pull_back;
 mod push;
 mod room_notifications;
 mod room_target;
@@ -73,14 +68,10 @@ mod spaces;
 mod state;
 mod sync;
 mod talk;
-mod task_threads;
-mod task_views;
-mod tasks;
 mod threads;
 mod trace;
 mod uploads;
 mod waitlist;
-mod work_items;
 mod workspace_transfer;
 
 /// The name of the bearer security scheme the protected routes name.
@@ -109,6 +100,19 @@ const BEARER: &str = "bearer";
         opensecond_api::live::LiveTypingEvent,
         opensecond_api::chat::GroupEventKind,
         opensecond_api::chat::GroupEventBlock,
+        opensecond_api::chat::MemoryAttribution,
+        opensecond_api::chat::ActionPromptButton,
+        opensecond_api::chat::ActionPromptBlock,
+        opensecond_api::chat::SpawnedThreadBlock,
+        opensecond_api::chat::BotHatchedBlock,
+        opensecond_api::chat::ResolveActionPromptRequest,
+        opensecond_api::chat::ResolveActionPromptResponse,
+        opensecond_api::agents::HatchAgentRequest,
+        opensecond_api::agents::HatchAgentResponse,
+        opensecond_api::canonical_threads::MoveThreadDeviceRequest,
+        opensecond_api::canonical_threads::MoveThreadDeviceResponse,
+        opensecond_api::runner::actions::MovedSession,
+        opensecond_api::task_thread::TrackSessionReply,
         opensecond_api::scopes::AgentMode,
         opensecond_api::agents::AgentAvailabilityStatus,
         opensecond_api::needs_you::UrgencyTier,
@@ -119,6 +123,8 @@ const BEARER: &str = "bearer";
         opensecond_api::execution::ThreadPhase,
         opensecond_api::onboarding::OnboardingChangedEvent,
         opensecond_api::plugins::PluginLiveEvent,
+        opensecond_api::plugins::UpdateBuiltinPluginRequest,
+        opensecond_api::plugins::UpdateBuiltinPluginResponse,
         opensecond_api::room_context::RoomContextEvent,
         opensecond_api::rooms::RoomsEvent,
         opensecond_api::rooms::RoomsChangeKind,
@@ -204,6 +210,9 @@ const BEARER: &str = "bearer";
         opensecond_api::builds::RecordBuildProvenanceRequest,
         opensecond_api::builds::ReleaseBuildView,
         opensecond_api::builds::RecordBuildProvenanceResponse,
+        opensecond_api::talk::ScheduledMessageRow,
+        opensecond_api::talk::ScheduledMessagesResponse,
+        opensecond_api::talk::PullBackMessageResponse,
         crate::plugins::runtime_loader::RuntimeUiSlotDecl,
         crate::plugins::runtime_loader::RuntimeExtensionManifest,
         crate::plugins::runtime_loader::RuntimeExtensionEntry,
@@ -248,19 +257,15 @@ const BEARER: &str = "bearer";
         (name = "health", description = "The owner's health and screen time, sent in by their devices"),
         (name = "messaging", description = "The owner's messages from outside the app, and the assistant's own WhatsApp number"),
         (name = "browser", description = "The browser the assistant drives, and the owner's Chrome profiles"),
-        (name = "dark", description = "The off-the-record room, which the assistant never sees"),
         (name = "family", description = "A family member's own rooms, through the household server"),
         (name = "agents", description = "Configured agents, their channels, tools, accounts and policies, approvers and trusted requesters"),
         (name = "approvals", description = "Approval requests: what an agent's outward step waits on, decided once by its approver"),
         (name = "plugins", description = "Microkernel plugins, health, routes, and declarative UI slots"),
         (name = "onboarding", description = "Onboarding First Steps checklist, guided chat turns, and setup cards"),
         (name = "ops", description = "Report to Ops incident capture, forensics preview, and target configuration"),
-        (name = "briefings", description = "Briefings plugin: meeting prep, nightly memory review, and workspace digests"),
-        (name = "focus", description = "Focus plugin: discourse focus stack, Sticky-CRP turn routing, and dual task-plan DAG"),
+        (name = "proactive", description = "Proactive engine plugin: signal triage, focus, wake, routines, briefings, quiet-mode, and global kill switch"),
         (name = "memory-plugin", description = "Memory plugin: retrieval orchestration, profile synthesis, pinned cues, and learning observations"),
         (name = "health-plugin", description = "Personal Health plugin: daily health/screen-time summaries, walk-task policy, and sync audit log"),
-        (name = "dark-plugin", description = "Dark Room plugin: off-the-record isolation diagnostics and local-first routing policy"),
-        (name = "perceive-plugin", description = "Perceive plugin: dual-track conversational perception, calibration manifest, and local/hosted backend status"),
         (name = "jisr-plugin", description = "Jisr connector bridge plugin: inbound-only external signal ingestion, webhooks, cursors, and manual sync"),
         (name = "meta", description = "This document, and the server's health")
     )
@@ -327,11 +332,12 @@ fn core_chat_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> 
         .routes(routes!(live::live))
         .routes(routes!(live::focus))
         .routes(routes!(talk::talk))
+        .routes(routes!(talk::scheduled))
+        .routes(routes!(talk::list_scheduled_messages))
+        .routes(routes!(talk::cancel_scheduled_message))
+        .routes(routes!(pull_back::pull_back_message))
         .routes(routes!(talk::seen))
-        .routes(routes!(task_threads::branch))
-        .routes(routes!(task_threads::steer))
-        .routes(routes!(proposals::start))
-        .routes(routes!(proposals::dismiss))
+        .routes(routes!(canonical_threads::branch))
         .routes(routes!(threads::activity))
         .routes(routes!(document::openapi_json))
         .routes(routes!(settings::settings))
@@ -419,7 +425,6 @@ fn provider_and_compute_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter
             compute::set_space_compute
         ))
         .routes(routes!(compute::get_agent_brain, compute::set_agent_brain))
-        .routes(routes!(agent_permissions::status, agent_permissions::save))
         .routes(routes!(waitlist::lists))
         .routes(routes!(waitlist::join))
         .routes(routes!(push::register))
@@ -442,46 +447,10 @@ fn task_and_goal_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppSta
         .routes(routes!(canonical_threads::send_message))
         .routes(routes!(canonical_threads::send_now))
         .routes(routes!(canonical_threads::reply))
-        .routes(routes!(canonical_threads::update_work))
         .routes(routes!(canonical_threads::assign))
-        .routes(routes!(work_items::stage))
-        .routes(routes!(work_items::accept))
-        .routes(routes!(work_items::add_check))
-        .routes(routes!(work_items::update_check, work_items::delete_check))
-        .routes(routes!(work_items::upsert_assignment))
-        .routes(routes!(work_items::remove_assignment))
-        .routes(routes!(work_items::add_relation))
-        .routes(routes!(work_items::remove_relation))
-        .routes(routes!(work_items::revert_before_ship))
-        .routes(routes!(work_items::link_pr))
+        .routes(routes!(canonical_threads::move_thread_device))
+        .routes(routes!(message_actions::resolve_action_prompt))
         .routes(routes!(builds::provenance))
-        .routes(routes!(delegation::delegate))
-        .routes(routes!(delegation::list))
-        .routes(routes!(delegation::cancel))
-        .routes(routes!(tasks::list, tasks::create))
-        .routes(routes!(issues::board))
-        .routes(routes!(issues::ensure_channel))
-        .routes(routes!(issues::check_duplicate))
-        .routes(routes!(issues::track))
-        .routes(routes!(issues::resolve_duplicate))
-        .routes(routes!(tasks::detail, tasks::rename))
-        .routes(routes!(tasks::message))
-        .routes(routes!(tasks::artifact))
-        .routes(routes!(tasks::thumb))
-        .routes(routes!(tasks::scheduled))
-        .routes(routes!(goals::compass))
-        .routes(routes!(goals::patch))
-        .routes(routes!(
-            goals::links,
-            goals::link,
-            goals::set_links,
-            goals::unlink
-        ))
-        .routes(routes!(goals::snooze))
-        .routes(routes!(task_views::query))
-        .routes(routes!(task_views::parse))
-        .routes(routes!(task_views::list, task_views::create))
-        .routes(routes!(task_views::change, task_views::drop))
         .routes(routes!(events::events))
 }
 
@@ -523,26 +492,14 @@ fn runner_and_media_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
 #[inline(never)]
 fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
     router
-        .routes(routes!(agents::list, agents::create))
-        .routes(routes!(agents::page, agents::change, agents::delete))
-        .routes(routes!(agents::get_info, agents::update_info))
-        .routes(routes!(agents::add_to_group))
-        .routes(routes!(agents::get_dm, agents::post_dm))
-        .routes(routes!(agents::channels))
-        .routes(routes!(agents::tools))
-        .routes(routes!(agents::accounts))
-        .routes(routes!(agents::policies))
-        .routes(routes!(agents::exemptions, agents::replace_exemptions))
-        .routes(routes!(agents::supervision))
-        .routes(routes!(agents::supervision_action))
-        .routes(routes!(agents_inbound::inbound))
-        .routes(routes!(agents_inbound::notes))
-        .routes(routes!(agents_inbound::slack_action))
-        .routes(routes!(agents::approvers, agents::create_approver))
-        .routes(routes!(agents::change_approver, agents::delete_approver))
+        .routes(routes!(approvals::approvers, approvals::create_approver))
         .routes(routes!(
-            agents::trusted_requesters,
-            agents::replace_trusted_requesters
+            approvals::change_approver,
+            approvals::delete_approver
+        ))
+        .routes(routes!(
+            approvals::trusted_requesters,
+            approvals::replace_trusted_requesters
         ))
         .routes(routes!(approvals::list))
         .routes(routes!(approvals::slack_action))
@@ -553,6 +510,7 @@ fn agent_and_plugin_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<App
         .routes(routes!(approvals::webhook_answer))
         .routes(routes!(approve::page_of, approve::decide))
         .routes(routes!(plugins::list))
+        .routes(routes!(plugins::update_builtin))
         .routes(routes!(plugins_external::list))
         .routes(routes!(plugins_external::install))
         .routes(routes!(plugins_external::approve))
@@ -600,6 +558,18 @@ fn is_family_plugin_route(plugin_id: &str, path: &str) -> bool {
         && (path == "/family" || path.starts_with("/family/"))
 }
 
+fn agents_inbound_id<'a>(plugin_id: &str, path: &'a str) -> Option<&'a str> {
+    if plugin_id != opensecond_plugin_agents::AGENTS_PLUGIN_ID {
+        return None;
+    }
+    let rest = path.strip_prefix("/api/agents/")?;
+    let id = rest
+        .strip_suffix("/inbound")
+        .or_else(|| rest.strip_suffix("/notes"))
+        .or_else(|| rest.strip_suffix("/slack-actions"))?;
+    (!id.is_empty() && !id.contains('/')).then_some(id)
+}
+
 fn is_custom_auth_plugin_route(plugin_id: &str, path: &str) -> bool {
     match plugin_id {
         opensecond_plugin_hands::HANDS_PLUGIN_ID => matches!(
@@ -624,7 +594,8 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
         }
         opensecond_plugin_messaging::MESSAGING_PLUGIN_ID => path == "/api/whatsapp",
         opensecond_plugin_memory::MEMORY_PLUGIN_ID => path == opensecond_api::paths::MEMORY_EXPORT,
-        opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID
+        opensecond_plugin_agents::AGENTS_PLUGIN_ID
+        | opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID
         | opensecond_plugin_provisioning::PROVISIONING_PLUGIN_ID
         | opensecond_plugin_screen::SCREEN_PLUGIN_ID
         | opensecond_plugin_ops::OPS_PLUGIN_ID => true,
@@ -633,9 +604,12 @@ fn requires_acting_on_get(plugin_id: &str, path: &str) -> bool {
 }
 
 fn allows_viewer_on_post(plugin_id: &str, method: &Method, path: &str) -> bool {
-    plugin_id == opensecond_plugin_hands::HANDS_PLUGIN_ID
+    (plugin_id == opensecond_plugin_hands::HANDS_PLUGIN_ID
         && method == Method::POST
-        && path == "/api/mac/lock"
+        && path == "/api/mac/lock")
+        || (plugin_id == "tasks"
+            && method == Method::POST
+            && matches!(path, "/api/tasks/query" | "/api/tasks/parse"))
 }
 
 async fn plugin_route_auth(
@@ -643,6 +617,9 @@ async fn plugin_route_auth(
     request: Request<Body>,
     next: Next,
 ) -> Response {
+    if !app.plugins().is_plugin_enabled(&plugin_id) {
+        return ApiError::NotFound.into_response();
+    }
     let method = request.method();
     let path = request.uri().path();
     if plugin_id == opensecond_plugin_ops::OPS_PLUGIN_ID {
@@ -655,6 +632,41 @@ async fn plugin_route_auth(
             return err.into_response();
         }
         return next.run(Request::from_parts(parts, body)).await;
+    }
+    if let Some(agent_id) = agents_inbound_id(&plugin_id, path) {
+        // Check the agent's inbound bearer token before the request body is read.
+        let token = mcp::bearer(request.headers());
+        if let Err(error) = app.agent_conversations().bridge_of(agent_id, token).await {
+            let status = match &error {
+                crate::services::agents::InboundError::Unproven => {
+                    axum::http::StatusCode::UNAUTHORIZED
+                }
+                crate::services::agents::InboundError::NotItsChannel(_) => {
+                    axum::http::StatusCode::FORBIDDEN
+                }
+                crate::services::agents::InboundError::NoAgent(_) => {
+                    axum::http::StatusCode::NOT_FOUND
+                }
+                crate::services::agents::InboundError::Talk(_)
+                | crate::services::agents::InboundError::Db(_) => {
+                    tracing::error!(
+                        %error,
+                        "an agent's inbound message or bridge note was not taken"
+                    );
+                    return (
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                        axum::Json(opensecond_api::error::ErrorBody::new("It was not taken.")),
+                    )
+                        .into_response();
+                }
+            };
+            return (
+                status,
+                axum::Json(opensecond_api::error::ErrorBody::new(error.to_string())),
+            )
+                .into_response();
+        }
+        return next.run(request).await;
     }
     if is_hmac_signed_plugin_webhook(&plugin_id, method, path)
         || is_family_plugin_route(&plugin_id, path)
@@ -726,57 +738,9 @@ fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
     router
 }
 
-/// Returns `true` for task-domain HTTP endpoints owned by the `tasks` plugin.
-fn is_tasks_domain_path(path: &str) -> bool {
-    let exact_or_prefix = |prefix: &str| {
-        path == prefix
-            || path
-                .strip_prefix(prefix)
-                .is_some_and(|rest| rest.starts_with('/'))
-    };
-    if exact_or_prefix("/api/tasks")
-        || exact_or_prefix("/api/task-views")
-        || exact_or_prefix("/api/goals")
-        || exact_or_prefix("/api/issues")
-    {
-        return true;
-    }
-    if let Some(rest) = path.strip_prefix("/api/threads/")
-        && let Some((id, tail)) = rest.split_once('/')
-        && !id.is_empty()
-        && (tail == "work" || tail.starts_with("work/"))
-    {
-        return true;
-    }
-    if let Some(rest) = path.strip_prefix("/api/rooms/")
-        && let Some((id, tail)) = rest.split_once('/')
-        && !id.is_empty()
-        && tail.starts_with("proposals/")
-    {
-        return true;
-    }
-    false
-}
-
-/// Returns `404 Not Found` for task-domain endpoints when the `tasks` plugin is omitted.
-async fn gate_tasks_domain_routes(request: Request<Body>, next: Next) -> Response {
-    if is_tasks_domain_path(request.uri().path()) {
-        return ApiError::NotFound.into_response();
-    }
-    next.run(request).await
-}
-
 /// Every route for `state`, including mounted plugin sub-routers.
 pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
     let (router, _) = api_for(state).split_for_parts();
-    let router = if state
-        .plugins()
-        .has_plugin(opensecond_plugin_tasks::TASKS_PLUGIN_ID)
-    {
-        router
-    } else {
-        router.layer(axum::middleware::from_fn(gate_tasks_domain_routes))
-    };
     router.fallback(not_found)
 }
 
@@ -802,7 +766,11 @@ pub fn openapi() -> Document {
         let sub = plugin.register_routes(opensecond_plugin_sdk::PluginRouter::new());
         if !sub.is_empty() {
             let sub_router = sub.into_inner().with_state::<AppState>(());
-            if plugin.route_prefix().is_some() {
+            let has_absolute_paths = !sub_router.get_openapi().paths.paths.is_empty()
+                && sub_router.get_openapi().paths.paths.keys().all(|path| {
+                    path.starts_with("/api/") || path == "/family" || path.starts_with("/family/")
+                });
+            if plugin.route_prefix().is_some() || has_absolute_paths {
                 router = router.merge(sub_router);
             } else {
                 let id = plugin.manifest().id.clone();
@@ -816,12 +784,45 @@ pub fn openapi() -> Document {
     if !workspace_mounted {
         router = router.merge(workspace_transfer::router());
     }
-    router.split_for_parts().1
+    let mut doc = router.split_for_parts().1;
+    apply_default_plugin_bearer_security(&mut doc);
+    doc
 }
 
 /// The `OpenAPI` document including any mounted `/api/plugins/<id>/*` routes.
 pub(crate) fn openapi_for(state: &AppState) -> Document {
-    api_for(state).split_for_parts().1
+    let mut doc = api_for(state).split_for_parts().1;
+    apply_default_plugin_bearer_security(&mut doc);
+    doc
+}
+
+/// Plugin routers inherit the server's bearer auth middleware unless explicitly marked public.
+fn apply_default_plugin_bearer_security(doc: &mut Document) {
+    let bearer = SecurityRequirement::new("bearer", Vec::<String>::new());
+    for (path, item) in &mut doc.paths.paths {
+        if !path.starts_with("/api/plugins/")
+            || path == "/api/plugins/jisr/webhooks/github/{connection_id}"
+        {
+            continue;
+        }
+        for op in [
+            item.get.as_mut(),
+            item.put.as_mut(),
+            item.post.as_mut(),
+            item.delete.as_mut(),
+            item.options.as_mut(),
+            item.head.as_mut(),
+            item.patch.as_mut(),
+            item.trace.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if op.security.is_none() {
+                op.security = Some(vec![bearer.clone()]);
+            }
+        }
+    }
 }
 
 /// The document as it is served and committed: pretty-printed JSON with a final newline.
@@ -870,60 +871,4 @@ pub(super) fn fault(error: opensecond_db::DbError) -> ApiError {
 /// Any path no route has.
 async fn not_found() -> ApiError {
     ApiError::NotFound
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_tasks_domain_path;
-
-    #[test]
-    fn tasks_domain_path_matching_handles_exact_nested_and_unrelated_paths() {
-        for path in [
-            "/api/tasks",
-            "/api/tasks/query",
-            "/api/tasks/parse",
-            "/api/tasks/42",
-            "/api/tasks/42/message",
-            "/api/task-views",
-            "/api/task-views/7",
-            "/api/goals",
-            "/api/goals/compass",
-            "/api/goals/3/links",
-            "/api/goals/3/nudge/snooze",
-            "/api/issues",
-            "/api/issues/board",
-            "/api/issues/track",
-            "/api/threads/12/work",
-            "/api/threads/12/work/stage",
-            "/api/threads/12/work/checks/4",
-            "/api/rooms/9/proposals/2/start",
-            "/api/rooms/9/proposals/2/dismiss",
-        ] {
-            assert!(is_tasks_domain_path(path), "expected match for {path}");
-        }
-
-        for path in [
-            "/health",
-            "/api/state",
-            "/api/spaces",
-            "/api/channels",
-            "/api/talk",
-            "/api/history",
-            "/api/tasks-other",
-            "/api/task-views-other",
-            "/api/goals-other",
-            "/api/issues-other",
-            "/api/threads",
-            "/api/threads/12",
-            "/api/threads/12/messages",
-            "/api/threads/12/worker",
-            "/api/threads//work",
-            "/api/rooms/9/messages",
-            "/api/rooms/9/scope",
-            "/api/rooms//proposals/1/start",
-            "/api/plugins",
-        ] {
-            assert!(!is_tasks_domain_path(path), "expected no match for {path}");
-        }
-    }
 }

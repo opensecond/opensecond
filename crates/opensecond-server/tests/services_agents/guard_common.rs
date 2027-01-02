@@ -1,22 +1,25 @@
-//! What the guard rails' tests share: an app whose judge and git remotes the test gives, the
-//! owner's and the assistant's lines in a room, and tasks with the owner's request.
+//! What the guard rails' tests share: an app whose judge and git remotes the test gives, and
+//! the owner's and the assistant's lines in a room.
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failure here fails the test that called them"
 )]
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use opensecond_core::message::{Author, NewMessage};
-use opensecond_core::task::{Owner, TaskId, Who};
+use opensecond_core::task::TaskId;
 use opensecond_core::{MessageId, RoomId};
-use opensecond_db::{Database, NewTask};
+use opensecond_db::Database;
 use opensecond_server::app::{Dependencies, GuardDeps};
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::guard::{GuardConfig, Judge, RepoRemotes};
 
 use crate::common::TestApp;
+
+static NEXT_TASK_ID: AtomicI64 = AtomicI64::new(1);
 
 /// A judge that answers what the test set, and keeps the prompts it was given.
 #[derive(Debug, Default)]
@@ -34,6 +37,7 @@ impl Judge for FakeJudge {
 }
 
 /// Folders and their remotes, as the test sets them.
+#[expect(dead_code, reason = "available for guard remote fixtures")]
 #[derive(Debug, Default)]
 pub(crate) struct FakeRemotes(pub(crate) Vec<(String, String)>);
 
@@ -101,33 +105,7 @@ pub(crate) async fn say(app: &TestApp, room: RoomId, mine: bool, text: &str) -> 
     }
 }
 
-/// An assistant task; with `request`, the owner's message it was made from.
-pub(crate) async fn task(app: &TestApp, title: &str, request: Option<MessageId>) -> TaskId {
-    let new = NewTask {
-        title: title.to_owned(),
-        body: Some(format!("Do {title}.")),
-        owner: Some(Owner::Assistant),
-        ..NewTask::default()
-    };
-    let id = app
-        .state
-        .tasks()
-        .create(new, Who::Assistant)
-        .await
-        .unwrap()
-        .id;
-    if let Some(msg) = request {
-        let at = app
-            .clock_now()
-            .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
-            .to_string();
-        let json = serde_json::json!({ "at": at, "msg": msg.get(), "room": 1 }).to_string();
-        db(app)
-            .await
-            .workers()
-            .set_requested(id, &json)
-            .await
-            .unwrap();
-    }
-    id
+/// Allocates a synthetic [`TaskId`] for guard-rail tests that key grants by task id.
+pub(crate) async fn task(_app: &TestApp, _title: &str, _request: Option<MessageId>) -> TaskId {
+    TaskId::new(NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed))
 }

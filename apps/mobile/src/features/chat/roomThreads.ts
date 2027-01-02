@@ -5,16 +5,57 @@ import {
   type CanonicalThreadGroup,
   type Issue,
   type OpenSecondState,
+  type RoomRow,
   type TaskStatus,
 } from "@/api";
 import { parseInstant } from "@/format/time";
 import { visible } from "@/features/approvals/model";
-import { agentWork, hostRoom, taskRoom, threadRoomOf } from "@/features/liveWork/agentWork";
-import { hasActiveRunner, isLogArtifact, isSystemMoment, planComplete, threadState } from "@/features/tasks/threadState";
 import { resolveIssueAgentId, ringIssueStateOf } from "@/features/team/rings";
 import type { CastRole } from "@/theme/warm";
-import { castRoleFor } from "@/ui/cast";
+import { castRoleFor } from "@/ui/coreCast";
 import { plainText } from "@/ui/markdownParse";
+import { hasActiveRunner, isLogArtifact, planComplete, threadState } from "./threadSecondScreen";
+
+const FINISHED_MS = 30 * 60_000;
+const SYSTEM_TRACE_RE =
+  /^(created\b|plan\b|ticked\b|step\b|started\b|stopped\b|run\b|moved\b|linked\b|branched\b|parked\b|archived\b|reopened\b|renamed\b|re-?checked\b|now (to do|todo|working|waiting|done|canceled|cancelled|archived)\b)/i;
+
+function isSystemMomentText(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed === "" || SYSTEM_TRACE_RE.test(trimmed);
+}
+
+function hostRoom(roomId: number, roomsById: ReadonlyMap<number, RoomRow>): number {
+  let cur = roomId;
+  const seen = new Set<number>();
+  while (!seen.has(cur)) {
+    seen.add(cur);
+    const row = roomsById.get(cur);
+    if (!row || row.task == null || row.parent == null) break;
+    cur = row.parent;
+  }
+  return cur;
+}
+
+function threadRoomOf(issue: Pick<Issue, "id" | "threadRoom">, state: OpenSecondState): number | null {
+  if (issue.threadRoom != null) return issue.threadRoom;
+  const fromAnchor = state.taskThreads?.find((t) => t.task === issue.id)?.room;
+  if (fromAnchor != null) return fromAnchor;
+  return state.rooms?.find((r) => r.task === issue.id)?.id ?? null;
+}
+
+function taskRoom(issue: Pick<Issue, "id" | "pid" | "channelId" | "threadRoom">, state: OpenSecondState): number | null {
+  const rooms = state.rooms ?? [];
+  const byId = new Map(rooms.map((r) => [r.id, r]));
+  const tr = threadRoomOf(issue, state);
+  if (tr != null && byId.has(tr)) return hostRoom(tr, byId);
+  if (issue.channelId != null && byId.has(issue.channelId)) return hostRoom(issue.channelId, byId);
+  if (issue.pid != null) {
+    const proj = rooms.find((r) => r.project === issue.pid && r.task == null);
+    if (proj) return proj.id;
+  }
+  return rooms.find((r) => r.project == null && r.task == null && r.kind !== "direct")?.id ?? rooms[0]?.id ?? null;
+}
 
 // A room's threads, as its Threads page lists them: the agent work going on there now (whatever runs it: a worker, a coding
 // session on a device, your own session; ADR 0044's one list, only this room's), then every other thread that sits in the
@@ -59,34 +100,90 @@ export interface RoomThread {
  */
 export function roomThreads(state: OpenSecondState | undefined, room: number, now: Date = new Date()): RoomThread[] {
   if (!state) return [];
-  const issues = new Map((state.issues ?? []).map((t) => [t.id, t]));
-  return agentWork(state, now)
-    .filter((w) => w.room === room)
-    .map((w) => {
-      const issue = w.task != null && w.id.startsWith("task:") ? issues.get(w.task) : undefined;
-      return {
-        id: w.id,
-        task: w.task,
-        session: w.session,
-        key: issue?.key ?? w.session ?? w.id,
-        title: w.title,
-        status: issue?.status ?? (w.state === "waiting" ? "waiting" : "working"),
-        policy: w.policy,
-        running: w.state === "running" || w.state === "queued",
-        waiting: w.state === "waiting",
-        finished: w.state === "finished",
-        step: w.step,
-        planDone: w.planDone,
-        planTotal: w.planTotal,
-        place: w.place,
-        threadRoom: w.threadRoom === room ? null : w.threadRoom,
-        lastAt: w.updated,
-        threadGroup: w.threadGroup ?? issue?.live?.threadGroup ?? null,
-        surface: w.surface ?? issue?.live?.surface ?? null,
-        drawerLead: w.drawerLead ?? issue?.live?.drawerLead ?? null,
-        statusSummary: w.statusSummary ?? issue?.live?.statusSummary ?? null,
-      };
+  const issues = state.issues ?? [];
+  const issueById = new Map(issues.map((i) => [i.id, i]));
+  const roomsById = new Map((state.rooms ?? []).map((r) => [r.id, r]));
+  const out: RoomThread[] = [];
+  const seen = new Set<string>();
+
+  for (const exec of state.executions ?? []) {
+    const id = exec.id || (exec.task != null ? `task:${exec.task}` : exec.session ? `session:${exec.session}` : "");
+    if (!id || seen.has(id)) continue;
+    const targetRoom = exec.threadId != null && roomsById.has(exec.threadId) ? hostRoom(exec.threadId, roomsById) : exec.room;
+    if (targetRoom !== room) continue;
+    const running = exec.state === "running" || exec.state === "queued";
+    const waiting = exec.state === "waiting";
+    const updated = parseInstant(exec.updated);
+    const finished =
+      exec.state === "finished" || (!running && !waiting && updated != null && now.getTime() - updated.getTime() <= FINISHED_MS);
+    if (!running && !waiting && !finished) continue;
+    seen.add(id);
+    const linkedIssue = exec.task != null && id.startsWith("task:") ? issueById.get(exec.task) : undefined;
+    out.push({
+      id,
+      task: exec.task ?? null,
+      session: exec.session ?? null,
+      key: linkedIssue?.key ?? exec.session ?? id,
+      title: exec.title || linkedIssue?.title || "Thread",
+      status: linkedIssue?.status ?? (waiting ? "waiting" : "working"),
+      policy: exec.policy ?? "guarded",
+      running,
+      waiting,
+      finished,
+      step: exec.step ?? null,
+      planDone: exec.planDone ?? linkedIssue?.plan?.done ?? null,
+      planTotal: exec.planTotal ?? linkedIssue?.plan?.total ?? null,
+      place: exec.place ?? exec.machine ?? null,
+      threadRoom: exec.threadId && exec.threadId !== room ? exec.threadId : null,
+      lastAt: updated,
+      threadGroup: exec.threadGroup ?? linkedIssue?.live?.threadGroup ?? null,
+      surface: exec.surface ?? linkedIssue?.live?.surface ?? null,
+      drawerLead: exec.drawerLead ?? linkedIssue?.live?.drawerLead ?? null,
+      statusSummary: exec.statusSummary ?? linkedIssue?.live?.statusSummary ?? null,
     });
+  }
+
+  for (const issue of issues) {
+    if (issue.kind === "finding") continue;
+    const id = `task:${issue.id}`;
+    if (seen.has(id)) continue;
+    const host = taskRoom(issue, state);
+    if (host !== room) continue;
+    const tr = threadRoomOf(issue, state);
+    const st = threadState(issue);
+    const updated = parseInstant(issue.updated);
+    const recentDone = issue.status === "done" && updated != null && now.getTime() - updated.getTime() <= FINISHED_MS;
+    const finished = recentDone || (planComplete(issue) && issue.status !== "done" && issue.status !== "canceled");
+    const running = st === "running";
+    const waiting = st === "waiting" && issue.owner === ASSISTANT;
+    if (!running && !waiting && !finished) continue;
+    seen.add(id);
+    out.push({
+      id,
+      task: issue.id,
+      session: issue.live?.run?.session ?? null,
+      key: issue.key,
+      title: issue.title,
+      status: issue.status,
+      policy: issue.live?.run?.worker ? "guarded" : "coding",
+      running,
+      waiting,
+      finished,
+      step: issue.live?.doing ?? issue.plan?.current?.title ?? null,
+      planDone: issue.plan?.done ?? null,
+      planTotal: issue.plan?.total ?? null,
+      place: issue.live?.run?.machine ?? null,
+      threadRoom: tr === room ? null : tr,
+      lastAt: updated,
+      threadGroup: issue.live?.threadGroup ?? null,
+      surface: issue.live?.surface ?? null,
+      drawerLead: issue.live?.drawerLead ?? null,
+      statusSummary: issue.live?.statusSummary ?? null,
+    });
+  }
+
+  const rank = (t: RoomThread) => (t.running ? 0 : t.waiting ? 1 : 2);
+  return out.sort((a, b) => rank(a) - rank(b) || (b.lastAt?.getTime() ?? 0) - (a.lastAt?.getTime() ?? 0));
 }
 
 /**
@@ -156,7 +253,7 @@ function oneLine(text: string | null | undefined): string | null {
 /** The last thing said on a task, unless it is only the system's own bookkeeping ("Moved to working"). */
 function lastWord(issue: Issue | undefined): string | null {
   const last = issue?.last;
-  return last && !isSystemMoment({ text: last }) ? oneLine(last) : null;
+  return last && !isSystemMomentText(last) ? oneLine(last) : null;
 }
 
 function canonicalGroup(value: string | null | undefined): ThreadGroup | null {

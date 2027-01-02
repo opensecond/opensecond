@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use jiff::Timestamp;
 use opensecond_api as api;
 use opensecond_core::Clock;
-use opensecond_core::fleet::{FleetConfig, FleetNodeSnapshot, FleetTracker, timestamp_ms};
+use opensecond_core::fleet::{
+    CapabilityProbe, FleetConfig, FleetNodeSnapshot, FleetTracker, capability_tag, timestamp_ms,
+};
 use opensecond_core::machine::{
     BatterySample, CapSample, CpuSample, DiskSample, GpuSample, KEEP_MS, MachineState,
     MemorySample, Point, RunnerSample, Sample, Seen, Thresholds, bucket_of, can_place_with_fleet,
@@ -23,6 +25,7 @@ use opensecond_fleet::{
     CapabilityTag, FleetError, FleetEvent, PlacementError, PlacementOutcome, WorkloadId,
     WorkloadRequirements,
 };
+use opensecond_plugin_sdk::{FleetCapabilityProbe, FleetMachineInfo};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -375,16 +378,216 @@ impl MachineService {
             let mut fleet = self.lock_fleet();
             let safe_now = Self::monotonic_ts(&fleet, machine, now);
             let platform = text(body, "platform");
-            match fleet.record_sample(machine, safe_now, platform.as_deref(), &sample) {
+            let events = match fleet.record_sample(machine, safe_now, platform.as_deref(), &sample)
+            {
                 Ok(events) => events,
                 Err(error) => {
                     tracing::warn!(%machine, %error, "failed to update fleet tracker sample");
                     Vec::new()
                 }
+            };
+            // Ingest auto-probed capabilities from runner sample, if present.
+            if let Some(caps_obj) = body.get("capabilities").and_then(Value::as_object) {
+                let checked_ms = timestamp_ms(safe_now);
+                let probes: Vec<CapabilityProbe> = caps_obj
+                    .iter()
+                    .filter_map(|(name, entry)| {
+                        let tag = capability_tag(name).ok()?;
+                        let ok = entry.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                        let why = entry.get("why").and_then(Value::as_str).unwrap_or_default();
+                        Some(CapabilityProbe::new(tag, ok, why, checked_ms))
+                    })
+                    .collect();
+                if !probes.is_empty()
+                    && let Err(error) = fleet.record_capability_probes(machine, probes)
+                {
+                    tracing::warn!(%machine, %error, "failed to record capability probes");
+                }
             }
+            // Ingest OS memory-pressure cooldown gate signal (macOS critical or Linux PSI full).
+            let psi_full = body
+                .get("memory")
+                .and_then(|m| m.get("psi"))
+                .and_then(|p| p.get("full60"))
+                .and_then(Value::as_f64)
+                .map(|pct| pct / 100.0);
+            let os_critical = sample.memory.as_ref().is_some_and(|mem| {
+                mem.pressure
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case("critical"))
+            });
+            if (sample.memory.is_some() || psi_full.is_some())
+                && let Err(error) =
+                    fleet.observe_memory_pressure(machine, safe_now, os_critical, psi_full)
+            {
+                tracing::warn!(%machine, %error, "failed to update memory pressure gate");
+            }
+            events
         };
         log_fleet_events(&events);
         Ok(())
+    }
+
+    /// Returns a unified fleet snapshot of every configured/paired runner with live telemetry,
+    /// auto-probed capabilities, capability drift timestamps, and memory-pressure holds.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when reading latest samples fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles fleet machine snapshot from runner telemetry, capabilities, and pressure gate"
+    )]
+    pub async fn fleet_batch_machines(&self) -> Result<Vec<FleetMachineInfo>, DbError> {
+        let now = self.clock.now();
+        let now_ms = now.as_millisecond();
+        let latest = self.latest().await?;
+        let configured = self.runners.api().machines();
+        let mut names = BTreeSet::new();
+        for m in configured {
+            names.insert(m);
+        }
+        for m in latest.keys() {
+            names.insert(m.clone());
+        }
+
+        let snapshots: BTreeMap<String, FleetNodeSnapshot> = self
+            .fleet_snapshots()
+            .into_iter()
+            .map(|s| (s.node_id.as_str().to_owned(), s))
+            .collect();
+
+        let mut out = Vec::with_capacity(names.len());
+        for machine in names {
+            let place = self.runners.api().place(&machine);
+            let latest_entry = latest.get(&machine);
+            let snap = snapshots.get(&machine);
+            let last_seen_ms = latest_entry.map(|l| l.at.as_millisecond());
+            // Consider online if a sample arrived within the last 90 seconds (or runner is heard).
+            let online = last_seen_ms.is_some_and(|seen| now_ms.saturating_sub(seen) <= 90_000)
+                || snap.is_some_and(|s| {
+                    matches!(
+                        s.state,
+                        opensecond_core::fleet::NodeState::Ready
+                            | opensecond_core::fleet::NodeState::Pressured
+                            | opensecond_core::fleet::NodeState::Draining
+                            | opensecond_core::fleet::NodeState::Cordoned
+                    )
+                });
+
+            let mut capabilities = BTreeMap::new();
+            if let Some(s) = snap {
+                for (name, st) in &s.capability_probes {
+                    capabilities.insert(
+                        name.clone(),
+                        FleetCapabilityProbe {
+                            ok: st.ok,
+                            why: st.reason.clone(),
+                            checked_at_ms: st.checked_at_ms,
+                            lost_since_ms: st.lost_since_ms,
+                        },
+                    );
+                }
+            }
+            // Fall back to latest stored JSON capabilities if FleetTracker has not seen a beat since
+            // server restart (preserves last reported caps across restarts!).
+            if capabilities.is_empty()
+                && let Some(caps_obj) = latest_entry
+                    .and_then(|l| l.json.get("capabilities"))
+                    .and_then(Value::as_object)
+            {
+                let fallback_ms = last_seen_ms
+                    .and_then(|ms| u64::try_from(ms).ok())
+                    .unwrap_or(0);
+                for (name, entry) in caps_obj {
+                    capabilities.insert(
+                        name.to_ascii_lowercase(),
+                        FleetCapabilityProbe {
+                            ok: entry.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                            why: entry
+                                .get("why")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned(),
+                            checked_at_ms: fallback_ms,
+                            lost_since_ms: None,
+                        },
+                    );
+                }
+            }
+
+            let os = latest_entry
+                .and_then(|l| text(&l.json, "platform"))
+                .map(|p| match p.as_str() {
+                    "darwin" => "macos".to_owned(),
+                    "win32" => "windows".to_owned(),
+                    other => other.to_owned(),
+                });
+            let arch = capabilities
+                .keys()
+                .find_map(|k| k.strip_prefix("arch:").map(str::to_owned));
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "bounded positive host metrics"
+            )]
+            let to_u32 =
+                |v: f64| -> Option<u32> { (v.is_finite() && v >= 0.0).then_some(v.round() as u32) };
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "bounded positive host byte counters"
+            )]
+            let to_u64 =
+                |v: f64| -> Option<u64> { (v.is_finite() && v >= 0.0).then_some(v.round() as u64) };
+            let cpu_cores = latest_entry
+                .and_then(|l| l.sample.cpu.as_ref().and_then(|c| c.cores))
+                .and_then(to_u32);
+            let load1 = latest_entry.and_then(|l| l.sample.cpu.as_ref().and_then(|c| c.load1));
+            let cpu_usage = latest_entry.and_then(|l| l.sample.cpu.as_ref().and_then(|c| c.usage));
+            let ram_available_bytes = latest_entry
+                .and_then(|l| l.sample.memory.as_ref().and_then(|m| m.available))
+                .and_then(to_u64);
+            let ram_total_bytes = latest_entry
+                .and_then(|l| l.sample.memory.as_ref().and_then(|m| m.total))
+                .and_then(to_u64);
+            let disk_free_bytes = latest_entry.and_then(|l| {
+                l.sample
+                    .disks
+                    .iter()
+                    .filter_map(|d| d.free)
+                    .filter_map(to_u64)
+                    .max()
+            });
+            let active_sessions = latest_entry
+                .and_then(|l| l.sample.runner.as_ref().and_then(|r| r.sessions))
+                .and_then(to_u32)
+                .unwrap_or(0);
+            let mp = snap.map(|s| &s.memory_pressure);
+
+            out.push(FleetMachineInfo {
+                machine,
+                place,
+                online,
+                last_seen_ms,
+                os,
+                arch,
+                cpu_cores,
+                load1,
+                cpu_usage,
+                memory_pressure_blocked: mp.is_some_and(|m| m.blocked),
+                memory_pressure_until_ms: mp
+                    .and_then(|m| m.until_ms)
+                    .and_then(|ms| i64::try_from(ms).ok()),
+                memory_pressure_reason: mp.and_then(|m| m.reason.clone()),
+                ram_available_bytes,
+                ram_total_bytes,
+                disk_free_bytes,
+                capabilities,
+                active_sessions,
+            });
+        }
+        Ok(out)
     }
 
     /// Latest sample timestamps per machine id.

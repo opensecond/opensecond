@@ -3,26 +3,20 @@ import { useState } from "react";
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import {
   isUnsupportedThreadRoute,
+  OWNER,
+  STEP_STATE,
   type Decision,
   type Issue,
   type OpenSecondState,
+  type Plan,
   type TaskArtifact,
   type TaskLink,
   type TaskPage,
 } from "@/api";
-import { answerLabel } from "@/features/needsYou/model";
-import { copyDraftFor } from "@/features/tasks/copyDraft";
-import { DecisionPanel } from "@/features/tasks/Decision";
-import { isMine } from "@/features/tasks/model";
-import { PlanChecklist } from "@/features/tasks/PlanChecklist";
-import { TaskModelSheet } from "@/features/tasks/TaskModelSheet";
-import { taskModelLine } from "@/features/tasks/taskModelChoices";
-import { ResultCard } from "@/features/tasks/ThreadHero";
-import { planComplete } from "@/features/tasks/threadState";
 import { parseDay, shortDate } from "@/format/time";
 import { actionsStore, api } from "@/services";
 import { inBackground } from "@/log";
-import { useApplySettings, usePicker, useProviderPreferences } from "@/state/queries";
+import { useApplySettings } from "@/state/queries";
 import { queryKeys } from "@/state/query";
 import { useTheme } from "@/theme";
 import type { CastRole } from "@/theme/warm";
@@ -30,7 +24,98 @@ import { Button, Collapsible, Icon, ListRow, Loading, Section, SectionHeading, S
 import { chatInk } from "./chatCard";
 import { warmAssistantSurface } from "./chatSurface";
 import { threadStatusPhrase } from "./threadChatModel";
-import type { ThreadPillSummary } from "./threadSecondScreen";
+import { planComplete, type ThreadPillSummary } from "./threadSecondScreen";
+
+function isOwnerThread(task: Pick<Issue, "owner">): boolean {
+  return task.owner === OWNER;
+}
+
+function choiceLabel(choice: string): string {
+  const trimmed = choice.trim();
+  return trimmed || "Choose";
+}
+
+function CorePlanSteps({ plan }: { plan: Plan }) {
+  const { colors, radius, spacing } = useTheme();
+  const steps = plan.steps ?? [];
+  if (steps.length === 0) return null;
+  return (
+    <View style={{ gap: spacing.xs }}>
+      <SectionHeading>Plan</SectionHeading>
+      <View style={{ backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.sm, gap: spacing.xs }}>
+        {steps.map((step) => {
+          const done = step.state === STEP_STATE.done;
+          const doing = step.state === STEP_STATE.doing;
+          const blocked = step.state === STEP_STATE.blocked;
+          const icon = done ? "checkmark-circle" : blocked ? "alert-circle-outline" : doing ? "radio-button-on" : "ellipse-outline";
+          const color = done ? colors.done : blocked ? colors.warning : doing ? colors.accent : colors.textTertiary;
+          return (
+            <View key={step.id} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 4 }}>
+              <Icon name={icon} size={18} color={color} />
+              <Text variant="callout" tone={done ? "secondary" : "primary"} style={{ flex: 1 }}>
+                {step.title}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+function CoreOutputFiles({
+  files,
+  media,
+  onOpenFile,
+}: {
+  files: readonly TaskArtifact[];
+  media: readonly TaskArtifact[];
+  onOpenFile: (file: TaskArtifact) => void;
+}) {
+  const all = [...files, ...media];
+  if (all.length === 0) return null;
+  return (
+    <Section title="Files">
+      {all.map((file) => (
+        <ListRow
+          key={file.id}
+          icon={file.kind === "link" ? "link-outline" : "document-text-outline"}
+          title={file.name}
+          subtitle={file.caption ?? undefined}
+          onPress={() => onOpenFile(file)}
+        />
+      ))}
+    </Section>
+  );
+}
+
+function CoreDecisionSheetBody({ decision, onAnswer }: { decision: Decision; onAnswer: (choice: string) => void }) {
+  const { spacing } = useTheme();
+  const options = decision.options ?? [];
+  return (
+    <View testID="thread-decision" style={{ gap: spacing.md }}>
+      <Text variant="headline">{decision.question}</Text>
+      {decision.context?.trim() ? (
+        <Text variant="callout" tone="secondary">
+          {decision.context.trim()}
+        </Text>
+      ) : null}
+      {options.length > 0 ? (
+        <View style={{ gap: spacing.sm }}>
+          {options.map((option, idx) => (
+            <Button
+              key={option}
+              label={choiceLabel(option)}
+              variant={decision.recommend === idx ? "primary" : "secondary"}
+              block
+              onPress={() => onAnswer(option)}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 export interface ThreadInfoSheetProps {
   visible: boolean;
@@ -87,7 +172,6 @@ export function ThreadInfoSheet({
   const [editingBrief, setEditingBrief] = useState(false);
   const [briefDraft, setBriefDraft] = useState("");
   const [savingBrief, setSavingBrief] = useState(false);
-  const [pickingModel, setPickingModel] = useState(false);
 
   const handleClose = () => {
     setSubPage(null);
@@ -117,8 +201,6 @@ export function ThreadInfoSheet({
   };
 
   const task = issue ? { ...issue, body: issue.body ?? fullTask?.body, artifacts: issue.artifacts ?? fullTask?.artifacts } : fullTask;
-  const picker = usePicker(room, visible && subPage === "settings" && Boolean(task && !isMine(task)));
-  const prefs = useProviderPreferences(visible && subPage === "settings" && Boolean(task && !isMine(task)));
   const project = data?.ui?.hideProjects ? undefined : data?.projects?.find((p) => p.id === task?.pid);
   const goal = data?.ui?.hideGoals ? undefined : data?.goals?.find((g) => g.id === task?.goal);
   const dueDay = parseDay(task?.due);
@@ -197,20 +279,7 @@ export function ThreadInfoSheet({
               </Text>
             </View>
 
-            {summary.plan && (summary.plan.steps?.length ?? 0) > 0 ? (
-              <PlanChecklist
-                plan={summary.plan}
-                running={summary.state === "running"}
-                onAnswer={
-                  onAnswer
-                    ? () => {
-                        handleClose();
-                        onAnswer();
-                      }
-                    : undefined
-                }
-              />
-            ) : null}
+            {summary.plan && (summary.plan.steps?.length ?? 0) > 0 ? <CorePlanSteps plan={summary.plan} /> : null}
 
             <View style={[styles.menuGroup, { borderTopColor: colors.border }]}>
               <Pressable
@@ -280,14 +349,7 @@ export function ThreadInfoSheet({
             {filesCount > 0 ? (
               <>
                 {summary.outputs.length > 0 || summary.media.length > 0 ? (
-                  <ResultCard
-                    state={summary.state}
-                    text={null}
-                    callouts={[]}
-                    files={summary.outputs}
-                    media={summary.media}
-                    onOpenFile={onOpenFile}
-                  />
+                  <CoreOutputFiles files={summary.outputs} media={summary.media} onOpenFile={onOpenFile} />
                 ) : null}
                 {summary.prLinks.length > 0 ? (
                   <Section title="Links">
@@ -368,14 +430,7 @@ export function ThreadInfoSheet({
         ) : (
           <View testID="thread-info-settings-page" style={{ gap: spacing.lg }}>
             <Section title="Settings">
-              {task && !isMine(task) ? (
-                <ListRow
-                  key="model"
-                  title="Model"
-                  subtitle={taskModelLine(picker.data, prefs.data, task.model)}
-                  onPress={() => setPickingModel(true)}
-                />
-              ) : null}
+              {task && !isOwnerThread(task) && task.model ? <ListRow key="model" title="Model" subtitle={task.model} /> : null}
               <ListRow
                 key="device"
                 title="Computer"
@@ -471,7 +526,7 @@ export function ThreadInfoSheet({
                 {summary.state === "running" ? (
                   <Button label="Stop" icon="stop-circle-outline" variant="destructive" onPress={confirmStop} block />
                 ) : null}
-                {!isMine(task) &&
+                {!isOwnerThread(task) &&
                 ((summary.state === "ready" && !planComplete({ plan: summary.plan?.summary ?? task.plan })) ||
                   summary.state === "failed") ? (
                   <Button
@@ -513,7 +568,6 @@ export function ThreadInfoSheet({
           </View>
         )}
       </ScrollView>
-      {pickingModel && task ? <TaskModelSheet visible task={taskId} own={task.model} onClose={() => setPickingModel(false)} /> : null}
     </Sheet>
   );
 }
@@ -527,29 +581,16 @@ export interface ThreadPlanSheetProps {
 }
 
 /** Checklist drawer/sheet opened from the Thread Plan pill without leaving the conversation. */
-export function ThreadPlanSheet({ visible, onClose, summary, loading = false, onAnswer }: ThreadPlanSheetProps) {
+export function ThreadPlanSheet({ visible, onClose, summary, loading = false }: ThreadPlanSheetProps) {
   const { spacing } = useTheme();
   const title = summary.planTotal > 0 ? `Plan · ${summary.planDone}/${summary.planTotal}` : "Plan";
   return (
     <Sheet visible={visible} title={title} onClose={onClose} right={{ label: "Done", onPress: onClose, strong: true }}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>
         {summary.plan && (summary.plan.steps?.length ?? 0) > 0 ? (
-          <PlanChecklist
-            plan={summary.plan}
-            running={summary.state === "running"}
-            onAnswer={
-              onAnswer
-                ? () => {
-                    onClose();
-                    onAnswer();
-                  }
-                : undefined
-            }
-          />
+          <CorePlanSteps plan={summary.plan} />
         ) : loading ? (
           <Loading label="Loading plan…" />
-        ) : summary.plan ? (
-          <PlanChecklist plan={summary.plan} running={summary.state === "running"} />
         ) : (
           <Text tone="secondary">No plan yet.</Text>
         )}
@@ -592,7 +633,6 @@ export function ThreadOutputsDetailsSheet({
   const [editingBrief, setEditingBrief] = useState(false);
   const [briefDraft, setBriefDraft] = useState("");
   const [savingBrief, setSavingBrief] = useState(false);
-  const [pickingModel, setPickingModel] = useState(false);
 
   const invalidateThread = () => {
     inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.thread(room) }), "ThreadSheets: thread");
@@ -616,8 +656,6 @@ export function ThreadOutputsDetailsSheet({
   };
 
   const task = issue ? { ...issue, body: issue.body ?? fullTask?.body, artifacts: issue.artifacts ?? fullTask?.artifacts } : fullTask;
-  const picker = usePicker(room, visible && Boolean(task && !isMine(task)));
-  const prefs = useProviderPreferences(visible && Boolean(task && !isMine(task)));
 
   const project = data?.ui?.hideProjects ? undefined : data?.projects?.find((p) => p.id === task?.pid);
   const goal = data?.ui?.hideGoals ? undefined : data?.goals?.find((g) => g.id === task?.goal);
@@ -659,14 +697,7 @@ export function ThreadOutputsDetailsSheet({
           <View style={{ gap: spacing.sm }}>
             <SectionHeading>Outputs</SectionHeading>
             {summary.outputs.length > 0 || summary.media.length > 0 ? (
-              <ResultCard
-                state={summary.state}
-                text={null}
-                callouts={[]}
-                files={summary.outputs}
-                media={summary.media}
-                onOpenFile={onOpenFile}
-              />
+              <CoreOutputFiles files={summary.outputs} media={summary.media} onOpenFile={onOpenFile} />
             ) : null}
             {summary.prLinks.length > 0 ? (
               <Section title="Links">
@@ -730,14 +761,7 @@ export function ThreadOutputsDetailsSheet({
             />
           ) : null}
           {task?.size ? <ListRow key="size" title="Size" subtitle={task.size} /> : null}
-          {task && !isMine(task) ? (
-            <ListRow
-              key="model"
-              title="Model"
-              subtitle={taskModelLine(picker.data, prefs.data, task.model)}
-              onPress={() => setPickingModel(true)}
-            />
-          ) : null}
+          {task && !isOwnerThread(task) && task.model ? <ListRow key="model" title="Model" subtitle={task.model} /> : null}
           <ListRow
             key="device"
             title="Run on device"
@@ -771,7 +795,7 @@ export function ThreadOutputsDetailsSheet({
             {summary.state === "running" ? (
               <Button label="Stop" icon="stop-circle-outline" variant="destructive" onPress={confirmStop} block />
             ) : null}
-            {!isMine(task) &&
+            {!isOwnerThread(task) &&
             ((summary.state === "ready" && !planComplete({ plan: summary.plan?.summary ?? task.plan })) || summary.state === "failed") ? (
               <Button
                 label="Start now"
@@ -810,7 +834,6 @@ export function ThreadOutputsDetailsSheet({
           </View>
         ) : null}
       </ScrollView>
-      {pickingModel && task ? <TaskModelSheet visible task={taskId} own={task.model} onClose={() => setPickingModel(false)} /> : null}
     </Sheet>
   );
 }
@@ -862,7 +885,6 @@ export function ThreadDecisionInline({
   const ink = chatInk(theme);
 
   const answer = (choice: string) => {
-    copyDraftFor(choice, decision);
     onExpandedChange(false);
     inBackground(
       (async () => {
@@ -918,7 +940,7 @@ export function ThreadDecisionInline({
                     testID={`thread-inline-option-${idx}`}
                     onPress={() => answer(option)}
                     accessibilityRole="button"
-                    accessibilityLabel={recommended ? `${answerLabel(option)}, recommended` : answerLabel(option)}
+                    accessibilityLabel={recommended ? `${choiceLabel(option)}, recommended` : choiceLabel(option)}
                     style={({ pressed }) => [
                       styles.optionPill,
                       recommended
@@ -927,7 +949,7 @@ export function ThreadDecisionInline({
                     ]}
                   >
                     <Text variant="footnote" weight="600" style={{ color: recommended ? warm.sunInk : colors.text }}>
-                      {answerLabel(option)}
+                      {choiceLabel(option)}
                     </Text>
                   </Pressable>
                 );
@@ -944,7 +966,7 @@ export function ThreadDecisionInline({
         right={{ label: "Close", onPress: () => onExpandedChange(false), strong: true }}
       >
         <ScrollView contentContainerStyle={{ padding: spacing.lg }}>
-          <DecisionPanel decision={decision} decideBy={decideBy} updated={updated} artifacts={artifacts} onAnswer={answer} />
+          <CoreDecisionSheetBody decision={decision} onAnswer={answer} />
         </ScrollView>
       </Sheet>
     </>

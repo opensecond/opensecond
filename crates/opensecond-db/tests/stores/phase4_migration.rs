@@ -9,9 +9,11 @@
     reason = "end-to-end migration verification covers every pre-Phase-4 table and invariant"
 )]
 
-use opensecond_core::SpaceId;
-use opensecond_core::task::{Owner, Status, TaskId, Who};
-use opensecond_db::{Database, DatabaseUrl, LineKind, NewTask};
+use opensecond_core::RoomId;
+use opensecond_core::agents::AgentId;
+use opensecond_core::message::{Author, NewMessage};
+use opensecond_core::task::ThreadAssignee;
+use opensecond_db::{Database, DatabaseUrl, NewBoundedThread};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 
 async fn scalar_i64(conn: &DatabaseConnection, sql: &str) -> i64 {
@@ -419,33 +421,40 @@ async fn pre_phase4_migration_preserves_all_rows_links_and_invariants_idempotent
     );
     assert_eq!(fk_violation_count(&check2).await, 0);
 
-    // 5. Post-migration writes: monotonic task_id > 105, notes & status updates work cleanly.
+    // 5. Post-migration writes: Core bounded threads, room_threads backfill, and messages work cleanly.
+    assert!(
+        db.rooms()
+            .thread_meta(RoomId::new(room_101))
+            .await
+            .unwrap()
+            .is_some(),
+        "room_threads must be backfilled for migrated bounded rooms"
+    );
     let created = db
-        .tasks()
-        .create(
-            NewTask {
-                title: "Post-migration task".to_owned(),
-                owner: Some(Owner::Assistant),
-                space: Some(SpaceId::new(2)),
-                ..NewTask::default()
+        .rooms()
+        .create_bounded_thread(
+            NewBoundedThread {
+                parent: RoomId::new(2),
+                anchor: None,
+                name: "Post-migration thread".to_owned(),
+                assignee: ThreadAssignee::Agent(AgentId::MAIN),
+                root_thread_id: None,
             },
-            Who::Person,
             jiff::Timestamp::from_second(1_800_000_000).unwrap(),
         )
         .await
         .unwrap();
-    assert!(
-        created.id.get() > 105,
-        "expected monotonic task_id > 105, got {}",
-        created.id.get()
-    );
-    assert_eq!(created.status, Status::Todo);
-    db.tasks()
-        .note_as(
-            TaskId::new(101),
-            Who::Assistant,
-            "Verified post-migration note",
-            LineKind::Checkpoint,
+    assert!(db.rooms().is_bounded(created.id).await.unwrap());
+    db.messages()
+        .append_attributed(
+            NewMessage {
+                room: RoomId::new(room_101),
+                author: Author::Assistant,
+                text: "Verified post-migration note".to_owned(),
+                reply_to: None,
+            },
+            Some(&AgentId::MAIN),
+            0,
             None,
             jiff::Timestamp::from_second(1_800_000_060).unwrap(),
         )

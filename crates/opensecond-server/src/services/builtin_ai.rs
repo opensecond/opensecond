@@ -179,37 +179,6 @@ impl BuiltinAi {
         self.inner.local.get().is_some_and(|local| local.is_ready())
     }
 
-    pub(crate) fn configured_mode(&self) -> BuiltinAiMode {
-        self.saved().mode
-    }
-
-    pub(crate) fn has_custom_url(&self) -> bool {
-        self.saved().custom_url.is_some()
-    }
-
-    pub(crate) fn is_signed_in(&self) -> bool {
-        self.inner.lite.signed_in()
-    }
-
-    pub(crate) fn is_focus_enabled(&self) -> bool {
-        self.inner.focus_on.load(Ordering::Relaxed)
-    }
-
-    pub(crate) async fn set_focus_enabled(&self, enabled: bool) -> Result<(), String> {
-        if let Some(settings) = self.inner.settings.get() {
-            settings
-                .set(&FOCUS_ON, &enabled)
-                .await
-                .map_err(|_| "Focus couldn't be turned on or off".to_owned())?;
-        }
-        self.inner.focus_on.store(enabled, Ordering::Relaxed);
-        Ok(())
-    }
-
-    pub(crate) fn timeout(&self) -> Duration {
-        self.inner.timeout
-    }
-
     fn key_saved(&self) -> bool {
         self.inner.secrets.dir().join(FOCUS_EXTRACTOR_KEY).is_file()
     }
@@ -395,16 +364,29 @@ impl BuiltinAi {
             BuiltinAiMode::Custom => "Your model",
         };
         let started = Instant::now();
-        let reading = match crate::services::focus_extraction::sample_reading_messages(SAMPLE) {
-            Ok(messages) => self
-                .complete_with(&saved, "focus", messages, 700, true, self.inner.timeout)
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|raw| {
-                    crate::services::focus_extraction::validate_sample_reading(SAMPLE, &raw)
-                }),
-            Err(err) => Err(err),
-        };
+        let messages = serde_json::json!([
+            {
+                "role": "system",
+                "content": "Return a JSON object with keys goal_summary (string) and steps (array of strings)."
+            },
+            {
+                "role": "user",
+                "content": SAMPLE
+            }
+        ]);
+        let reading = self
+            .complete_with(&saved, "focus", messages, 700, true, self.inner.timeout)
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|raw| {
+                let parsed: Value = serde_json::from_str(raw.trim())
+                    .map_err(|e| format!("response was not valid JSON: {e}"))?;
+                if parsed.is_object() {
+                    Ok(())
+                } else {
+                    Err("response JSON must be an object".to_owned())
+                }
+            });
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         BuiltinAiTestResult {
             ok: reading.is_ok(),
@@ -648,7 +630,5 @@ mod tests {
             ));
         }
         assert!(!ai.test(None).await.ok, "local isn't ready here");
-        ai.set_focus_enabled(false).await.unwrap();
-        assert!(!ai.is_focus_enabled());
     }
 }

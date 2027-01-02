@@ -270,6 +270,8 @@ pub(super) struct Rooms {
     pub(super) fallback_pool: AccountPool,
     /// When each background task the sessions reported started.
     pub(super) started: HashMap<String, Timestamp>,
+    /// Running and recently finished background tasks reported by Claude CLI sessions.
+    pub(super) background_tasks: Vec<opensecond_api::background::BackgroundTask>,
     /// Background tasks to stop, by room, for a turn that holds its room's session.
     pub(super) stops: Vec<(RoomId, String)>,
 }

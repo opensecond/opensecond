@@ -28,11 +28,11 @@ import { createDirectory, preferredRelayUrl, type Directory } from "@/account/di
 import { accountConfig } from "@/config/account";
 import { resolveLiteUrl } from "@/config/lite";
 import { hasUnsent } from "@opensecond/ext-diary/model";
-import { createDiaryStore } from "@/features/diary/store";
+import { createTasksMirrorStore } from "@opensecond/ext-tasks/mirror";
+import { createDiaryStore, DIARY_OFFLINE_STORAGE_KEY } from "@opensecond/ext-diary/store";
 import { createExpoMediaFs } from "@/features/files/expoMediaFs";
 import { createMediaCache } from "@/features/files/mediaCache";
 import { resolveHomeDeviceName } from "@/features/machines/huts";
-import { createNeedsUiStore } from "@/features/needsYou/store";
 import { appleHealth } from "@/health/native";
 import { createHealthStore, type HealthKept } from "@/health/sharing";
 import { createLiteClient } from "@/lite/client";
@@ -189,7 +189,7 @@ export const serverHttp = http.inUse;
 // The account's sign-in token for Ember Lite: handed to Home in memory, never kept on the phone (src/account/liteToken.ts).
 export const liteTokenForwarder = createLiteTokenForwarder({
   getToken: getAccountBearerToken,
-  put: (token) => api.focus.putLiteToken(token),
+  put: (token) => http.inUse.put("/api/account/lite-token", { token }),
   log: logError,
 });
 export const api = createApi(http.inUse, { liteToken: () => liteTokenForwarder.peekToken() });
@@ -198,6 +198,7 @@ const expoMediaFs = createExpoMediaFs();
 export const mirrorDb = createMirrorDb(createExpoSqliteAdapter(), {
   onRemoveMediaDir: (hash) => expoMediaFs.deleteDir(expoMediaFs.mediaDirFor(hash)),
 });
+export const tasksMirror = createTasksMirrorStore(mirrorDb);
 export const mediaCache = createMediaCache({ mirror: mirrorDb, fs: expoMediaFs });
 
 export const serverImageLoader = createServerImageLoader({
@@ -244,7 +245,6 @@ export const chatStore = createChatStore(api, {
 export const liveStore = createLiveStore();
 export const roomNotificationsStore = createRoomNotificationsStore();
 export const roomSyncStore = createRoomSyncStore();
-export const needsUiStore = createNeedsUiStore();
 export const metadataCache = createMetadataCache({ storage: AsyncStorage });
 
 // Legacy JSON snapshot storage kept only for one-time migration and cleanup of the retired 4 MB cache file.
@@ -495,7 +495,6 @@ function serverChanged(): void {
   });
   roomNotificationsStore.getState().reset();
   roomSyncStore.getState().reset();
-  needsUiStore.getState().reset();
   inBackground(queryClient.resetQueries(), "services: resetQueries");
   const sid = activeServerId();
   if (sid !== null) {
@@ -586,7 +585,6 @@ export const talkStore = createTalkStore({
 });
 export const actionsStore = createActionsStore(api, {
   onApplied: () => inBackground(queryClient.invalidateQueries({ queryKey: queryKeys.allStates }), "services: invalidateQueries"),
-  onUndo: (task) => needsUiStore.getState().unrecordResolvedByTask(task),
   queryClient,
   chat: chatStore,
   roomNotifications: roomNotificationsStore,
@@ -603,10 +601,11 @@ const localMutationPartition = () => mobileQueueServerId(activeServerId());
 const diaryOutboxPartitionByUid = new Map<string, string>();
 const diaryOutboxClientId = (uid: string) => `diary:${uid}`;
 
-// The diary and the quick note: kept on this phone with what the server hasn't taken yet (src/features/diary/store.ts).
+// The diary and the quick note: kept on this phone with what the server hasn't taken yet (@opensecond/ext-diary/store).
 export const diaryStore = createDiaryStore({
   notes: api.notes,
   storage: AsyncStorage,
+  storageKey: DIARY_OFFLINE_STORAGE_KEY,
   newId: Crypto.randomUUID,
   onOutboxUpsert: (note) => {
     try {
@@ -758,7 +757,6 @@ sessionStore.subscribe((now, before) => {
     });
     roomNotificationsStore.getState().reset();
     roomSyncStore.getState().reset();
-    needsUiStore.getState().reset();
     chatStore.setState({ chats: {}, complete: {} });
     draftStore.getState().clearServerDrafts(oldSid ?? serverKey(before));
     serverImageLoader.clearMemoryCache();

@@ -64,7 +64,7 @@ vi.mock("./Text", () => ({
   ),
 }));
 
-vi.mock("./TeammateAvatar", () => ({
+vi.mock("./AvatarBadge", () => ({
   TeammateAvatar: ({ role, name, size, frame }: { role: string; name: string; size?: number; frame?: string }) => (
     <b data-role={role} data-name={name} data-size={Math.round(size ?? 0)} data-frame={frame} />
   ),

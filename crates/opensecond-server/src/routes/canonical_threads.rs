@@ -9,12 +9,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use opensecond_api::canonical_threads::{
-    AssignThreadRequest, AssignThreadResponse, CreateThreadRequest, SendNowThreadReply,
-    SendNowThreadRequest, SendThreadMessageReply, SendThreadMessageRequest, ThreadDetail,
-    ThreadListQuery, ThreadListResponse, UpdateThreadRequest, UpdateThreadWorkRequest,
+    AssignThreadRequest, AssignThreadResponse, CreateThreadRequest, MoveThreadDeviceRequest,
+    MoveThreadDeviceResponse, SendNowThreadReply, SendNowThreadRequest, SendThreadMessageReply,
+    SendThreadMessageRequest, ThreadDetail, ThreadListQuery, ThreadListResponse,
+    UpdateThreadRequest,
 };
 use opensecond_api::error::ErrorBody;
-use opensecond_core::RoomId;
+use opensecond_api::task_thread::{BranchTaskReply, BranchTaskRequest};
+use opensecond_core::{MessageId, RoomId};
 
 use crate::app::AppState;
 use crate::error::ApiError;
@@ -228,7 +230,6 @@ pub(super) async fn detail(
         (status = 401, description = "No signed-in device", body = ErrorBody),
         (status = 403, description = "Access denied by scope containment", body = ErrorBody),
         (status = 404, description = "Thread not found", body = ErrorBody),
-        (status = 409, description = "Unmet required checks or shipped item cannot revert", body = ErrorBody),
     )
 )]
 pub(super) async fn update(
@@ -379,49 +380,51 @@ pub(super) async fn send_now(
     }
 }
 
-/// Updates a unified Thread's attached Work facet (priority, deadline, goal, status, size, parkedUntil).
+/// Branches a room message into a new bounded thread anchored to that message.
 #[utoipa::path(
-    patch,
-    path = "/api/threads/{id}/work",
+    post,
+    path = "/api/messages/{id}/branch",
     tag = "threads",
     security(("bearer" = [])),
-    params(("id" = String, Path, description = "Canonical thread id, handle, or legacy task/session ref")),
-    request_body = UpdateThreadWorkRequest,
+    params(("id" = i64, Path, description = "The message's id")),
+    request_body = BranchTaskRequest,
     responses(
-        (status = 200, description = "Updated unified thread detail with updated work facet", body = ThreadDetail),
-        (status = 400, description = "Invalid work facet patch or thread has no work facet", body = ErrorBody),
-        (status = 401, description = "No signed-in device", body = ErrorBody),
-        (status = 403, description = "Access denied by scope containment", body = ErrorBody),
-        (status = 404, description = "Thread not found", body = ErrorBody),
-        (status = 409, description = "Unmet required checks or shipped item cannot revert", body = ErrorBody),
+        (status = 200, description = "Branched bounded thread", body = BranchTaskReply),
+        (status = 400, description = "Invalid message id, family room, unknown model, or malformed body", body = ErrorBody),
+        (status = 401, description = "No signed-in device (in either auth mode)", body = ErrorBody),
+        (status = 404, description = "No such message", body = ErrorBody),
     )
 )]
-pub(super) async fn update_work(
+pub(super) async fn branch(
     State(app): State<AppState>,
     device: Result<SignedIn, ApiError>,
-    headers: HeaderMap,
-    path: Result<Path<String>, PathRejection>,
+    path: Result<Path<i64>, PathRejection>,
     body: Result<JsonBody, Invalid>,
 ) -> Response {
     if let Err(error) = SignedIn::acting(device) {
         return error.into_response();
     }
-    let caller = match parse_caller_scope(&headers) {
-        Ok(scope) => scope,
-        Err(error) => return respond_error(error),
-    };
-    let Ok(Path(id_ref)) = path else {
+    let Ok(Path(raw_id)) = path else {
         return respond_error(CanonicalThreadError::Refused(
-            "invalid thread id".to_owned(),
+            "Message id must be a positive number".to_owned(),
         ));
     };
-    let req = match body.and_then(|JsonBody(value)| Valid::<UpdateThreadWorkRequest>::check(value))
-    {
+    if raw_id <= 0 {
+        return respond_error(CanonicalThreadError::Refused(
+            "Message id must be a positive number".to_owned(),
+        ));
+    }
+    let req = match body.and_then(|JsonBody(value)| Valid::<BranchTaskRequest>::check(value)) {
         Ok(Valid(req)) => req,
         Err(error) => return error.into_response(),
     };
-    match Box::pin(app.canonical_threads().update_work(&id_ref, req, caller)).await {
-        Ok(detail) => Json(detail).into_response(),
+    match Box::pin(
+        app.canonical_threads()
+            .branch_message(MessageId::new(raw_id), req),
+    )
+    .await
+    {
+        Ok(reply) => Json(reply).into_response(),
         Err(error) => respond_error(error),
     }
 }
@@ -468,6 +471,53 @@ pub(super) async fn assign(
         Err(error) => return error.into_response(),
     };
     match Box::pin(app.canonical_threads().assign(&id_ref, req, caller)).await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(error) => respond_error(error),
+    }
+}
+
+/// Moves a bounded Thread's execution target to another device (`"server"` or a paired runner
+/// machine), quiescing any active turn and persisting a durable handover note.
+#[utoipa::path(
+    post,
+    path = "/api/threads/{id}/move-device",
+    tag = "threads",
+    security(("bearer" = [])),
+    params(("id" = String, Path, description = "Canonical thread id, handle, or legacy task/session ref")),
+    request_body = MoveThreadDeviceRequest,
+    responses(
+        (status = 200, description = "Thread moved with durable handover pending", body = MoveThreadDeviceResponse),
+        (status = 400, description = "Invalid device, folder, or non-pinnable thread", body = ErrorBody),
+        (status = 401, description = "No signed-in device", body = ErrorBody),
+        (status = 403, description = "Access denied by scope or compute grant containment", body = ErrorBody),
+        (status = 404, description = "Thread not found", body = ErrorBody),
+    )
+)]
+pub(super) async fn move_thread_device(
+    State(app): State<AppState>,
+    device: Result<SignedIn, ApiError>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+    body: Result<JsonBody, Invalid>,
+) -> Response {
+    if let Err(error) = SignedIn::acting(device) {
+        return error.into_response();
+    }
+    let caller = match parse_caller_scope(&headers) {
+        Ok(scope) => scope,
+        Err(error) => return respond_error(error),
+    };
+    let Ok(Path(id_ref)) = path else {
+        return respond_error(CanonicalThreadError::Refused(
+            "invalid thread id".to_owned(),
+        ));
+    };
+    let req = match body.and_then(|JsonBody(value)| Valid::<MoveThreadDeviceRequest>::check(value))
+    {
+        Ok(Valid(req)) => req,
+        Err(error) => return error.into_response(),
+    };
+    match Box::pin(app.canonical_threads().move_device(&id_ref, req, caller)).await {
         Ok(reply) => Json(reply).into_response(),
         Err(error) => respond_error(error),
     }
