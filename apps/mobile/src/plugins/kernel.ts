@@ -36,6 +36,7 @@ import {
 import { diaryPlugin } from "./diary";
 import { focusPlugin } from "./focus";
 import { healthPlugin } from "./health";
+import { jobqPlugin } from "./jobq";
 import { createMobileHostUi } from "./hostUi";
 import { opsPlugin } from "./ops";
 import { roomsPlugin } from "./rooms";
@@ -68,6 +69,7 @@ export const BUILT_IN_MOBILE_PLUGINS: readonly ClientPlugin[] = [
   opsPlugin,
   cloudVmPlugin,
   browserPlugin,
+  jobqPlugin,
   agentsPlugin,
 ];
 

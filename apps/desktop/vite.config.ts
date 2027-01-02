@@ -245,6 +245,7 @@ export default defineConfig({
           if (/[\\/]@opensecond[\\/]ext-diary[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-diary-desktop";
           if (/[\\/]@opensecond[\\/]ext-browser[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-browser-desktop";
           if (/[\\/]@opensecond[\\/]ext-lab[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-lab-desktop";
+          if (/[\\/]@opensecond[\\/]ext-jobq[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-jobq-desktop";
           if (
             /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]desktop[\\/]/.test(id) ||
             /[\\/]src[\\/]plugins[\\/]tasks[\\/]desktopHostBridge\.tsx$/.test(id)
@@ -307,6 +308,7 @@ export default defineConfig({
             /[\\/]src[\\/]plugins[\\/]agents[\\/]index\.ts$/.test(id) ||
             /[\\/]src[\\/]api[\\/]client[\\/]agentsApiRuntime\.ts$/.test(id) ||
             /[\\/]@opensecond[\\/]ext-agents[\\/]dist[\\/](?:api|manifest|store|plugin)\.js$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/](?:browser|calendar|cloudVm|diary|jobq|lab|memory|onboarding)[\\/]index\.ts$/.test(id) ||
             /[\\/]src[\\/]plugins[\\/]tasks[\\/](?:index|bindTasksState)\.ts$/.test(id) ||
             /[\\/]src[\\/]api[\\/]client[\\/]tasksApiRuntime\.ts$/.test(id) ||
             /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]api(?:[\\/][^\\/]+)?\.js$/.test(id) ||

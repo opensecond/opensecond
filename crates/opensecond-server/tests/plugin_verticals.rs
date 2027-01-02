@@ -361,7 +361,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 26);
+    assert_eq!(page.plugins.len(), 27);
     for id in [
         "focus",
         "briefings",
@@ -514,8 +514,8 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         assert_eq!(st, 200);
         let p_page: PluginsPage = serde_json::from_str(&list_body).unwrap();
         for p in &p_page.plugins {
-            if p.id == disabled_id {
-                assert!(!p.enabled, "{disabled_id} must be disabled");
+            if p.id == disabled_id || p.id == "jobq" {
+                assert!(!p.enabled, "{} must be disabled", p.id);
                 assert_eq!(p.health.status, PluginHealthStatus::Disabled);
             } else {
                 assert!(p.enabled, "{} should stay enabled", p.id);

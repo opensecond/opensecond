@@ -26,6 +26,7 @@ import { BROWSER_PAGE_ROUTE_ID, BROWSER_PLUGIN_ID } from "./browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "./calendar/index.ts";
 import { CLOUD_VM_PLUGIN_ID } from "./cloudVm/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "./diary/index.ts";
+import { JOBQ_BOARD_ROUTE_ID } from "./jobq/index.ts";
 import { LAB_PAGE_ROUTE_ID } from "./lab/index.ts";
 import { MEMORY_PAGE_ROUTE_ID } from "./memory/index.ts";
 import { ONBOARDING_PAGE_ROUTE_ID } from "./onboarding/index.ts";
@@ -314,6 +315,7 @@ describe("desktop client kernel lifecycle", () => {
       "calendar",
       "cloud-vm",
       "diary",
+      "jobq",
       "lab",
       "compact",
       "onboarding",
@@ -585,6 +587,7 @@ describe("desktop client kernel lifecycle", () => {
       "calendar",
       "cloud-vm",
       "diary",
+      "jobq",
       "lab",
       "compact",
       "onboarding",
@@ -685,6 +688,7 @@ describe("desktop client kernel lifecycle", () => {
     "calendar",
     "cloud-vm",
     "diary",
+    "jobq",
     "lab",
     "compact",
     "onboarding",
@@ -707,6 +711,7 @@ describe("desktop client kernel lifecycle", () => {
       "calendar",
       "cloud-vm",
       "diary",
+      "jobq",
       "lab",
       "compact",
       "onboarding",
@@ -737,6 +742,8 @@ describe("desktop client kernel lifecycle", () => {
       expect(kernel.resolveRoute(TEAMMATES_PAGE_ROUTE_ID)).toBeDefined();
     } else if (extensionId === "calendar") {
       expect(kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)).toBeDefined();
+    } else if (extensionId === "jobq") {
+      expect(kernel.resolveRoute(JOBQ_BOARD_ROUTE_ID)).toBeDefined();
     } else if (extensionId === "lab") {
       expect(kernel.resolveRoute(LAB_PAGE_ROUTE_ID)).toBeDefined();
     } else {
@@ -776,6 +783,9 @@ describe("desktop client kernel lifecycle", () => {
     if (extensionId === "diary") {
       expect(kernel.resolveRoute(DIARY_PAGE_ROUTE_ID)).toBeUndefined();
       expect(kernel.resolveRoute(DIARY_QUICK_NOTE_ROUTE_ID)).toBeUndefined();
+    }
+    if (extensionId === "jobq") {
+      expect(kernel.resolveRoute(JOBQ_BOARD_ROUTE_ID)).toBeUndefined();
     }
     if (extensionId === "lab") {
       expect(kernel.resolveRoute(LAB_PAGE_ROUTE_ID)).toBeUndefined();

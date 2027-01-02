@@ -73,6 +73,7 @@ import {
   setDesktopKernel,
   setDesktopMessageBlockResolver,
 } from "./kernelRef.ts";
+import { registerJobqDesktopPlugin } from "./jobq/index.ts";
 import { registerLabDesktopPlugin } from "./lab/index.ts";
 import { MEMORY_PLUGIN_ID, registerMemoryDesktopPlugin } from "./memory/index.ts";
 import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
@@ -568,6 +569,7 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   registerCalendarDesktopPlugin(kernel);
   registerCloudVmDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
   registerDiaryDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
+  registerJobqDesktopPlugin(kernel);
   registerLabDesktopPlugin(kernel);
 
   const lazyExtensionManifest = (

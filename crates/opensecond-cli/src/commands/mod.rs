@@ -12,6 +12,7 @@ pub(crate) mod migrate;
 pub(crate) mod model;
 pub(crate) mod promote;
 pub(crate) mod provision;
+pub(crate) mod queue;
 pub(crate) mod rooms;
 pub(crate) mod setup;
 pub(crate) mod spaces;
@@ -50,6 +51,7 @@ pub(crate) fn run(
             provision::run(&*connector.signed_in(global)?, command, out, terminal)
         }
         Command::Huts(command) => huts::run(&*connector.signed_in(global)?, command, out),
+        Command::Queue(command) => queue::run(&*connector.signed_in(global)?, command, out),
         Command::Rooms => rooms::run(&*connector.signed_in(global)?, out),
         Command::Model(args) => model::run(&*connector.signed_in(global)?, args, out),
         Command::Ask(args) => ask::run(&connector.signed_in(global)?.into(), args, out, terminal),

@@ -186,10 +186,30 @@ pub const EXTERNAL_MEMORY_TOOLS: [&str; 6] = [
     "memory_forget",
 ];
 
+/// Read-only `jobq` extension tools exposed over `/mcp/external` when the `jobq` extension is
+/// enabled and the caller holds `mcp:read` or `mcp:tools`.
+pub const EXTERNAL_JOBQ_READ_TOOLS: [&str; 5] = [
+    "jobq_status",
+    "jobq_log",
+    "jobq_wait",
+    "jobq_machines",
+    "jobq_lanes",
+];
+
+/// Mutating `jobq` extension tools exposed over `/mcp/external` when the `jobq` extension is
+/// enabled and the caller holds `mcp:tools`.
+pub const EXTERNAL_JOBQ_WRITE_TOOLS: [&str; 2] = ["jobq_submit", "jobq_cancel"];
+
 /// Whether `name` is one of the 6 external memory MCP tools.
 #[must_use]
 pub fn is_external_memory_tool(name: &str) -> bool {
     EXTERNAL_MEMORY_TOOLS.contains(&name)
+}
+
+/// Whether `name` is one of the `jobq` extension MCP tools.
+#[must_use]
+pub fn is_external_jobq_tool(name: &str) -> bool {
+    EXTERNAL_JOBQ_READ_TOOLS.contains(&name) || EXTERNAL_JOBQ_WRITE_TOOLS.contains(&name)
 }
 
 /// Whether external memory tool `name` mutates memory (requires `memory:write`).

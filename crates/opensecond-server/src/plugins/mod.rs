@@ -153,6 +153,7 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_hands::HandsPlugin::new()),
         Arc::new(opensecond_plugin_messaging::MessagingPlugin::new()),
         Arc::new(opensecond_plugin_lab::LabPlugin::new()),
+        Arc::new(opensecond_plugin_jobq::JobqPlugin::new()),
         Arc::new(opensecond_plugin_connections::ConnectionsPlugin::new()),
         Arc::new(opensecond_plugin_provisioning::ProvisioningPlugin::new()),
         Arc::new(opensecond_plugin_screen::ScreenPlugin::new()),
@@ -911,6 +912,14 @@ impl PluginRegistry {
         registered
             .iter()
             .any(|entry| entry.enabled && entry.plugin.manifest().id == plugin_id)
+    }
+
+    /// Returns `true` when a built-in plugin with `plugin_id` is registered in this registry.
+    #[must_use]
+    pub fn has_builtin(&self, plugin_id: &str) -> bool {
+        self.plugins
+            .iter()
+            .any(|plugin| plugin.manifest().id == plugin_id)
     }
 
     /// Returns a cycle-free read-only predicate reporting whether a plugin identifier is currently

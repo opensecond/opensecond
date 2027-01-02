@@ -81,6 +81,7 @@ export { cloudVmManifest, cloudVmPlugin } from "./cloud-vm";
 export { diaryManifest, diaryPlugin } from "./diary";
 export { focusManifest, focusPlugin } from "./focus";
 export { healthManifest, healthPlugin } from "./health";
+export { jobqManifest, jobqPlugin } from "./jobq";
 export { opsManifest, opsPlugin } from "./ops";
 export { roomsManifest, roomsPlugin } from "./rooms";
 export { settingsManifest, settingsPlugin } from "./settings";

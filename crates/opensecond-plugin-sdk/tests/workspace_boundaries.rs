@@ -106,6 +106,7 @@ const EXTRACTED_SERVER_PLUGINS: &[&str] = &[
     "opensecond-plugin-focus",
     "opensecond-plugin-hands",
     "opensecond-plugin-health",
+    "opensecond-plugin-jobq",
     "opensecond-plugin-lab",
     "opensecond-plugin-memory",
     "opensecond-plugin-messaging",

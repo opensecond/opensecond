@@ -1227,6 +1227,76 @@ impl Client {
         let _: OkReply = exchange::json(self.post(paths::SETTINGS, action)?)?;
         Ok(())
     }
+
+    /// Sends an authenticated `GET` to a microkernel plugin endpoint (`/api/plugins/<id>/*`) and
+    /// decodes its JSON response.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPath`] if `path` does not start with `/api/plugins/`,
+    /// [`Error::SignInRequired`], [`Error::Status`] (404 when the extension is disabled), or
+    /// transport/decoding errors.
+    pub fn plugin_get_json(&self, path: &str, query: &str) -> Result<serde_json::Value, Error> {
+        if !path.starts_with("/api/plugins/") {
+            return Err(Error::InvalidPath(path.to_owned()));
+        }
+        exchange::json(self.get(path, query)?)
+    }
+
+    /// Sends an authenticated `GET` to a microkernel plugin endpoint (`/api/plugins/<id>/*`) and
+    /// returns the UTF-8 response text (such as a job log).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPath`] if `path` does not start with `/api/plugins/`,
+    /// [`Error::SignInRequired`], [`Error::Status`], or transport errors.
+    pub fn plugin_get_text(&self, path: &str, query: &str) -> Result<String, Error> {
+        if !path.starts_with("/api/plugins/") {
+            return Err(Error::InvalidPath(path.to_owned()));
+        }
+        let mut answer = self.get(path, query)?;
+        if !answer.status().is_success() {
+            return Err(exchange::refusal(answer));
+        }
+        let bytes = exchange::body_bytes(&mut answer)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Sends an authenticated `POST` with a JSON body to a microkernel plugin endpoint
+    /// (`/api/plugins/<id>/*`) and decodes its JSON response.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPath`] if `path` does not start with `/api/plugins/`,
+    /// [`Error::SignInRequired`], [`Error::Status`], or transport/decoding errors.
+    pub fn plugin_post_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        if !path.starts_with("/api/plugins/") {
+            return Err(Error::InvalidPath(path.to_owned()));
+        }
+        exchange::json(self.post(path, body)?)
+    }
+
+    /// Sends an authenticated `PATCH` with a JSON body to a microkernel plugin endpoint
+    /// (`/api/plugins/<id>/*`) and decodes its JSON response.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPath`] if `path` does not start with `/api/plugins/`,
+    /// [`Error::SignInRequired`], [`Error::Status`], or transport/decoding errors.
+    pub fn plugin_patch_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        if !path.starts_with("/api/plugins/") {
+            return Err(Error::InvalidPath(path.to_owned()));
+        }
+        exchange::json(self.patch(path, body)?)
+    }
 }
 
 /// Whether `path` is a path on the server, the only kind [`Client::file`] fetches: it starts

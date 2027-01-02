@@ -627,11 +627,13 @@ impl ThemeLogSink for KernelThemeLogSink {
 /// Cycle-free [`EnabledPluginCheck`] reading live plugin enablement from [`PluginRegistry`].
 pub(super) struct KernelEnabledPluginCheck {
     check: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    agents_is_plugin: bool,
 }
 
 impl std::fmt::Debug for KernelEnabledPluginCheck {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KernelEnabledPluginCheck")
+            .field("agents_is_plugin", &self.agents_is_plugin)
             .finish_non_exhaustive()
     }
 }
@@ -640,12 +642,16 @@ impl KernelEnabledPluginCheck {
     pub(super) fn new(plugins: &PluginRegistry) -> Self {
         Self {
             check: plugins.enabled_checker(),
+            agents_is_plugin: plugins.has_builtin("agents"),
         }
     }
 }
 
 impl EnabledPluginCheck for KernelEnabledPluginCheck {
     fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+        if plugin_id == "agents" && !self.agents_is_plugin {
+            return true;
+        }
         (self.check)(plugin_id)
     }
 }

@@ -14,6 +14,7 @@ import { BROWSER_PAGE_ROUTE_ID, isBrowserPluginEnabled } from "@/plugins/browser
 import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID, isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
 import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
+import { isJobqPluginEnabled, JOBQ_PAGE_ROUTE_ID } from "@/plugins/jobq/jobqRouteIds.ts";
 import { isLabPluginEnabled, LAB_PAGE_ROUTE_ID } from "@/plugins/lab/labRouteIds.ts";
 import { isMemoryPluginEnabled, MEMORY_PAGE_ROUTE_ID } from "@/plugins/memory/memoryRouteIds.ts";
 import { isOnboardingPluginEnabled, ONBOARDING_PAGE_ROUTE_ID } from "@/plugins/onboarding/onboardingRouteIds.ts";
@@ -535,6 +536,16 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
         subtitle: "Guided setup for your Home device, remote pairing, model provider, and mobile reach.",
         icon: mutedIcon("arrow-right"),
         run: () => go({ kind: "extension", routeId: ONBOARDING_PAGE_ROUTE_ID }),
+      });
+    }
+    if (isJobqPluginEnabled() && isServerPluginActive("jobq")) {
+      items.push({
+        id: "view-jobq",
+        section: "Views",
+        label: "Job Queue",
+        subtitle: "Multi-machine distributed build, test, Playwright, mobile, and GPU batch queue.",
+        icon: mutedIcon("activity"),
+        run: () => go({ kind: "extension", routeId: JOBQ_PAGE_ROUTE_ID }),
       });
     }
     if (developerMode && isLabPluginEnabled() && isServerPluginActive("lab")) {
