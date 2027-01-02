@@ -361,6 +361,29 @@
   "apiVersion": 1,
   "minApiVersion": 1,
   "pluginState": {
+    "agents": {
+      "summary": {
+        "totalAgents": 1,
+        "enabledAgents": 1,
+        "activeDelegationGroups": 0,
+        "scopeMemberships": 0
+      },
+      "agents": [
+        {
+          "id": "main",
+          "name": "OpenSecond",
+          "role": null,
+          "avatar": null,
+          "accent": null,
+          "enabled": true,
+          "dmRoomId": null,
+          "homeSpace": 1,
+          "reportsTo": null,
+          "visibilityMode": "auto",
+          "escalationPolicy": "one_hop"
+        }
+      ]
+    },
     "tasks": {
       "summary": {
         "activeCount": 0,
