@@ -5289,7 +5289,6 @@ dependencies = [
  "opensecond-server-infra",
  "opensecond-server-security",
  "qrcode",
- "regex",
  "reqwest",
  "ring",
  "rustix",

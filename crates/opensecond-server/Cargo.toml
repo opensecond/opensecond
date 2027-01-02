@@ -45,7 +45,6 @@ opensecond-connector-outlook = { workspace = true }
 opensecond-connector-slack = { workspace = true }
 opensecond-rebac = { workspace = true }
 qrcode = { workspace = true, features = ["svg"] }
-regex = { workspace = true, features = ["perf", "std", "unicode"] }
 ring = { workspace = true }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 reqwest = { workspace = true, features = ["http2", "json", "rustls-no-provider", "stream"] }
