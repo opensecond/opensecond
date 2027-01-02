@@ -72,7 +72,6 @@ checksum = "0fca89247609239eeb6915e6991111866b92d7b31025e69302bbf430cc4d2c38"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -1648,7 +1647,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3339,6 +3338,18 @@ dependencies = [
 [[package]]
 name = "opensecond-capability"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-capability"
+version = "0.1.0"
 source = "git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1#4c941104d1561df266c0380bb4489c5a896f87e1"
 dependencies = [
  "data-encoding",
@@ -3360,7 +3371,7 @@ dependencies = [
  "opensecond-client",
  "opensecond-identity",
  "opensecond-install",
- "opensecond-vault",
+ "opensecond-vault 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "qrcode",
  "rustix",
  "rustyline",
@@ -3599,17 +3610,17 @@ dependencies = [
  "getrandom 0.2.17",
  "hmac 0.13.0",
  "jiff",
- "opensecond-capability",
+ "opensecond-capability 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "opensecond-compute",
- "opensecond-durable",
+ "opensecond-durable 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "opensecond-fleet",
  "opensecond-provisioner",
  "opensecond-push",
- "opensecond-rebac",
- "opensecond-scope",
+ "opensecond-rebac 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
+ "opensecond-scope 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "opensecond-screen",
  "opensecond-supervise",
- "opensecond-vault",
+ "opensecond-vault 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "regex",
  "serde",
  "serde_json",
@@ -3645,6 +3656,18 @@ dependencies = [
 [[package]]
 name = "opensecond-durable"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-durable"
+version = "0.1.0"
 source = "git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1#4c941104d1561df266c0380bb4489c5a896f87e1"
 dependencies = [
  "data-encoding",
@@ -3674,6 +3697,15 @@ dependencies = [
 name = "opensecond-focus"
 version = "0.1.0"
 source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-ground"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd#c4cdbdabec313b3df0ecef93b0841d9f1ee302fd"
 dependencies = [
  "serde",
  "thiserror",
@@ -3732,7 +3764,7 @@ name = "opensecond-identity"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
- "opensecond-runtime-identity",
+ "opensecond-runtime-identity 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "serde_json",
 ]
 
@@ -3760,24 +3792,402 @@ dependencies = [
 
 [[package]]
 name = "opensecond-memory"
-version = "0.1.0"
-source = "git+https://github.com/opensecond/memory?rev=e15a55aa422a572bb7d26b2485a5232d4d0621ee#e15a55aa422a572bb7d26b2485a5232d4d0621ee"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
 dependencies = [
  "axum",
  "clap",
- "opensecond-ground",
- "opensecond-mnemonic",
- "opensecond-revision",
- "opensecond-scope",
+ "hex",
+ "hmac 0.12.1",
+ "opensecond-memory-auth",
+ "opensecond-memory-blobs",
+ "opensecond-memory-graph-neo4j",
+ "opensecond-memory-jobs",
+ "opensecond-memory-kernel",
+ "opensecond-memory-mcp",
+ "opensecond-memory-models",
+ "opensecond-memory-plugin-agentic-rag",
+ "opensecond-memory-plugin-connector-bridge",
+ "opensecond-memory-plugin-data-tables",
+ "opensecond-memory-plugin-doc-ingest",
+ "opensecond-memory-plugin-eval-runner",
+ "opensecond-memory-plugin-faq-qa",
+ "opensecond-memory-plugin-graph",
+ "opensecond-memory-plugin-im-bridge",
+ "opensecond-memory-plugin-lexical",
+ "opensecond-memory-plugin-model-4b",
+ "opensecond-memory-plugin-multimodal",
+ "opensecond-memory-plugin-personalization",
+ "opensecond-memory-plugin-privacy-redact",
+ "opensecond-memory-plugin-rag-chat",
+ "opensecond-memory-plugin-rerank",
+ "opensecond-memory-plugin-vector",
+ "opensecond-memory-plugin-web-search",
+ "opensecond-memory-plugin-wiki",
+ "opensecond-memory-sdk",
+ "opensecond-memory-security",
+ "opensecond-memory-telemetry",
+ "opensecond-memory-vector-opensearch",
+ "opensecond-memory-vector-qdrant",
+ "opensecond-mnemonic 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "subtle",
  "thiserror",
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "opensecond-memory-auth"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "hmac 0.12.1",
+ "opensecond-capability 0.1.0 (git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f)",
+ "opensecond-memory-sdk",
+ "opensecond-rebac 0.1.0 (git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f)",
+ "opensecond-route 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "opensecond-runtime-identity 0.1.0 (git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f)",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+]
+
+[[package]]
+name = "opensecond-memory-blobs"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "hex",
+ "hmac 0.12.1",
+ "opensecond-memory-sdk",
+ "serde",
+ "sha2 0.10.9",
+ "subtle",
+]
+
+[[package]]
+name = "opensecond-memory-graph-neo4j"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-jobs"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "hex",
+ "hmac 0.12.1",
+ "opensecond-durable 0.1.0 (git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f)",
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+]
+
+[[package]]
+name = "opensecond-memory-kernel"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-ground 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "opensecond-memory-sdk",
+ "opensecond-mnemonic 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "opensecond-revision 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-mcp"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "hex",
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+]
+
+[[package]]
+name = "opensecond-memory-models"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "opensecond-model-gateway",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-agentic-rag"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-connector-bridge"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-connector-core",
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-data-tables"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-doc-ingest"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "flate2",
+ "hex",
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-eval-runner"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-faq-qa"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-graph"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-im-bridge"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-lexical"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-model-4b"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-multimodal"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-personalization"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-privacy-redact"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-rag-chat"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-rerank"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-vector"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-web-search"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-plugin-wiki"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-sdk"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-revision 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "opensecond-scope 0.1.0 (git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd)",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-memory-security"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "opensecond-memory-sdk",
+ "opensecond-vault 0.1.0 (git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f)",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+]
+
+[[package]]
+name = "opensecond-memory-telemetry"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-vector-opensearch"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-memory-vector-qdrant"
+version = "0.2.3"
+source = "git+https://github.com/opensecond/memory?rev=cfdc7a3a6fb1838b51df100c8047190b44976955#cfdc7a3a6fb1838b51df100c8047190b44976955"
+dependencies = [
+ "opensecond-memory-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "opensecond-mnemonic"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd#c4cdbdabec313b3df0ecef93b0841d9f1ee302fd"
+dependencies = [
+ "serde",
+ "thiserror",
 ]
 
 [[package]]
@@ -3816,16 +4226,16 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-beliefs"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
  "jiff",
  "opensecond-api",
  "opensecond-core",
- "opensecond-ground",
+ "opensecond-ground 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "opensecond-plugin-sdk",
- "opensecond-revision",
+ "opensecond-revision 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "regex",
  "sea-orm",
  "serde",
@@ -3840,7 +4250,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-briefings"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -3862,7 +4272,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-calendar"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -3883,7 +4293,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-calls"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -3905,7 +4315,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-compact"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -3925,7 +4335,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-connections"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -3954,7 +4364,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-connectors"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -3982,7 +4392,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-dark"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4006,7 +4416,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-family"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "form_urlencoded",
@@ -4028,7 +4438,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-focus"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4036,7 +4446,7 @@ dependencies = [
  "jiff",
  "opensecond-api",
  "opensecond-core",
- "opensecond-durable",
+ "opensecond-durable 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "opensecond-focus",
  "opensecond-plugin-sdk",
  "reqwest",
@@ -4051,7 +4461,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-hands"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4080,7 +4490,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-health"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4100,7 +4510,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-lab"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4110,7 +4520,7 @@ dependencies = [
  "opensecond-focus",
  "opensecond-perceive",
  "opensecond-plugin-sdk",
- "opensecond-revision",
+ "opensecond-revision 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "serde",
  "serde_json",
  "thiserror",
@@ -4122,7 +4532,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-memory"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "flate2",
@@ -4131,11 +4541,11 @@ dependencies = [
  "jiff",
  "opensecond-api",
  "opensecond-core",
- "opensecond-ground",
+ "opensecond-ground 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "opensecond-memory",
- "opensecond-mnemonic",
+ "opensecond-mnemonic 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "opensecond-plugin-sdk",
- "opensecond-revision",
+ "opensecond-revision 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "reqwest",
  "serde",
  "serde_json",
@@ -4151,7 +4561,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-messaging"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4162,7 +4572,7 @@ dependencies = [
  "opensecond-api",
  "opensecond-core",
  "opensecond-plugin-sdk",
- "opensecond-route",
+ "opensecond-route 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "qrcode",
  "reqwest",
  "rustls",
@@ -4183,7 +4593,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-notes"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4203,7 +4613,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-onboarding"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4223,7 +4633,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-ops"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4243,7 +4653,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-perceive"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4270,7 +4680,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-provisioning"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4297,7 +4707,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-routines"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "futures-util",
  "garde",
@@ -4315,7 +4725,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-screen"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4353,7 +4763,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-tasks"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4374,7 +4784,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-theme"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4394,7 +4804,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-voice"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4416,7 +4826,7 @@ dependencies = [
 [[package]]
 name = "opensecond-plugin-wake"
 version = "0.1.0"
-source = "git+https://github.com/opensecond/extensions?rev=8d69496f2606166341153568bcee814d3ba812d0#8d69496f2606166341153568bcee814d3ba812d0"
+source = "git+https://github.com/opensecond/extensions?rev=658b5b6916720875ec9eb623a77fb3746357d59b#658b5b6916720875ec9eb623a77fb3746357d59b"
 dependencies = [
  "axum",
  "futures-util",
@@ -4456,6 +4866,18 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "opensecond-rebac"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
+dependencies = [
+ "data-encoding",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
 ]
 
 [[package]]
@@ -4515,7 +4937,25 @@ dependencies = [
 [[package]]
 name = "opensecond-revision"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd#c4cdbdabec313b3df0ecef93b0841d9f1ee302fd"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-revision"
+version = "0.1.0"
 source = "git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150#f8e8d9055512360217135c0fa2eee64f79186150"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "opensecond-route"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd#c4cdbdabec313b3df0ecef93b0841d9f1ee302fd"
 dependencies = [
  "serde",
  "thiserror",
@@ -4578,6 +5018,22 @@ dependencies = [
 [[package]]
 name = "opensecond-runtime-identity"
 version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
+dependencies = [
+ "data-encoding",
+ "ed25519-dalek",
+ "form_urlencoded",
+ "getrandom 0.2.17",
+ "idna",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "opensecond-runtime-identity"
+version = "0.1.0"
 source = "git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1#4c941104d1561df266c0380bb4489c5a896f87e1"
 dependencies = [
  "data-encoding",
@@ -4590,6 +5046,15 @@ dependencies = [
  "subtle",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "opensecond-scope"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/cognition?rev=c4cdbdabec313b3df0ecef93b0841d9f1ee302fd#c4cdbdabec313b3df0ecef93b0841d9f1ee302fd"
+dependencies = [
+ "serde",
+ "thiserror",
 ]
 
 [[package]]
@@ -4649,7 +5114,7 @@ dependencies = [
  "opensecond-acp",
  "opensecond-agent-turn",
  "opensecond-api",
- "opensecond-capability",
+ "opensecond-capability 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "opensecond-client",
  "opensecond-connector-core",
  "opensecond-connector-gmail",
@@ -4693,9 +5158,9 @@ dependencies = [
  "opensecond-plugin-voice",
  "opensecond-plugin-wake",
  "opensecond-provisioner",
- "opensecond-rebac",
+ "opensecond-rebac 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "opensecond-relay",
- "opensecond-route",
+ "opensecond-route 0.1.0 (git+https://github.com/opensecond/cognition?rev=f8e8d9055512360217135c0fa2eee64f79186150)",
  "opensecond-runner",
  "opensecond-sealed",
  "opensecond-server-agents",
@@ -4848,7 +5313,7 @@ dependencies = [
  "opensecond-db",
  "opensecond-plugin-sdk",
  "opensecond-server-foundation",
- "opensecond-vault",
+ "opensecond-vault 0.1.0 (git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380bb4489c5a896f87e1)",
  "sea-orm",
  "serde",
  "tempfile",
@@ -4866,6 +5331,23 @@ source = "git+https://github.com/opensecond/runtime?rev=4c941104d1561df266c0380b
 dependencies = [
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "opensecond-vault"
+version = "0.1.0"
+source = "git+https://github.com/opensecond/runtime?rev=1d11e1337280f759dc29e28ceaac74c60117f49f#1d11e1337280f759dc29e28ceaac74c60117f49f"
+dependencies = [
+ "argon2",
+ "chacha20poly1305",
+ "data-encoding",
+ "hkdf",
+ "serde",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+ "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]
@@ -5365,7 +5847,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5723,7 +6205,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5782,7 +6264,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6668,10 +7150,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7490,7 +7972,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
