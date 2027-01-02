@@ -86,12 +86,12 @@ export interface paths {
             cookie?: never;
         };
         /** The persisted agent permission mode and effective Claude CLI flags. */
-        get: operations["status__get_api_agent_permissions"];
+        get: operations["get_agent_permissions"];
         /**
          * Updates the persisted agent permission mode (`full`, `web_and_tools`, or `strict`) and
          *     returns the resulting configuration.
          */
-        put: operations["save__put_api_agent_permissions"];
+        put: operations["update_agent_permissions"];
         post?: never;
         delete?: never;
         options?: never;
@@ -179,10 +179,10 @@ export interface paths {
          * Every agent, or agents scoped to a Space (`?space=`), filtered by principal kind and guest
          *     invitations, with how many of each agent's requests wait on an answer.
          */
-        get: operations["list__get_api_agents"];
+        get: operations["list_agents"];
         put?: never;
         /** Makes an agent, in the room it names or in a new room of its own. */
-        post: operations["create__post_api_agents"];
+        post: operations["create_agent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -197,7 +197,7 @@ export interface paths {
             cookie?: never;
         };
         /** An agent with its channels, tools, accounts and policies. */
-        get: operations["page__get_api_agents_id"];
+        get: operations["get_agent"];
         put?: never;
         post?: never;
         /**
@@ -205,14 +205,14 @@ export interface paths {
          *     never deleted, and an agent with approval history, tasks or a conversation in its room is
          *     disabled instead (nothing of it becomes the owner's).
          */
-        delete: operations["delete__delete_api_agents_id"];
+        delete: operations["delete_agent"];
         options?: never;
         head?: never;
         /**
          * Changes an agent: its name, persona, principal, project, cap, or whether it is enabled.
          *     The default agent keeps its name, persona and principal.
          */
-        patch: operations["change__patch_api_agents_id"];
+        patch: operations["update_agent"];
         trace?: never;
     };
     "/api/agents/{id}/accounts": {
@@ -224,7 +224,7 @@ export interface paths {
         };
         get?: never;
         /** Replaces an agent's accounts, in one transaction. */
-        put: operations["accounts"];
+        put: operations["replace_accounts"];
         post?: never;
         delete?: never;
         options?: never;
@@ -259,7 +259,7 @@ export interface paths {
         };
         get?: never;
         /** Replaces an agent's channels, in one transaction. */
-        put: operations["channels"];
+        put: operations["replace_channels"];
         post?: never;
         delete?: never;
         options?: never;
@@ -275,13 +275,13 @@ export interface paths {
             cookie?: never;
         };
         /** Reads an Agent's private `direct` DM room id without creating one. */
-        get: operations["get_dm"];
+        get: operations["get_agent_dm"];
         put?: never;
         /**
          * Lazily creates (if missing) an Agent's top-level private `direct` DM room, optionally posts a
          *     message, and optionally spins out a bounded Thread assigned to that Agent.
          */
-        post: operations["post_dm"];
+        post: operations["ensure_agent_dm"];
         delete?: never;
         options?: never;
         head?: never;
@@ -299,7 +299,7 @@ export interface paths {
          * An agent's exemptions: the kinds of its steps that need no approval for targets matching a
          *     pattern.
          */
-        get: operations["exemptions"];
+        get: operations["list_exemptions"];
         /**
          * Replaces an agent's exemptions, in one transaction. A fixed-core kind (payment,
          *     credential, secret, account security, as the owner), the default agent and a pattern that
@@ -323,7 +323,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Adds an agent to a group channel from Agent Info and returns the refreshed Agent Info payload. */
-        post: operations["add_to_group"];
+        post: operations["add_agent_to_group"];
         delete?: never;
         options?: never;
         head?: never;
@@ -344,7 +344,7 @@ export interface paths {
          *     a mention, or a reply in a thread the agent is in becomes a turn in its room; anything
          *     else is taken and left (`turn: false`, with why).
          */
-        post: operations["inbound"];
+        post: operations["inbound_message"];
         delete?: never;
         options?: never;
         head?: never;
@@ -362,7 +362,7 @@ export interface paths {
          * Complete Agent Info payload: live availability, counts, role/instructions, apps/tools,
          *     approvals/limits, notifications, model/compute, monthly budget limit, and groups in common.
          */
-        get: operations["get_info__get_api_agents_id_info"];
+        get: operations["get_agent_info"];
         put?: never;
         post?: never;
         delete?: never;
@@ -373,7 +373,7 @@ export interface paths {
          *     monthly limit, active toggle, policies, and operational limits. Mutating `monthlyLimitCents`,
          *     `spendCap`, or `modelCompute` requires verified owner authorization (`SignedIn`).
          */
-        patch: operations["update_info"];
+        patch: operations["update_agent_info"];
         trace?: never;
     };
     "/api/agents/{id}/notes": {
@@ -390,7 +390,7 @@ export interface paths {
          *     back, a button on one of the agent's messages was tapped): a turn in the agent's room,
          *     framed as the bridge's, never as anyone's words in a channel and never an approval.
          */
-        post: operations["notes"];
+        post: operations["inbound_note"];
         delete?: never;
         options?: never;
         head?: never;
@@ -409,7 +409,7 @@ export interface paths {
          * Replaces an agent's policies, in one transaction. A fixed-core kind (payment, credential,
          *     secret, account security, as the owner) given to anyone but the owner is refused.
          */
-        put: operations["policies"];
+        put: operations["replace_policies"];
         post?: never;
         delete?: never;
         options?: never;
@@ -429,11 +429,9 @@ export interface paths {
         /**
          * A click on one of the agent's approval buttons in Slack, passed on by its bridge: for a
          *     Slack app on Socket Mode, whose clicks reach only its connection and carry no signature to
-         *     check. The body is Slack's `block_actions` payload as the connection received it. The click
-         *     decides only one of this agent's requests, and only as a signed one would: the approver's
-         *     own team and user, on the request's own message, on its hash.
+         *     check. The body is Slack's `block_actions` payload as the connection received it.
          */
-        post: operations["slack_action"];
+        post: operations["slack_action__post_api_agents_id_slack_actions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -457,7 +455,7 @@ export interface paths {
          * Updates an agent's supervision hierarchy, budget, visibility mode, escalation policy, and
          *     enabled state. Cycles, self-reports, unknown supervisors, and depth overflow return 400.
          */
-        patch: operations["supervision"];
+        patch: operations["update_supervision"];
         trace?: never;
     };
     "/api/agents/{id}/supervision/action": {
@@ -489,7 +487,7 @@ export interface paths {
          * Replaces an agent's tools, in one transaction. A tool that acts as the owner is refused for
          *     any agent but the default, whose tools are never narrowed.
          */
-        put: operations["tools"];
+        put: operations["replace_tools"];
         post?: never;
         delete?: never;
         options?: never;
@@ -650,7 +648,7 @@ export interface paths {
          *     The click counts only from the approver's own team and user, on the request's hash; the DM
          *     then says what was decided.
          */
-        post: operations["slack_action__post_api_approvals_slack"];
+        post: operations["slack_action"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2522,7 +2520,7 @@ export interface paths {
             cookie?: never;
         };
         /** Every quick note and diary entry, newest first. */
-        get: operations["notes__get_api_notes"];
+        get: operations["notes"];
         put?: never;
         /** Saves a quick note (new, or an edit by its `uid`); an empty `text` deletes it. */
         post: operations["save_note"];
@@ -2655,6 +2653,26 @@ export interface paths {
          *     descriptors, and live health.
          */
         get: operations["list__get_api_plugins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/agents/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Returns aggregate workspace counts for configured agents, active delegation groups, and scope
+         *     memberships.
+         */
+        get: operations["get_summary__get_api_plugins_agents_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5946,7 +5964,7 @@ export interface paths {
          * Fans out delegated child Threads under a bounded parent Thread (human-owner HTTP call,
          *     permitting `allowReentry: true`).
          */
-        post: operations["delegate"];
+        post: operations["delegate_thread"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5966,7 +5984,7 @@ export interface paths {
          * Cancels delegated work (`single` or reverse-topological `cascade`), bumping fences,
          *     withdrawing open approvals on old fences, refunding holds, and invoking `LeaseRevoker`s.
          */
-        post: operations["cancel"];
+        post: operations["cancel_delegation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5981,7 +5999,7 @@ export interface paths {
             cookie?: never;
         };
         /** Lists all delegation groups created under a bounded parent Thread. */
-        get: operations["list__get_api_threads_id_delegations"];
+        get: operations["list_delegations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7952,6 +7970,29 @@ export interface components {
         AgentsPage: {
             /** @description The agents. */
             agents: components["schemas"]["Agent"][];
+        };
+        /** @description Aggregate Agents plugin metrics exposed by `GET /api/plugins/agents/summary`. */
+        AgentsSummary: {
+            /**
+             * Format: int64
+             * @description Number of active delegation fan-out groups.
+             */
+            activeDelegationGroups: number;
+            /**
+             * Format: int64
+             * @description Number of currently enabled agents.
+             */
+            enabledAgents: number;
+            /**
+             * Format: int64
+             * @description Number of active room/scope agent memberships.
+             */
+            scopeMemberships: number;
+            /**
+             * Format: int64
+             * @description Total number of configured agents (including disabled agents).
+             */
+            totalAgents: number;
         };
         /**
          * @description One of: running, queued, done, failed, stopped. A newer server may send another word; clients keep it as it is.
@@ -27446,7 +27487,7 @@ export interface operations {
             };
         };
     };
-    status__get_api_agent_permissions: {
+    get_agent_permissions: {
         parameters: {
             query?: never;
             header?: never;
@@ -27475,7 +27516,7 @@ export interface operations {
             };
         };
     };
-    save__put_api_agent_permissions: {
+    update_agent_permissions: {
         parameters: {
             query?: never;
             header?: never;
@@ -27729,7 +27770,7 @@ export interface operations {
             };
         };
     };
-    list__get_api_agents: {
+    list_agents: {
         parameters: {
             query?: {
                 /**
@@ -27785,7 +27826,7 @@ export interface operations {
             };
         };
     };
-    create__post_api_agents: {
+    create_agent: {
         parameters: {
             query?: never;
             header?: never;
@@ -27854,7 +27895,7 @@ export interface operations {
             };
         };
     };
-    page__get_api_agents_id: {
+    get_agent: {
         parameters: {
             query?: never;
             header?: never;
@@ -27895,7 +27936,7 @@ export interface operations {
             };
         };
     };
-    delete__delete_api_agents_id: {
+    delete_agent: {
         parameters: {
             query?: never;
             header?: never;
@@ -27954,7 +27995,7 @@ export interface operations {
             };
         };
     };
-    change__patch_api_agents_id: {
+    update_agent: {
         parameters: {
             query?: never;
             header?: never;
@@ -28017,7 +28058,7 @@ export interface operations {
             };
         };
     };
-    accounts: {
+    replace_accounts: {
         parameters: {
             query?: never;
             header?: never;
@@ -28175,7 +28216,7 @@ export interface operations {
             };
         };
     };
-    channels: {
+    replace_channels: {
         parameters: {
             query?: never;
             header?: never;
@@ -28229,7 +28270,7 @@ export interface operations {
             };
         };
     };
-    get_dm: {
+    get_agent_dm: {
         parameters: {
             query?: never;
             header?: never;
@@ -28270,7 +28311,7 @@ export interface operations {
             };
         };
     };
-    post_dm: {
+    ensure_agent_dm: {
         parameters: {
             query?: never;
             header?: never;
@@ -28324,7 +28365,7 @@ export interface operations {
             };
         };
     };
-    exemptions: {
+    list_exemptions: {
         parameters: {
             query?: never;
             header?: never;
@@ -28419,7 +28460,7 @@ export interface operations {
             };
         };
     };
-    add_to_group: {
+    add_agent_to_group: {
         parameters: {
             query?: never;
             header?: never;
@@ -28473,7 +28514,7 @@ export interface operations {
             };
         };
     };
-    inbound: {
+    inbound_message: {
         parameters: {
             query?: never;
             header?: never;
@@ -28536,7 +28577,7 @@ export interface operations {
             };
         };
     };
-    get_info__get_api_agents_id_info: {
+    get_agent_info: {
         parameters: {
             query?: never;
             header?: never;
@@ -28586,7 +28627,7 @@ export interface operations {
             };
         };
     };
-    update_info: {
+    update_agent_info: {
         parameters: {
             query?: never;
             header?: never;
@@ -28649,7 +28690,7 @@ export interface operations {
             };
         };
     };
-    notes: {
+    inbound_note: {
         parameters: {
             query?: never;
             header?: never;
@@ -28703,7 +28744,7 @@ export interface operations {
             };
         };
     };
-    policies: {
+    replace_policies: {
         parameters: {
             query?: never;
             header?: never;
@@ -28757,7 +28798,7 @@ export interface operations {
             };
         };
     };
-    slack_action: {
+    slack_action__post_api_agents_id_slack_actions: {
         parameters: {
             query?: never;
             header?: never;
@@ -28828,7 +28869,7 @@ export interface operations {
             };
         };
     };
-    supervision: {
+    update_supervision: {
         parameters: {
             query?: never;
             header?: never;
@@ -28936,7 +28977,7 @@ export interface operations {
             };
         };
     };
-    tools: {
+    replace_tools: {
         parameters: {
             query?: never;
             header?: never;
@@ -29359,7 +29400,7 @@ export interface operations {
             };
         };
     };
-    slack_action__post_api_approvals_slack: {
+    slack_action: {
         parameters: {
             query?: never;
             header?: never;
@@ -34673,7 +34714,7 @@ export interface operations {
             };
         };
     };
-    notes__get_api_notes: {
+    notes: {
         parameters: {
             query?: never;
             header?: never;
@@ -34975,6 +35016,44 @@ export interface operations {
             };
             /** @description Sign-in is enforced and there is no session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_summary__get_api_plugins_agents_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aggregate Agents plugin summary counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentsSummary"];
+                };
+            };
+            /** @description No signed-in device (in either auth mode) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Failed to compute Agents summary */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44849,7 +44928,7 @@ export interface operations {
             };
         };
     };
-    delegate: {
+    delegate_thread: {
         parameters: {
             query?: never;
             header?: never;
@@ -44930,7 +45009,7 @@ export interface operations {
             };
         };
     };
-    cancel: {
+    cancel_delegation: {
         parameters: {
             query?: never;
             header?: never;
@@ -44984,7 +45063,7 @@ export interface operations {
             };
         };
     };
-    list__get_api_threads_id_delegations: {
+    list_delegations: {
         parameters: {
             query?: never;
             header?: never;

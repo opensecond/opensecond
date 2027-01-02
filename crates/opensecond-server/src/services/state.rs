@@ -563,7 +563,16 @@ impl StateService {
             self.sections.threads.recent(),
             self.sections.threads.followed(),
             self.sections.threads.running(room),
-            self.sections.agents.state_rows(),
+            async {
+                if self.app().is_none_or(|a| {
+                    a.plugins()
+                        .is_plugin_enabled(opensecond_plugin_agents::AGENTS_PLUGIN_ID)
+                }) {
+                    self.sections.agents.state_rows().await
+                } else {
+                    Ok(Vec::new())
+                }
+            },
             self.rooms.list(),
             self.load_room_extras(room),
             self.sections.room_context.get(room),

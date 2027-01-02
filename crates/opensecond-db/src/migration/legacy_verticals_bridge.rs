@@ -52,6 +52,9 @@ pub(crate) const MEMORY_MIGRATED_KEY: &str = "plugin:memory:legacy_migrated";
 /// Setting key recorded once legacy `theme` and `theme:*` settings have been copied into
 /// `plugin:theme:*` settings.
 pub(crate) const THEME_MIGRATED_KEY: &str = "plugin:theme:legacy_migrated";
+/// Setting key recorded once all 9 legacy Core agent/delegation/scope-roster tables have been
+/// copied into `plugin_agents_*`.
+pub(crate) const AGENTS_MIGRATED_KEY: &str = "plugin:agents:legacy_migrated";
 
 /// Summary returned by [`crate::Database::migrate_legacy_verticals_to_plugin_tables`] and
 /// [`crate::Database::migrate_legacy_provisioning_settings`].
@@ -656,6 +659,126 @@ async fn migrate_theme(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbE
     Ok(VerticalOutcome::Migrated(rows_copied))
 }
 
+const AGENTS_TABLE_COPIES: &[(&str, &str, &str)] = &[
+    (
+        "configured_agents",
+        "plugin_agents_configured",
+        "INSERT OR IGNORE INTO plugin_agents_configured (
+            id, name, role, avatar, accent, persona, principal, dm_room_id,
+            project_id, spend_cap_cents, spend_currency, enabled, worker_shell,
+            created_at, updated_at, session_scope, home_space, principal_kind,
+            reports_to, budget_limit_cents, budget_spent_cents, visibility_mode,
+            escalation_policy, escalation_note, max_concurrent_threads, notification_mode
+        )
+        SELECT
+            id, name, role, avatar, accent, persona, principal, dm_room_id,
+            project_id, spend_cap_cents, spend_currency, enabled, worker_shell,
+            created_at, updated_at, session_scope, home_space, principal_kind,
+            reports_to, budget_limit_cents, budget_spent_cents, visibility_mode,
+            escalation_policy, escalation_note, max_concurrent_threads, notification_mode
+        FROM configured_agents",
+    ),
+    (
+        "agent_channels",
+        "plugin_agents_channels",
+        "INSERT OR IGNORE INTO plugin_agents_channels (
+            id, agent_id, position, kind, workspace, address, token_secret
+        )
+        SELECT id, agent_id, position, kind, workspace, address, token_secret
+        FROM agent_channels",
+    ),
+    (
+        "agent_tools",
+        "plugin_agents_tools",
+        "INSERT OR IGNORE INTO plugin_agents_tools (
+            id, agent_id, position, kind, name, config
+        )
+        SELECT id, agent_id, position, kind, name, config FROM agent_tools",
+    ),
+    (
+        "agent_accounts",
+        "plugin_agents_accounts",
+        "INSERT OR IGNORE INTO plugin_agents_accounts (
+            id, agent_id, position, label, secret
+        )
+        SELECT id, agent_id, position, label, secret FROM agent_accounts",
+    ),
+    (
+        "agent_threads",
+        "plugin_agents_threads",
+        "INSERT OR IGNORE INTO plugin_agents_threads (
+            agent_id, channel, thread, last_seen, last_speaker, workspace
+        )
+        SELECT agent_id, channel, thread, last_seen, last_speaker, workspace
+        FROM agent_threads",
+    ),
+    (
+        "agent_cursors",
+        "plugin_agents_cursors",
+        "INSERT OR IGNORE INTO plugin_agents_cursors (
+            scope_id, agent, last_seen_msg_id, updated_at
+        )
+        SELECT scope_id, agent, last_seen_msg_id, updated_at FROM agent_cursors",
+    ),
+    (
+        "agent_spend",
+        "plugin_agents_spend",
+        "INSERT OR IGNORE INTO plugin_agents_spend (
+            id, agent_id, request_id, amount_cents, month, at
+        )
+        SELECT id, agent_id, request_id, amount_cents, month, at FROM agent_spend",
+    ),
+    (
+        "scope_agents",
+        "plugin_agents_scope_roster",
+        "INSERT OR IGNORE INTO plugin_agents_scope_roster (
+            scope_id, agent, mode, lane_policy, role, added_by, added_at,
+            share_past_messages, history_cutoff_message_id
+        )
+        SELECT
+            scope_id, agent, mode, lane_policy, role, added_by, added_at,
+            share_past_messages, history_cutoff_message_id
+        FROM scope_agents",
+    ),
+    (
+        "thread_delegation_groups",
+        "plugin_agents_delegation_groups",
+        "INSERT OR IGNORE INTO plugin_agents_delegation_groups (
+            id, parent_thread_id, delegated_by_agent_id, rollup_policy,
+            dependency_failure_policy, fail_fast, expected_count, summary_title,
+            total_reserved_cents, rollup_claimed_at, rollup_message_id,
+            rollup_wake_acked_at, created_at, closed_at
+        )
+        SELECT
+            id, parent_thread_id, delegated_by_agent_id, rollup_policy,
+            dependency_failure_policy, fail_fast, expected_count, summary_title,
+            total_reserved_cents, rollup_claimed_at, rollup_message_id,
+            rollup_wake_acked_at, created_at, closed_at
+        FROM thread_delegation_groups",
+    ),
+];
+
+async fn migrate_legacy_agents(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
+    if is_marked_migrated(conn, AGENTS_MIGRATED_KEY).await? {
+        return Ok(VerticalOutcome::AlreadyMigrated);
+    }
+    for &(_, plugin_table, _) in AGENTS_TABLE_COPIES {
+        if !table_exists(conn, plugin_table).await? {
+            return Ok(VerticalOutcome::TablesAbsent);
+        }
+    }
+
+    let txn = begin_write(conn).await?;
+    let mut rows_copied = 0_u64;
+    for &(legacy_table, plugin_table, sql) in AGENTS_TABLE_COPIES {
+        rows_copied += copy_if_both_exist(&txn, legacy_table, plugin_table, sql).await?;
+    }
+
+    stamp_migrated(&txn, AGENTS_MIGRATED_KEY).await?;
+    txn.commit().await?;
+    Ok(VerticalOutcome::Migrated(rows_copied))
+}
+
 async fn migrate_provisioning(conn: &DatabaseConnection) -> Result<VerticalOutcome, DbError> {
     if is_marked_migrated(conn, PROVISIONING_MIGRATED_KEY).await? {
         return Ok(VerticalOutcome::AlreadyMigrated);
@@ -729,6 +852,7 @@ pub(crate) async fn migrate_legacy_verticals_to_plugin_tables(
     record_outcome(&mut report, "lab", migrate_lab(conn).await?);
     record_outcome(&mut report, "memory", migrate_memory(conn).await?);
     record_outcome(&mut report, "theme", migrate_theme(conn).await?);
+    record_outcome(&mut report, "agents", migrate_legacy_agents(conn).await?);
 
     Ok(report)
 }
@@ -1006,6 +1130,124 @@ mod tests {
             ],
         )
         .await;
+        create_agents_plugin_tables(conn).await;
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "creates all 9 agents plugin target tables for end-to-end migration verification"
+    )]
+    async fn create_agents_plugin_tables(conn: &DatabaseConnection) {
+        exec_all(
+            conn,
+            &[
+                "CREATE TABLE plugin_agents_configured (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    role TEXT,
+                    avatar TEXT,
+                    accent TEXT,
+                    persona TEXT,
+                    principal TEXT NOT NULL,
+                    dm_room_id INTEGER,
+                    project_id INTEGER,
+                    spend_cap_cents INTEGER,
+                    spend_currency TEXT,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    worker_shell INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    session_scope TEXT NOT NULL DEFAULT 'per_channel',
+                    home_space INTEGER NOT NULL DEFAULT 1,
+                    principal_kind TEXT NOT NULL DEFAULT 'internal_specialist',
+                    reports_to TEXT,
+                    budget_limit_cents INTEGER,
+                    budget_spent_cents INTEGER NOT NULL DEFAULT 0,
+                    visibility_mode TEXT NOT NULL DEFAULT 'auto',
+                    escalation_policy TEXT NOT NULL DEFAULT 'one_hop',
+                    escalation_note TEXT,
+                    max_concurrent_threads INTEGER NOT NULL DEFAULT 4,
+                    notification_mode TEXT NOT NULL DEFAULT 'all'
+                )",
+                "CREATE TABLE plugin_agents_channels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    agent_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    workspace TEXT,
+                    address TEXT NOT NULL,
+                    token_secret TEXT
+                )",
+                "CREATE TABLE plugin_agents_tools (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    agent_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    config TEXT
+                )",
+                "CREATE TABLE plugin_agents_accounts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    agent_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    label TEXT NOT NULL,
+                    secret TEXT NOT NULL
+                )",
+                "CREATE TABLE plugin_agents_threads (
+                    agent_id TEXT NOT NULL,
+                    channel TEXT NOT NULL,
+                    thread TEXT NOT NULL,
+                    last_seen INTEGER NOT NULL,
+                    last_speaker TEXT,
+                    workspace TEXT,
+                    PRIMARY KEY (agent_id, channel, thread)
+                )",
+                "CREATE TABLE plugin_agents_cursors (
+                    scope_id INTEGER NOT NULL,
+                    agent TEXT NOT NULL,
+                    last_seen_msg_id INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (scope_id, agent)
+                )",
+                "CREATE TABLE plugin_agents_spend (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    agent_id TEXT NOT NULL,
+                    request_id INTEGER NOT NULL UNIQUE,
+                    amount_cents INTEGER NOT NULL,
+                    month TEXT NOT NULL,
+                    at INTEGER NOT NULL
+                )",
+                "CREATE TABLE plugin_agents_scope_roster (
+                    scope_id INTEGER NOT NULL,
+                    agent TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    lane_policy TEXT NOT NULL DEFAULT 'per_channel',
+                    role TEXT NOT NULL DEFAULT 'member',
+                    added_by TEXT,
+                    added_at INTEGER NOT NULL,
+                    share_past_messages INTEGER NOT NULL DEFAULT 1,
+                    history_cutoff_message_id INTEGER,
+                    PRIMARY KEY (scope_id, agent)
+                )",
+                "CREATE TABLE plugin_agents_delegation_groups (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    parent_thread_id INTEGER NOT NULL,
+                    delegated_by_agent_id TEXT NOT NULL,
+                    rollup_policy TEXT NOT NULL DEFAULT 'on_all_siblings_terminal',
+                    dependency_failure_policy TEXT NOT NULL DEFAULT 'cancel_dependents',
+                    fail_fast INTEGER NOT NULL DEFAULT 0,
+                    expected_count INTEGER NOT NULL,
+                    summary_title TEXT,
+                    total_reserved_cents INTEGER NOT NULL DEFAULT 0,
+                    rollup_claimed_at INTEGER,
+                    rollup_message_id INTEGER,
+                    rollup_wake_acked_at INTEGER,
+                    created_at INTEGER NOT NULL,
+                    closed_at INTEGER
+                )",
+            ],
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -1034,6 +1276,7 @@ mod tests {
                 "lab",
                 "memory",
                 "theme",
+                "agents",
             ]
         );
 
@@ -1051,6 +1294,7 @@ mod tests {
             LAB_MIGRATED_KEY,
             MEMORY_MIGRATED_KEY,
             THEME_MIGRATED_KEY,
+            AGENTS_MIGRATED_KEY,
         ] {
             let marker = scalar_str(
                 &conn,
@@ -1214,6 +1458,7 @@ mod tests {
                 "lab",
                 "memory",
                 "theme",
+                "agents",
             ]
         );
         assert_eq!(first.already_migrated_plugins, Vec::<String>::new());
@@ -1228,8 +1473,13 @@ mod tests {
         //   lab: 1 lab_label = 1
         //   memory: 1 correction + 1 lessons setting = 2
         //   theme: 2 settings (theme, theme:sam) = 2
-        // Total = 53
-        assert_eq!(first.rows_copied, 53);
+        // Agents: seeded default `main` row in configured_agents (+ any seeded scope_agents)
+        let agents_seeded = scalar_i64(&conn, "SELECT COUNT(*) FROM configured_agents").await
+            + scalar_i64(&conn, "SELECT COUNT(*) FROM scope_agents").await;
+        assert_eq!(
+            first.rows_copied,
+            53 + u64::try_from(agents_seeded).unwrap()
+        );
 
         // Provisioning runs explicitly on plugin init (2 settings: provisioningRuns + cloudVms).
         let prov_first = migrate_legacy_provisioning_settings(&conn).await.unwrap();
@@ -1517,6 +1767,7 @@ mod tests {
                 "lab",
                 "memory",
                 "theme",
+                "agents",
             ]
         );
 
@@ -1571,6 +1822,7 @@ mod tests {
                 "lab",
                 "memory",
                 "theme",
+                "agents",
             ]
         );
         assert_eq!(first.rows_copied, 1);
@@ -1616,8 +1868,214 @@ mod tests {
                 "messaging",
                 "lab",
                 "memory",
+                "agents",
             ]
         );
         assert_eq!(second.rows_copied, 3);
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "seeds and verifies 100% lossless 9-table copy, idempotency, and 0-plugin no-op for agents"
+    )]
+    async fn migrates_all_nine_agents_tables_losslessly_and_is_idempotent() {
+        let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        conn.execute_unprepared("PRAGMA foreign_keys = ON;")
+            .await
+            .unwrap();
+        Migrator::up(&conn, None).await.unwrap();
+
+        // 0-plugin boot: plugin_agents_* tables absent -> zero-op, marker not stamped.
+        let absent = migrate_legacy_agents(&conn).await.unwrap();
+        assert!(matches!(absent, VerticalOutcome::TablesAbsent));
+        assert!(
+            scalar_str(
+                &conn,
+                &format!("SELECT value FROM settings WHERE key = '{AGENTS_MIGRATED_KEY}'")
+            )
+            .await
+            .is_none()
+        );
+
+        // Seed all 9 legacy Core agent / roster / delegation tables with rich columns.
+        exec_all(
+            &conn,
+            &[
+                "INSERT INTO rooms (id, name, created_at, parent, space_id, visibility, kind)
+                 VALUES (40, 'Scout DM', 1000, NULL, 1, 'private', 'ongoing'),
+                        (41, 'Delegation Parent', 1100, 1, 1, 'private', 'bounded')",
+                "INSERT INTO messages (id, room_id, author, text, created_at)
+                 VALUES (100, 41, 'assistant', 'Rollup ready', 1200)",
+                "INSERT INTO configured_agents (
+                    id, name, role, avatar, accent, persona, principal, dm_room_id,
+                    project_id, spend_cap_cents, spend_currency, enabled, worker_shell,
+                    created_at, updated_at, session_scope, home_space, principal_kind,
+                    reports_to, budget_limit_cents, budget_spent_cents, visibility_mode,
+                    escalation_policy, escalation_note, max_concurrent_threads, notification_mode
+                 ) VALUES (
+                    'scout', 'Scout', 'Research lead', 'compass', '#10b981',
+                    'Stay concise and verify sources.', 'the owner', 40,
+                    NULL, 5000, 'USD', 1, 1,
+                    1000, 2000, 'per_channel', 1, 'internal_specialist',
+                    'main', 10000, 250, 'team_drawer',
+                    'one_hop', 'watching budget', 6, 'mentions'
+                 )",
+                "INSERT INTO agent_channels (
+                    id, agent_id, position, kind, workspace, address, token_secret
+                 ) VALUES (1, 'scout', 0, 'slack', 'T123', 'C999', 'agent-scout-slack')",
+                "INSERT INTO agent_tools (id, agent_id, position, kind, name, config)
+                 VALUES (1, 'scout', 0, 'server', 'watch', '{\"limit\":5}')",
+                "INSERT INTO agent_accounts (id, agent_id, position, label, secret)
+                 VALUES (1, 'scout', 0, 'github', 'scout-gh-token')",
+                "INSERT INTO agent_threads (
+                    agent_id, channel, thread, last_seen, last_speaker, workspace
+                 ) VALUES ('scout', 'C999', '1700000000.000100', 1500, 'U123', 'T123')",
+                "INSERT INTO agent_cursors (scope_id, agent, last_seen_msg_id, updated_at)
+                 VALUES (41, 'scout', 100, 1600)",
+                "INSERT INTO approval_requests (
+                    id, agent_id, kind, target, summary, text, payload_hash, approver,
+                    amount_cents, task_id, state, created_at
+                 ) VALUES (
+                    77, 'scout', 'payment', 'vendor@example.com', 'Buy domain', NULL,
+                    X'01020304', 'owner', 1200, NULL, 'used', 1300
+                 )",
+                "INSERT INTO agent_spend (id, agent_id, request_id, amount_cents, month, at)
+                 VALUES (1, 'scout', 77, 1200, '2026-10', 1400)",
+                "INSERT INTO scope_agents (
+                    scope_id, agent, mode, lane_policy, role, added_by, added_at,
+                    share_past_messages, history_cutoff_message_id
+                 ) VALUES (41, 'scout', 'active', 'per_channel', 'member', 'owner', 1150, 0, 100)",
+                "INSERT INTO thread_delegation_groups (
+                    id, parent_thread_id, delegated_by_agent_id, rollup_policy,
+                    dependency_failure_policy, fail_fast, expected_count, summary_title,
+                    total_reserved_cents, rollup_claimed_at, rollup_message_id,
+                    rollup_wake_acked_at, created_at, closed_at
+                 ) VALUES (
+                    'grp-1', 41, 'main', 'on_all_siblings_terminal',
+                    'cancel_dependents', 1, 2, 'Parallel Audit',
+                    500, 1700, 100, 1800, 1250, 1900
+                 )",
+            ],
+        )
+        .await;
+
+        // Create all 9 plugin_agents_* target tables and run lossless migrator.
+        create_agents_plugin_tables(&conn).await;
+        let first = migrate_legacy_agents(&conn).await.unwrap();
+        let expected_agents = scalar_i64(&conn, "SELECT COUNT(*) FROM configured_agents").await;
+        let expected_rosters = scalar_i64(&conn, "SELECT COUNT(*) FROM scope_agents").await;
+        let expected_total = u64::try_from(expected_agents + expected_rosters + 7).unwrap();
+        assert!(
+            matches!(first, VerticalOutcome::Migrated(n) if n == expected_total),
+            "expected {expected_total} copied rows"
+        );
+
+        // Verify exact row counts and key column fidelity across all 9 plugin tables.
+        assert_eq!(
+            scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_agents_configured").await,
+            expected_agents
+        );
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT avatar || '|' || accent || '|' || reports_to || '|' || notification_mode
+                 FROM plugin_agents_configured WHERE id = 'scout'"
+            )
+            .await
+            .as_deref(),
+            Some("compass|#10b981|main|mentions")
+        );
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT budget_limit_cents FROM plugin_agents_configured WHERE id = 'scout'"
+            )
+            .await,
+            10000
+        );
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT address FROM plugin_agents_channels WHERE id = 1"
+            )
+            .await
+            .as_deref(),
+            Some("C999")
+        );
+        assert_eq!(
+            scalar_str(&conn, "SELECT name FROM plugin_agents_tools WHERE id = 1")
+                .await
+                .as_deref(),
+            Some("watch")
+        );
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT secret FROM plugin_agents_accounts WHERE id = 1"
+            )
+            .await
+            .as_deref(),
+            Some("scout-gh-token")
+        );
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT workspace FROM plugin_agents_threads WHERE agent_id = 'scout'"
+            )
+            .await
+            .as_deref(),
+            Some("T123")
+        );
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT last_seen_msg_id FROM plugin_agents_cursors WHERE scope_id = 41 AND agent = 'scout'"
+            )
+            .await,
+            100
+        );
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT amount_cents FROM plugin_agents_spend WHERE request_id = 77"
+            )
+            .await,
+            1200
+        );
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT history_cutoff_message_id FROM plugin_agents_scope_roster WHERE scope_id = 41 AND agent = 'scout'"
+            )
+            .await,
+            100
+        );
+        assert_eq!(
+            scalar_str(
+                &conn,
+                "SELECT summary_title FROM plugin_agents_delegation_groups WHERE id = 'grp-1'"
+            )
+            .await
+            .as_deref(),
+            Some("Parallel Audit")
+        );
+
+        // Marker is stamped and second run is an idempotent no-op.
+        assert_eq!(
+            scalar_str(
+                &conn,
+                &format!("SELECT value FROM settings WHERE key = '{AGENTS_MIGRATED_KEY}'")
+            )
+            .await
+            .as_deref(),
+            Some("1")
+        );
+        let second = migrate_legacy_agents(&conn).await.unwrap();
+        assert!(matches!(second, VerticalOutcome::AlreadyMigrated));
+        assert_eq!(
+            scalar_i64(&conn, "SELECT COUNT(*) FROM plugin_agents_configured").await,
+            expected_agents
+        );
     }
 }

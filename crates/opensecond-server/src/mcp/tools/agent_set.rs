@@ -68,22 +68,14 @@ mod tests {
     use crate::mcp::tools::{AnyTool, ToolSet};
     use crate::plugins::ToolRegistry;
 
-    const EXPECTED_BASE: [&str; 15] = [
+    const EXPECTED_BASE: [&str; 7] = [
         "approval_request",
         "approval_status",
         "approval_withdraw",
         "approval_use",
-        "agent_reply",
-        "agent_thread",
-        "facts",
-        "fact_set",
-        "fact_drop",
-        "agent_dm",
-        "agent_send",
         "room_send",
         "thread_ask",
         "thread_assign",
-        "thread_delegate",
     ];
 
     const EXPECTED_OPT_IN_ROOM: [&str; 8] = [
@@ -185,7 +177,6 @@ mod tests {
                 "approval_status",
                 "approval_withdraw",
                 "approval_use",
-                "facts",
             ])
         );
         for name in [

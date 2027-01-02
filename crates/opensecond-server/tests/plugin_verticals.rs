@@ -361,7 +361,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
     let (st, body) = get_json(&router, paths::PLUGINS, &bearer).await;
     assert_eq!(st, 200);
     let page: PluginsPage = serde_json::from_str(&body).unwrap();
-    assert_eq!(page.plugins.len(), 26);
+    assert_eq!(page.plugins.len(), 27);
     for id in [
         "focus",
         "briefings",
@@ -388,6 +388,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "connections",
         "provisioning",
         "screen",
+        "agents",
     ] {
         let p = page
             .plugins
@@ -505,6 +506,7 @@ async fn all_ten_builtin_plugins_register_and_verticals_toggle_independently() {
         "connections",
         "provisioning",
         "screen",
+        "agents",
     ] {
         let disabled = setup_app_with(&[disabled_id]).await;
         let tok = sign_in_bearer(&disabled.state).await;

@@ -35,6 +35,12 @@ pub(crate) const EAGER_PLUGIN_ROOM_TOOLS: &[&str] = &[
     "note_search",
     // Tasks / Thread proposals
     "thread_propose",
+    // Agents & Delegation
+    "agents",
+    "agent_reply",
+    "agent_thread",
+    "agent_send",
+    "thread_delegate",
 ];
 
 /// Endpoint projection scopes where a built-in core MCP tool can be registered.
@@ -254,7 +260,15 @@ struct StoredPluginTool {
 #[derive(Default)]
 struct PluginToolState {
     registered: Vec<StoredPluginTool>,
-    known_names: HashSet<String>,
+    known_per_scope: HashSet<(ToolScope, bool, String)>,
+}
+
+fn scope_key(scope: ToolScope, scopes: &[ToolScope], name: &str) -> (ToolScope, bool, String) {
+    // Distinguish owner-worker tools (`ToolScope::Worker` without `ToolScope::Agent`, such as
+    // owner `memory` `"facts"`) from configured-agent worker tools (`ToolScope::Agent` +
+    // `ToolScope::Worker`, such as `agents` `"facts"`).
+    let is_agent_worker = scope == ToolScope::Worker && scopes.contains(&ToolScope::Agent);
+    (scope, is_agent_worker, name.to_owned())
 }
 
 /// Dynamic tool registry unifying core `ToolSet` projections with plugin MCP tools while
@@ -302,6 +316,21 @@ impl ToolRegistry {
         &core_tools().agent_base_names
     }
 
+    /// Live plugin-registered tool names granted in [`ToolScope::Agent`].
+    #[must_use]
+    pub(crate) fn agent_scope_tool_names(&self) -> Vec<String> {
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .registered
+            .iter()
+            .filter(|entry| entry.scopes.contains(&ToolScope::Agent))
+            .map(|entry| entry.adapter.name().to_owned())
+            .collect()
+    }
+
     /// Returns a built-in [`CoreToolScope::Room`] tool (eager or lazy) by name in O(1).
     #[must_use]
     pub(crate) fn core_room_tool(&self, name: &str) -> Option<Arc<dyn AnyTool>> {
@@ -329,15 +358,22 @@ impl ToolRegistry {
         let mut incoming = HashSet::with_capacity(tools.len());
         for entry in &tools {
             let name = entry.tool.name();
-            if self.core.collision_names.contains(name)
-                || guard.known_names.contains(name)
-                || !incoming.insert(name.to_owned())
-            {
+            if name == crate::mcp::flat::MORE_TOOLS || name == crate::mcp::flat::USE_TOOL {
                 return Err(PluginError::DuplicateTool(name.to_owned()));
+            }
+            for &scope in &entry.scopes {
+                let collides_core = matches!(
+                    scope,
+                    ToolScope::Room | ToolScope::Family | ToolScope::Runner
+                ) && self.core.collision_names.contains(name);
+                let key = scope_key(scope, &entry.scopes, name);
+                if collides_core || guard.known_per_scope.contains(&key) || !incoming.insert(key) {
+                    return Err(PluginError::DuplicateTool(name.to_owned()));
+                }
             }
         }
 
-        guard.known_names.extend(incoming);
+        guard.known_per_scope.extend(incoming);
         for entry in tools {
             guard.registered.push(StoredPluginTool {
                 plugin_id: entry.plugin_id,
@@ -355,17 +391,24 @@ impl ToolRegistry {
             .state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let removed_names: Vec<String> = guard
+        let removed_keys: Vec<(ToolScope, bool, String)> = guard
             .registered
             .iter()
             .filter(|entry| entry.plugin_id == plugin_id)
-            .map(|entry| entry.adapter.name().to_owned())
+            .flat_map(|entry| {
+                let name = entry.adapter.name();
+                entry
+                    .scopes
+                    .iter()
+                    .map(|&scope| scope_key(scope, &entry.scopes, name))
+                    .collect::<Vec<_>>()
+            })
             .collect();
         guard
             .registered
             .retain(|entry| entry.plugin_id != plugin_id);
-        for name in removed_names {
-            guard.known_names.remove(&name);
+        for key in removed_keys {
+            guard.known_per_scope.remove(&key);
         }
     }
 
@@ -453,10 +496,31 @@ impl ToolRegistry {
         set
     }
 
-    /// Projects a configured agent bounded task `ToolSet` (owner-scoped plugin tools are excluded).
+    /// Projects a configured agent bounded task `ToolSet` (owner-scoped plugin tools are excluded;
+    /// plugin tools explicitly marked with both [`ToolScope::Agent`] and [`ToolScope::Worker`],
+    /// such as agent-scoped `facts`, are included).
     #[must_use]
     pub(crate) fn agent_task_tools(&self) -> ToolSet {
-        ToolSet::new(self.core.agent_task.clone())
+        let mut set = ToolSet::new(self.core.agent_task.clone());
+        let extra = {
+            let guard = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard
+                .registered
+                .iter()
+                .filter(|entry| {
+                    entry.scopes.contains(&ToolScope::Agent)
+                        && entry.scopes.contains(&ToolScope::Worker)
+                })
+                .map(|entry| Arc::clone(&entry.adapter))
+                .collect::<Vec<_>>()
+        };
+        if !extra.is_empty() {
+            set.extend(extra);
+        }
+        set
     }
 
     /// Projects the Space-scoped external memory `ToolSet` served on `/mcp/external`.
@@ -562,7 +626,7 @@ impl AnyTool for PluginToolAdapter {
                 .await
                 .map_err(|err| match err {
                     PluginError::ToolInvalid(msg) => ToolError::Invalid(msg),
-                    PluginError::ToolRefused(msg) => ToolError::Refused(msg),
+                    PluginError::ToolRefused(msg) => map_refused_to_tool_error(msg),
                     other => ToolError::Failed(Box::new(other)),
                 })?;
             Ok(ToolOutput {
@@ -571,6 +635,27 @@ impl AnyTool for PluginToolAdapter {
             })
         })
     }
+}
+
+/// Maps coded 403 refusal messages emitted across the `PluginError::ToolRefused` boundary back to
+/// [`ToolError::Forbidden`] so HTTP MCP returns `403` with the exact wire error `code`.
+fn map_refused_to_tool_error(msg: String) -> ToolError {
+    const FORBIDDEN_CODES: &[&str] = &[
+        "human_owner_required",
+        "external_delegation_forbidden",
+        "agent_disabled",
+        "principal_boundary_denied",
+        "roster_containment_denied",
+    ];
+    for &code in FORBIDDEN_CODES {
+        if let Some(rest) = msg.strip_prefix(&format!("{code}: ")) {
+            return ToolError::Forbidden {
+                code,
+                message: rest.to_owned(),
+            };
+        }
+    }
+    ToolError::Refused(msg)
 }
 
 #[cfg(test)]

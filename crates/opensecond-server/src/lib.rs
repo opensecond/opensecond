@@ -325,12 +325,17 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
             .clone()
             .keep_expiring(APPROVALS_TICK, state.stopping().clone()),
     );
-    let sweeping_delegations = tokio::spawn(
-        state
-            .delegation()
-            .clone()
-            .keep_sweeping(Duration::from_secs(15), state.stopping().clone()),
-    );
+    let sweeping_delegations = state
+        .plugins()
+        .is_plugin_enabled(opensecond_plugin_agents::AGENTS_PLUGIN_ID)
+        .then(|| {
+            tokio::spawn(
+                state
+                    .delegation()
+                    .clone()
+                    .keep_sweeping(Duration::from_secs(15), state.stopping().clone()),
+            )
+        });
     let sweeping_leases = tokio::spawn(state.execution_tokens().clone().keep_sweeping_leases(
         mcp::execution_tokens::LEASE_SWEEP_EVERY,
         state.stopping().clone(),
@@ -477,7 +482,9 @@ pub async fn serve(config: &ServeConfig, stop: impl Future<Output = ()>) -> Resu
         task.abort();
     }
     expiring.abort();
-    sweeping_delegations.abort();
+    if let Some(task) = sweeping_delegations {
+        task.abort();
+    }
     sweeping_leases.abort();
     pruning_sync.abort();
     if let Some(task) = collecting {

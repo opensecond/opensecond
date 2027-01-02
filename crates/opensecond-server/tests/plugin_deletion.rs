@@ -288,32 +288,77 @@ async fn exercise_core_and_verify_tasks_absent(state: &AppState, router: &Router
         "POST /api/threads/{{id}}/move-device failed ({status}): {body}"
     );
 
-    // Hatch a bot in Core with zero plugins loaded.
-    let (status, body) = request_json(
-        router,
-        Request::post("/api/agents/hatch")
-            .header("authorization", bearer)
-            .header("content-type", "application/json")
-            .body(Body::from(
-                json!({
-                    "prompt": "A focused bot that watches server logs",
-                    "roomId": RoomId::MAIN.get()
-                })
-                .to_string(),
-            ))
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::CREATED,
-        "POST /api/agents/hatch failed ({status}): {body}"
-    );
-    let hatched: Value = serde_json::from_str(&body).unwrap();
-    assert!(
-        hatched["dmRoomId"].as_i64().is_some(),
-        "expected dmRoomId: {body}"
-    );
+    // Core approvers and agent provider endpoints still work with zero plugins loaded.
+    for path in ["/api/approvers", "/api/agent/provider"] {
+        let (status, body) = request_json(
+            router,
+            Request::get(path)
+                .header("authorization", bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "Core GET {path} failed ({status}): {body}"
+        );
+    }
+
+    if state.plugins().is_plugin_enabled("agents") {
+        // Hatch a bot when the agents plugin is loaded (e.g. tasks-only deletion test).
+        let (status, body) = request_json(
+            router,
+            Request::post("/api/agents/hatch")
+                .header("authorization", bearer)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "prompt": "A focused bot that watches server logs",
+                        "roomId": RoomId::MAIN.get()
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::CREATED,
+            "POST /api/agents/hatch failed ({status}): {body}"
+        );
+        let hatched: Value = serde_json::from_str(&body).unwrap();
+        assert!(
+            hatched["dmRoomId"].as_i64().is_some(),
+            "expected dmRoomId: {body}"
+        );
+    } else {
+        // With 0 plugins (or agents disabled), every custom-bot / delegation / agent-permissions
+        // route returns 404 Not Found.
+        for (method, path) in [
+            (Method::GET, "/api/agents"),
+            (Method::POST, "/api/agents/hatch"),
+            (Method::GET, "/api/agent/permissions"),
+            (Method::POST, "/api/threads/1/delegate"),
+            (Method::GET, "/api/plugins/agents/summary"),
+        ] {
+            let (status, body) = request_json(
+                router,
+                Request::builder()
+                    .method(method.clone())
+                    .uri(path)
+                    .header("authorization", bearer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::NOT_FOUND,
+                "expected 404 for {method} {path} without agents plugin, got {status}: {body}"
+            );
+        }
+    }
 
     // Verify GET /api/sync succeeds cleanly with pure Core bounded threads.
     let (status, body) = request_json(

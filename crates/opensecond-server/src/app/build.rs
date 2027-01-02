@@ -113,6 +113,7 @@ pub(super) struct Foundation {
     pub(super) work_evidence_sink: Arc<crate::plugins::KernelWorkEvidenceSink>,
     pub(super) core_runs: Arc<TalkCoreRunService>,
     pub(super) room_writer: Arc<KernelRoomWriter>,
+    pub(super) agents_host: Arc<super::plugin_bridges_agents::KernelAgentsHost>,
 }
 
 pub(super) struct UiServices {
@@ -240,6 +241,7 @@ impl AppState {
         let work_evidence_sink = Arc::clone(&foundation.work_evidence_sink);
         let core_runs = Arc::clone(&foundation.core_runs);
         let room_writer = Arc::clone(&foundation.room_writer);
+        let agents_host = Arc::clone(&foundation.agents_host);
         let connections_host = Arc::clone(&msg_compute.connections_host);
         let workspace_transfer_hooks = Arc::clone(&state_backups.workspace_transfer_hooks);
         let memory_tool_host = Arc::clone(&talk_mem.memory_tool_host);
@@ -264,6 +266,7 @@ impl AppState {
         work_evidence_sink.bind(Arc::downgrade(&inner));
         core_runs.bind(Arc::downgrade(&inner));
         room_writer.bind(Arc::downgrade(&inner));
+        agents_host.bind(Arc::downgrade(&inner));
         connections_host.bind(Arc::downgrade(&inner));
         workspace_transfer_hooks.bind(Arc::downgrade(&inner));
         memory_tool_host.bind(Arc::downgrade(&inner));
@@ -441,6 +444,11 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         std::mem::take(&mut deps.plugins),
     )
     .with_default_policy(deps.plugin_default_policy);
+    {
+        let tools = plugins.tools().clone();
+        core.execution_gate
+            .set_dynamic_agent_tools(Arc::new(move || tools.agent_scope_tool_names()));
+    }
     let history = HistoryService::new(db.snapshots(), Arc::clone(&clock))
         .with_refs(db.message_refs())
         .with_traces(db.message_traces())
@@ -550,6 +558,7 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
     ));
     let core_runs = Arc::new(TalkCoreRunService::new());
     let room_writer = Arc::new(KernelRoomWriter::new());
+    let agents_host = Arc::new(super::plugin_bridges_agents::KernelAgentsHost::new());
     plugins.use_workspace_readiness_reader(Arc::clone(&readiness_reader) as _);
     plugins.use_onboarding_host(Arc::clone(&onboarding_host) as _);
     plugins.use_ops_host(Arc::clone(&ops_host) as _);
@@ -578,6 +587,7 @@ fn build_foundation(db: &Database, deps: &mut Dependencies) -> Foundation {
         work_evidence_sink,
         core_runs,
         room_writer,
+        agents_host,
     }
 }
 

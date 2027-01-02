@@ -185,6 +185,27 @@ pub(super) fn bind_plugins(ctx: &BindContext<'_>) {
         );
         registry.register_message_decorator(plugin.message_block_decorator());
     }
+    if let Some(plugin) = ctx
+        .foundation
+        .plugins
+        .plugin_as::<opensecond_plugin_agents::AgentsPlugin>(
+            opensecond_plugin_agents::AGENTS_PLUGIN_ID,
+        )
+    {
+        plugin.bind_host(Arc::clone(&ctx.foundation.agents_host) as _);
+        let registry = ctx.foundation.plugins.state_registry();
+        registry.register_state_contributor(plugin.state_contributor());
+        registry.register_message_decorator(plugin.message_block_decorator());
+        registry.register_plugin_turn_speaker_resolver(
+            opensecond_plugin_agents::AGENTS_PLUGIN_ID,
+            plugin.turn_speaker_resolver(),
+        );
+        registry.register_plugin_agent_policy_hook(
+            opensecond_plugin_agents::AGENTS_PLUGIN_ID,
+            plugin.policy_hook(),
+        );
+        services.insert(plugin.clone());
+    }
     ctx.foundation.plugins.register_services(services);
 }
 

@@ -6,6 +6,7 @@ mod deps;
 mod kernels;
 mod plugin_accessors;
 mod plugin_bridges;
+mod plugin_bridges_agents;
 mod plugin_bridges_w23;
 mod plugins;
 mod router;

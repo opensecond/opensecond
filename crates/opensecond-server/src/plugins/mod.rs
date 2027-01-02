@@ -157,6 +157,7 @@ fn builtin_plugins_around(
         Arc::new(opensecond_plugin_provisioning::ProvisioningPlugin::new()),
         Arc::new(opensecond_plugin_screen::ScreenPlugin::new()),
         Arc::new(opensecond_plugin_tasks::TasksPlugin::new()),
+        Arc::new(opensecond_plugin_agents::AgentsPlugin::new()),
     ]
 }
 
@@ -855,6 +856,37 @@ impl PluginRegistry {
             .await
             .map_err(|err| PluginError::Storage(err.to_string()))?
         {
+            // Upgrades from releases that seeded `plugins:defaults_seeded` before `agents` was
+            // extracted must preserve `agents` enabled whenever legacy custom bots or delegation
+            // groups already exist, while keeping minimal fresh installs cleanly disabled.
+            if self
+                .plugins
+                .iter()
+                .any(|plugin| plugin.manifest().id == opensecond_plugin_agents::AGENTS_PLUGIN_ID)
+            {
+                let agents_key: SettingKey<bool> = SettingKey::named(format!(
+                    "plugin:{}:enabled",
+                    opensecond_plugin_agents::AGENTS_PLUGIN_ID
+                ));
+                let already_set = self
+                    .db
+                    .settings()
+                    .get(&agents_key)
+                    .await
+                    .map_err(|err| PluginError::Storage(err.to_string()))?;
+                if already_set.is_none() {
+                    let preserve_agents = self
+                        .db
+                        .has_legacy_custom_agents()
+                        .await
+                        .map_err(|err| PluginError::Storage(err.to_string()))?;
+                    self.db
+                        .settings()
+                        .set(&agents_key, &preserve_agents)
+                        .await
+                        .map_err(|err| PluginError::Storage(err.to_string()))?;
+                }
+            }
             return Ok(());
         }
         let is_existing_workspace = self
@@ -1134,6 +1166,7 @@ impl PluginRegistry {
                 | opensecond_plugin_lab::LAB_PLUGIN_ID
                 | opensecond_plugin_memory::MEMORY_PLUGIN_ID
                 | opensecond_plugin_theme::THEME_PLUGIN_ID
+                | opensecond_plugin_agents::AGENTS_PLUGIN_ID
         ) {
             let report = self
                 .db
@@ -1223,6 +1256,11 @@ impl PluginRegistry {
                 capability: Capability::RegisterRoutes,
             });
         }
+        let inner = router.into_inner();
+        let has_absolute_paths = !inner.get_openapi().paths.paths.is_empty()
+            && inner.get_openapi().paths.paths.keys().all(|path| {
+                path.starts_with("/api/") || path == "/family" || path.starts_with("/family/")
+            });
         if let Some(custom_prefix) = custom_prefix {
             let valid_prefix = custom_prefix.starts_with("/api/") || custom_prefix == "/family";
             if !valid_prefix || custom_prefix.ends_with('/') {
@@ -1238,7 +1276,7 @@ impl PluginRegistry {
             mounted_routes.push(MountedRoute {
                 plugin_id: id.to_owned(),
                 nest_prefix: None,
-                router: router.into_inner(),
+                router: inner,
             });
             return Ok(Some(custom_prefix.to_owned()));
         }
@@ -1246,8 +1284,8 @@ impl PluginRegistry {
         seen_route_prefixes.insert(default_prefix.clone());
         mounted_routes.push(MountedRoute {
             plugin_id: id.to_owned(),
-            nest_prefix: Some(default_prefix.clone()),
-            router: router.into_inner(),
+            nest_prefix: (!has_absolute_paths).then(|| default_prefix.clone()),
+            router: inner,
         });
         Ok(Some(default_prefix))
     }
