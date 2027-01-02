@@ -1,15 +1,15 @@
 export * from "./theme/brandColors.ts";
 export * from "./theme/builtIn.ts";
-export * from "./theme/cast.ts";
+export * from "./theme/castPalette.ts";
 export * from "./theme/colorMath.ts";
 export * from "./theme/cssTokens.ts";
+export * from "./theme/mentionTokens.ts";
 export * from "./theme/palette.ts";
 export * from "./theme/ThemeProvider.tsx";
 export * from "./theme/types.ts";
 export * from "./utils/cn.ts";
 
 export * from "./primitives/ActivityLoader.tsx";
-export * from "./primitives/AgentMentionChip.tsx";
 export * from "./primitives/Badge.tsx";
 export * from "./primitives/Button.tsx";
 export * from "./primitives/Card.tsx";
@@ -47,7 +47,6 @@ export * from "./primitives/splitPaneMath.ts";
 export * from "./primitives/Surface.tsx";
 export * from "./primitives/Switch.tsx";
 export * from "./primitives/Tabs.tsx";
-export * from "./primitives/TeammateAvatar.tsx";
 export * from "./primitives/CastTile.tsx";
 export * from "./primitives/Textarea.tsx";
 export * from "./primitives/Toast.tsx";

@@ -1,10 +1,8 @@
 import { createRequire } from "node:module";
 import React, { type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { THINKING_CADENCE, THINKING_DOTS_DURATION_S, THINKING_MOVES, THINKING_MOVE_DURATION_S } from "@opensecond/bot-icons/motion";
 import type { LiveStep } from "@/api";
-import { AgentEmblem, StackedFace } from "./AgentMarks";
-import { LivingHairBot } from "./LivingHairBot";
+import { CoreTurnBadge } from "./turnMarks";
 import { LiveTurns, WorkingGroup } from "./WorkingGroup";
 import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
@@ -86,57 +84,6 @@ vi.mock("react-native-reanimated", () => {
   };
 });
 
-vi.mock("react-native-svg", () => {
-  const Svg = ({ children, width, height, viewBox }: { children?: ReactNode; width?: number; height?: number; viewBox?: string }) => (
-    <svg width={width} height={height} viewBox={viewBox}>
-      {children}
-    </svg>
-  );
-  const Defs = ({ children }: { children?: ReactNode }) => <defs>{children}</defs>;
-  const ClipPath = ({ children, id }: { children?: ReactNode; id?: string }) => <clipPath id={id}>{children}</clipPath>;
-  const G = ({
-    children,
-    transform,
-    opacity,
-    clipPath,
-  }: {
-    children?: ReactNode;
-    transform?: string;
-    opacity?: number;
-    clipPath?: string;
-  }) => (
-    <g transform={transform} opacity={opacity} clipPath={clipPath}>
-      {children}
-    </g>
-  );
-  const Path = ({ d, fill, testID }: { d?: string; fill?: string; testID?: string }) => <path data-testid={testID} d={d} fill={fill} />;
-  const Rect = ({ x, y, width, height, fill }: { x?: number; y?: number; width?: number; height?: number; fill?: string }) => (
-    <rect x={x} y={y} width={width} height={height} fill={fill} />
-  );
-  const Circle = ({ cx, cy, r, fill, opacity }: { cx?: string; cy?: string; r?: string; fill?: string; opacity?: number }) => (
-    <circle cx={cx} cy={cy} r={r} fill={fill} opacity={opacity} />
-  );
-  const Ellipse = ({
-    cx,
-    cy,
-    rx,
-    ry,
-    fill,
-    opacity,
-  }: {
-    cx?: number;
-    cy?: number;
-    rx?: number;
-    ry?: number;
-    fill?: string;
-    opacity?: number;
-  }) => <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill={fill} opacity={opacity} />;
-  const LinearGradient = ({ children, id }: { children?: ReactNode; id?: string }) => <linearGradient id={id}>{children}</linearGradient>;
-  const RadialGradient = ({ children, id }: { children?: ReactNode; id?: string }) => <radialGradient id={id}>{children}</radialGradient>;
-  const Stop = ({ offset, stopColor }: { offset?: string; stopColor?: string }) => <stop offset={offset} stopColor={stopColor} />;
-  return { default: Svg, Svg, ClipPath, Defs, G, Path, Rect, Circle, Ellipse, LinearGradient, RadialGradient, Stop };
-});
-
 vi.mock("@/theme", () => ({
   monoFont: "monospace",
   MOTION: { instant: 90, fast: 140, base: 180, settle: 210, sheet: 260, ambientTyping: 1200, ambientBreathe: 2400 },
@@ -174,13 +121,11 @@ vi.mock("@/theme", () => ({
 
 vi.mock("@/ui", async () => {
   const { ActivityGlyph, ActivityLoader } = await import("@/ui/ActivityLoader");
-  const { CastFace } = await import("@/ui/TeammateAvatar");
-  const { castRoleFor } = await import("@/ui/cast");
+  const { castRoleFor } = await import("@/ui/coreCast");
   const { Text } = await import("@/ui/Text");
   return {
     ActivityGlyph,
     ActivityLoader,
-    CastFace,
     castRoleFor,
     Text,
     Icon: ({ name }: { name: string }) => <span data-icon={name} />,
@@ -227,21 +172,20 @@ const ops = turn("ops", "Release Ops", {
   thinkingSteps: [{ id: "ts3", label: "Checking checklist", state: "todo" }],
 });
 
-describe("Mobile W12.6 Hair Bot waiting row & Thinking sheet", () => {
-  it("renders official Hair Bot in expanded headroom viewBox with zero legacy shimmer pill or noise", () => {
+describe("Mobile Core waiting row & Thinking sheet", () => {
+  it("renders lightweight neutral Core thinking indicator when agents extension is disabled", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[turn("main", "Your assistant")]} />);
     expect(html).toContain('data-testid="working-group"');
     expect(html).toContain('data-testid="waiting-char-trigger"');
+    expect(html).toContain('data-testid="waiting-bot-main"');
+    expect(html).toContain('data-testid="typing-dots"');
     expect(html).not.toContain('data-testid="waiting-pill-trigger"');
     expect(html).not.toContain('data-testid="waiting-shimmer-pill"');
-    expect(html).toContain('viewBox="-76 -104 152 152"');
     expect(html).not.toContain("is typing");
-    expect(html).not.toMatch(/· \d/);
     expect(html).not.toContain("Working in background");
-    expect(html).not.toContain('data-testid="working-group-drawer"');
   });
 
-  it("caps waiting Hair Bots at three and shows +N overflow badge for additional agents", () => {
+  it("caps waiting indicators at three and shows +N overflow badge for additional turns", () => {
     const html = renderToStaticMarkup(<WorkingGroup turns={[analyst, ops, turn("scribe", "Scribe"), turn("critic", "Critic")]} />);
     expect((html.match(/data-testid="waiting-bot-/g) ?? []).length).toBe(3);
     expect(html).toContain('data-testid="waiting-overflow-badge"');
@@ -255,7 +199,6 @@ describe("Mobile W12.6 Hair Bot waiting row & Thinking sheet", () => {
     expect(html).toContain('data-testid="thinking-sheet"');
     expect(html).toContain('data-testid="thinking-sheet-close"');
     expect(html).toContain("Thinking");
-    expect(html).toContain('viewBox="-52 -61 104 104"');
     expect(html).toContain("Research Analyst · Reviewed launch brief");
     expect(html).toContain("Research Analyst · Comparing venue windows");
     expect(html).toContain("Release Ops · Checking checklist");
@@ -282,14 +225,12 @@ describe("Mobile W12.6 Hair Bot waiting row & Thinking sheet", () => {
     expect(multi).toContain("Theo · Working on a reply");
   });
 
-  it("buffers text deltas quietly into J-swap typing dots in multi-agent group channels", () => {
+  it("buffers text deltas quietly into typing indicators in multi-agent group channels", () => {
     const writer = turn("writer", "Launch Writer", { text: "Here is the draft announcement.", typingState: "composing" });
     const html = renderToStaticMarkup(<LiveTurns turns={splitLiveTurns([writer, analyst, ops])} onLink={vi.fn()} />);
     expect(html).not.toContain("Here is the draft announcement.");
     expect(html).not.toContain('data-testid="streaming-bubble"');
-    expect(html).not.toContain('data-testid="waiting-shimmer-pill"');
     expect(html).toContain('aria-label="Launch Writer, typing"');
-    expect(html).toContain('r="12.6"');
   });
 
   it("streams reply text live via StreamingBubble in 1:1 direct chats while keeping waiting turns in WorkingGroup", () => {
@@ -306,50 +247,13 @@ describe("Mobile W12.6 Hair Bot waiting row & Thinking sheet", () => {
     expect(streamHtml).not.toContain('data-testid="working-group"');
   });
 
-  it("renders separate space bun paths for Sam and happy curved ^ ^ eyes when LivingHairBot settles", () => {
-    const sam = renderToStaticMarkup(<LivingHairBot role="everyday" name="Sam" testID="bot-sam" />);
-    expect(sam).toContain("M-34 -30a11 11 0 1 0 22 0a11 11 0 1 0 -22 0Z");
-    expect(sam).toContain("M12 -30a11 11 0 1 0 22 0a11 11 0 1 0 -22 0Z");
-
-    const html = renderToStaticMarkup(<LivingHairBot role="lead" name="Maya" happy testID="bot-happy" />);
-    expect(html).toContain('viewBox="-76 -104 152 152"');
-    expect(html).toContain("M-17 1 Q-11.5 -8 -6 1 M6 1 Q11.5 -8 17 1");
-    expect(html).toContain('data-testid="bot-happy-happy-eyes"');
-  });
-
-  it("renders static character and simple static plain dots under Reduce Motion", () => {
-    state.reduced = true;
-    const thinking = renderToStaticMarkup(<LivingHairBot role="lead" name="Maya" phase="thinking" testID="bot-rm-think" />);
-    expect(thinking).toContain('viewBox="-52 -61 104 104"');
-    expect(thinking).toContain('aria-label="Maya, thinking"');
-
-    const typing = renderToStaticMarkup(<LivingHairBot role="lead" name="Maya" phase="typing" testID="bot-rm-type" />);
-    expect(typing).toContain('viewBox="-52 -61 104 104"');
-    expect(typing).toContain('aria-label="Maya, typing"');
-    expect(typing).toContain('opacity="0.55"');
-    expect(typing).toContain('opacity="0.78"');
-    expect(typing).toContain('r="12.6"');
-  });
-
-  it("shares the 1.2s/2.4s thinking cadence and omits M2 and E2", () => {
-    expect(THINKING_MOVE_DURATION_S).toBe(1.2);
-    expect(THINKING_DOTS_DURATION_S).toBe(2.4);
-    expect(THINKING_CADENCE).toEqual({ moveDurationS: 1.2, dotsDurationS: 2.4 });
-    const codes = THINKING_MOVES.map((m) => m.code);
-    expect(codes).toHaveLength(18);
-    expect(codes).not.toContain("M2");
-    expect(codes).not.toContain("E2");
-  });
-
-  it("renders nothing when no Agents are active", () => {
+  it("renders nothing when no turns are active", () => {
     expect(renderToStaticMarkup(<WorkingGroup turns={[]} />)).toBe("");
   });
 
-  it("keeps StackedFace and lone AgentEmblem helpers intact", () => {
-    const face = renderToStaticMarkup(<StackedFace id="analyst" name="Research Analyst" size={18} />);
-    expect(face).toContain('data-testid="stacked-face-analyst"');
-    expect(face).not.toContain("agent-activity-ring");
-    const lone = renderToStaticMarkup(<AgentEmblem id="analyst" name="Research Analyst" active />);
+  it("keeps CoreTurnBadge active ring helper intact", () => {
+    const lone = renderToStaticMarkup(<CoreTurnBadge id="analyst" name="Research Analyst" active />);
     expect(lone).toContain("agent-activity-ring");
+    expect(lone).toContain("RA");
   });
 });

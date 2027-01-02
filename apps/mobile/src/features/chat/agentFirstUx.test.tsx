@@ -1,17 +1,7 @@
 import { createRequire } from "node:module";
 import type { ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import {
-  ApiError,
-  errorCodeOf,
-  type Agent,
-  type AgentRow,
-  type DelegationGroupBlock,
-  type RoomRow,
-  type SpaceView,
-  type ThreadDetail,
-  type ThreadMeta,
-} from "@/api";
+import { ApiError, errorCodeOf, type AgentRow, type RoomRow, type ThreadDetail, type ThreadMeta } from "@/api";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
@@ -134,6 +124,7 @@ vi.mock("@/ui", () => ({
   TextField: ({ testID, placeholder }: { testID?: string; placeholder?: string }) => (
     <input data-testid={testID} placeholder={placeholder} />
   ),
+  avatarTileBg: () => "#EEEEEE",
   castRoleFor: ({ id }: { id: string | number }) => (id === "main" ? "lead" : id === "coder" ? "coder" : "scout"),
 }));
 
@@ -154,12 +145,6 @@ vi.mock("@/navigation/openChat", () => ({ openChat: vi.fn() }));
 vi.mock("@/features/tasks/CircularProgressRing", () => ({
   CircularProgressRing: ({ done, total }: { done: number; total: number }) => <span data-ring={`${done}/${total}`} />,
 }));
-vi.mock("@/features/agents/NewTeammateSheet", () => ({
-  NewTeammateSheet: () => null,
-}));
-
-const { SpaceTeammatesContent } = await import("@/features/agents/SpaceTeammatesView");
-const { DelegationGroupCard } = await import("./DelegationGroupCard");
 const { resolveMobileMessageAuthor } = await import("./messageAttribution");
 const { ThreadAssigneeSheet } = await import("./ThreadAssigneeSheet");
 const { ThreadPillBar } = await import("./ThreadPillBar");
@@ -245,72 +230,6 @@ describe("Mobile Agent-First W11 UX", () => {
     });
     expect(inDm.isMultiAgentChannel).toBe(false);
     expect(inDm.showAuthorHeader).toBe(false);
-  });
-
-  it("renders DelegationGroupCard with running/completed/failed states and wires child & cancel presses", () => {
-    captured.presses.clear();
-    const onOpenThread = vi.fn();
-    const onCancelGroup = vi.fn();
-    const block: DelegationGroupBlock = {
-      groupId: "dlg-mobile-1",
-      parentThreadId: 50,
-      summaryTitle: "Parallel audit",
-      rollupPolicy: "on_all_siblings_terminal",
-      completed: 1,
-      failed: 1,
-      canceled: 0,
-      total: 3,
-      children: [
-        { threadId: 51, title: "Fix retry", assigneeAgentId: "coder", state: "running", depth: 1, fenceToken: 1, budgetSpentCents: 0 },
-        { threadId: 52, title: "Check docs", assigneeAgentId: "scout", state: "completed", depth: 1, fenceToken: 1, budgetSpentCents: 0 },
-        { threadId: 53, title: "Smoke test", assigneeAgentId: "main", state: "failed", depth: 1, fenceToken: 1, budgetSpentCents: 0 },
-      ],
-    };
-
-    const html = renderToStaticMarkup(
-      <DelegationGroupCard block={block} agents={AGENTS} onOpenThread={onOpenThread} onCancelGroup={onCancelGroup} />,
-    );
-    expect(html).toContain("Parallel audit");
-    expect(html).toContain("1 running · 1/3 done · 1 failed");
-    expect(html).toContain('data-testid="delegation-child-51"');
-    expect(html).toContain('data-testid="delegation-group-cancel"');
-
-    captured.presses.get("delegation-child-51")?.();
-    captured.presses.get("delegation-group-cancel")?.();
-    expect(onOpenThread).toHaveBeenCalledWith(51);
-    expect(onCancelGroup).toHaveBeenCalledWith(50);
-  });
-
-  it("wires headless agent Chat press (dmRoomId: null) to lazy onMessageAgent", () => {
-    captured.presses.clear();
-    const headless: Agent = {
-      id: "scout",
-      name: "Scout",
-      principal: "owner",
-      room: null,
-      dmRoomId: null,
-      homeSpace: 1,
-      enabled: true,
-      pendingApprovals: 0,
-    };
-    const spaces: SpaceView[] = [{ id: 1, name: "Personal", kind: "personal", personal: true, createdAt: "2026-01-01T00:00:00Z" }];
-    const onMessageAgent = vi.fn();
-    renderToStaticMarkup(
-      <SpaceTeammatesContent
-        groups={[{ spaceId: 1, spaceName: "Personal", personal: true, teammates: [headless] }]}
-        spaces={spaces}
-        selectedSpaceId={null}
-        chief={{ id: "main", name: "Ember", room: 1 }}
-        onSelectSpace={vi.fn()}
-        onOpenTeammate={vi.fn()}
-        onOpenChat={vi.fn()}
-        onMessageAgent={onMessageAgent}
-      />,
-    );
-    const stopPropagation = vi.fn();
-    captured.presses.get("teammate-chat-scout")?.({ stopPropagation });
-    expect(stopPropagation).toHaveBeenCalledOnce();
-    expect(onMessageAgent).toHaveBeenCalledWith(headless);
   });
 
   it("keeps ThreadPillBar calm when uncapped and renders inline assignee pill + guest section in picker sheet", async () => {

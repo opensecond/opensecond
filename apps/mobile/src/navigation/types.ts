@@ -74,7 +74,6 @@ export type RootStackParamList = {
   /** Your ember's model: the one every room answers with unless it has its own (a room's own: the strip under its name). */
   EmberModel: undefined;
   Agents: undefined;
-  TeamDrawer: undefined;
   AgentDetail: { id: string; name?: string };
   GroupInfo: { room: number; name?: string };
   AgentInfo: { id: string; name?: string; room?: number };

@@ -2,7 +2,7 @@ import { StyleSheet, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { useTheme } from "@/theme";
 import { Text } from "./Text";
-import { TeammateAvatar } from "./TeammateAvatar";
+import { TeammateAvatar } from "./AvatarBadge";
 import { GROUP_FACE_SAFE_DIAMETER, GROUP_RING_BOX, MAX_GROUP_FACES, groupFaceSlots, type GroupAvatarFace } from "./groupAvatarModel";
 
 export type GroupAvatarRingState = "needs" | "moving" | "paused" | "waiting";

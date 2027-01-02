@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Icon, IconButton, TeammateAvatar, cn } from "@/design-system/index.ts";
+import { CastTile, Icon, IconButton, cn } from "@/design-system/index.ts";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { Accent } from "./onboardingParts.tsx";
 import { VillageScene, useSceneMode } from "./WarmScene.tsx";
 
@@ -23,6 +24,7 @@ function useComposerFocused(): boolean {
  */
 export function SettledInBanner({ name }: { name?: string | null }) {
   const mode = useSceneMode();
+  const agentsRuntime = useAgentsRuntime();
   const focused = useComposerFocused();
   const [closed, setClosed] = useState(false);
   const folded = closed || focused;
@@ -45,7 +47,11 @@ export function SettledInBanner({ name }: { name?: string | null }) {
           >
             <VillageScene mode={mode} />
           </div>
-          <TeammateAvatar role="lead" state="happy" size={104} decorative className="shrink-0" />
+          {agentsRuntime ? (
+            <agentsRuntime.TeammateAvatar role="lead" state="happy" size={104} decorative className="shrink-0" />
+          ) : (
+            <CastTile role="lead" size={64} radius={32} decorative className="shrink-0" />
+          )}
           <div className="min-w-0 flex-1">
             <h2 className="text-screen-title leading-[1.15] font-semibold tracking-[-0.025em] text-[var(--eh-text)]">
               {hello}

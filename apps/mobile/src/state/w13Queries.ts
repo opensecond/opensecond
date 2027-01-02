@@ -1,10 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
-  type AddAgentToGroupRequest,
   type AddGroupMembersRequest,
-  type AgentInfoResponse,
-  type AgentInfoUpdateRequest,
   type ChatMsg,
   type GroupInfoResponse,
   type GroupMemberMutationResponse,
@@ -151,51 +148,5 @@ export function useMentionCandidates(room: number | null | undefined, q: string,
     enabled: ready && enabled && room != null && room > 0,
     queryFn: ({ signal }) => api.scopes.mentionCandidates(room!, q, signal),
     staleTime: 10_000,
-  });
-}
-
-/** `GET /api/agents/{id}/info`: complete Agent Info payload (0 ms seeded from SQLite mirror). */
-export function useAgentInfo(id: string | null | undefined, enabled = true) {
-  const ready = useSession((s) => s.status !== "starting" && s.serverUrl !== null);
-  return useQuery<AgentInfoResponse>({
-    queryKey: queryKeys.agentInfo(id ?? ""),
-    enabled: ready && enabled && Boolean(id),
-    initialData: () => (id ? syncEngine?.seedAgentInfo?.(id) : undefined),
-    queryFn: async ({ signal }) => {
-      const info = await api.agents.info(id!, signal);
-      const sid = syncEngine?.getActiveServerId?.();
-      if (sid) syncEngine.ingestAgentInfo(sid, info);
-      return info;
-    },
-    staleTime: METADATA_STALE_TIME_MS,
-    gcTime: METADATA_GC_TIME_MS,
-  });
-}
-
-/** `PATCH /api/agents/{id}/info`: partial update for Agent Info controls. */
-export function useUpdateAgentInfo(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: AgentInfoUpdateRequest) => api.agents.updateInfo(id, request),
-    onSuccess: (updated) => {
-      client.setQueryData<AgentInfoResponse>(queryKeys.agentInfo(id), updated);
-      inBackground(client.invalidateQueries({ queryKey: queryKeys.agent(id) }), "w13Queries: agent detail");
-      inBackground(client.invalidateQueries({ queryKey: queryKeys.agents }), "w13Queries: agents list");
-      inBackground(client.invalidateQueries({ queryKey: queryKeys.allStates }), "w13Queries: states");
-    },
-  });
-}
-
-/** `POST /api/agents/{id}/groups`: adds an agent to a group channel from Agent Info. */
-export function useAddAgentToGroup(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: AddAgentToGroupRequest) => api.agents.addToGroup(id, request),
-    onSuccess: (updated, vars) => {
-      client.setQueryData<AgentInfoResponse>(queryKeys.agentInfo(id), updated);
-      inBackground(client.invalidateQueries({ queryKey: queryKeys.groupInfo(vars.room) }), "w13Queries: group info");
-      inBackground(client.invalidateQueries({ queryKey: queryKeys.allMentionCandidates(vars.room) }), "w13Queries: mention candidates");
-      inBackground(client.invalidateQueries({ queryKey: queryKeys.allStates }), "w13Queries: states");
-    },
   });
 }

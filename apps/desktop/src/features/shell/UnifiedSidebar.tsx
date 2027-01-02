@@ -20,6 +20,7 @@ import {
 } from "@/design-system/index.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { ProviderGlyph, providerMarkKind } from "@/features/providers/ProviderGlyph.tsx";
+import { useAgentsPluginEnabled } from "@/plugins/agents/agentsRouteIds.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import {
   DecoratedAvatarHost,
@@ -482,6 +483,7 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
   const [finishedOpen, setFinishedOpen] = useState(false);
   const [openDecoratorRowKey, setOpenDecoratorRowKey] = useState<string | null>(null);
   const avatarDecorators = useAvatarDecorators();
+  const agentsEnabled = useAgentsPluginEnabled();
   const prevSpaceIdRef = useRef(activeSpaceId);
   useEffect(() => {
     if (prevSpaceIdRef.current !== activeSpaceId) {
@@ -654,18 +656,22 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
               icon: <Icon name="hash" className="h-3.5 w-3.5" />,
               onSelect: () => setCreating("channel"),
             },
-            {
-              id: "new-teammate",
-              label: "Add a teammate…",
-              icon: <Icon name="user-plus" className="h-3.5 w-3.5" />,
-              onSelect: () => store.getState().navigate({ kind: "settings", pane: "agents" }),
-            },
-            {
-              id: "import-teammate",
-              label: "Import a teammate…",
-              icon: <Icon name="download" className="h-3.5 w-3.5" />,
-              onSelect: () => store.getState().openTeammateImport(),
-            },
+            ...(agentsEnabled
+              ? [
+                  {
+                    id: "new-teammate",
+                    label: "Add a teammate…",
+                    icon: <Icon name="user-plus" className="h-3.5 w-3.5" />,
+                    onSelect: () => store.getState().navigate({ kind: "settings", pane: "agents" }),
+                  },
+                  {
+                    id: "import-teammate",
+                    label: "Import a teammate…",
+                    icon: <Icon name="download" className="h-3.5 w-3.5" />,
+                    onSelect: () => store.getState().openTeammateImport(),
+                  },
+                ]
+              : []),
             {
               id: "new-space",
               label: "New space…",
@@ -717,7 +723,7 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
         className="mx-3 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto border-t border-[var(--eh-border-subtle)] pt-2.5 pb-3"
       >
         {shownRows.map((row) => renderRow(row))}
-        {partition.quietBots.length > 0 && (
+        {agentsEnabled && partition.quietBots.length > 0 && (
           <div className="mt-1">
             <button
               type="button"
@@ -765,7 +771,7 @@ export function UnifiedSidebar({ isMac }: { isMac: boolean }) {
             {finishedOpen && partition.finished.map((row) => renderRow(row))}
           </div>
         )}
-        {teamCount > 0 && (
+        {agentsEnabled && teamCount > 0 && (
           <button
             type="button"
             data-testid="sidebar-open-team-drawer"

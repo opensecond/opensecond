@@ -10,12 +10,12 @@ const MAIN_BUNDLE = path.join(DIST_DIR, "main", "index.cjs");
 const PRELOAD_BUNDLE = path.join(DIST_DIR, "preload", "index.cjs");
 
 const BUDGETS = {
-  // Tightened after Phase 5 Empty Core extracted Tasks/Issues/Projects/Goals/NeedsYou/Working/Weekly into the lazy `@opensecond/ext-tasks/desktop` chunk (`ext-tasks-desktop`), reducing Entry JS from 726.6/218.2 KiB to 461.1/135.8 KiB (+~25 KiB raw / ~8 KiB gzip headroom for CI zlib delta).
-  entryJsRawBytes: 498_000,
-  entryJsGzipBytes: 148_000,
-  // Tailwind utilities for Report to Ops v2 chips/cards and ring/popover styles.
-  entryCssRawBytes: 124_000,
-  entryCssGzipBytes: 21_500,
+  // Tightened after Phase 4 Empty Core extracted Bots & Teammates + Hair Bot icons into the lazy `@opensecond/ext-agents/desktop` chunk (`ext-agents-desktop`), reducing Entry JS from 461.1/135.8 KiB to 420.2/123.1 KiB (+~19 KiB raw / ~8 KiB gzip headroom for CI zlib delta).
+  entryJsRawBytes: 450_000,
+  entryJsGzipBytes: 134_000,
+  // Tightened after moving teammates.css + multiAgent.css into the lazy `ext-agents-desktop` CSS chunk (109.4/18.8 KiB).
+  entryCssRawBytes: 118_000,
+  entryCssGzipBytes: 20_500,
   // All renderer assets including the standalone inline-styled colocated `@opensecond/ext-*/desktop` lazy chunks, lazy Phase 5 drop-in runtime extension loader, unified list / provider glyph, lazy ModelPicker + AddModelsDialog + NewThreadView, lazy chat dialogs, lazy chat motions / Slices, lazy Phase 3 mentions/blocks, lazy Phase 5 send-options/pull-back chunks, and client-kernel extension sockets (+headroom for Ubuntu CI zlib delta; tightened again after tasks UI extraction).
   totalRendererRawBytes: 4_360_000,
   totalRendererGzipBytes: 1_550_000,

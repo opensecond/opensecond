@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   HOST_HTTP_TOKEN,
@@ -17,6 +18,7 @@ import {
   type HostUiBridge,
 } from "@opensecond/client-kernel";
 import type { AlertButton, AlertOptions } from "react-native";
+import { AGENTS_MOBILE_ROUTE_IDS } from "@opensecond/ext-agents/manifest";
 import { BROWSER_ROUTE_ID } from "@opensecond/ext-browser";
 import { LIVE_SCREEN_ROUTE_ID } from "@opensecond/ext-cloud-vm";
 import { DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID } from "@opensecond/ext-diary";
@@ -193,7 +195,13 @@ describe("mobile microkernel plugin host", () => {
       expect(seenIds.has(record.manifest.id)).toBe(false);
       seenIds.add(record.manifest.id);
       expect(record.manifest.platforms).toContain("mobile");
-      expect(record.enabled).toBe(true);
+      if (record.manifest.id === "agents") {
+        expect(record.manifest.serverManaged).toBe(true);
+        expect(record.manifest.defaultEnabled).toBe(false);
+        expect(record.enabled).toBe(false);
+      } else {
+        expect(record.enabled).toBe(true);
+      }
     }
   });
 
@@ -351,7 +359,7 @@ describe("mobile microkernel plugin host", () => {
     const v0 = mobileKernel.getVersion();
 
     expect(mobileKernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toEqual(["settings", "health", "focus"]);
-    expect(mobileKernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["rooms", "agents", "diary"]);
+    expect(mobileKernel.resolveSlots("sidebar_section").map((s) => s.pluginId)).toEqual(["rooms", "diary"]);
     expect(mobileKernel.resolveSlots("chat_header_action").map((s) => s.pluginId)).toEqual(["threads", "browser", "tasks"]);
 
     expect(mobileKernel.disablePlugin("health")).toBe(true);
@@ -662,7 +670,7 @@ describe("mobile microkernel plugin host", () => {
 
     expect(
       mobileKernel.resolveSlots("sidebar_section").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
-    ).toEqual(["rooms:rooms-list:100", "agents:agents-roster:85", "diary:diary-notes:70"]);
+    ).toEqual(["rooms:rooms-list:100", "diary:diary-notes:70"]);
     expect(
       mobileKernel.resolveSlots("chat_message_action").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`),
     ).toEqual(["ops:ops-report-action:80", "tasks:tasks-chat-message-action:70"]);
@@ -699,7 +707,7 @@ describe("mobile microkernel plugin host", () => {
     ];
 
     const targets = [
-      { id: "diary", slot: "sidebar_section", remainingSlotPlugins: ["rooms", "agents"], routes: [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID] },
+      { id: "diary", slot: "sidebar_section", remainingSlotPlugins: ["rooms"], routes: [DIARY_ROUTE_ID, QUICK_NOTE_ROUTE_ID] },
       { id: "ops", slot: "chat_message_action", remainingSlotPlugins: ["tasks"], routes: [] },
       { id: "cloud-vm", slot: "right_rail", remainingSlotPlugins: [], routes: [LIVE_SCREEN_ROUTE_ID] },
       { id: "browser", slot: "chat_header_action", remainingSlotPlugins: ["threads", "tasks"], routes: [BROWSER_ROUTE_ID] },
@@ -1151,9 +1159,52 @@ describe("mobile empty-core boundary assertions", () => {
   });
 
   it("keeps extracted vertical feature directories deleted from apps/mobile/src/features/", () => {
-    for (const extracted of ["diary", "browser", "aboutYou", "focus", "cloudVm", "tasks", "issues", "needsYou", "liveWork"]) {
+    for (const extracted of ["agents", "diary", "browser", "aboutYou", "focus", "cloudVm", "tasks", "issues", "needsYou", "liveWork"]) {
       const featurePath = fileURLToPath(new URL(`../features/${extracted}`, import.meta.url));
       expect(existsSync(featurePath), `apps/mobile/src/features/${extracted} must not exist`).toBe(false);
+    }
+  });
+
+  it("keeps @opensecond/bot-icons completely removed from apps/mobile/src/", () => {
+    const srcRoot = fileURLToPath(new URL("..", import.meta.url));
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(entry.name)) {
+          const text = readFileSync(full, "utf8");
+          if (/["']@opensecond\/bot-icons(?:\/[^"']*)?["']/.test(text)) {
+            offenders.push(full);
+          }
+        }
+      }
+    };
+    walk(srcRoot);
+    expect(offenders).toEqual([]);
+  });
+
+  it("registers agents as optional (defaultEnabled: false) and hides all agents routes, slots, and blocks when disabled", () => {
+    const kernel = createMobileKernel();
+    expect(kernel.isPluginEnabled("agents")).toBe(false);
+    expect(kernel.resolveSlots("settings_panel").map((s) => s.pluginId)).not.toContain("agents");
+    for (const routeId of Object.values(AGENTS_MOBILE_ROUTE_IDS)) {
+      expect(kernel.resolveRoute(routeId)).toBeUndefined();
+    }
+
+    syncMobileServerPlugins([{ id: "agents", enabled: true }], kernel);
+    expect(kernel.isPluginEnabled("agents")).toBe(true);
+    expect(kernel.resolveSlots("settings_panel").map((s) => s.pluginId)).toContain("agents");
+    for (const routeId of Object.values(AGENTS_MOBILE_ROUTE_IDS)) {
+      expect(kernel.resolveRoute(routeId)?.pluginId).toBe("agents");
+    }
+
+    syncMobileServerPlugins([{ id: "agents", enabled: false }], kernel);
+    expect(kernel.isPluginEnabled("agents")).toBe(false);
+    expect(kernel.resolveSlots("settings_panel").map((s) => s.pluginId)).not.toContain("agents");
+    for (const routeId of Object.values(AGENTS_MOBILE_ROUTE_IDS)) {
+      expect(kernel.resolveRoute(routeId)).toBeUndefined();
     }
   });
 });

@@ -4,9 +4,9 @@ import { CastTile, ContextMenu, DropdownMenu, Icon, Input, LivingEmberMark, Tool
 import { RoomNotificationModal } from "@/features/notifications/RoomNotificationModal.tsx";
 import { effectiveNotificationMode } from "@/state/roomNotifications.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
-import { openOrCreateAgentDm } from "@/features/teammates/openAgentDm.ts";
 import { useWorkingAgents } from "@/features/chat/agent/useLiveAgents.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
+import { useAgentsPluginEnabled, useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { navigateToTasksRoute, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 import { AddExternalPeopleDialog, CreateChannelDialog, DeleteChannelDialog } from "./ChannelDialogs.tsx";
 import {
@@ -146,6 +146,8 @@ export function ChannelsSections({
   const store = useWorkspaceStoreApi();
   const state = useWorkspace((s) => s.state);
   const activeRoom = useWorkspace((s) => s.activeRoom);
+  const agentsEnabled = useAgentsPluginEnabled();
+  const agentsRuntime = useAgentsRuntime();
   const actions = useScopeActions();
   const mainRoomId = mainRoom?.id ?? 1;
 
@@ -287,94 +289,98 @@ export function ChannelsSections({
         )}
       </section>
 
-      {/* Agents: the person's assistant (its direct Channel is Main), then every configured Agent. */}
-      <section data-testid="sidebar-agents-section" className="flex flex-col">
-        <SbSection
-          id="agents"
-          title="Agents"
-          open={agentsOpen}
-          onToggle={toggleAgents}
-          testId="sidebar-agents-heading"
-          actions={
-            <>
-              <Tooltip content="Add an Agent">
-                <button
-                  type="button"
-                  aria-label="Add an Agent"
-                  className={HEAD_BUTTON}
-                  onClick={() => store.getState().navigate({ kind: "settings", pane: "agents" })}
-                >
-                  <Icon name="plus" className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-              <Tooltip content="Manage Agents">
-                <button
-                  type="button"
-                  aria-label="Manage Agents"
-                  className={HEAD_BUTTON}
-                  onClick={() => store.getState().navigate({ kind: "settings", pane: "agents" })}
-                >
-                  <Icon name="more-horizontal" className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-            </>
-          }
-        />
-        {agentsOpen && (
-          <div id="section-agents" className="flex flex-col">
-            {agents.map((agent) => {
-              const isMainAgent = agent.id === "main";
-              const room = agent.room != null ? roomsById.get(agent.room) : undefined;
-              // An Agent known only from a roster has no direct Channel of its own: it borrows no state from the one it is in.
-              const direct = isMainAgent || state?.agents?.some((a) => a.id === agent.id) === true;
-              const homeBusy = isMainAgent ? assistantBusy : direct && Boolean(room?.busy);
-              // A turn it takes in a Channel other than its own direct one (on its own lane, or as a Channel's own Agent).
-              const elsewhere = (workingAgents.get(agent.id) ?? []).filter((id) => id !== agent.room);
-              const busy = homeBusy || elsewhere.length > 0;
-              const elsewhereName = elsewhere.length > 0 ? roomsById.get(elsewhere[0]!)?.name : undefined;
-              const unread = isMainAgent ? Boolean(mainRoom?.unread) : direct && (room?.unread ?? 0) > 0;
-              // The Lead's row carries everything that waits for your yes; another Agent's, what it asked and its own Channel.
-              const waiting = isMainAgent ? needsCount : (approvalsByAgent.get(agent.id) ?? 0) + (direct ? (room?.needs ?? 0) : 0);
-              const doing = homeBusy
-                ? ((isMainAgent ? assistantDoing : room?.doing) ?? "Working…")
-                : elsewhereName
-                  ? `Working in #${elsewhereName}`
-                  : undefined;
-              return (
-                <SbRow
-                  key={agent.id}
-                  data-testid={isMainAgent ? "sidebar-nav-home" : `sidebar-agent-${agent.id}`}
-                  data-working={busy ? "true" : undefined}
-                  label={agent.name}
-                  title={doing}
-                  leading={<CastTile role={castRoleFor(agent)} size={20} radius={6} />}
-                  trailing={
-                    isMainAgent ? (
-                      <span className="text-micro text-[var(--eh-text-faint)]">yours</span>
-                    ) : busy ? (
-                      <span className="text-caption text-[var(--eh-text-faint)]">working</span>
-                    ) : unread ? (
-                      <span aria-label="Unread" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
-                    ) : agent.enabled ? undefined : (
-                      <span className="text-caption text-[var(--eh-text-faint)]">off</span>
-                    )
-                  }
-                  selected={direct && agent.room != null && isOpen(agent.room)}
-                  waiting={waiting}
-                  onReviewWaiting={reviewWaiting}
-                  onClick={() => {
-                    if (agent.room != null) {
-                      open(agent.room);
-                      return;
+      {/* Agents: only visible when the optional Bots & Teammates extension is enabled. */}
+      {agentsEnabled && (
+        <section data-testid="sidebar-agents-section" className="flex flex-col">
+          <SbSection
+            id="agents"
+            title="Agents"
+            open={agentsOpen}
+            onToggle={toggleAgents}
+            testId="sidebar-agents-heading"
+            actions={
+              <>
+                <Tooltip content="Add an Agent">
+                  <button
+                    type="button"
+                    aria-label="Add an Agent"
+                    className={HEAD_BUTTON}
+                    onClick={() => store.getState().navigate({ kind: "settings", pane: "agents" })}
+                  >
+                    <Icon name="plus" className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+                <Tooltip content="Manage Agents">
+                  <button
+                    type="button"
+                    aria-label="Manage Agents"
+                    className={HEAD_BUTTON}
+                    onClick={() => store.getState().navigate({ kind: "settings", pane: "agents" })}
+                  >
+                    <Icon name="more-horizontal" className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+              </>
+            }
+          />
+          {agentsOpen && (
+            <div id="section-agents" className="flex flex-col">
+              {agents.map((agent) => {
+                const isMainAgent = agent.id === "main";
+                const room = agent.room != null ? roomsById.get(agent.room) : undefined;
+                // An Agent known only from a roster has no direct Channel of its own: it borrows no state from the one it is in.
+                const direct = isMainAgent || state?.agents?.some((a) => a.id === agent.id) === true;
+                const homeBusy = isMainAgent ? assistantBusy : direct && Boolean(room?.busy);
+                // A turn it takes in a Channel other than its own direct one (on its own lane, or as a Channel's own Agent).
+                const elsewhere = (workingAgents.get(agent.id) ?? []).filter((id) => id !== agent.room);
+                const busy = homeBusy || elsewhere.length > 0;
+                const elsewhereName = elsewhere.length > 0 ? roomsById.get(elsewhere[0]!)?.name : undefined;
+                const unread = isMainAgent ? Boolean(mainRoom?.unread) : direct && (room?.unread ?? 0) > 0;
+                // The Lead's row carries everything that waits for your yes; another Agent's, what it asked and its own Channel.
+                const waiting = isMainAgent ? needsCount : (approvalsByAgent.get(agent.id) ?? 0) + (direct ? (room?.needs ?? 0) : 0);
+                const doing = homeBusy
+                  ? ((isMainAgent ? assistantDoing : room?.doing) ?? "Working…")
+                  : elsewhereName
+                    ? `Working in #${elsewhereName}`
+                    : undefined;
+                return (
+                  <SbRow
+                    key={agent.id}
+                    data-testid={isMainAgent ? "sidebar-nav-home" : `sidebar-agent-${agent.id}`}
+                    data-working={busy ? "true" : undefined}
+                    label={agent.name}
+                    title={doing}
+                    leading={<CastTile role={castRoleFor(agent)} size={20} radius={6} />}
+                    trailing={
+                      isMainAgent ? (
+                        <span className="text-micro text-[var(--eh-text-faint)]">yours</span>
+                      ) : busy ? (
+                        <span className="text-caption text-[var(--eh-text-faint)]">working</span>
+                      ) : unread ? (
+                        <span aria-label="Unread" className="h-1.5 w-1.5 rounded-full bg-[var(--eh-text)]" />
+                      ) : agent.enabled ? undefined : (
+                        <span className="text-caption text-[var(--eh-text-faint)]">off</span>
+                      )
                     }
-                    openOrCreateAgentDm(store, { id: agent.id, name: agent.name, dmRoomId: null, room: null }).catch(() => undefined);
-                  }}
-                />
-              );
-            })}
-          </div>
-        )}
-      </section>
+                    selected={direct && agent.room != null && isOpen(agent.room)}
+                    waiting={waiting}
+                    onReviewWaiting={reviewWaiting}
+                    onClick={() => {
+                      if (agent.room != null) {
+                        open(agent.room);
+                        return;
+                      }
+                      agentsRuntime
+                        ?.openOrCreateAgentDm({ id: agent.id, name: agent.name, dmRoomId: null, room: null })
+                        .catch(() => undefined);
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Channels: + and ⋯ (sort, show, filter, browse). */}
       <section data-testid="sidebar-channels-section" className="flex flex-col">

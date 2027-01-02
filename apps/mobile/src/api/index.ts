@@ -1,7 +1,6 @@
 import { createPluginsClient, type PluginsClient } from "@opensecond/client-api/endpoints/plugins";
 import { createScheduledClient, type ScheduledClient } from "@opensecond/client-api/endpoints/scheduled";
 import { agentProviderEndpoints } from "./endpoints/agentProvider";
-import { agentEndpoints } from "./endpoints/agents";
 import { approvalEndpoints } from "./endpoints/approvals";
 import { authEndpoints } from "./endpoints/auth";
 import { browserEndpoints } from "./endpoints/browser";
@@ -56,7 +55,6 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     ember: emberEndpoints(http),
     engineSetup: engineSetupEndpoints(http),
     focus: focusEndpoints(http),
-    agents: agentEndpoints(http),
     agentProvider: agentProviderEndpoints(http),
     approvals: approvalEndpoints(http),
     notes: noteEndpoints(http),

@@ -13,9 +13,9 @@ import {
 } from "react";
 import type { MentionCandidatesResponse, RoomMentionCandidate } from "@/api/types.ts";
 import {
+  CastTile,
   Icon,
   MENTION_CHIP_PALETTE,
-  MentionAvatar,
   cn,
   mentionTagColor,
   useTheme,
@@ -26,7 +26,8 @@ import {
 const LazyAddExternalPeopleDialog = lazy(() =>
   import("@/features/shell/ChannelDialogs.tsx").then((m) => ({ default: m.AddExternalPeopleDialog })),
 );
-const LazyHatchBotDialog = lazy(() => import("./HatchBotDialog.tsx").then((m) => ({ default: m.HatchBotDialog })));
+import { useAgentsPluginEnabled, useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
+import { useComposerMentionProviders } from "@/plugins/contributionSockets.tsx";
 import {
   AGENT_MODE_LABEL,
   activeMention,
@@ -45,7 +46,6 @@ import { useScopeActions } from "@/features/shell/useScopeActions.ts";
 import { fireAndForget } from "@/features/phase3Data.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { activeAgentIds } from "@/state/liveStore.ts";
-import { AddTeammateAsk } from "./AddTeammateAsk.tsx";
 import { modeBadgeLabel } from "./groupInfoModel.ts";
 import {
   RTL_RE,
@@ -100,6 +100,10 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   const { scheme } = useTheme();
   const { pushToast } = useToast();
   const store = useWorkspaceStoreApi();
+  const agentsEnabled = useAgentsPluginEnabled();
+  const agentsRuntime = useAgentsRuntime();
+  const mentionProviders = useComposerMentionProviders();
+  const mentionsAllowed = agentsEnabled || mentionProviders.length > 0;
   const state = useWorkspace((s) => s.state);
   const connectionMode = useWorkspace((s) => s.connectionMode);
   const client = useWorkspace((s) => s.getClient());
@@ -247,7 +251,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
     }
     return out;
   }, [at, serverCandidates, roster, agents, people, channelLabel, bounded]);
-  const open = roomId !== null && at !== null;
+  const open = mentionsAllowed && roomId !== null && at !== null;
 
   const names = useMemo(() => {
     const extra = [
@@ -402,7 +406,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   }, [mentionEntries, textareaRef]);
 
   const track = (text: string, caret: number | null) => {
-    if (lastActionRef.current !== "type") {
+    if (!mentionsAllowed || lastActionRef.current !== "type") {
       setAt(null);
       return;
     }
@@ -412,6 +416,7 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   };
 
   const openAt = (text: string, caret: number) => {
+    if (!mentionsAllowed) return;
     lastActionRef.current = "type";
     const next = activeMention(text, caret, names);
     setAt(next);
@@ -746,8 +751,15 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
             >
               {c.kind === "invite" ? (
                 <Icon name="user-plus" className="h-4 w-4 shrink-0 text-[var(--eh-text-muted)]" />
+              ) : agentsRuntime ? (
+                <agentsRuntime.MentionAvatar
+                  role={role}
+                  name={c.label}
+                  size={20}
+                  presence={c.kind === "agent" ? presenceFor(c.agentId) : undefined}
+                />
               ) : (
-                <MentionAvatar role={role} name={c.label} size={20} presence={c.kind === "agent" ? presenceFor(c.agentId) : undefined} />
+                <CastTile role={role === "human" ? "lead" : role} name={c.label} size={20} radius={10} />
               )}
               <span className="min-w-0 flex-1 truncate text-list font-medium">{c.label}</span>
               {liveMeta?.isCrossSpaceGuest && (
@@ -831,8 +843,8 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
   };
 
   const ask: ReactNode =
-    roomId !== null && asking ? (
-      <AddTeammateAsk
+    roomId !== null && asking && agentsRuntime ? (
+      <agentsRuntime.AddTeammateAsk
         name={asking.label}
         role={castRoleFor({ id: asking.agentId ?? asking.label, name: asking.label })}
         channelLabel={bounded ? null : channelLabel}
@@ -848,20 +860,18 @@ export function useComposerMentions({ roomId, draft, setDraft, textareaRef }: Op
           <LazyAddExternalPeopleDialog open={inviting} onOpenChange={setInviting} roomId={roomId} />
         </Suspense>
       )}
-      {hatching && (
-        <Suspense fallback={null}>
-          <LazyHatchBotDialog
-            open={hatching}
-            onOpenChange={setHatching}
-            roomId={roomId}
-            onNavigate={(route) => store.getState().navigate(route)}
-          />
-        </Suspense>
+      {hatching && agentsRuntime && (
+        <agentsRuntime.HatchBotDialog
+          open={hatching}
+          onOpenChange={setHatching}
+          roomId={roomId}
+          onNavigate={(route) => store.getState().navigate(route)}
+        />
       )}
     </>
   );
 
-  const canMention = roomId !== null && (agents.length > 0 || roster.length > 0);
+  const canMention = mentionsAllowed && roomId !== null && (agents.length > 0 || roster.length > 0);
 
   return {
     open,

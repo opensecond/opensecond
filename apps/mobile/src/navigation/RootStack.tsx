@@ -5,15 +5,9 @@ import { createNativeStackNavigator, type NativeStackHeaderProps, type NativeSta
 import { Platform } from "react-native";
 import { linkSchemes } from "@/config";
 import { accountConfig } from "@/config/account";
-import { AgentDetailScreen } from "@/features/agents/AgentDetailScreen";
-import { AgentInfoScreen } from "@/features/agents/AgentInfoScreen";
-import { AgentThinkingScreen } from "@/features/agents/AgentThinkingScreen";
-import { AgentsScreen } from "@/features/agents/AgentsScreen";
-import { TeamDrawerScreen } from "@/features/agents/TeamDrawerScreen";
 import { ApprovalScreen } from "@/features/approvals/ApprovalScreen";
 import { ApprovalsScreen } from "@/features/approvals/ApprovalsScreen";
 import { AppsScreen } from "@/features/apps/AppsScreen";
-import { ImportTeammateScreen } from "@/features/team/ImportTeammateScreen";
 import { AddServerScreen, SignInScreen } from "@/features/auth/SignInScreen";
 import { ChatScreen } from "@/features/chat/ChatScreen";
 import { GroupInfoScreen } from "@/features/chat/GroupInfoScreen";
@@ -92,6 +86,58 @@ function QuickNoteRouteScreen({ navigation, route }: RootScreenProps<"QuickNote"
     <PluginRouteScreen
       routeId="QuickNote"
       fallbackTitle="Quick note is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function AgentsRouteScreen({ navigation, route }: RootScreenProps<"Agents">) {
+  return <PluginRouteScreen routeId="Agents" fallbackTitle="Teammates is unavailable" navigation={navigation} route={route} />;
+}
+
+function AgentDetailRouteScreen({ navigation, route }: RootScreenProps<"AgentDetail">) {
+  return (
+    <PluginRouteScreen
+      routeId="AgentDetail"
+      fallbackTitle="Teammate is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function AgentInfoRouteScreen({ navigation, route }: RootScreenProps<"AgentInfo">) {
+  return (
+    <PluginRouteScreen
+      routeId="AgentInfo"
+      fallbackTitle="Teammate info is unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function AgentThinkingRouteScreen({ navigation, route }: RootScreenProps<"AgentThinking">) {
+  return (
+    <PluginRouteScreen
+      routeId="AgentThinking"
+      fallbackTitle="Model settings unavailable"
+      navigation={navigation}
+      route={route}
+      params={route.params}
+    />
+  );
+}
+
+function ImportTeammateRouteScreen({ navigation, route }: RootScreenProps<"ImportTeammate">) {
+  return (
+    <PluginRouteScreen
+      routeId="ImportTeammate"
+      fallbackTitle="Teammates is unavailable"
       navigation={navigation}
       route={route}
       params={route.params}
@@ -275,8 +321,12 @@ export function RootStack() {
           <Stack.Screen name="More" component={MoreScreen} options={MORE_SCREEN_OPTIONS} />
           <Stack.Screen name="Threads" component={ThreadsScreen} options={THREADS_SCREEN_OPTIONS} />
           <Stack.Screen name="GroupInfo" component={GroupInfoScreen} options={{ headerShown: false, title: "Group info" }} />
-          <Stack.Screen name="AgentInfo" component={AgentInfoScreen} options={{ headerShown: false, title: "Agent info" }} />
-          <Stack.Screen name="AgentThinking" component={AgentThinkingScreen} options={{ headerShown: false, title: "How it thinks" }} />
+          <Stack.Screen name="AgentInfo" component={AgentInfoRouteScreen} options={{ headerShown: false, title: "Agent info" }} />
+          <Stack.Screen
+            name="AgentThinking"
+            component={AgentThinkingRouteScreen}
+            options={{ headerShown: false, title: "How it thinks" }}
+          />
           <Stack.Screen
             name="Rooms"
             component={RoomsScreen}
@@ -295,10 +345,9 @@ export function RootStack() {
             }}
           />
           <Stack.Screen name="Apps" component={AppsScreen} options={{ title: "Apps", headerShown: false }} />
-          <Stack.Screen name="TeamDrawer" component={TeamDrawerScreen} options={{ title: "Teammates", headerShown: false }} />
           <Stack.Screen
             name="ImportTeammate"
-            component={ImportTeammateScreen}
+            component={ImportTeammateRouteScreen}
             options={{ title: "Add a teammate", presentation: "modal" }}
           />
           <Stack.Screen
@@ -332,10 +381,10 @@ export function RootStack() {
           />
           <Stack.Screen name="Credentials" component={CredentialsScreen} options={{ title: "What your assistant thinks with" }} />
           <Stack.Screen name="EmberModel" component={EmberModelScreen} options={{ title: "Assistant's model" }} />
-          <Stack.Screen name="Agents" component={AgentsScreen} options={{ title: "Teammates", headerShown: false }} />
+          <Stack.Screen name="Agents" component={AgentsRouteScreen} options={{ title: "Teammates", headerShown: false }} />
           <Stack.Screen
             name="AgentDetail"
-            component={AgentDetailScreen}
+            component={AgentDetailRouteScreen}
             options={({ route }) => ({
               title: route.params.name ?? route.params.id,
               presentation: "formSheet",

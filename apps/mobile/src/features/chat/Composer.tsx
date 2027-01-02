@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -33,6 +34,7 @@ import { monoFont, useTheme } from "@/theme";
 import { ActionSheet, GlassPill, Icon, Text, castRoleFor, mentionTagColor, type IconName, type MentionChipRole } from "@/ui";
 import { appendSaid, busySendHint, composerActions, sendAction, slashMatches, slopFor, type SlashShortcut } from "./composerText";
 import {
+  LazyAgentsMentionList,
   RTL_RE,
   applyMentionTextChange,
   findMentionSpans,
@@ -44,8 +46,7 @@ import {
   snapSelectionOutsideMentions,
   tidyMentionText,
   type MentionCandidate,
-} from "./mentions";
-import { MentionList } from "./MentionList";
+} from "@/plugins/agents/mentionsBridge";
 import { errorBannerSurfaceStyle, sendButtonTone, uploadStripSurfaceStyle } from "./composerSurface";
 import { ComposerImageLightbox } from "./ComposerImageLightbox";
 import { QuoteView } from "./QuoteView";
@@ -602,38 +603,40 @@ export function Composer({
         />
       )}
       {typing && (mentions.length > 0 || onInviteOutside || onNewBot) && (
-        <MentionList
-          items={mentions}
-          onPick={(c) => {
-            lastActionRef.current = "pick";
-            setCanShowMentions(false);
-            setText((now) => {
-              const curCaret = Math.min(caretRef.current, now.length);
-              const at = mentionAt(now, curCaret, allCandidates);
-              if (!at) return now;
-              const token = formatMentionToken(c.name, {
-                keepTogether: keepTogether(c.name),
-                rtl: RTL_RE.test(now),
+        <Suspense fallback={null}>
+          <LazyAgentsMentionList
+            items={mentions}
+            onPick={(c) => {
+              lastActionRef.current = "pick";
+              setCanShowMentions(false);
+              setText((now) => {
+                const curCaret = Math.min(caretRef.current, now.length);
+                const at = mentionAt(now, curCaret, allCandidates);
+                if (!at) return now;
+                const token = formatMentionToken(c.name, {
+                  keepTogether: keepTogether(c.name),
+                  rtl: RTL_RE.test(now),
+                });
+                const updated = insertMention(now, at.start, token, curCaret);
+                const rawNextCaret = at.start + token.length + 1;
+                const tidied = tidyMentionText(updated, allCandidates, rawNextCaret, keepTogether);
+                caretRef.current = tidied.caret;
+                setCaret(tidied.caret);
+                prevSelRef.current = [tidied.caret, tidied.caret];
+                autoSpacePosRef.current = tidied.caret;
+                pendingSelectionRef.current = tidied.caret;
+                pendingOutOfBandEchoRef.current = null;
+                setSyncedInput((prev) => ({ text: tidied.text, rev: prev.rev, tick: prev.tick }));
+                setNativeSelection(tidied.caret, tidied.caret);
+                return tidied.text;
               });
-              const updated = insertMention(now, at.start, token, curCaret);
-              const rawNextCaret = at.start + token.length + 1;
-              const tidied = tidyMentionText(updated, allCandidates, rawNextCaret, keepTogether);
-              caretRef.current = tidied.caret;
-              setCaret(tidied.caret);
-              prevSelRef.current = [tidied.caret, tidied.caret];
-              autoSpacePosRef.current = tidied.caret;
-              pendingSelectionRef.current = tidied.caret;
-              pendingOutOfBandEchoRef.current = null;
-              setSyncedInput((prev) => ({ text: tidied.text, rev: prev.rev, tick: prev.tick }));
-              setNativeSelection(tidied.caret, tidied.caret);
-              return tidied.text;
-            });
-            announce(`${c.name} tagged`);
-            if (!c.here) onMentionOutside?.(c);
-          }}
-          onInviteOutside={onInviteOutside}
-          onNewBot={onNewBot}
-        />
+              announce(`${c.name} tagged`);
+              if (!c.here) onMentionOutside?.(c);
+            }}
+            onInviteOutside={onInviteOutside}
+            onNewBot={onNewBot}
+          />
+        </Suspense>
       )}
       {uploads.uploads.length > 0 && (
         <UploadStrip uploads={uploads.uploads} onRemove={handleRemoveUpload} onPreviewImage={setPreviewUploadId} />

@@ -7,7 +7,7 @@ import { api } from "@/services";
 import { queryKeys } from "@/state/query";
 import { minTap, useTheme } from "@/theme";
 import { Icon, Segmented, Sheet, Text, TextField } from "@/ui";
-import { AgentEmblem } from "./AgentMarks";
+import { CoreTurnBadge } from "./turnMarks";
 import { MODE_LABEL, MODE_LINE, channelSlug, isBounded, modeOf, rosterName, spaceAgents, visibilityOf } from "./channels";
 
 export { spaceAgents } from "./channels";
@@ -407,7 +407,7 @@ export function RosterSheet({
               <SheetRow
                 icon={
                   <View style={styles.emblemBox}>
-                    <AgentEmblem id={agent.agent} name={name} size={24} active={busy} />
+                    <CoreTurnBadge id={agent.agent} name={name} size={24} active={busy} />
                   </View>
                 }
                 title={name}

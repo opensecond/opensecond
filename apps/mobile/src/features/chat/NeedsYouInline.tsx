@@ -7,9 +7,8 @@ import { agentName, decisionFailure, visible } from "@/features/approvals/model"
 import { useDecision } from "@/features/approvals/useDecision";
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
-import { HoldToConfirmButton, Icon, MintUndoStrip, NeedsYouHeader, Text, UNDO_WINDOW_MS } from "@/ui";
-import { castRoleFor } from "@/ui/cast";
-import { approvalNeedsFullReview } from "./agentSurfaces";
+import { HoldToConfirmButton, Icon, MintUndoStrip, NeedsYouHeader, Text, UNDO_WINDOW_MS, castRoleFor } from "@/ui";
+import { approvalNeedsFullReview } from "./turnHelpers";
 import { chatInk } from "./chatCard";
 import { warmAssistantSurface } from "./chatSurface";
 

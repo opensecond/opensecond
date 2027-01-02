@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { resetTasksState, tasksStateStore } from "@/plugins/tasks/tasksStateStore.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
@@ -11,6 +13,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   resetTasksState();
+  resetDesktopKernelForTests();
 });
 
 function renderHeader(props: Partial<WorkspaceHeaderProps> = {}, customize?: (store: ReturnType<typeof createWorkspaceStore>) => void) {
@@ -29,7 +32,8 @@ function renderHeader(props: Partial<WorkspaceHeaderProps> = {}, customize?: (st
 }
 
 describe("WorkspaceHeader calm channel layout", () => {
-  it("shows the channel title as its actions menu, the cast stack, and only Threads, Context and the look switch on the right", () => {
+  it("shows the channel title as its actions menu, the cast stack, and only Threads, Context and the look switch on the right", async () => {
+    await enableAgentsPluginForTest();
     renderHeader({}, (store) => store.getState().selectRoom(3));
 
     const header = screen.getByRole("banner");

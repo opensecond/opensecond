@@ -2,8 +2,7 @@ import { Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import type { ChatMsg, OpenSecondState } from "@/api/types.ts";
 import { routeTitle } from "@/app/routes.ts";
 import { OWN_HEADER_ROUTES } from "./ownHeaderRoutes.ts";
-import { Badge, CastTile, DropdownMenu, IconButton, cn, Icon, type MenuEntry, type TeammateRole } from "@/design-system/index.ts";
-import { AgentRosterPopover } from "@/features/chat/AgentRosterPopover.tsx";
+import { Badge, DropdownMenu, IconButton, cn, Icon, type MenuEntry, type TeammateRole } from "@/design-system/index.ts";
 import { ThreadRing } from "@/features/chat/RoomIsland.tsx";
 import { showIsland, useRoomIsland } from "@/features/chat/roomIslandStore.ts";
 import type { PlatformInfo } from "@/shared/ipc.ts";
@@ -33,8 +32,17 @@ import { SunMoonToggle } from "./SunMoonToggle.tsx";
 import { castRoleFor } from "./castRole.ts";
 import { useScopeActions } from "./useScopeActions.ts";
 import { useWorkspaceSpaces } from "./spaces.ts";
+import { useAgentsPluginEnabled } from "@/plugins/agents/agentsRouteIds.ts";
+import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
-import { RoomOverrideHeaderToggle, useRoomViewOverride, useRoomViewOverrideMode } from "@/plugins/contributionSockets.tsx";
+import {
+  RoomOverrideHeaderToggle,
+  safeContributionCall,
+  safeContributionMatch,
+  useRoomHeaderExtensions,
+  useRoomViewOverride,
+  useRoomViewOverrideMode,
+} from "@/plugins/contributionSockets.tsx";
 
 export interface WorkspaceHeaderProps {
   isMac: boolean;
@@ -74,10 +82,6 @@ export function openThreadsOf(messages: readonly ChatMsg[]): { count: number; wa
   }
   const open = [...seen.values()].filter((status) => status !== "done" && status !== "canceled");
   return { count: open.length, waiting: open.includes("waiting") };
-}
-
-function teammatesLine(n: number): string | null {
-  return n > 0 ? `${n} ${n === 1 ? "teammate" : "teammates"}` : null;
 }
 
 function HeaderTab({ on, onClick, testId, children }: { on: boolean; onClick: () => void; testId: string; children: ReactNode }) {
@@ -161,13 +165,9 @@ export function WorkspaceHeader({
       />
     ) : null;
   const threads = useMemo(() => openThreadsOf(roomMessages ?? []), [roomMessages]);
-  const teammates = useMemo(() => roomTeammates(state, activeRoom, mainRoomId), [state, activeRoom, mainRoomId]);
-  // A channel with only the Lead in it still shows its face, so its roster stays one click away.
-  const isChannel = activeRoom !== mainRoomId && !isDirectDm && (state?.rooms ?? []).some((r) => r.id === activeRoom);
-  const stackFaces = useMemo<{ id: string; name: string; role: TeammateRole }[]>(
-    () => (teammates.length > 0 || !isChannel ? teammates : [{ id: MAIN_AGENT_ID, name: "Lead", role: "lead" }]),
-    [teammates, isChannel],
-  );
+  const agentsEnabled = useAgentsPluginEnabled();
+  const roomHeaderExtensions = useRoomHeaderExtensions();
+  const headerExtCtx = useMemo(() => ({ roomId: activeRoom, mainRoomId, threadOpen }), [activeRoom, mainRoomId, threadOpen]);
   const pickTab = (tab: "threads" | "context") => {
     if (roomSidebarOpen && openTab === tab) setRoomSidebarOpen(false);
     else openRoomSidebarTab(activeRoom, tab);
@@ -199,7 +199,7 @@ export function WorkspaceHeader({
           },
         ]
       : []),
-    ...(room && isDirectDm && dmAgent
+    ...(agentsEnabled && room && isDirectDm && dmAgent
       ? [
           {
             id: "agent-info",
@@ -268,7 +268,6 @@ export function WorkspaceHeader({
   // Pages that draw their own header (W3–W8: Work, Tasks, Tools, Settings, Apps) skip this bar; Linux keeps it for its window buttons.
   if (!isLinuxElectron && OWN_HEADER_ROUTES.has(route.kind)) return null;
 
-  const subtitle = isRoom ? (isDirectDm ? null : teammatesLine(teammates.length)) : null;
   const deviceLabel = isRoom && room ? room.deviceName?.trim() || (room.deviceIsCloud ? "Cloud" : null) : null;
   const canMoveDevice = isRoom && Boolean(room) && activeRoom !== mainRoomId;
   const hasDiff = Boolean(isRoom && room && (room.diffAdded != null || room.diffRemoved != null));
@@ -317,17 +316,6 @@ export function WorkspaceHeader({
           />
         ) : (
           title
-        )}
-
-        {subtitle && (
-          <>
-            <span aria-hidden="true" className="text-row text-[var(--eh-text-faint)]">
-              ·
-            </span>
-            <span data-testid="workspace-header-subtitle" className="truncate text-row text-[var(--eh-text-faint)]">
-              {subtitle}
-            </span>
-          </>
         )}
 
         {hasMeta && room && (
@@ -385,39 +373,23 @@ export function WorkspaceHeader({
           </div>
         )}
 
-        {isRoom && stackFaces.length > 0 && !threadOpen && (
-          <AgentRosterPopover
-            roomId={activeRoom}
-            onShowRoutines={() => openRoomSidebarTab(activeRoom, activeRoom === mainRoomId ? "context" : "team")}
-            renderTrigger={({ toggle, aria, working, label }) => (
-              <button
-                type="button"
-                data-testid="room-roster-pill"
-                data-working={working ? "true" : undefined}
-                aria-label={label}
-                title={stackFaces.map((t) => t.name).join(", ")}
-                onClick={toggle}
-                {...aria}
-                className="ml-0.5 flex shrink-0 items-center rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--eh-focus-ring)]"
+        {isRoom &&
+          roomHeaderExtensions.map((ext) => {
+            if (!safeContributionMatch(ext.value, headerExtCtx)) return null;
+            const node = safeContributionCall(() => ext.value.render(headerExtCtx));
+            if (node === null || node === false) return null;
+            return (
+              <PluginErrorBoundary
+                key={`${ext.pluginId}:${ext.id}`}
+                pluginId={ext.pluginId}
+                pluginName={ext.pluginId}
+                slotId={`room-header:${ext.id}`}
+                inline
               >
-                <span data-testid="header-cast-stack" className="flex">
-                  {stackFaces.slice(0, 5).map((t) => (
-                    <span key={t.id} className="-mr-[5px] block rounded-[9px] shadow-[0_0_0_2px_var(--eh-bg)]">
-                      <CastTile role={t.role} size={24} radius={7} />
-                    </span>
-                  ))}
-                </span>
-                {working && (
-                  <span
-                    aria-hidden="true"
-                    data-testid="room-roster-pill-working"
-                    className="eh-working-dot ml-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--eh-success)]"
-                  />
-                )}
-              </button>
-            )}
-          />
-        )}
+                {node}
+              </PluginErrorBoundary>
+            );
+          })}
 
         {/* Live work tucked away with Hide: one quiet ring in the header brings the island back. */}
         {isRoom && island.tucked && island.threads[0] && (

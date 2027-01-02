@@ -13,7 +13,7 @@ import { agentsByRoom, visible } from "@/features/approvals/model";
 import { assistantName } from "@/features/chat/channels";
 import { isArchived, mainRoomOf, roomNeeds, roomNeedsTo, roomPreview } from "@/features/chat/rooms";
 import type { CastRole } from "@/theme/warm";
-import { castRoleFor, type CastState } from "@/ui/cast";
+import { castRoleFor, type CastState } from "@/ui/coreCast";
 import { orderGroupMembers, selectGroupFaces, type GroupAvatarFace } from "@/ui/groupAvatarModel";
 
 /**

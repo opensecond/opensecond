@@ -1,7 +1,6 @@
 import {
   formatMemoryAttributionLine,
   parseActionPromptBlock,
-  parseBotHatchedBlock,
   parseSpawnedThreadBlock,
   type ActionPromptButtonData,
   type MemoryAttributionItem,
@@ -104,75 +103,6 @@ export function SpawnedThreadCard({ payload, onNavigate }: { payload: unknown; o
       </span>
       <Icon name="arrow-right" className="h-3.5 w-3.5 shrink-0 text-[var(--eh-text-faint)]" />
     </button>
-  );
-}
-
-/** Inline confirmation card rendered after hatching a new bot. */
-export function BotHatchedCard({
-  payload,
-  onNavigate,
-  onLater,
-  testIdPrefix = "bot-hatched",
-}: {
-  payload: unknown;
-  onNavigate: (route: DesktopRoute) => void;
-  onLater?: () => void;
-  testIdPrefix?: string;
-}) {
-  const data = parseBotHatchedBlock({ kind: "bot_hatched", payload });
-  const [dismissed, setDismissed] = useState(false);
-  if (!data) return null;
-  return (
-    <div
-      data-testid={testIdPrefix === "bot-hatched" ? "bot-hatched-block" : testIdPrefix}
-      className={cn(CARD, "flex flex-col gap-2.5 px-3.5 py-3")}
-    >
-      <div className="flex items-center gap-3">
-        <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--eh-cta)] text-list font-semibold text-[var(--eh-cta-fg)]"
-          style={data.accent ? { backgroundColor: data.accent } : undefined}
-        >
-          {data.avatar?.trim() || data.name.charAt(0).toUpperCase()}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-list font-semibold text-[var(--eh-text)]">{data.name}</div>
-          <div className="text-caption text-[var(--eh-text-muted)]">{data.purpose}</div>
-        </div>
-      </div>
-      {!dismissed && (
-        <div className="flex flex-wrap items-center gap-2">
-          {data.suggestedConnector && (
-            <Button
-              size="sm"
-              variant="secondary"
-              data-testid={`${testIdPrefix}-connect`}
-              iconLeft={<Icon name="plug" className="h-3.5 w-3.5" />}
-              onClick={() => onNavigate({ kind: "connections" })}
-            >
-              Connect
-            </Button>
-          )}
-          {typeof data.dmRoomId === "number" && (
-            <Button
-              size="sm"
-              variant="primary"
-              data-testid={`${testIdPrefix}-open-chat`}
-              onClick={() => onNavigate({ kind: "room", roomId: data.dmRoomId! })}
-            >
-              Open chat
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            data-testid={`${testIdPrefix}-later`}
-            onClick={() => (onLater ? onLater() : setDismissed(true))}
-          >
-            Later
-          </Button>
-        </div>
-      )}
-    </div>
   );
 }
 

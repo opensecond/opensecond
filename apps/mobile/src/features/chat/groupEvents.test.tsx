@@ -83,7 +83,6 @@ vi.mock("@/ui", () => ({
 }));
 
 const { GroupEventPill } = await import("./GroupEventPill");
-const { MentionList } = await import("./MentionList");
 
 describe("Mobile W13 group events and @mention-to-add", () => {
   it("extracts group_event blocks and never folds them into EventBatch rows", () => {
@@ -123,48 +122,12 @@ describe("Mobile W13 group events and @mention-to-add", () => {
     expect(rows.map((r) => r.kind)).toEqual(["events", "groupEvent", "events"]);
   });
 
-  it("renders centered GroupEventPill without noticed prefix and groups MentionList into In this group / Add to group", () => {
+  it("renders centered GroupEventPill without noticed prefix", () => {
     const pill = renderToStaticMarkup(
       <GroupEventPill block={{ kind: "mode_changed", text: "Sam switched to @only", agentId: "sam", mode: "mention" }} />,
     );
     expect(pill).toContain('data-testid="group-event-pill"');
     expect(pill).toContain("Sam switched to @only");
     expect(pill).not.toContain("noticed");
-
-    const mentions = renderToStaticMarkup(
-      <MentionList
-        items={[
-          {
-            id: "maya",
-            name: "Maya",
-            kind: "agent",
-            here: true,
-            handle: "Maya",
-            mode: "listen",
-            isLead: true,
-            role: "Chief of Staff",
-          },
-          {
-            id: "eli",
-            name: "Eli",
-            kind: "agent",
-            here: false,
-            handle: "Eli",
-            mode: "listen",
-            isGuest: true,
-            homeSpaceName: "Personal",
-            role: "Research",
-            defaultSharePastMessages: false,
-          },
-        ]}
-        onPick={vi.fn()}
-      />,
-    );
-    expect(mentions).toContain("IN THIS GROUP");
-    expect(mentions).toContain("ADD TO GROUP");
-    expect(mentions).toContain("Lead");
-    expect(mentions).toContain("Smart");
-    expect(mentions).toContain("Guest");
-    expect(mentions).toContain("+ Add");
   });
 });

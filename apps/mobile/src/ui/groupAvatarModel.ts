@@ -1,6 +1,6 @@
-import { resolveBotIcon } from "@opensecond/bot-icons";
 import type { AgentRow, ScopeAgent } from "@/api";
 import type { CastRole } from "@/theme/warm";
+import { resolveCoreLookKey } from "./coreCast";
 
 /** Maximum number of agent faces rendered inside a group avatar ring. */
 export const MAX_GROUP_FACES = 4;
@@ -124,13 +124,13 @@ export function orderGroupMembers(input: GroupMembersInput): GroupAvatarFace[] {
       id === "main"
         ? input.assistantName?.trim() || "OpenSecond"
         : agentNames.get(id) || (entry.name ? cleanDisplayName(entry.name) : "") || id;
-    // Only `"main"` forces the gold `"lead"` character; a non-main group Lead keeps its own face.
-    const resolved = resolveBotIcon({ id, name: rawName, lead: id === "main" });
+    // Only `"main"` forces the gold `"lead"` character; a non-main group Lead keeps its own role.
+    const resolved = resolveCoreLookKey({ id, name: rawName, lead: id === "main" });
     return {
       id,
       name: rawName,
       role: resolved.role,
-      lookKey: `${resolved.role}:${resolved.style}`,
+      lookKey: resolved.lookKey,
       isLead,
     };
   });

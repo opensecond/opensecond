@@ -4,7 +4,7 @@ import Svg, { Circle, Defs, G, LinearGradient, Path, RadialGradient, Rect, Stop 
 import { inBackground } from "@/log";
 import { useTheme } from "@/theme";
 import { CRESCENT, Icon, TeammateAvatar, Text } from "@/ui";
-import { facePlacement } from "@/ui/cast";
+import { facePlacement } from "@/ui/coreCast";
 import { DAY_LIGHTS, sceneInk } from "./model";
 
 /** The scene's own box, in points at its drawn width (the card's width scales it). */

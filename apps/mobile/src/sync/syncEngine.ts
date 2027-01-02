@@ -8,12 +8,13 @@ import {
   type MirrorStoreState,
   type OutboxHandler,
   type SyncEngine,
+  type SyncEngineApi,
   type SyncEngineDeps as CoreSyncEngineDeps,
   type SyncEngineDraftTarget,
   type SyncQueryBridge,
 } from "@opensecond/client-sync/syncEngine";
 import { createTasksMirrorStore } from "@opensecond/ext-tasks/mirror";
-import type { OpenSecondState } from "@/api";
+import type { Agent, AgentInfoResponse, AgentInfoUpdateRequest, OpenSecondHttp, OpenSecondState } from "@/api";
 import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
 import { mobilePerf } from "@/state/clientPerf";
 import { queryKeys } from "@/state/query";
@@ -24,12 +25,42 @@ const SPACES_QUERY_KEY = ["spaces"] as const;
 
 export type { CachedRoomChat, LegacySnapshotAdapter, MirrorStoreState, SyncEngine, SyncEngineDraftTarget, SyncQueryBridge };
 
-export type SyncEngineDeps = Omit<CoreSyncEngineDeps<DrainPushPreHydrationResult>, "queryBridge" | "drainPushPreHydration"> & {
+export type MobileSyncEngineApi = Omit<SyncEngineApi, "agents"> & {
+  http?: OpenSecondHttp;
+  agents?: SyncEngineApi["agents"];
+};
+
+export type SyncEngineDeps = Omit<CoreSyncEngineDeps<DrainPushPreHydrationResult>, "queryBridge" | "drainPushPreHydration" | "api"> & {
+  api: MobileSyncEngineApi;
   queryClient: QueryClient;
   queryBridge?: SyncQueryBridge;
   pushPreHydrationStorage?: PreHydrationStorageAdapter;
   perf?: ClientPerfBuffer;
 };
+
+function createFallbackAgentsSyncApi(http?: OpenSecondHttp): SyncEngineApi["agents"] {
+  if (!http) {
+    return {
+      list: async () => [],
+      info: async () => {
+        throw new Error("Agent info transport unavailable");
+      },
+      updateInfo: async () => {
+        throw new Error("Agent info transport unavailable");
+      },
+    };
+  }
+  return {
+    list: async (signal?: AbortSignal) => {
+      const page = await http.get<{ agents?: Agent[] }>("/api/agents", undefined, { signal });
+      return page.agents ?? [];
+    },
+    info: (id: string, signal?: AbortSignal) =>
+      http.get<AgentInfoResponse>(`/api/agents/${encodeURIComponent(id)}/info`, undefined, { signal }),
+    updateInfo: (id: string, request: AgentInfoUpdateRequest) =>
+      http.patch<AgentInfoResponse>(`/api/agents/${encodeURIComponent(id)}/info`, request),
+  };
+}
 
 /** Adapts React Query's `QueryClient` to the framework-neutral `SyncQueryBridge` interface. */
 export function createReactQuerySyncBridge(queryClient: QueryClient): SyncQueryBridge {
@@ -105,8 +136,12 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
           report_ops: createOpsReportOutboxHandler(api.ops),
         };
   // Strip deprecated `api.ops` when `"report_ops"` is routed through `outboxHandlers`.
-  const { ops: legacyOps, ...apiWithoutOps } = api;
-  const coreApi = legacyOps && resolvedOutboxHandlers?.report_ops ? apiWithoutOps : api;
+  const { ops: legacyOps, agents: providedAgents, ...apiWithoutOps } = api;
+  const resolvedAgents = providedAgents ?? createFallbackAgentsSyncApi(api.http);
+  const coreApi: SyncEngineApi = {
+    ...(legacyOps && resolvedOutboxHandlers?.report_ops ? apiWithoutOps : { ...apiWithoutOps, ...(legacyOps ? { ops: legacyOps } : {}) }),
+    agents: resolvedAgents,
+  };
   const engine = createCoreSyncEngine<DrainPushPreHydrationResult>({
     ...rest,
     api: coreApi,

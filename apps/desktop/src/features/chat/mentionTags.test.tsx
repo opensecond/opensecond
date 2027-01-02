@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider, mentionTagColor } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { Composer } from "./Composer.tsx";
@@ -9,10 +11,15 @@ import { MessageBubble } from "./MessageBubble.tsx";
 import { FSI, NBSP, PDI, findMentionSpans } from "./mentionTags.ts";
 import { roomSidebarStore } from "./sidebar/roomSidebarStore.ts";
 
+beforeEach(async () => {
+  await enableAgentsPluginForTest();
+});
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
   roomSidebarStore.setState({ open: false, expanded: false, rooms: {} });
+  resetDesktopKernelForTests();
 });
 
 function createStoreWithAgents() {

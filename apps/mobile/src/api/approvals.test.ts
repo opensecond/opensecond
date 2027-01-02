@@ -90,29 +90,6 @@ describe("approvals", () => {
   });
 });
 
-describe("agents", () => {
-  it("lists every agent, the default one first", async () => {
-    const { server, api } = fakeApi();
-    const agents = [
-      { id: "main", name: "OpenSecond", principal: "the owner", room: 1, enabled: true, pendingApprovals: 0 },
-      {
-        id: "client-a",
-        name: "Example helper",
-        persona: "You help Example Ltd.",
-        principal: "Example Ltd",
-        room: 9,
-        project: 4,
-        spendCapCents: 10_000,
-        spendCurrency: "EUR",
-        enabled: true,
-        pendingApprovals: 2,
-      },
-    ];
-    server.on("GET", "/api/agents", () => json(200, { agents }));
-    expect(await api.agents.list()).toEqual(agents);
-  });
-});
-
 describe("the state's agents and approvals", () => {
   it("are read when there, and left out by a server without them", async () => {
     const { server, api } = fakeApi();

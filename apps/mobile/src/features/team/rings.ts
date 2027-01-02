@@ -5,7 +5,7 @@ import { isTaskThread, mainRoomOf, splitAgentRooms } from "@/features/chat/rooms
 import { hasActiveRunner, planComplete } from "@/features/chat/threadSecondScreen";
 import { visible } from "@/features/approvals/model";
 import type { CastRole } from "@/theme/warm";
-import { castRoleFor } from "@/ui/cast";
+import { castRoleFor } from "@/ui/coreCast";
 
 function hostRoom(roomId: number, roomsById: ReadonlyMap<number, RoomRow>): number {
   let cur = roomId;

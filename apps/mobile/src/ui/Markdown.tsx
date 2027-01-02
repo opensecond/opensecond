@@ -6,8 +6,8 @@ import { monoFont, useTheme, type TypeVariant } from "@/theme";
 import { formatInlineMathText } from "./latexAst";
 import { getCachedBlocks, getCachedInline, isRightToLeft, type Block, type Span } from "./markdownParse";
 import { InlineMath, MathBlock } from "./MathView";
-import { mentionTagColor, type MentionMeta } from "./AgentMentionChip";
-import { castRoleFor } from "./cast";
+import { mentionTagColor, type MentionMeta } from "./MentionBadge";
+import { castRoleFor } from "./coreCast";
 import { Text } from "./Text";
 
 export interface MarkdownProps {

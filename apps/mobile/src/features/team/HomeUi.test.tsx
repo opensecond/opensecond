@@ -66,7 +66,7 @@ vi.mock("@/ui/Text", () => ({
   Text: box("span"),
 }));
 
-vi.mock("@/ui/TeammateAvatar", () => ({
+vi.mock("@/ui/AvatarBadge", () => ({
   TeammateAvatar: ({ role, state, name, frame }: { role: string; state: string; name?: string; frame?: string }) => (
     <b data-role={role} data-state={state} data-name={name} data-frame={frame} />
   ),

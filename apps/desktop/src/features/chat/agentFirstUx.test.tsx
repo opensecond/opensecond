@@ -2,11 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type OpenSecondApiClient } from "@/api/client.ts";
-import type { AgentRow, ChatMsg, DelegationGroupBlock, RoomRow } from "@/api/types.ts";
+import type { AgentRow, ChatMsg, RoomRow } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
-import { DelegationGroupCard } from "./DelegationGroupCard.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 import { resetRoomSidebar } from "./sidebar/roomSidebarStore.ts";
 import { ThreadPane } from "./sidebar/ThreadPane.tsx";
@@ -136,94 +135,6 @@ describe("MessageBubble authorAgentId attribution", () => {
     const head = screen.getByTestId("assistant-turn-head-12");
     expect(head.getAttribute("data-dm-quiet")).toBe("true");
     expect(head.textContent).not.toContain("Developer");
-  });
-});
-
-describe("DelegationGroupCard & lazy DelegationChildSlideOver", () => {
-  it("renders running/completed/failed states, opens child slide-over, and cancels active group", async () => {
-    const store = createWorkspaceStore({ demoMode: null });
-    const cancelThreadDelegation = vi.fn().mockResolvedValue({
-      threadId: 400,
-      mode: "cascade",
-      canceledThreadIds: [401],
-      withdrawnApprovals: 0,
-      refundedCents: 100,
-    });
-    const getThread = vi.fn().mockResolvedValue({
-      id: 401,
-      handle: "thread-401",
-      title: "Harden retry backoff",
-      spaceId: 1,
-      channelId: 2,
-      status: "active",
-      activity: "running_tools",
-      threadGroup: "working",
-      threadState: "running",
-      surface: "home_direct",
-      statusLabel: "Working",
-      statusSummary: "Editing scheduler.ts",
-      delegationState: "running",
-      createdAt: "2026-12-23T00:00:00Z",
-      updatedAt: "2026-12-23T00:01:00Z",
-      messages: [{ id: 1, mine: false, text: "Added jitter", time: "just now", at: "2026-12-23T00:01:00Z" }],
-      earlier: false,
-    });
-    store.setState({
-      connectionMode: "live",
-      getClient: () => ({ cancelThreadDelegation, getThread }) as unknown as OpenSecondApiClient,
-      state: { ...store.getState().state!, agents: AGENTS },
-    });
-
-    const block: DelegationGroupBlock = {
-      groupId: "dlg-1",
-      parentThreadId: 400,
-      summaryTitle: "Retry hardening",
-      rollupPolicy: "on_all_siblings_terminal",
-      completed: 1,
-      failed: 1,
-      canceled: 0,
-      total: 3,
-      children: [
-        {
-          threadId: 401,
-          title: "Harden retry backoff",
-          assigneeAgentId: "coder",
-          state: "running",
-          depth: 1,
-          fenceToken: 1,
-          budgetSpentCents: 40,
-        },
-        {
-          threadId: 402,
-          title: "Audit headers",
-          assigneeAgentId: "scout",
-          state: "completed",
-          depth: 1,
-          fenceToken: 1,
-          budgetSpentCents: 20,
-        },
-        { threadId: 403, title: "Replay staging", assigneeAgentId: "main", state: "failed", depth: 1, fenceToken: 1, budgetSpentCents: 10 },
-      ],
-    };
-
-    renderWithStore(<DelegationGroupCard block={block} roomId={2} />, store);
-
-    expect(screen.getByTestId("delegation-group-summary").textContent).toBe("1 running · 1/3 done · 1 failed");
-    expect(screen.getByTestId("delegation-child-state-401").textContent).toContain("Running");
-    expect(screen.getByTestId("delegation-child-state-402").textContent).toContain("Done");
-    expect(screen.getByTestId("delegation-child-state-403").textContent).toContain("Failed");
-
-    fireEvent.click(screen.getByTestId("delegation-child-401"));
-    await waitFor(() => {
-      expect(screen.getByTestId("delegation-child-slideover")).toBeTruthy();
-      expect(getThread).toHaveBeenCalledWith(401);
-    });
-
-    fireEvent.click(screen.getByTestId("delegation-group-cancel"));
-    await waitFor(() => {
-      expect(cancelThreadDelegation).toHaveBeenCalledWith(400, { mode: "cascade" });
-      expect(screen.getByTestId("delegation-child-state-401").textContent).toContain("Canceled");
-    });
   });
 });
 

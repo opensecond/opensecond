@@ -68,7 +68,9 @@ vi.mock("react-native", () => ({
   StyleSheet: { create: <T,>(s: T) => s },
   View: ({ children, testID }: Props) => <div data-testid={testID}>{children}</div>,
 }));
-vi.mock("@/features/agents/AgentConfigSheet", () => ({ AgentConfigSheet: () => null }));
+vi.mock("@/plugins/agents/mentionsBridge", () => ({
+  LazyAgentsConfigSheet: () => null,
+}));
 vi.mock("@/features/ember/useEmberTint", () => ({ useEmberTint: () => "#FFB84D" }));
 vi.mock("@/features/notifications/model", () => ({ isRoomMuted: () => false }));
 vi.mock("@/features/notifications/RoomIconBadge", () => ({ RoomIconBadge: () => null }));
@@ -125,7 +127,7 @@ vi.mock("@/ui", () => ({
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   TextField: ({ placeholder }: { placeholder?: string }) => <input placeholder={placeholder} />,
 }));
-vi.mock("./AgentMarks", () => ({ ActivityRing: () => null }));
+vi.mock("./turnMarks", () => ({ ActivityRing: () => null }));
 vi.mock("./ChannelSheets", () => ({
   AddExternalSheet: () => null,
   CreateChannelSheet: () => null,

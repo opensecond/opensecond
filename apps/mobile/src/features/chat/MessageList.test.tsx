@@ -247,8 +247,8 @@ vi.mock("./SwipeReplyRow", () => ({
   },
 }));
 vi.mock("./warmChat", () => ({ useWarmChat: () => false }));
-vi.mock("./LivingHairBot", () => ({
-  LivingHairBot: ({ name }: { name: string }) => <div data-testid="living-hair-bot">{name}</div>,
+vi.mock("./turnMarks", () => ({
+  CoreThinkingIndicator: ({ name }: { name: string }) => <div data-testid="living-hair-bot">{name}</div>,
 }));
 vi.mock("./Welcome", () => ({ Welcome: () => <div data-testid="welcome" /> }));
 vi.mock("./WorkingGroup", () => ({

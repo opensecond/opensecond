@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { CAST_WASH, Icon, LogoTile, OsMark, TeammateAvatar, cn, useTheme } from "@/design-system/index.ts";
+import { CAST_WASH, CastTile, Icon, LogoTile, OsMark, cn, useTheme } from "@/design-system/index.ts";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { LocalOnlyBadge } from "@/features/privacy/LocalOnly.tsx";
+import { useAgentsRuntime, type AgentsStarterTeammate } from "@/plugins/agents/agentsRouteIds.ts";
 import { Accent, StepDots, SunButton } from "./onboardingParts.tsx";
-import { STARTER_TEAMMATES, type StarterId } from "./starterTeammates.ts";
 import { CloudVignette, CottageVignette, VillageScene, useSceneMode } from "./WarmScene.tsx";
 
 /** The Morning / Evening pill: flips the whole app between its two looks. */
@@ -48,6 +48,7 @@ export interface WelcomeStepProps {
 /** Split welcome: the greeting and one golden button on the left, the village on the right with the Lead peeking. */
 export function WelcomeStep({ windowChrome, onGetStarted, onSignIn }: WelcomeStepProps) {
   const mode = useSceneMode();
+  const agentsRuntime = useAgentsRuntime();
   const greeting = mode === "evening" ? "Good evening." : "Good morning.";
   return (
     <div
@@ -97,7 +98,11 @@ export function WelcomeStep({ windowChrome, onGetStarted, onSignIn }: WelcomeSte
         <VillageScene mode={mode} />
         <MorningEveningToggle className="absolute top-6 right-6" />
         <div className="ob-peek pointer-events-none absolute bottom-[-30px] left-[30%]">
-          <TeammateAvatar role="lead" state="idle" size={240} decorative />
+          {agentsRuntime ? (
+            <agentsRuntime.TeammateAvatar role="lead" state="idle" size={240} decorative />
+          ) : (
+            <CastTile role="lead" size={120} radius={60} decorative />
+          )}
         </div>
       </section>
     </div>
@@ -168,6 +173,7 @@ function ChoiceCard({
 
 export function HomeStep({ choice, onChoose }: { choice: HomeChoice; onChoose: (c: HomeChoice) => void }) {
   const mode = useSceneMode();
+  const agentsRuntime = useAgentsRuntime();
   return (
     <div data-testid="onboarding-step-home" className="flex flex-col items-center text-center">
       <h1 className="text-hero font-semibold tracking-[-0.035em]">
@@ -186,7 +192,11 @@ export function HomeStep({ choice, onChoose }: { choice: HomeChoice; onChoose: (
             <>
               <CottageVignette mode={mode} />
               <div className="absolute top-[56%] left-[51%]">
-                <TeammateAvatar role="lead" state="idle" size={50} decorative />
+                {agentsRuntime ? (
+                  <agentsRuntime.TeammateAvatar role="lead" state="idle" size={50} decorative />
+                ) : (
+                  <CastTile role="lead" size={40} radius={20} decorative />
+                )}
               </div>
             </>
           }
@@ -207,8 +217,17 @@ export function HomeStep({ choice, onChoose }: { choice: HomeChoice; onChoose: (
 
 // ── OB5 · Pick your first teammates ─────────────────────────────────────────────────────────────────────────────
 
-export function TeammatesStep({ picks, onToggle }: { picks: readonly StarterId[]; onToggle: (id: StarterId) => void }) {
+export function TeammatesStep({
+  starters,
+  picks,
+  onToggle,
+}: {
+  starters: readonly AgentsStarterTeammate[];
+  picks: readonly string[];
+  onToggle: (id: string) => void;
+}) {
   const mode = useSceneMode();
+  const agentsRuntime = useAgentsRuntime();
   const count = picks.length;
   const words = ["none", "one", "two", "three", "four"];
   return (
@@ -220,7 +239,7 @@ export function TeammatesStep({ picks, onToggle }: { picks: readonly StarterId[]
         {count > 0 ? `We picked ${words[count] ?? count} to start.` : "Pick one or more to start."} Tap to add or remove, now or any day.
       </p>
       <div className="mt-9 grid w-full gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        {STARTER_TEAMMATES.map((t) => {
+        {starters.map((t) => {
           const on = picks.includes(t.id);
           return (
             <button
@@ -252,7 +271,11 @@ export function TeammatesStep({ picks, onToggle }: { picks: readonly StarterId[]
                 >
                   {on ? <Icon name="check" className="h-4 w-4" /> : null}
                 </span>
-                <TeammateAvatar role={t.role} state={on ? "happy" : "idle"} size={150} decorative className="mb-[-6px]" />
+                {agentsRuntime ? (
+                  <agentsRuntime.TeammateAvatar role={t.role} state={on ? "happy" : "idle"} size={150} decorative className="mb-[-6px]" />
+                ) : (
+                  <CastTile role={t.role} size={72} radius={36} decorative className="mb-4" />
+                )}
                 <span className="relative w-full rounded-[16px] bg-[var(--eh-card-bg)] px-4 py-3 shadow-[var(--eh-shadow-xs)]">
                   <span className="block text-list font-semibold text-[var(--eh-text)]">{t.moment.title}</span>
                   <span className="block text-caption text-[var(--eh-text-muted)]">{t.moment.when}</span>
@@ -299,6 +322,7 @@ export interface AppsStepProps {
 }
 
 export function AppsStep({ states, onConnect, personalLocal, onPersonalLocal, privacyNote }: AppsStepProps) {
+  const agentsRuntime = useAgentsRuntime();
   return (
     <div data-testid="onboarding-step-apps" className="mx-auto flex w-full max-w-[760px] flex-col items-center text-center">
       <h1 className="text-hero font-semibold tracking-[-0.035em]">
@@ -344,7 +368,11 @@ export function AppsStep({ states, onConnect, personalLocal, onPersonalLocal, pr
         })}
         <li data-testid="onboarding-app-personal" className="flex items-center gap-4 bg-[var(--eh-surface-raised)] px-6 py-5">
           <span className="grid h-12 w-12 shrink-0 place-items-center">
-            <TeammateAvatar role="guard" state="idle" size={48} decorative />
+            {agentsRuntime ? (
+              <agentsRuntime.TeammateAvatar role="guard" state="idle" size={48} decorative />
+            ) : (
+              <CastTile role="guard" size={40} radius={20} decorative />
+            )}
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-2">

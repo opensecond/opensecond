@@ -15,7 +15,6 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 
 const PURE_PACKAGES = [
   "api-types",
-  "bot-icons",
   "connect",
   "content-core",
   "client-api",
@@ -26,7 +25,7 @@ const PURE_PACKAGES = [
   "tool-lines",
 ] as const;
 
-const LAYER0_PACKAGES = ["api-types", "bot-icons", "content-core", "design-tokens", "tool-lines"] as const;
+const LAYER0_PACKAGES = ["api-types", "content-core", "design-tokens", "tool-lines"] as const;
 const LAYER1_PACKAGES = ["client-api", "connect", "client-kernel"] as const;
 const LAYER2_PACKAGES = ["client-live", "client-sync"] as const;
 const ADAPTER_PACKAGES = ["client-sync-node"] as const;
@@ -812,6 +811,58 @@ describe("4-layer client package DAG boundaries (ADR 0050)", () => {
     }
     expect(violations).toEqual([]);
   });
+
+  it("keeps apps/desktop Core empty of extracted Bots & Teammates and bot-icons files (Empty Core Agents Phase 4)", () => {
+    const violations: string[] = [];
+    if (existsSync(path.join(REPO_ROOT, "packages", "bot-icons"))) {
+      violations.push("packages/bot-icons must not exist (moved into @opensecond/ext-agents/icons)");
+    }
+
+    const desktopSrc = path.join(REPO_ROOT, "apps", "desktop", "src");
+    const forbiddenDirs = ["features/teammates", "features/chat/multiAgent"] as const;
+    const forbiddenFiles = [
+      "design-system/theme/cast.ts",
+      "design-system/primitives/TeammateAvatar.tsx",
+      "design-system/primitives/AgentMentionChip.tsx",
+      "features/chat/LivingHairBot.tsx",
+      "features/chat/HatchBotDialog.tsx",
+      "features/chat/AgentRosterPopover.tsx",
+      "features/chat/AddTeammateAsk.tsx",
+      "features/chat/DelegationGroupCard.tsx",
+      "features/chat/DelegationChildSlideOver.tsx",
+      "features/chat/sidebar/AgentInfoInspector.tsx",
+      "features/settings/AgentBrainEditor.tsx",
+      "features/settings/w6/W6TeammatesPrivacy.tsx",
+      "features/shell/LiveAgentPill.tsx",
+      "features/onboarding/starterTeammates.ts",
+    ] as const;
+
+    for (const relDir of forbiddenDirs) {
+      if (existsSync(path.join(desktopSrc, relDir))) {
+        violations.push(`apps/desktop/src/${relDir} must not exist (owned by @opensecond/ext-agents/desktop)`);
+      }
+    }
+    for (const relFile of forbiddenFiles) {
+      if (existsSync(path.join(desktopSrc, relFile))) {
+        violations.push(`apps/desktop/src/${relFile} must not exist (owned by @opensecond/ext-agents/desktop)`);
+      }
+    }
+
+    const desktopPkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "apps", "desktop", "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    if ("@opensecond/bot-icons" in (desktopPkg.dependencies ?? {}) || "@opensecond/bot-icons" in (desktopPkg.devDependencies ?? {})) {
+      violations.push("apps/desktop/package.json must not depend on @opensecond/bot-icons");
+    }
+
+    const desktopRoutes = stripComments(readFileSync(path.join(desktopSrc, "app", "routes.ts"), "utf8"));
+    if (/\bkind\s*:\s*["']teammates["']/.test(desktopRoutes)) {
+      violations.push('apps/desktop/src/app/routes.ts must not declare static kind: "teammates"');
+    }
+
+    expect(violations).toEqual([]);
+  });
 });
 
 describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 0051)", () => {
@@ -1092,11 +1143,13 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       "apps/desktop/src/features/quickNote",
       "apps/desktop/src/features/lab",
       "apps/desktop/src/features/memory",
+      "apps/desktop/src/features/teammates",
       "apps/mobile/src/features/focus",
       "apps/mobile/src/features/cloudVm",
       "apps/mobile/src/features/diary",
       "apps/mobile/src/features/browser",
       "packages/api-client",
+      "packages/bot-icons",
     ] as const;
     for (const relDir of deletedFeatureDirs) {
       if (existsSync(path.join(REPO_ROOT, relDir))) {
@@ -1124,6 +1177,7 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       "areas",
       "plans",
       "work",
+      "teammates",
     ] as const;
     for (const kind of forbiddenStaticDesktopRoutes) {
       if (new RegExp(`\\bkind\\s*:\\s*["']${kind}["']`).test(desktopRouteBody)) {
@@ -1581,6 +1635,58 @@ describe("Client Extension Host SDK and Delete-One-Extension boundaries (ADR 005
       if (existsSync(path.join(mobileSrc, relFile))) {
         violations.push(`apps/mobile/src/${relFile} must not exist (owned by @opensecond/ext-tasks/mobile)`);
       }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("keeps apps/desktop Core empty of extracted Bots & Teammates and bot-icons files (Empty Core Agents Phase 4)", () => {
+    const violations: string[] = [];
+    if (existsSync(path.join(REPO_ROOT, "packages", "bot-icons"))) {
+      violations.push("packages/bot-icons must not exist (moved into @opensecond/ext-agents/icons)");
+    }
+
+    const desktopSrc = path.join(REPO_ROOT, "apps", "desktop", "src");
+    const forbiddenDirs = ["features/teammates", "features/chat/multiAgent"] as const;
+    const forbiddenFiles = [
+      "design-system/theme/cast.ts",
+      "design-system/primitives/TeammateAvatar.tsx",
+      "design-system/primitives/AgentMentionChip.tsx",
+      "features/chat/LivingHairBot.tsx",
+      "features/chat/HatchBotDialog.tsx",
+      "features/chat/AgentRosterPopover.tsx",
+      "features/chat/AddTeammateAsk.tsx",
+      "features/chat/DelegationGroupCard.tsx",
+      "features/chat/DelegationChildSlideOver.tsx",
+      "features/chat/sidebar/AgentInfoInspector.tsx",
+      "features/settings/AgentBrainEditor.tsx",
+      "features/settings/w6/W6TeammatesPrivacy.tsx",
+      "features/shell/LiveAgentPill.tsx",
+      "features/onboarding/starterTeammates.ts",
+    ] as const;
+
+    for (const relDir of forbiddenDirs) {
+      if (existsSync(path.join(desktopSrc, relDir))) {
+        violations.push(`apps/desktop/src/${relDir} must not exist (owned by @opensecond/ext-agents/desktop)`);
+      }
+    }
+    for (const relFile of forbiddenFiles) {
+      if (existsSync(path.join(desktopSrc, relFile))) {
+        violations.push(`apps/desktop/src/${relFile} must not exist (owned by @opensecond/ext-agents/desktop)`);
+      }
+    }
+
+    const desktopPkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "apps", "desktop", "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    if ("@opensecond/bot-icons" in (desktopPkg.dependencies ?? {}) || "@opensecond/bot-icons" in (desktopPkg.devDependencies ?? {})) {
+      violations.push("apps/desktop/package.json must not depend on @opensecond/bot-icons");
+    }
+
+    const desktopRoutes = stripComments(readFileSync(path.join(desktopSrc, "app", "routes.ts"), "utf8"));
+    if (/\bkind\s*:\s*["']teammates["']/.test(desktopRoutes)) {
+      violations.push('apps/desktop/src/app/routes.ts must not declare static kind: "teammates"');
     }
 
     expect(violations).toEqual([]);

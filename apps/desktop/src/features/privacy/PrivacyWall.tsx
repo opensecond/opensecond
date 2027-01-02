@@ -1,5 +1,6 @@
-import { Icon, LogoTile, TEAMMATE_CAST, TeammateAvatar } from "@/design-system/index.ts";
+import { CastTile, Icon, LogoTile, TEAMMATE_CAST } from "@/design-system/index.ts";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 
 export interface PrivacyWallApp {
   key: string;
@@ -65,6 +66,7 @@ export function PrivacyWall({
   canLeave: readonly PrivacyWallApp[];
   onChooseApps?: () => void;
 }) {
+  const agentsRuntime = useAgentsRuntime();
   return (
     <div
       data-testid="privacy-wall"
@@ -89,7 +91,11 @@ export function PrivacyWall({
         <BrickWall />
       </div>
       <div className="pointer-events-none absolute top-[-22px] left-1/2 -translate-x-1/2">
-        <TeammateAvatar role="guard" size={108} name="Guard" decorative />
+        {agentsRuntime ? (
+          <agentsRuntime.TeammateAvatar role="guard" size={108} name="Guard" decorative />
+        ) : (
+          <CastTile role="guard" size={56} radius={28} name="Guard" decorative />
+        )}
       </div>
       <div className="px-[22px] py-[18px]">
         <h3 className="mb-2.5 text-body font-semibold text-[var(--eh-text)]">Can leave, if you allow it</h3>

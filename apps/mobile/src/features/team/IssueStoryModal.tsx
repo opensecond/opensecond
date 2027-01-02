@@ -12,7 +12,6 @@ import {
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fitStoryLine, storyTitle } from "@opensecond/content-core/storyText";
-import { LivingHairBot } from "@/features/chat/LivingHairBot";
 import { useTheme } from "@/theme";
 import { GlassPill, Icon, TeammateAvatar, Text } from "@/ui";
 import type { StoryIssueState } from "./rings";
@@ -396,14 +395,11 @@ export function IssueStoryModal({ session, onPrev, onNext, onClose, onAnswer, on
                   hopStyle,
                 ]}
               >
-                <LivingHairBot
+                <TeammateAvatar
                   role={issue.role}
                   name={issue.teammateName}
                   size={stageLayout.heroSize}
-                  orbSize={stageLayout.heroSize}
-                  still
-                  happy={isConfirming || issue.state === "done"}
-                  showAura={false}
+                  state={isConfirming || issue.state === "done" ? "happy" : "idle"}
                 />
               </Animated.View>
             ) : null}

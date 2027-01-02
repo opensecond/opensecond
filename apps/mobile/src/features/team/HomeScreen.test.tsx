@@ -344,7 +344,8 @@ describe("Chats screen before data arrives", () => {
     expect(world.flashListProps?.data).toHaveLength(1);
     expect(world.flashListProps?.ListFooterComponent).toBeDefined();
     const footerHtml = renderToStaticMarkup(world.flashListProps?.ListFooterComponent as ReactElement);
-    expect(footerHtml).toContain('data-testid="home-fold-quiet-bots"');
+    // Quiet bots fold is hidden on Minimal Core installs when `agents` plugin is disabled by default.
+    expect(footerHtml).not.toContain('data-testid="home-fold-quiet-bots"');
     expect(footerHtml).toContain('data-testid="home-fold-finished"');
   });
   it("records passive fts_search spans for cached message searches and skips empty or missing searches", () => {

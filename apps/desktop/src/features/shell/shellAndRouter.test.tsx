@@ -4,6 +4,7 @@ import { App } from "@/app/App.tsx";
 import { parseDeepLink, PHASE_ROUTE_META, routeKey, routeTitle, type DesktopRoute } from "@/app/routes.ts";
 import { WorkspaceShell } from "@/app/WorkspaceShell.tsx";
 import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
 import { BROWSER_PAGE_ROUTE_ID } from "@/plugins/browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "@/plugins/diary/index.ts";
@@ -25,6 +26,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   resetTasksState();
+  resetDesktopKernelForTests();
 });
 
 describe("Desktop router & opensecond:// deep links", () => {
@@ -147,7 +149,8 @@ describe("SpotlightDialog & WorkspaceShell navigation", () => {
     expect(store.getState().activeRoom).toBe(3);
   });
 
-  it("finds the panes that left the sidebar in Spotlight and opens each straight in Settings", () => {
+  it("finds the panes that left the sidebar in Spotlight and opens each straight in Settings", async () => {
+    await enableAgentsPluginForTest();
     const cases: Array<[string, string]> = [
       ["Activity & scheduled", "activity"],
       ["Devices pairing", "devices"],

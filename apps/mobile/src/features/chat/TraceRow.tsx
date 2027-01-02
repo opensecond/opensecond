@@ -6,7 +6,7 @@ import { useMessageTrace } from "@/state/queries";
 import { monoFont, useTheme } from "@/theme";
 import { Icon, Text } from "@/ui";
 import { stepMark } from "./liveSteps";
-import { recapLabel } from "./agentSurfaces";
+import { recapLabel } from "./turnHelpers";
 import { classifyDiffLine, traceLayout, traceSummaryLine } from "./trace";
 
 const maxDiffLines = 60;

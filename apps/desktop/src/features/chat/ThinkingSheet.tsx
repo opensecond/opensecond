@@ -1,10 +1,10 @@
 import { useEffect, useMemo } from "react";
 import type { ThinkingStepState } from "@/api/types.ts";
-import { Icon, cn, useTheme, type TeammateRole } from "@/design-system/index.ts";
+import { CastTile, Icon, TEAMMATE_CAST, cn, useTheme, type TeammateRole } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { MAIN_AGENT_ID } from "@/features/shell/sidebarRooms.ts";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import type { WorkingTurn } from "./agent/workingGroup.ts";
-import { LivingHairBot, hairBotAccent } from "./LivingHairBot.tsx";
 
 export interface ThinkingSheetProps {
   open: boolean;
@@ -22,9 +22,20 @@ interface SheetStepRow {
 const roleOf = (agent: WorkingTurn["agent"]): TeammateRole =>
   castRoleFor(agent.id === MAIN_AGENT_ID ? { id: agent.id, name: agent.name, principal: "owner" } : agent);
 
+function roleAccent(role: TeammateRole) {
+  const member = TEAMMATE_CAST[role];
+  return {
+    dot: member.deep,
+    badgeBg: `color-mix(in srgb, ${member.disc} 18%, var(--eh-surface-raised))`,
+    badgeLine: `color-mix(in srgb, ${member.deep} 34%, transparent)`,
+  };
+}
+
 /** Calm Liquid Glass Thinking sheet rendering ONLY server-sanitized `thinkingSteps`. */
 export function ThinkingSheet({ open, onClose, turns }: ThinkingSheetProps) {
   const { reducedMotion } = useTheme();
+  const agentsRuntime = useAgentsRuntime();
+  const LivingHairBot = agentsRuntime?.LivingHairBot;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -101,14 +112,18 @@ export function ThinkingSheet({ open, onClose, turns }: ThinkingSheetProps) {
         <div className="mb-5 flex items-center gap-3">
           <div className="flex shrink-0 items-center gap-1.5">
             {cast.map((member) => {
-              const accent = hairBotAccent(member.role);
+              const accent = roleAccent(member.role);
               return (
                 <span
                   key={member.key}
                   style={{ backgroundColor: accent.badgeBg, borderColor: accent.badgeLine }}
                   className="grid h-8 w-8 place-items-center rounded-xl border"
                 >
-                  <LivingHairBot role={member.role} name={member.name} size={28} orbSize={28} showAura={false} still />
+                  {LivingHairBot ? (
+                    <LivingHairBot role={member.role} name={member.name} size={28} orbSize={28} showAura={false} still />
+                  ) : (
+                    <CastTile role={member.role} name={member.name} size={26} radius={8} />
+                  )}
                 </span>
               );
             })}
@@ -126,7 +141,7 @@ export function ThinkingSheet({ open, onClose, turns }: ThinkingSheetProps) {
         </div>
         <div data-testid="thinking-sheet-steps" className="flex flex-col gap-4 overflow-y-auto pb-1.5">
           {rows.map((row) => {
-            const accent = hairBotAccent(row.role);
+            const accent = roleAccent(row.role);
             const isDone = row.state === "done";
             const isDoing = row.state === "doing";
             return (

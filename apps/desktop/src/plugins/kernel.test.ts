@@ -21,6 +21,7 @@ import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { createDesktopHostUi, registerDesktopToastSink, type DesktopToastInput } from "./hostUi.ts";
+import { AGENTS_PLUGIN_ID, TEAMMATES_PAGE_ROUTE_ID } from "./agents/agentsRouteIds.ts";
 import { BROWSER_PAGE_ROUTE_ID, BROWSER_PLUGIN_ID } from "./browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "./calendar/index.ts";
 import { CLOUD_VM_PLUGIN_ID } from "./cloudVm/index.ts";
@@ -290,7 +291,7 @@ describe("desktop client kernel lifecycle", () => {
     store.getState().dispose();
   });
 
-  it("registers host SDK tokens, all 18 default built-in extensions, work_strip contribution, and event error accounting", async () => {
+  it("registers host SDK tokens, all 19 default built-in extensions, work_strip contribution, and event error accounting", async () => {
     const perf = createClientPerfBuffer({ capacity: 16 });
     const kernel = createDesktopKernel({ services: { perf } });
 
@@ -300,6 +301,7 @@ describe("desktop client kernel lifecycle", () => {
     expect(kernel.hasService(HOST_UI_TOKEN)).toBe(true);
 
     expect(kernel.listPlugins().map((entry) => entry.manifest.id)).toEqual([
+      "agents",
       "focus",
       "health",
       "briefings",
@@ -319,6 +321,8 @@ describe("desktop client kernel lifecycle", () => {
       "tasks",
       "theme",
     ]);
+    // Minimal Core default: `agents` stays disabled until enabled by the server or user.
+    expect(kernel.isPluginEnabled(AGENTS_PLUGIN_ID)).toBe(false);
 
     expect(kernel.resolveSlots("right_rail").map((s) => `${s.pluginId}:${s.declaration.slotId}:${s.declaration.priority}`)).toEqual([
       "focus:focus-stack-rail:80",
@@ -569,6 +573,7 @@ describe("desktop client kernel lifecycle", () => {
     // Eager focus activates immediately; all other built-in extensions remain lazy until triggered.
     expect(kernel.isPluginActivated("focus")).toBe(true);
     for (const lazyId of [
+      "agents",
       "health",
       "briefings",
       "memory",
@@ -667,6 +672,7 @@ describe("desktop client kernel lifecycle", () => {
   });
 
   it.each([
+    "agents",
     "focus",
     "health",
     "briefings",
@@ -688,6 +694,7 @@ describe("desktop client kernel lifecycle", () => {
   ] as const)("satisfies the delete-one-extension invariant when %s is unregistered individually", async (extensionId) => {
     const kernel = createDesktopKernel();
     const allIds = [
+      "agents",
       "focus",
       "health",
       "briefings",
@@ -719,11 +726,16 @@ describe("desktop client kernel lifecycle", () => {
       "composer_action",
     ];
 
+    if (!kernel.isPluginEnabled(extensionId)) {
+      kernel.enablePlugin(extensionId);
+    }
     if (!kernel.isPluginActivated(extensionId)) {
       expect(await kernel.activatePlugin(extensionId)).toBe(true);
     }
     const probeTopic = extensionId === "onboarding" ? "onboarding_changed" : "probe";
-    if (extensionId === "calendar") {
+    if (extensionId === "agents") {
+      expect(kernel.resolveRoute(TEAMMATES_PAGE_ROUTE_ID)).toBeDefined();
+    } else if (extensionId === "calendar") {
       expect(kernel.resolveRoute(CALENDAR_PAGE_ROUTE_ID)).toBeDefined();
     } else if (extensionId === "lab") {
       expect(kernel.resolveRoute(LAB_PAGE_ROUTE_ID)).toBeDefined();
@@ -752,6 +764,9 @@ describe("desktop client kernel lifecycle", () => {
     }
     expect(kernel.resolveContributions("work_strip.room_focus").filter((c) => c.pluginId === extensionId)).toEqual([]);
     expect(kernel.emitEvent({ topic: probeTopic, pluginId: extensionId })).toBe(0);
+    if (extensionId === "agents") {
+      expect(kernel.resolveRoute(TEAMMATES_PAGE_ROUTE_ID)).toBeUndefined();
+    }
     if (extensionId === "browser") {
       expect(kernel.resolveRoute(BROWSER_PAGE_ROUTE_ID)).toBeUndefined();
     }

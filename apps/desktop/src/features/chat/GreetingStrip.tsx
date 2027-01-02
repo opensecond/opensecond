@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from "react";
-import { GREETING_INK, GREETING_WASH, TeammateAvatar, useTheme, type SceneMode } from "@/design-system/index.ts";
+import { CastTile, GREETING_INK, GREETING_WASH, useTheme, type SceneMode } from "@/design-system/index.ts";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { useRoomSidebarOpenTab } from "@/features/chat/sidebar/roomSidebarStore.ts";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { useShellCounts } from "@/features/shell/useShellCounts.ts";
@@ -34,6 +35,7 @@ export function GreetingStrip({ roomId }: { roomId: number }) {
   const ownerName = useWorkspace((s) => s.ownerName);
   const previewEvening = useWorkspace((s) => s.previewEvening);
   const { scheme } = useTheme();
+  const agentsRuntime = useAgentsRuntime();
   const { needsCount } = useShellCounts();
   const now = useNow();
   const sidebarTab = useRoomSidebarOpenTab(roomId);
@@ -66,7 +68,17 @@ export function GreetingStrip({ roomId }: { roomId: number }) {
             className="pointer-events-none absolute top-0 right-0 h-24 w-[600px] [mask-image:linear-gradient(90deg,transparent,black_46%)]"
           />
         </Suspense>
-        <TeammateAvatar role="lead" state="happy" size={111} decorative className="pointer-events-none absolute top-[-12px] left-[3.5px]" />
+        {agentsRuntime ? (
+          <agentsRuntime.TeammateAvatar
+            role="lead"
+            state="happy"
+            size={111}
+            decorative
+            className="pointer-events-none absolute top-[-12px] left-[3.5px]"
+          />
+        ) : (
+          <CastTile role="lead" size={56} radius={28} decorative className="pointer-events-none absolute top-[20px] left-[32px]" />
+        )}
         <span className="absolute top-[18px] left-[122px] text-greeting font-semibold tracking-[-0.03em]">
           {hello}
           {name ? `, ${name}.` : "."} <span className="eh-serif-accent text-[1.12em] tracking-[-0.02em]">Most of it is handled.</span>

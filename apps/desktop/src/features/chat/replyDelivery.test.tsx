@@ -1,12 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/design-system/index.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { createLiveStore } from "@/state/liveStore.ts";
 import { TurnOutcomeRow, WorkingGroupRow } from "./WorkingGroupRow.tsx";
+
+beforeEach(async () => {
+  await enableAgentsPluginForTest();
+});
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  resetDesktopKernelForTests();
 });
 
 const maya = { id: "maya", name: "Maya" };

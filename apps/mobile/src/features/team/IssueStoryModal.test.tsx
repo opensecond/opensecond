@@ -78,22 +78,6 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 48, bottom: 34, left: 0, right: 0 }),
 }));
 
-vi.mock("@/features/chat/LivingHairBot", () => ({
-  LivingHairBot: ({
-    role,
-    happy,
-    still,
-    size,
-    orbSize,
-  }: {
-    role: string;
-    happy: boolean;
-    still?: boolean;
-    size?: number;
-    orbSize?: number;
-  }) => <i data-bot={role} data-happy={String(happy)} data-still={String(Boolean(still))} data-size={size} data-orb-size={orbSize} />,
-}));
-
 vi.mock("@/theme", () => ({
   useTheme: () => ({
     scheme: env.scheme,
@@ -120,7 +104,9 @@ vi.mock("@/theme", () => ({
 vi.mock("@/ui", () => ({
   GlassPill: ({ children }: Props) => <div>{children}</div>,
   Icon: ({ name }: { name: string }) => <i data-icon={name} />,
-  TeammateAvatar: ({ role }: { role: string }) => <b data-avatar={role} />,
+  TeammateAvatar: ({ role, size, state }: { role: string; size?: number; state?: string }) => (
+    <b data-avatar={role} data-size={size} data-state={state} />
+  ),
   Text: ({
     children,
     testID,
@@ -205,8 +191,7 @@ describe("IssueStoryModal touch safety", () => {
     expect(html).toContain('data-testid="story-option-0"');
     expect(html).toContain('data-testid="story-option-1"');
     expect(html).toContain("#17242F");
-    expect(html).toContain('data-still="true"');
-    expect(html).toContain('data-size="204" data-orb-size="204"');
+    expect(html).toContain('data-size="204"');
     expect(html).toContain('data-testid="story-title" data-lines="2" data-max-scale="1.35"');
     expect(html).toContain('data-testid="story-body" data-lines="3" data-max-scale="1.6"');
     // Short uncut question hides the quiet "Open the chat" link.
@@ -342,8 +327,7 @@ describe("IssueStoryModal touch safety", () => {
         onAutoAdvance={() => undefined}
       />,
     );
-    expect(doneHtml).toContain('data-happy="true"');
-    expect(doneHtml).toContain('data-still="true"');
+    expect(doneHtml).toContain('data-state="happy"');
     expect(doneHtml).toContain("T-44, done");
     expect(doneHtml).toContain("Kraftfahrzeughaftpflichtversicherung");
   });

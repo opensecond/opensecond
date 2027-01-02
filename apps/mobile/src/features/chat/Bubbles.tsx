@@ -15,7 +15,6 @@ import type {
   ChatMsg,
   ChatQuote,
   DecisionCardBlock,
-  DelegationGroupBlock,
   IncidentReportBlock,
   MessageBlock,
   MessageRef,
@@ -24,7 +23,6 @@ import type {
   TraceSummary,
 } from "@/api";
 import type { LocalOpsReportEntry } from "@/sync/outbox";
-import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { ServerImage } from "@/features/files/ServerImage";
 import { CHAT_THUMB_WIDTH_SINGLE } from "@/features/files/serverImageLoader";
 import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary";
@@ -38,15 +36,14 @@ import {
 } from "@/plugins/contributions";
 import { resolveMobileKernelMessageBlockRenderer } from "@/plugins/kernel";
 import { useTheme, type CastRole } from "@/theme";
-import { Face, Icon, Markdown, TeammateAvatar, Text, type MentionMeta } from "@/ui";
+import { Face, Icon, Markdown, TeammateAvatar, Text, avatarTileBg, type MentionMeta } from "@/ui";
 import { buildMarkdownCacheKey, getCachedBlocks, type Block } from "@/ui/markdownParse";
 import { AnchorThreadLine } from "./AnchorThreadLine";
 import { Attachments } from "./Attachments";
-import { userBubbleSurface } from "./agentSurfaces";
 import { chatInk } from "./chatCard";
 import { assistantSurfaceStyle, bubbleRadii, warmAssistantSurface, warmUserBubble } from "./chatSurface";
-import { DelegationGroupCard } from "./DelegationGroupCard";
 import { IncidentReportCard } from "./IncidentReportCard";
+import { userBubbleSurface } from "./turnHelpers";
 import { InlineDecisionCard } from "./InlineDecisionCard";
 import { OpsReportReceiptPill } from "./OpsReportReceiptPill";
 import { getIncidentReportBlock, getOpsReportReceiptBlock } from "./opsBlocks";
@@ -776,17 +773,6 @@ export const AssistantBubble = memo(function AssistantBubble({
               } catch {
                 return null;
               }
-            }
-            if (block.kind === "delegation_group") {
-              return (
-                <DelegationGroupCard
-                  key={`${block.kind}-${idx}`}
-                  block={block.payload as DelegationGroupBlock}
-                  agents={agents}
-                  onOpenThread={onOpenThread}
-                  onCancelGroup={onCancelDelegation}
-                />
-              );
             }
             const blockKind: string = block.kind;
             if (blockKind === "action_prompt") {

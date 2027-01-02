@@ -1,18 +1,25 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenSecondApiClient } from "@/api/client.ts";
 import type { AgentRow, ChatMsg, MessageBlock } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
 import { WorkspaceHeader } from "@/features/shell/WorkspaceHeader.tsx";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { Composer } from "./Composer.tsx";
 import { MessageBlocks } from "./MessageBlocks.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 
+beforeEach(async () => {
+  await enableAgentsPluginForTest();
+});
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetDesktopKernelForTests();
 });
 
 function createTestStore(overrides?: { agents?: AgentRow[]; machines?: Record<string, string | null>; client?: OpenSecondApiClient }) {
@@ -110,6 +117,7 @@ describe("Phase 3B desktop mentions, hatching, move-device, and inline blocks", 
     } as unknown as OpenSecondApiClient;
 
     const store = createTestStore({ client: mockClient });
+    await enableAgentsPluginForTest(store);
     const navSpy = vi.spyOn(store.getState(), "navigate");
     renderWithStore(store, <Composer roomId={2} roomName="Desktop Shell" isWorking={false} voiceSupported={false} />);
 
@@ -127,10 +135,14 @@ describe("Phase 3B desktop mentions, hatching, move-device, and inline blocks", 
     fireEvent.click(screen.getByTestId("hatch-bot-submit"));
 
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("agents/hatch", {
-        prompt: chips[0]!.textContent,
-        roomId: 2,
-      }),
+      expect(post).toHaveBeenCalledWith(
+        "agents/hatch",
+        expect.objectContaining({
+          prompt: chips[0]!.textContent,
+          roomId: 2,
+        }),
+        expect.anything(),
+      ),
     );
 
     const result = await screen.findByTestId("hatch-bot");

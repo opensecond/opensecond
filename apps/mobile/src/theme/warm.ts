@@ -1,4 +1,3 @@
-import { BOT_CAST, BOT_CAST_ROLES, type BotCastRole } from "@opensecond/bot-icons";
 import { DARK_COLORS, LIGHT_COLORS } from "@opensecond/design-tokens/colors";
 import type { Appearance } from "@/api";
 import type { QuietTones } from "./quiet";
@@ -39,26 +38,22 @@ export const SUN = LIGHT_COLORS.sun;
 export const SUN_PRESSED = LIGHT_COLORS.sunHover;
 export const SUN_INK = LIGHT_COLORS.sunInk;
 
-/** The five members of the cast, matching the official OpenSecond character set and palette. */
-export type CastRole = BotCastRole;
-export const CAST_ROLES: readonly CastRole[] = BOT_CAST_ROLES;
+/** Five neutral accent roles kept in Core theme tokens so UI chrome stays independent of bot-icon packages. */
+export type CastRole = "lead" | "coder" | "scout" | "everyday" | "guard";
+export const CAST_ROLES: readonly CastRole[] = ["lead", "coder", "scout", "everyday", "guard"];
+
+const CORE_CAST_DISC: Readonly<Record<CastRole, string>> = {
+  lead: "#FFB84D",
+  coder: "#7CC4F8",
+  scout: "#B9A7F8",
+  everyday: "#FF8D7A",
+  guard: "#7FD9AE",
+};
 
 /** The cast's official colours: gold, sky blue, violet, coral and emerald, kept consistent in both lights. */
 export const CAST_COLORS: Readonly<Record<"light" | "dark", Readonly<Record<CastRole, string>>>> = {
-  light: {
-    lead: BOT_CAST.lead.disc,
-    coder: BOT_CAST.coder.disc,
-    scout: BOT_CAST.scout.disc,
-    everyday: BOT_CAST.everyday.disc,
-    guard: BOT_CAST.guard.disc,
-  },
-  dark: {
-    lead: BOT_CAST.lead.disc,
-    coder: BOT_CAST.coder.disc,
-    scout: BOT_CAST.scout.disc,
-    everyday: BOT_CAST.everyday.disc,
-    guard: BOT_CAST.guard.disc,
-  },
+  light: CORE_CAST_DISC,
+  dark: CORE_CAST_DISC,
 };
 
 /** Morning: white cards on warm paper (#F8F6F2), warm ink, hairlines of the ink at a tenth (the mobile frames' wash). */

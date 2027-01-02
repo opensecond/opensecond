@@ -30,8 +30,6 @@ export type DesktopRoute =
   | { kind: "approval"; approvalId: number; agentId?: string }
   | { kind: "people" }
   | { kind: "person"; personId: string }
-  /** Every teammate, what each one knows and may do, and adding one (W4.2). */
-  | { kind: "teammates" }
   /** Apps › one app's setup: what it may do and its sign-in (W7.2); `ai`, `gmail`, `chrome` and `whatsapp` have their own flows (W8). */
   | { kind: "appConnect"; app: string }
   /** Apps › Accounts: an app used from several accounts, and AI plan usage (W7.3). */
@@ -84,7 +82,6 @@ export const PHASE_ROUTE_META: Record<RouteKind, RouteMeta> = {
   },
   people: { kind: "people", label: "People", phase: 4, summary: "Searchable directory of people, 'now' cards, linked chats, and facts." },
   person: { kind: "person", label: "People", phase: 4, summary: "Shared context, recent rooms, and remembered facts." },
-  teammates: { kind: "teammates", label: "Teammates", phase: 4, summary: "Who works with you, what each one knows, and what it may do." },
   appConnect: { kind: "appConnect", label: "Connect", phase: 4, summary: "What an app may do, and signing in to it." },
   appAccounts: { kind: "appAccounts", label: "Accounts", phase: 4, summary: "Apps used from several accounts, and AI plan usage." },
   space: { kind: "space", label: "Spaces", phase: 4, summary: "A Space's accounts, what belongs to it, and its privacy wall." },
@@ -373,9 +370,6 @@ export function parseDeepLink(rawUrl: string): ParsedDeepLink | null {
       return { route: { kind: "room", roomId: 1 } };
     case "people":
       return { route: { kind: "people" } };
-    case "teammates":
-    case "agents":
-      return { route: { kind: "teammates" } };
     case "connect-app": {
       const app = normalizeDeepLinkPluginId(segments[0]);
       return app ? { route: { kind: "appConnect", app } } : { route: { kind: "connections" } };

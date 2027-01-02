@@ -145,13 +145,17 @@ import { ConnectionPill, useConnectionStatus } from "@/features/connection/Conne
 import { isUnreachable } from "@/features/connection/connectionStatus";
 import { EmberLiteView, LiteRepliesTray } from "@/features/lite/EmberLiteView";
 import { openTask as navigateOpenTask, resolveThreadRoom } from "@/navigation/openTask";
-import { AgentConfigSheet } from "@/features/agents/AgentConfigSheet";
+import {
+  LazyAgentsConfigSheet,
+  LazyAgentsHatchBotSheet,
+  handleOf,
+  mentionCandidates,
+  type MentionCandidate,
+} from "@/plugins/agents/mentionsBridge";
 import { HandoffBanner, PausedBanner } from "./Banners";
-import { roomApprovalAsk } from "./agentSurfaces";
 import { AddExternalSheet, RosterSheet, confirmDeleteChannel } from "./ChannelSheets";
 import { agentsHere, assistantName, canDeleteChannel, isBounded, keepsRosters, rosterName, rosterOf } from "./channels";
-import { liveAgentLabel, workingRosterIds } from "./liveAgents";
-import { handleOf, mentionCandidates, type MentionCandidate } from "./mentions";
+import { liveAgentLabel, roomApprovalAsk, workingRosterIds } from "./turnHelpers";
 import {
   chatFace,
   chatHeaderLeftState,
@@ -164,7 +168,6 @@ import { ChatTitle } from "./ChatTitle";
 import { ChatTopBar } from "./ChatTopBar";
 import { ColdOpenPreview } from "./ColdOpenPreview";
 import { Composer } from "./Composer";
-import { HatchBotSheet } from "./HatchBotSheet";
 import { MoveDeviceSheet, type MoveDeviceOption } from "./MoveDeviceSheet";
 import {
   deriveNewThreadTitle,
@@ -451,6 +454,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   useRoomLive(room, { delivery: isDirectDm ? LIVE_DELIVERY_STREAMING : LIVE_DELIVERY_BUFFERED });
   const browserEnabled = usePluginEnabled("browser");
   const cloudVmEnabled = usePluginEnabled("cloud-vm");
+  const agentsEnabled = usePluginEnabled("agents");
   const device = useBrowserDevice(browserEnabled);
   const handoff = browserEnabled ? handoffLine(data?.browser, device) : null;
   const threadBrief = useMemo(() => {
@@ -974,7 +978,8 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
   const onMenu = useCallback(
     (id: ChatMenuItem["id"]) => {
       if (id === "group_info") navigation.navigate("GroupInfo", { room, name });
-      else if (id === "agent_info" && dmAgent) navigation.navigate("AgentInfo", { id: dmAgent.id, name: visible(dmAgent.name), room });
+      else if (id === "agent_info" && agentsEnabled && dmAgent)
+        navigation.navigate("AgentInfo", { id: dmAgent.id, name: visible(dmAgent.name), room });
       else if (id === "plan" || id === "details") openThreadInfo();
       else if (id === "spin_thread") {
         setSpinOutTitle("");
@@ -991,6 +996,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
       else if (id === "delete") requestDeleteChannel();
     },
     [
+      agentsEnabled,
       name,
       room,
       dmAgent,
@@ -1936,11 +1942,11 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
                 agent={agent}
                 face={face}
                 working={working}
-                hint={!isDirectDm ? "Opens group info" : dmAgent ? "Opens agent info" : undefined}
+                hint={!isDirectDm ? "Opens group info" : agentsEnabled && dmAgent ? "Opens agent info" : undefined}
                 onPress={
                   !emberLiteActive && !isDirectDm
                     ? () => navigation.navigate("GroupInfo", { room, name })
-                    : !emberLiteActive && dmAgent
+                    : !emberLiteActive && agentsEnabled && dmAgent
                       ? () => navigation.navigate("AgentInfo", { id: dmAgent.id, name: visible(dmAgent.name), room })
                       : openSettings
                 }
@@ -2112,11 +2118,11 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             disabled={hideComposer || (emberLiteActive && liteSending)}
             hidden={hideComposer}
             onQuickNote={diaryEnabled ? () => navigation.navigate("QuickNote") : undefined}
-            mentionables={emberLiteActive ? undefined : mentionables}
-            onMentionQueryChange={emberLiteActive || isDirectDm ? undefined : setMentionQuery}
-            onMentionOutside={addToRoster}
+            mentionables={emberLiteActive || !agentsEnabled ? undefined : mentionables}
+            onMentionQueryChange={emberLiteActive || !agentsEnabled || isDirectDm ? undefined : setMentionQuery}
+            onMentionOutside={agentsEnabled ? addToRoster : undefined}
             onInviteOutside={bounded ? () => setInvitingOutside(true) : undefined}
-            onNewBot={emberLiteActive ? undefined : () => setHatchBotOpen(true)}
+            onNewBot={emberLiteActive || !agentsEnabled ? undefined : () => setHatchBotOpen(true)}
             onScheduleSend={isNewThread || emberLiteActive ? undefined : handleScheduleSend}
             onSendWithMode={isNewThread || emberLiteActive ? undefined : handleSendWithMode}
             scheduledMessages={scheduledMessages}
@@ -2157,14 +2163,19 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
               : undefined
           }
         />
-        <AgentConfigSheet
-          visible={configAgent !== null}
-          agentId={configAgent?.id ?? "main"}
-          agentName={configAgent?.name ?? ownerName}
-          room={room}
-          onClose={() => setConfigAgent(null)}
-          onOpenDetails={(a) => navigation.navigate("AgentDetail", { id: a.id, name: a.name })}
-        />
+        {agentsEnabled && configAgent !== null ? (
+          <Suspense fallback={null}>
+            <LazyAgentsConfigSheet
+              visible
+              agentId={configAgent.id}
+              agentName={configAgent.name}
+              room={room}
+              onClose={() => setConfigAgent(null)}
+              onOpenDetails={(a) => navigation.navigate("AgentDetail", { id: a.id, name: a.name })}
+              navigation={navigation}
+            />
+          </Suspense>
+        ) : null}
         <AddExternalSheet
           visible={invitingOutside}
           onClose={() => setInvitingOutside(false)}
@@ -2188,19 +2199,24 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
           onOpenPool={(poolId) => navigation.navigate("PoolEditor", { id: poolId })}
           onOpenFailoverHistory={(params) => navigation.navigate("FailoverHistory", params)}
         />
-        <HatchBotSheet
-          visible={hatchBotOpen}
-          onClose={() => setHatchBotOpen(false)}
-          spaceId={newThreadSpaceId ?? current?.space ?? undefined}
-          roomId={isNewThread ? undefined : room}
-          onConnect={() => navigation.navigate("Apps")}
-          onOpenChat={(bot) => {
-            if (bot.dmRoomId != null && bot.dmRoomId > 0) {
-              navigation.navigate("Chat", { room: bot.dmRoomId });
-            }
-          }}
-          onLater={() => setHatchBotOpen(false)}
-        />
+        {agentsEnabled && hatchBotOpen ? (
+          <Suspense fallback={null}>
+            <LazyAgentsHatchBotSheet
+              visible={hatchBotOpen}
+              onClose={() => setHatchBotOpen(false)}
+              spaceId={newThreadSpaceId ?? current?.space ?? undefined}
+              roomId={isNewThread ? undefined : room}
+              onConnect={() => navigation.navigate("Apps")}
+              onOpenChat={(bot) => {
+                if (bot.dmRoomId != null && bot.dmRoomId > 0) {
+                  navigation.navigate("Chat", { room: bot.dmRoomId });
+                }
+              }}
+              onLater={() => setHatchBotOpen(false)}
+              navigation={navigation}
+            />
+          </Suspense>
+        ) : null}
         <MoveDeviceSheet
           visible={moveDeviceOpen}
           onClose={() => setMoveDeviceOpen(false)}
@@ -2433,7 +2449,7 @@ export function ChatScreen({ route, navigation }: RootScreenProps<"Chat">) {
             title={`@${selectedMention.name}`}
             onClose={() => setSelectedMention(null)}
             left={
-              selectedMention.role !== "human" && selectedMention.id
+              agentsEnabled && selectedMention.role !== "human" && selectedMention.id
                 ? {
                     label: "View info",
                     onPress: () => {
