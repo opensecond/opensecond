@@ -47,10 +47,6 @@ import type { RootScreenProps, RootStackParamList } from "./types";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-function FocusRouteScreen({ navigation, route }: RootScreenProps<"Focus">) {
-  return <PluginRouteScreen routeId="Focus" fallbackTitle="Focus is unavailable" navigation={navigation} route={route} />;
-}
-
 function BrowserRouteScreen({ navigation, route }: RootScreenProps<"Browser">) {
   return (
     <PluginRouteScreen
@@ -416,7 +412,6 @@ export function RootStack() {
             component={EditProviderScreen}
             options={({ route }) => ({ title: `Edit ${route.params.label ?? route.params.id}`, presentation: "modal" })}
           />
-          <Stack.Screen name="Focus" component={FocusRouteScreen} options={{ title: "Focus" }} />
           <Stack.Screen
             name="ExtensionRoute"
             component={ExtensionRouteScreen}

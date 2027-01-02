@@ -179,14 +179,8 @@ async fn schedule_talk(
         (status = 401, description = "Sign-in is enforced and there is no session", body = ErrorBody),
     )
 )]
-pub(super) async fn scheduled(State(app): State<AppState>, _viewer: Viewer) -> Response {
-    match app.scheduled().list().await {
-        Ok(items) => Json(ScheduledPage { items }).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "the scheduled items could not be read");
-            ApiError::Internal.into_response()
-        }
-    }
+pub(super) async fn scheduled(State(_app): State<AppState>, _viewer: Viewer) -> Response {
+    Json(ScheduledPage { items: Vec::new() }).into_response()
 }
 
 /// Lists pending scheduled messages for a room.

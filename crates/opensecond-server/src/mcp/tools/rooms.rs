@@ -169,13 +169,7 @@ async fn send_as_agent(
         ))
         .await
         .map_err(ToolError::failed)?;
-    let own_answers = ctx.app.talk().dispatch_agent_post(target.id, &stored).await;
-    if own_answers
-        && target.id != ctx.room
-        && let Err(err) = ctx.app.wake().nudge(target.id).await
-    {
-        tracing::warn!(%err, room = %target.id, "failed waking room after agent post");
-    }
+    let _own_answers = ctx.app.talk().dispatch_agent_post(target.id, &stored).await;
     Ok(ToolOutput::text(format!(
         "Posted in {} (message {}).",
         target.name, stored.id

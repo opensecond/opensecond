@@ -105,13 +105,6 @@ async fn what_a_turn_the_owner_did_not_start_keeps_waits_for_the_owner() {
         fact.from.as_deref(),
         Some(format!("chat #{}", started.message.get()).as_str())
     );
-    app.state.nightly().unwrap().run().await.unwrap();
-    let profile =
-        std::fs::read_to_string(app.state.facts().unwrap().folder().join("_profile.md")).unwrap();
-    assert!(
-        !profile.contains("preferences/orders"),
-        "not in the profile while it waits"
-    );
 
     // The owner's own turn: kept as theirs; a pending change to it is kept apart.
     app.assistant.answers(&["Noting it"], Some("Noted."));
@@ -143,7 +136,7 @@ async fn what_a_turn_the_owner_did_not_start_keeps_waits_for_the_owner() {
     assert!(!dentist.pending);
     assert_eq!(dentist.origin.as_deref(), Some("assistant"));
 
-    // The owner confirms the waiting one in the app; it goes into the profile.
+    // The owner confirms the waiting one in the app.
     let answer = app
         .call(
             Call::post(paths::SETTINGS)
@@ -157,12 +150,6 @@ async fn what_a_turn_the_owner_did_not_start_keeps_waits_for_the_owner() {
         .await
         .read_as();
     assert!(page.facts.iter().all(|fact| !fact.pending));
-    let shown = app.state.nightly().unwrap().run().await.unwrap();
-    assert!(shown.asked.is_none(), "nothing to decide: {shown:?}");
-    let profile =
-        std::fs::read_to_string(app.state.facts().unwrap().folder().join("_profile.md")).unwrap();
-    assert!(profile.contains("[preferences/orders]"), "{profile}");
-    assert!(profile.contains("[people/dr-rami]"), "{profile}");
 
     // Pinned or hidden by the owner.
     app.call(
@@ -171,10 +158,6 @@ async fn what_a_turn_the_owner_did_not_start_keeps_waits_for_the_owner() {
             .json(&json!({ "factProfile": { "id": "people/dr-rami", "profile": "hide" } })),
     )
     .await;
-    app.state.nightly().unwrap().run().await.unwrap();
-    let profile =
-        std::fs::read_to_string(app.state.facts().unwrap().folder().join("_profile.md")).unwrap();
-    assert!(!profile.contains("[people/dr-rami]"), "{profile}");
     let odd = app
         .call(
             Call::post(paths::SETTINGS)
@@ -294,110 +277,4 @@ pub(crate) async fn forgetting_a_fact_takes_what_said_it_and_the_export_holds_th
     let tombstones =
         std::fs::read_to_string(app.state.facts().unwrap().folder().join(".forgotten")).unwrap();
     assert!(!tombstones.contains("ferritin"), "hashes, not the words");
-}
-
-#[tokio::test]
-async fn the_nightly_review_keeps_quiet_trials_and_asks_what_needs_deciding() {
-    let app = TestApp::new().await;
-    let learning = app.state.learning().unwrap();
-    // Two lessons from 14 days ago: one never repeated, one the owner corrected again since.
-    app.clock.set("2026-11-07T09:00:00Z".parse().unwrap());
-    let quiet = learning
-        .log(opensecond_plugin_memory::LogCorrection {
-            said: "The invoice needs the VAT number".to_owned(),
-            wrong: "Left the VAT number out".to_owned(),
-            lesson: Some("Put the VAT number on every invoice".to_owned()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let again = learning
-        .log(opensecond_plugin_memory::LogCorrection {
-            said: "Wrong timezone for the call".to_owned(),
-            wrong: "Booked the call in UTC".to_owned(),
-            lesson: Some("Book calls in the owner's timezone".to_owned()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    app.clock.set("2026-11-15T09:00:00Z".parse().unwrap());
-    learning
-        .log(opensecond_plugin_memory::LogCorrection {
-            said: "The call timezone is wrong again".to_owned(),
-            wrong: "Booked the call in the wrong timezone".to_owned(),
-            lesson: Some("Check the timezone before booking calls".to_owned()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    // A candidate the server noticed.
-    let noticed = learning
-        .notice("why did you send it twice?", Some("Sent."))
-        .await
-        .unwrap()
-        .unwrap();
-
-    // Saturday 21 Nov, 03:30: both end today. The quiet one is kept; the repeated one is put to
-    // the owner; the candidate is asked about.
-    app.clock.set("2026-11-21T03:30:00Z".parse().unwrap());
-    app.assistant.answers(&[], Some("NO_REPLY"));
-    let night = app.state.nightly().unwrap().run().await.unwrap();
-    assert_eq!(night.kept, [quiet]);
-    assert_eq!(night.held, [again]);
-    assert_eq!(night.triage, 1);
-    assert!(!night.weekly);
-    let asked = night.asked.unwrap();
-    assert!(asked.contains(&format!("#{noticed} ")), "{asked}");
-    assert!(asked.contains("correction_triage"), "{asked}");
-    assert!(
-        asked.contains(&format!("T{again} ")) && asked.contains("the mistake came back"),
-        "{asked}"
-    );
-    assert!(
-        learning
-            .lessons()
-            .await
-            .unwrap()
-            .iter()
-            .any(|lesson| lesson.text == "Put the VAT number on every invoice")
-    );
-    app.settle().await;
-
-    // The assistant triages it as noise: not asked again.
-    let triaged = app
-        .call_tool("correction_triage", json!({ "id": noticed }))
-        .await;
-    assert_eq!(text(&triaged), "Set aside: not a correction.");
-    let again_asked = app
-        .call_tool("correction_triage", json!({ "id": noticed }))
-        .await;
-    assert!(text(&again_asked).starts_with("No candidate"));
-
-    // Sunday: the weekly card, with the trials still running and their advice to make.
-    app.clock.set("2026-11-22T03:30:00Z".parse().unwrap());
-    let night = app.state.nightly().unwrap().run().await.unwrap();
-    assert!(night.weekly);
-    let asked = night.asked.unwrap();
-    assert!(asked.contains("What I learned this week"), "{asked}");
-    assert!(
-        asked.contains("Check the timezone before booking calls"),
-        "{asked}"
-    );
-    assert!(
-        !asked.contains("correction_triage"),
-        "nothing left to triage: {asked}"
-    );
-    app.settle().await;
-
-    // Off: it doesn't run.
-    let session = app.sign_in().await;
-    let off = app
-        .call(
-            Call::post(paths::SETTINGS)
-                .token(&session)
-                .json(&json!({ "memoryNightly": false })),
-        )
-        .await;
-    assert_eq!(off.status, 200);
-    assert!(!app.state.nightly().unwrap().is_on().await.unwrap());
 }

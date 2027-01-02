@@ -69,13 +69,13 @@ export interface ExtensionCategoryMeta {
 
 /** Ordered extension categories shared between Desktop and Mobile Settings -> Extensions. */
 export const EXTENSION_CATEGORIES: readonly ExtensionCategoryMeta[] = [
-  { id: "productivity", label: "Productivity & Work", description: "Tasks, calendar, diary, briefings, routines, and family." },
+  { id: "productivity", label: "Productivity & Work", description: "Tasks, calendar, diary, and family." },
   { id: "tools", label: "Tools & Channels", description: "Browser automation, cloud VMs, voice, calls, messaging, and connectors." },
-  { id: "wellbeing", label: "Wellbeing", description: "Health summaries, screen time, and off-the-record rooms." },
+  { id: "wellbeing", label: "Wellbeing", description: "Health summaries and screen time." },
   {
     id: "assistant",
     label: "Assistant & Cognition",
-    description: "Memory, onboarding, compaction, focus, perception, beliefs, wake, and theme.",
+    description: "Memory, onboarding, compaction, proactive engine, beliefs, and theme.",
   },
   { id: "developer", label: "Developer & Ops", description: "Incident reports and gate diagnostics." },
 ];
@@ -84,8 +84,6 @@ const EXTENSION_CATEGORY_BY_ID: Readonly<Record<string, ExtensionCategoryId>> = 
   tasks: "productivity",
   calendar: "productivity",
   notes: "productivity",
-  briefings: "productivity",
-  routines: "productivity",
   family: "productivity",
   hands: "tools",
   screen: "tools",
@@ -96,14 +94,11 @@ const EXTENSION_CATEGORY_BY_ID: Readonly<Record<string, ExtensionCategoryId>> = 
   jisr: "tools",
   connections: "tools",
   health: "wellbeing",
-  dark: "wellbeing",
   onboarding: "assistant",
   memory: "assistant",
   compact: "assistant",
   theme: "assistant",
-  focus: "assistant",
-  perceive: "assistant",
-  wake: "assistant",
+  proactive: "assistant",
   beliefs: "assistant",
   ops: "developer",
   lab: "developer",

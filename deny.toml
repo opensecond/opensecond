@@ -59,6 +59,8 @@ allow-git = [
     "https://github.com/opensecond/connectors",
     # MIT/Apache-2.0 zero-I/O opensecond-runtime-identity library (keys, ids and signed statements) pinned by immutable rev.
     "https://github.com/opensecond/runtime",
-    # Built-in vertical extensions (opensecond-plugin-{wake,ops,dark,health,focus,connectors,perceive}) pinned by immutable rev per ADR 0042/0051.
+    # MIT/Apache-2.0 standalone local-first proactive engine pinned by immutable rev.
+    "https://github.com/opensecond/proactive",
+    # Built-in vertical extensions (opensecond-plugin-{proactive,ops,health,connectors,...}) pinned by immutable rev per ADR 0042/0051.
     "https://github.com/opensecond/extensions",
 ]

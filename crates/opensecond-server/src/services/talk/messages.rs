@@ -88,7 +88,7 @@ impl TalkService {
             .await?;
         self.push_chat_message(room, None, &said, &[], &[], Vec::new(), None)
             .await;
-        let about = opensecond_core::wake::about(&said.text);
+        let about = opensecond_core::message::preview(&said.text, 80);
         if (!matches!(framing, Framing::Event) || !self.is_interactive_active(room))
             && self.inner.live.now(room).is_none()
         {

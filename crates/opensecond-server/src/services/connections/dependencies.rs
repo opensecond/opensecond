@@ -17,7 +17,6 @@ use opensecond_api::connections::{
     DependencyLinkView, ImpactRoutine, ImpactStep, ImpactTask,
 };
 use opensecond_core::SpaceId;
-use opensecond_core::briefs;
 use opensecond_core::task::TaskId;
 use opensecond_core::task::plan::{StepId, StepState};
 use opensecond_plugin_sdk::SkippedSource;
@@ -80,7 +79,7 @@ pub fn skipped(rows: Vec<(String, String, String, String)>) -> Vec<SkippedSource
     let mut out = Vec::new();
     for (connection, capability, label, reason) in rows {
         out.push(SkippedSource {
-            line: briefs::skipped_line(&capability, &label, &reason),
+            line: format!("{label} ({capability}): skipped — {reason}"),
             capability,
             connection,
             label,
@@ -280,7 +279,17 @@ impl ConnectionService {
                     let routine = routine_label(&link.subject_id);
                     let line = match self.inner.storage.dep_outage(&view.id).await? {
                         Some(out) => {
-                            let (what, why) = briefs::skip_words(&link.capability, &out.reason);
+                            let what = match link.capability.as_str() {
+                                READ_CALENDAR => "calendar",
+                                READ_MESSAGES => "messages",
+                                other => other,
+                            };
+                            let why = match out.reason.as_str() {
+                                "expired" => "needs re-signing in",
+                                "offline" => "is offline",
+                                "disconnected" => "is disconnected",
+                                other => other,
+                            };
                             format!("{routine} skips its {what} while {} {why}.", out.label)
                         }
                         None => format!("{routine} reads through {} here.", view.label),

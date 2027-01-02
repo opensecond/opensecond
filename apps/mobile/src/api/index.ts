@@ -10,7 +10,6 @@ import { deviceEndpoints } from "./endpoints/devices";
 import { emberEndpoints } from "./endpoints/ember";
 import { engineSetupEndpoints } from "./endpoints/engineSetup";
 import { fileEndpoints } from "./endpoints/files";
-import { focusEndpoints } from "./endpoints/focus";
 import { healthDataEndpoints } from "./endpoints/healthData";
 import { liveScreenEndpoints } from "./endpoints/liveScreen";
 import { machineEndpoints } from "./endpoints/machines";
@@ -54,7 +53,6 @@ export function createApi(http: OpenSecondHttp, options: ApiOptions = {}) {
     theme: themeEndpoints(http),
     ember: emberEndpoints(http),
     engineSetup: engineSetupEndpoints(http),
-    focus: focusEndpoints(http),
     agentProvider: agentProviderEndpoints(http),
     approvals: approvalEndpoints(http),
     notes: noteEndpoints(http),

@@ -216,16 +216,9 @@ async fn a_voice_request_while_the_server_stops_is_kept_for_after_the_restart() 
 }
 
 #[tokio::test]
-async fn a_voice_call_s_follow_up_wakes_main_by_the_wake_rule() {
+async fn a_voice_call_s_follow_up_queues_a_voice_event_in_main() {
     let fakes = Fakes::default();
     let app = TestApp::with_fakes(&fakes).await;
-    app.state
-        .routines()
-        .unwrap()
-        .set(Some(&[]), None)
-        .await
-        .unwrap();
-    app.assistant.answers(&[], Some("NO_REPLY"));
     let session = app.sign_in().await;
     let done = app
         .call(Call::post(paths::VOICE_DONE).token(&session).json(&json!({
@@ -235,24 +228,10 @@ async fn a_voice_call_s_follow_up_wakes_main_by_the_wake_rule() {
         .await;
     assert_eq!(done.status, 200);
 
-    // A call's news gathers like any event's: not at once...
-    app.state.wake().tick().await.unwrap();
-    app.settle().await;
-    assert!(app.assistant.turns().is_empty(), "it waits for the batch");
-    // ...but once the batch's time is up, Main wakes for it.
-    app.advance_minutes(2);
-    app.state.wake().tick().await.unwrap();
-    app.settle().await;
-    let turns = app.assistant.turns();
-    assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].said.room, RoomId::MAIN);
-    assert!(turns[0].prompt.starts_with("Event:"), "{}", turns[0].prompt);
-    assert!(
-        turns[0]
-            .prompt
-            .contains("[voice] Voice call with the user (1 min)")
-    );
-    assert!(turns[0].prompt.contains("remind me to call the bank"));
     let db = Database::connect(&app.url).await.unwrap();
-    assert_eq!(db.events().waiting(RoomId::MAIN, 100).await.unwrap(), []);
+    let waiting = db.events().waiting(RoomId::MAIN, 100).await.unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].kind, "voice");
+    assert!(waiting[0].text.contains("Voice call with the user (1 min)"));
+    assert!(waiting[0].text.contains("remind me to call the bank"));
 }

@@ -1059,39 +1059,6 @@ pub struct PerceiveConfig {
     pub inference_timeout_ms: Option<u64>,
 }
 
-impl PerceiveConfig {
-    /// Converts CLI / env startup flags into [`opensecond_plugin_perceive::PerceiveBootstrapConfig`].
-    #[must_use]
-    pub fn to_bootstrap(&self) -> opensecond_plugin_perceive::PerceiveBootstrapConfig {
-        let bootstrap = opensecond_plugin_perceive::PerceiveBootstrapConfig {
-            backend: self
-                .backend
-                .as_deref()
-                .and_then(opensecond_plugin_perceive::backend::BackendKind::parse_str),
-            local_endpoint_url: self.local_endpoint_url.clone(),
-            hosted_endpoint_url: self.hosted_endpoint_url.clone(),
-            api_key_env: self.api_key_env.clone(),
-            model_id: self.model_id.clone(),
-            model_version: self.model_version.clone(),
-            quantization: self.quantization.clone(),
-            model_path: self.model_path.as_ref().map(|p| p.display().to_string()),
-            expected_sha256: self.expected_sha256.clone(),
-            manifest_path: self.manifest_path.as_ref().map(|p| p.display().to_string()),
-            calibration_path: self
-                .calibration_path
-                .as_ref()
-                .map(|p| p.display().to_string()),
-            inference_timeout_ms: self.inference_timeout_ms,
-            max_context_tokens: None,
-        };
-        if bootstrap.is_empty() {
-            opensecond_plugin_perceive::PerceiveBootstrapConfig::from_env()
-        } else {
-            bootstrap
-        }
-    }
-}
-
 /// The Focus extractor's key, in the secrets directory.
 pub const FOCUS_EXTRACTOR_KEY: &str = "focus-extractor-key";
 

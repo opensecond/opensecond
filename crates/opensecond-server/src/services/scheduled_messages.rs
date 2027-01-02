@@ -233,6 +233,26 @@ impl ScheduledMessagesService {
         }
         Ok(delivered)
     }
+
+    /// Periodically delivers user-initiated future-dated chat messages until `stop` is cancelled.
+    pub async fn keep_delivering(
+        self,
+        every: std::time::Duration,
+        stop: tokio_util::sync::CancellationToken,
+    ) {
+        let mut tick = tokio::time::interval(every);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                () = stop.cancelled() => return,
+                _ = tick.tick() => {
+                    if let Err(error) = self.deliver_due().await {
+                        tracing::warn!(%error, "scheduled message delivery tick failed");
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl PeriodicTickSource for ScheduledMessagesService {

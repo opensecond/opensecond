@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use opensecond_core::Clock;
-use opensecond_db::{MessageStore, MessageTraceStore, PinnedMessageStore};
+use opensecond_db::{EventStore, MessageStore, MessageTraceStore, PinnedMessageStore};
 use opensecond_identity::Scheme;
 
 use super::AppState;
@@ -43,7 +43,6 @@ use crate::services::runner_dispatch::RunnerTaskDispatcher;
 use crate::services::runner_links::RunnerLinks;
 use crate::services::runner_pairing::RunnerPairingService;
 use crate::services::runners::RunnerService;
-use crate::services::scheduled::ScheduledService;
 use crate::services::secret_links::SecretLinkService;
 use crate::services::settings_build::BuildService;
 use crate::services::setup::SetupService;
@@ -53,7 +52,6 @@ use crate::services::talk::TalkService;
 use crate::services::threads::ThreadService;
 use crate::services::transfer::TransferService;
 use crate::services::uploads::UploadService;
-use crate::services::wake::WakeService;
 
 impl AppState {
     /// Configured hosting settings for onboarding `hosting_choices`.
@@ -419,6 +417,12 @@ impl AppState {
         &self.inner.chat.messages
     }
 
+    /// Waiting room events folded into reactive turns.
+    #[must_use]
+    pub fn events(&self) -> &EventStore {
+        &self.inner.chat.events
+    }
+
     /// The answers' tool traces.
     #[must_use]
     pub fn message_traces(&self) -> &MessageTraceStore {
@@ -483,12 +487,6 @@ impl AppState {
         &self.inner.core.activity
     }
 
-    /// The Scheduled page.
-    #[must_use]
-    pub fn scheduled(&self) -> &ScheduledService {
-        &self.inner.threads.scheduled
-    }
-
     /// The key programs on this machine use to hand the assistant a job.
     #[must_use]
     pub fn program_key(&self) -> Option<&str> {
@@ -499,12 +497,6 @@ impl AppState {
     #[must_use]
     pub fn rooms(&self) -> &RoomsService {
         &self.inner.chat.rooms
-    }
-
-    /// The wake rule: the switch, check-ins, watches and events.
-    #[must_use]
-    pub fn wake(&self) -> &WakeService {
-        &self.inner.threads.wake
     }
 
     /// The runners' sessions.

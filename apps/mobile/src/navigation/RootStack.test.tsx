@@ -285,15 +285,11 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     }
   });
 
-  it("mounts Focus and ExtensionRoute through the extension route host with fallback titles", () => {
-    const focus = screens.get("Focus");
-    expect(focus).toBeDefined();
-    expect(optionsOf(focus!)).toEqual({ title: "Focus" });
-
+  it("mounts ExtensionRoute through the extension route host with fallback titles", () => {
     const extensionRoute = screens.get("ExtensionRoute");
     expect(extensionRoute).toBeDefined();
     expect(optionsOf(extensionRoute!, { routeId: "Custom", title: "Custom Title" })).toEqual({ title: "Custom Title" });
-    expect(optionsOf(extensionRoute!, { routeId: "Focus" })).toEqual({ title: "Focus" });
+    expect(optionsOf(extensionRoute!, { routeId: "Diary" })).toEqual({ title: "Diary" });
     expect(optionsOf(extensionRoute!, { routeId: "Unregistered" })).toEqual({ title: "Unregistered" });
     expect(optionsOf(extensionRoute!, {})).toEqual({ title: "Extension" });
   });

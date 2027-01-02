@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use opensecond_core::agents::{Agent, AgentId, Channel, ChannelKind, plain};
 use opensecond_core::{Clock, RoomId};
-use opensecond_db::{AgentStore, DbError, MessageStore, ThreadPlace};
+use opensecond_db::{AgentStore, DbError, EventStore, MessageStore, ThreadPlace};
 use opensecond_plugin_sdk::secrets::Secrets;
 
 use super::scope::AgentRoots;
@@ -21,7 +21,6 @@ use crate::services::approvals::channels::{ChannelError, DmFile};
 use crate::services::approvals::files::{self, FileRefused};
 use crate::services::private::PrivatePaths;
 use crate::services::talk::TalkService;
-use crate::services::wake::WakeService;
 
 /// The most messages `agent_thread` reads.
 pub const THREAD_MAX: u32 = 100;
@@ -64,14 +63,14 @@ pub struct ConversationParts {
     pub agents: AgentStore,
     /// The rooms' messages.
     pub messages: MessageStore,
+    /// Waiting events store when a room is busy or draining.
+    pub events: EventStore,
     /// The secrets directory: the bridges' tokens and the bots'.
     pub secrets: Secrets,
     /// Slack, as the agents' bots.
     pub slack: Arc<dyn AgentSlack>,
     /// The turns a message starts.
     pub talk: TalkService,
-    /// The events a message waits as when its room is full.
-    pub wake: WakeService,
     /// What never leaves the server.
     pub private: PrivatePaths,
     /// The folders an agent's files may come from.

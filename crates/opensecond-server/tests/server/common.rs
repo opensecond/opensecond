@@ -23,7 +23,6 @@ use opensecond_core::pairing::PairingRefusal;
 use opensecond_core::session::Session;
 use opensecond_core::{DeviceDetails, ManualClock, OsRandom, RoomId};
 use opensecond_db::{Database, DatabaseUrl};
-use opensecond_plugin_dark::DarkModels;
 use opensecond_server::app::{AppState, Dependencies};
 use opensecond_server::config::AuthMode;
 use opensecond_server::services::pairing::PairingError;
@@ -38,7 +37,6 @@ use crate::fake_browser::{FakeBrowser, FakeDesk};
 use crate::fake_coding_app::FakeCodingApp;
 use crate::fake_family::FakeFamily;
 use crate::fake_mac::FakeMac;
-use crate::fake_model::FakeModel;
 use crate::fake_personal::Fakes;
 use crate::fake_runner::FakeRunner;
 
@@ -146,10 +144,6 @@ pub(crate) struct TestApp {
     pub(crate) browser: Arc<FakeBrowser>,
     /// The tasks, as the browser and the Mac tools reach them.
     pub(crate) desk: Arc<FakeDesk>,
-    /// The off-the-record room's cloud model.
-    pub(crate) dark_cloud: Arc<FakeModel>,
-    /// The off-the-record room's local model, tried first.
-    pub(crate) dark_local: Arc<FakeModel>,
     /// Closes the SQLite pools before `folder` deletes the database directory.
     _close_db: CloseDbOnDrop,
     /// The directory itself, deleted with the app.
@@ -282,8 +276,6 @@ impl TestApp {
         let runners = Arc::new(FakeRunner::default());
         let browser = Arc::new(FakeBrowser::default());
         let desk = Arc::new(FakeDesk::default());
-        let dark_cloud = Arc::new(FakeModel::default());
-        let dark_local = Arc::new(FakeModel::default());
         let dependencies = Dependencies {
             ember_models: None,
             clock: Arc::clone(&clock) as _,
@@ -304,11 +296,6 @@ impl TestApp {
             desk: Some(Arc::clone(&desk) as _),
             chrome_extension_zip: Some(dir.path().join("extension.zip")),
             browser_view: Some("https://view.example.test/".to_owned()),
-            dark: DarkModels {
-                cloud: Arc::clone(&dark_cloud) as _,
-                cloud_label: "Cloud".to_owned(),
-                local: Some((Arc::clone(&dark_local) as _, "Local".to_owned())),
-            },
             family_directory: Arc::new(FakeFamily::default()),
             plugins: opensecond_server::plugins::builtin_plugins(),
             ..Dependencies::default()
@@ -331,8 +318,6 @@ impl TestApp {
             root: dir.path().to_path_buf(),
             browser,
             desk,
-            dark_cloud,
-            dark_local,
             _close_db: CloseDbOnDrop(Some(db)),
             folder: dir,
         }

@@ -92,8 +92,8 @@ pub(crate) async fn a_paused_connection_blocks_the_steps_waiting_on_it_and_resum
         .read_as();
     assert_eq!(paused.dependents.tasks, 2);
     assert_eq!(
-        paused.dependents.routines, 1,
-        "the morning brief reads its calendar"
+        paused.dependents.routines, 0,
+        "core owns zero built-in proactive routines"
     );
     assert_eq!(paused.alert, None, "a pause asks nothing of the owner");
 }

@@ -238,7 +238,7 @@ export default defineConfig({
           ) {
             return "ext-agents-desktop";
           }
-          if (/[\\/]@opensecond[\\/]ext-focus[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-focus-desktop";
+          if (/[\\/]@opensecond[\\/]ext-proactive[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-proactive-desktop";
           if (/[\\/]@opensecond[\\/]ext-memory[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-memory-desktop";
           if (/[\\/]@opensecond[\\/]ext-calendar[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-calendar-desktop";
           if (/[\\/]@opensecond[\\/]ext-cloud-vm[\\/]dist[\\/]desktop[\\/]/.test(id)) return "ext-cloud-vm-desktop";

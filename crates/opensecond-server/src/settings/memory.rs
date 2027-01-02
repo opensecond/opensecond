@@ -42,14 +42,6 @@ fn require_recall(
         .ok_or_else(|| ActionError::refused("Memory plugin is not available."))
 }
 
-fn require_nightly(
-    ctx: &ActionContext,
-) -> Result<&crate::services::nightly::NightlyService, ActionError> {
-    ctx.app
-        .nightly()
-        .ok_or_else(|| ActionError::refused("Briefings plugin is not available."))
-}
-
 /// The text of `value`: a string as it is,
 /// anything else as its JSON.
 fn as_text(value: Option<&Value>) -> String {
@@ -268,14 +260,17 @@ impl Action for MemoryNightly {
         "memoryNightly"
     }
 
-    async fn apply(&self, ctx: &ActionContext, body: &Body) -> Result<(), ActionError> {
-        let Some(on) = body.get("memoryNightly").and_then(Value::as_bool) else {
-            return Ok(());
+    fn apply(
+        &self,
+        _ctx: &ActionContext,
+        body: &Body,
+    ) -> impl Future<Output = Result<(), ActionError>> + Send {
+        let Some(_on) = body.get("memoryNightly").and_then(Value::as_bool) else {
+            return std::future::ready(Ok(()));
         };
-        require_nightly(ctx)?
-            .set_on(on)
-            .await
-            .map_err(ActionError::failed)
+        std::future::ready(Err(ActionError::refused(
+            "Nightly reviews are managed by the proactive extension.",
+        )))
     }
 }
 

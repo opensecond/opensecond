@@ -25,16 +25,15 @@ use opensecond_db::{
     ScopeStore, SqlValue, WORKSPACE_ROLE,
 };
 use opensecond_plugin_calendar::{CalendarPlugin, text_of, truthy};
-use opensecond_plugin_dark::DarkService;
 use opensecond_plugin_family::FamilyPlugin;
 use opensecond_plugin_memory::{FactService, LearningService};
 use opensecond_plugin_sdk::{
-    AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, DarkStatusSnapshot,
-    EpisodeQuery, EpisodeSearch, FeaturedConnectorReadiness, GuidedTurnRequest, GuidedTurnResult,
-    HealthReader, HostedProviderConfig, HostingReadiness, MemoryReader, MemorySnapshot,
-    MintedPairingLink, OnboardingHost, OutageReader, PluginError, PluginManifest,
-    PluginStorageBackend, RecallIndexStats, RoomReader, RoomSummary, SkippedSource, SqlParam,
-    SqlRow, TaskPlanStepSummary, TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
+    AiReadiness, CalendarEventSummary, CalendarReader, DarkStatusReader, EpisodeQuery,
+    EpisodeSearch, FeaturedConnectorReadiness, GuidedTurnRequest, GuidedTurnResult, HealthReader,
+    HostedProviderConfig, HostingReadiness, MemoryReader, MemorySnapshot, MintedPairingLink,
+    OnboardingHost, OutageReader, PluginError, PluginManifest, PluginStorageBackend,
+    RecallIndexStats, RoomReader, RoomSummary, SkippedSource, SqlParam, SqlRow,
+    TaskPlanStepSummary, TaskReader, TaskSummary, TurnMessageSummary, TurnReader,
     WorkspaceReadinessReader, WorkspaceReadinessSnapshot, timestamp_to_api,
 };
 use opensecond_server_foundation::family_lookup::FamilyMembership;
@@ -678,27 +677,6 @@ impl MemoryReader for EmptyMemoryReader {
 pub(crate) struct EmptyHealthReader;
 
 impl HealthReader for EmptyHealthReader {}
-
-/// Read-only non-sensitive status adapter exposing [`DarkService`] via [`DarkStatusReader`]
-/// without opening `dark.db`.
-#[derive(Clone, Debug)]
-pub struct KernelDarkStatusReader {
-    dark: DarkService,
-}
-
-impl KernelDarkStatusReader {
-    /// Wraps `dark`.
-    #[must_use]
-    pub fn new(dark: DarkService) -> Self {
-        Self { dark }
-    }
-}
-
-impl DarkStatusReader for KernelDarkStatusReader {
-    fn status(&self) -> BoxFuture<'_, Result<DarkStatusSnapshot, PluginError>> {
-        Box::pin(async move { Ok(self.dark.status_snapshot()) })
-    }
-}
 
 /// Fallback empty [`DarkStatusReader`] when `PluginRegistry` boots outside `AppState`.
 #[derive(Clone, Copy, Debug, Default)]

@@ -78,16 +78,7 @@ mod tests {
         "thread_assign",
     ];
 
-    const EXPECTED_OPT_IN_ROOM: [&str; 8] = [
-        "wake_me_at",
-        "list_checkins",
-        "cancel_checkin",
-        "watch",
-        "watch_note",
-        "list_watches",
-        "stop_watch",
-        "send_file",
-    ];
+    const EXPECTED_OPT_IN_ROOM: [&str; 1] = ["send_file"];
 
     fn agent() -> Agent {
         Agent {
@@ -123,7 +114,7 @@ mod tests {
         let set = registry.agent_tools(
             &agent(),
             &[
-                server("wake_me_at"),
+                server("send_file"),
                 server("slack_send"),
                 server("messages_read"),
                 server("recall"),
@@ -135,7 +126,7 @@ mod tests {
             ],
         );
         let mut want = EXPECTED_BASE.to_vec();
-        want.push("wake_me_at");
+        want.push("send_file");
         want.sort_unstable();
         assert_eq!(sorted_names(&set), want);
     }

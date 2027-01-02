@@ -2,9 +2,41 @@
 //! silent on the owner's phones.
 
 use jiff::Timestamp;
+use jiff::civil::Time;
 use jiff::tz::TimeZone;
 
-use crate::wake::{QuietHours, hour_minute};
+/// Parsed `HH:MM` quiet-hours window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuietHours {
+    /// When they start.
+    pub from: Time,
+    /// When they end.
+    pub to: Time,
+}
+
+impl QuietHours {
+    /// Whether `at` (a time of day) is inside them.
+    #[must_use]
+    pub fn contains(&self, at: Time) -> bool {
+        if self.from > self.to {
+            at >= self.from || at < self.to
+        } else {
+            at >= self.from && at < self.to
+        }
+    }
+}
+
+/// `HH:MM` as a time of day; none for anything else.
+#[must_use]
+pub fn hour_minute(text: &str) -> Option<Time> {
+    let (hours, minutes) = text.split_once(':')?;
+    if hours.len() != 2 || minutes.len() != 2 {
+        return None;
+    }
+    let hours: i8 = hours.parse().ok()?;
+    let minutes: i8 = minutes.parse().ok()?;
+    Time::new(hours, minutes, 0, 0).ok()
+}
 
 /// Setting key storing the owner's quiet hours.
 pub const QUIET_KEY: &str = "quiet";

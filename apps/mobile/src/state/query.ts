@@ -85,9 +85,7 @@ export const queryKeys = {
   trustedRequesters: ["trustedRequesters"] as const,
   /** What the agent thinks with: the saved model provider, never its key. */
   agentProvider: ["agentProvider"] as const,
-  /** Whether Focus is on, and how it stands now. */
-  focusConfig: ["focusConfig"] as const,
-  /** How the built-in services (Focus, Memory, Guided Setup) run: Ember Lite, on this device, your own model, or off. */
+  /** How the built-in services (Memory, Guided Setup) run: Ember Lite, on this device, your own model, or off. */
   builtinAi: ["builtinAi"] as const,
   /** The execution target page for `room` (`GET /api/rooms/{id}/target`). */
   roomTarget: (room: number) => ["roomTarget", room] as const,

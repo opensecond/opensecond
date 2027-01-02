@@ -1782,28 +1782,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/dark": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The room: its model, where it runs, whether a reply is being written, and the chat. */
-        get: operations["page__get_api_dark"];
-        put?: never;
-        /**
-         * A message, and its reply as server-sent events: `{ thinking: true }` while the model
-         *     reasons, `{ delta }` as it writes, then `{ done: message }` or `{ error }`.
-         */
-        post: operations["say"];
-        /** Clears the chat. */
-        delete: operations["clear"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/devices": {
         parameters: {
             query?: never;
@@ -2745,98 +2723,7 @@ export interface paths {
          * Watches every ask waiting now and settles what is settled (a dry run only says what would
          *     be).
          */
-        post: operations["post_sweep__post_api_plugins_beliefs_sweep"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/briefings/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Update Briefings plugin feature switches and turn-context token ceiling. */
-        post: operations["post_config"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/briefings/digests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Generate a typed workspace digest (`morning_brief`, `evening_wrap`, `nightly_preview`,
-         *     `meeting_prep_preview`, `weekly_digest`, or `report_digest`).
-         */
-        post: operations["post_digests"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/briefings/preps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create, complete, or dismiss a tracked meeting prep item inside `plugin_briefings_preps`. */
-        post: operations["post_preps"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/briefings/runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Persisted briefing and digest execution runs, optionally filtered by run kind. */
-        get: operations["get_runs"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/briefings/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Workspace-wide Briefings status, configuration, active meeting preps, recent runs, and report
-         *     digest telemetry.
-         */
-        get: operations["get_summary__get_api_plugins_briefings_summary"];
-        put?: never;
-        post?: never;
+        post: operations["post_sweep"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2923,57 +2810,6 @@ export interface paths {
         };
         /** Compact plugin settings, shadow-gate status, and the last week's tokens per turn and cache hit rate. */
         get: operations["get_summary__get_api_plugins_compact_summary"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/dark/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Update Dark Room local-first routing and local model sampling parameters. */
-        post: operations["post_config__post_api_plugins_dark_config"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/dark/revisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List non-sensitive Dark Room routing & sampling policy revisions. */
-        get: operations["get_revisions__get_api_plugins_dark_revisions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/dark/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Non-sensitive Dark Room isolation diagnostics, model routing status, and policy settings. */
-        get: operations["get_summary__get_api_plugins_dark_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3095,145 +2931,6 @@ export interface paths {
          *     persists the plugin fail-closed (`enabled = false`, `capabilitiesApproved = false`).
          */
         post: operations["install"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/focus/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Whether Focus is on, and what it reads messages with now (the built-in AI setting at
-         *     `/api/settings/builtin-ai`, shared by the built-in services).
-         */
-        get: operations["get_config"];
-        /**
-         * Turns Focus on or off. Off, it reads no messages and adds nothing to turns; its frames and
-         *     steps stay for when it is back on.
-         */
-        put: operations["put_config"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/focus/edges": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Link two Focus frames or steps via a `Precedence` or `Dominance` DAG edge, rejecting cycles
-         *     deterministically.
-         */
-        post: operations["post_edges"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/focus/frames": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create, activate/push, suspend, complete, archive, pop, or promote/dismiss candidates on a
-         *     room's Focus stack.
-         */
-        post: operations["post_frames"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/focus/rooms/{id}/sweep": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clears legacy heuristic noise from a room's Focus state (word-sliced candidates, frames
-         *     promoted from them, empty task placeholders) and caps candidates to the five most
-         *     confident fresh semantic suggestions. Idempotent; the same sweep runs on every load.
-         */
-        post: operations["post_sweep"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/focus/state": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Active Focus Stack, return stack, dual DAG steps/edges, provisional candidates, and recent
-         *     scored signals for a room.
-         */
-        get: operations["get_state"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/focus/steps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Add or update a `FocusStep` inside a room's Focus DAG. */
-        post: operations["post_steps"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/focus/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Workspace-wide Focus scopes, task frontiers, and plugin runtime metrics. */
-        get: operations["get_summary"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3455,7 +3152,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Update Memory plugin hooks, auto-matching switches, and turn-context token ceiling. */
-        post: operations["post_config__post_api_plugins_memory_config"];
+        post: operations["post_config"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3660,7 +3357,7 @@ export interface paths {
          * Workspace-wide Memory status, configuration, facts/learning/recall telemetry, profile
          *     preview, curated cues, and recent hook observations.
          */
-        get: operations["get_summary__get_api_plugins_memory_summary"];
+        get: operations["get_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3677,9 +3374,9 @@ export interface paths {
             cookie?: never;
         };
         /** Returns the configured or auto-discovered `#ops` channel target. */
-        get: operations["get_config__get_api_plugins_ops_config"];
+        get: operations["get_config"];
         /** Sets or clears the explicit `#ops` destination room id. */
-        put: operations["put_config__put_api_plugins_ops_config"];
+        put: operations["put_config"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3742,69 +3439,15 @@ export interface paths {
         patch: operations["update_report_status"];
         trace?: never;
     };
-    "/api/plugins/perceive/analyze": {
+    "/api/plugins/proactive/briefings": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
-        /** Run an explicit dual-track perception evaluation through the configured Local or Hosted backend. */
-        post: operations["post_analyze"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/perceive/calibration/reload": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Reload and verify external Perceive `manifest.json`, `calibration.json`, and `GGUF` `SHA-256`
-         *     artifacts without clobbering active calibration on error.
-         */
-        post: operations["post_calibration_reload"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/perceive/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Update Perceive backend mode, external manifest/calibration/GGUF paths, and hook toggles. */
-        post: operations["post_config__post_api_plugins_perceive_config"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/perceive/decisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List recent persisted dual-track perception decisions (newest first). */
-        get: operations["get_decisions"];
+        /** Lists composed briefings and pending digest items. */
+        get: operations["handle_list_briefings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3813,7 +3456,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/plugins/perceive/feedback": {
+    "/api/plugins/proactive/briefings/compose": {
         parameters: {
             query?: never;
             header?: never;
@@ -3822,23 +3465,128 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record operator outcome feedback to update the scope's online Platt calibrator. */
-        post: operations["post_feedback"];
+        /** Composes a batched briefing from pending items on demand. */
+        post: operations["handle_compose_briefing"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/plugins/perceive/grammar": {
+    "/api/plugins/proactive/dark": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Export the canonical `llama.cpp` GBNF grammar and Draft 2020-12 JSON Schema for Perceive. */
-        get: operations["get_grammar"];
+        /** Returns active dark/off-the-record isolation policy. */
+        get: operations["handle_get_dark"];
+        /** Updates dark/off-the-record isolation policy. */
+        put: operations["handle_set_dark"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Records closed-loop feedback (`helpful|acted|snoozed|noisy|wrong`) for a dispatch. */
+        post: operations["handle_record_feedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/focus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns active focus mode and quiet-hours configuration. */
+        get: operations["handle_get_focus"];
+        /** Updates focus mode, snooze window, quiet hours, or hourly interrupt cap. */
+        put: operations["handle_set_focus"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists configured durable routines. */
+        get: operations["handle_list_routines"];
+        put?: never;
+        /** Creates or updates a durable routine. */
+        post: operations["handle_create_routine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/routines/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes a durable routine by ID. */
+        delete: operations["handle_delete_routine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Processes a signal through the 6-stage proactive loop. */
+        post: operations["handle_ingest_signal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns proactive engine status, global kill-switch state, and microkernel manifest. */
+        get: operations["handle_status"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3847,15 +3595,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/plugins/perceive/probe": {
+    "/api/plugins/proactive/tick": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Probe live Perceive backend readiness, calibration state, and grounding activation. */
-        get: operations["get_probe"];
+        get?: never;
+        put?: never;
+        /** Executes any due durable routines immediately. */
+        post: operations["handle_tick"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns auditable timeline of fired and suppressed proactive decisions. */
+        get: operations["handle_list_timeline"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3864,18 +3629,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/plugins/perceive/summary": {
+    "/api/plugins/proactive/toggle": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Perceive plugin backend status, calibration thresholds, artifact SHA-256 status, and telemetry. */
-        get: operations["get_summary__get_api_plugins_perceive_summary"];
+        get?: never;
+        put?: never;
+        /** Toggles the global proactive kill switch ON or OFF. */
+        post: operations["handle_toggle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists configured proactive event watches. */
+        get: operations["handle_list_watches"];
+        put?: never;
+        /** Creates or updates a proactive event watch. */
+        post: operations["handle_create_watch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/proactive/watches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Deletes a watch rule by ID. */
+        delete: operations["handle_delete_watch"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3941,100 +3741,6 @@ export interface paths {
         };
         /** Returns aggregate workspace counts for tasks, goals, issues, and open proposals. */
         get: operations["get_summary_absolute"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/wake/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Changes the gate's settings: its mode (off, shadow or active), its cost constants, the
-         *     Ask outcome, forgetting, and the kinds that always wake. Calibration is kept.
-         */
-        post: operations["post_config__post_api_plugins_wake_config"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/wake/fit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The cost constants that best explain the window's real outcomes, next to the ones in
-         *     effect, waking on everything and an equal-budget random gate. Nothing changes.
-         */
-        get: operations["get_fit"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/wake/fit/apply": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Fits `base_cost` and `quiet_hours_penalty` over the window and applies them safely once the
-         *     sample-count floor and loss improvement guards pass.
-         */
-        post: operations["post_fit_apply"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/wake/receipts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The gate's receipts in the window, newest first, each with the real outcome once known. */
-        get: operations["get_receipts__get_api_plugins_wake_receipts"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/plugins/wake/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The gate's settings, its shadow scoreboard over the window, and its calibrated sources. */
-        get: operations["get_summary__get_api_plugins_wake_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8596,11 +8302,6 @@ export interface components {
             /** @description `ok`, `stale` (nothing new for too long) or `down` (an error). */
             state: components["schemas"]["SourceState"];
         };
-        /**
-         * @description Active perception inference backend kind.
-         * @enum {string}
-         */
-        BackendKind: "disabled" | "local_llama_cpp" | "hosted_http";
         /** @description One piece of background work. */
         BackgroundTask: {
             /** @description What it does, in a line. */
@@ -8699,275 +8400,6 @@ export interface components {
             target?: components["schemas"]["RoomTarget"] | null;
             /** @description Custom title; defaults to the first line of the message. */
             title?: string | null;
-        };
-        /** @description Request body for `POST /api/plugins/briefings/config`. */
-        BriefingsConfigUpdateRequest: {
-            /**
-             * Format: int32
-             * @description Context token ceiling (`64..=1200`) for `before_turn_context`.
-             */
-            contextTokenBudget?: number | null;
-            /** @description Toggle automatic meeting prep tasks. */
-            meetingPrepEnabled?: boolean | null;
-            /** @description Toggle nightly memory review orchestration. */
-            nightlyReviewEnabled?: boolean | null;
-            /** @description Toggle auth report-mode digest aggregation. */
-            reportDigestEnabled?: boolean | null;
-        };
-        /** @description Effective configuration and feature switches for `BriefingsPlugin`. */
-        BriefingsConfigView: {
-            /**
-             * Format: int32
-             * @description Maximum prompt token budget used when injecting briefing context on `before_turn_context`.
-             */
-            contextTokenBudget: number;
-            /** @description Local calendar day (`YYYY-MM-DD`) of the most recent scheduled nightly review, if recorded. */
-            lastNightlyRunDay?: string | null;
-            /** @description Whether automatic pre-meeting preparation tasks are enabled. */
-            meetingPrepEnabled: boolean;
-            /** @description Whether the nightly memory review orchestration is enabled. */
-            nightlyReviewEnabled: boolean;
-            /** @description Whether unauthenticated report-mode request summaries are exposed in digests. */
-            reportDigestEnabled: boolean;
-        };
-        /** @description Request body for `POST /api/plugins/briefings/digests`. */
-        BriefingsDigestGenerateRequest: {
-            /** @description Whether to expose the persisted run in `before_turn_context` (defaults to `false`). */
-            includeInContext?: boolean | null;
-            /**
-             * @description Digest kind: `morning_brief`, `evening_wrap`, `nightly_preview`, `meeting_prep_preview`,
-             *     `weekly_digest`, or `report_digest`.
-             */
-            kind: string;
-            /** @description Whether to persist the generated digest as a run record (defaults to `true`). */
-            persist?: boolean | null;
-            /**
-             * Format: int64
-             * @description Optional room identifier to scope recent turn context.
-             */
-            roomId?: number | null;
-        };
-        /** @description Response returned by `POST /api/plugins/briefings/digests`. */
-        BriefingsDigestResponse: {
-            /**
-             * Format: int64
-             * @description Generation Unix timestamp in seconds.
-             */
-            generatedAt: number;
-            /** @description Whether the digest is included in `before_turn_context`. */
-            includeInContext: boolean;
-            /** @description Requested digest kind. */
-            kind: string;
-            /** @description Generated markdown digest body. */
-            markdown: string;
-            /** @description Whether the digest was persisted into `plugin_briefings_runs`. */
-            persisted: boolean;
-            /** @description Assigned run identifier when persisted. */
-            runId?: string | null;
-            /** @description Human-readable digest title. */
-            title: string;
-        };
-        /** @description Request body for `POST /api/plugins/briefings/preps`. */
-        BriefingsPrepActionRequest: {
-            /** @description Mutation action: `create`, `complete`, or `dismiss`. */
-            action: string;
-            /**
-             * @description Target prep deduplication key (`<title>@<start>`); required for `complete`/`dismiss`,
-             *     optional for `create`.
-             */
-            dedupKey?: string | null;
-            /** @description Formatted local time override (e.g., `"10:30"`). */
-            localTime?: string | null;
-            /** @description Optional location label. */
-            location?: string | null;
-            /** @description Meeting start timestamp string (defaults to current time for `create`). */
-            meetingStart?: string | null;
-            /** @description Meeting title (required for `create`). */
-            meetingTitle?: string | null;
-            /** @description Optional meeting notes. */
-            notes?: string | null;
-            /**
-             * Format: int32
-             * @description Optional attendee count.
-             */
-            peopleCount?: number | null;
-            /**
-             * Format: int64
-             * @description Optional linked task ID.
-             */
-            taskId?: number | null;
-        };
-        /** @description Persisted meeting prep record tracked in `plugin_briefings_preps`. */
-        BriefingsPrepView: {
-            /** @description Prepared task brief text. */
-            briefText: string;
-            /**
-             * Format: int64
-             * @description Creation Unix timestamp in seconds.
-             */
-            createdAt: number;
-            /** @description Deduplication key (`<title>@<start>`). */
-            dedupKey: string;
-            /** @description Formatted local wall-clock time (`HH:MM`). */
-            localTime: string;
-            /** @description Optional meeting location. */
-            location?: string | null;
-            /** @description Raw meeting start timestamp string. */
-            meetingStart: string;
-            /** @description Meeting title. */
-            meetingTitle: string;
-            /**
-             * Format: int32
-             * @description Optional attendee count.
-             */
-            peopleCount?: number | null;
-            /** @description Lifecycle status (`active`, `done`, `dismissed`). */
-            status: string;
-            /**
-             * Format: int64
-             * @description Linked OpenSecond task ID when dispatched to an assistant task.
-             */
-            taskId?: number | null;
-            /**
-             * Format: int64
-             * @description Last modification Unix timestamp in seconds.
-             */
-            updatedAt: number;
-        };
-        /** @description Aggregated report-mode unauthenticated peer summary. */
-        BriefingsReportDigestView: {
-            /** @description Most recent noted hits, newest first. */
-            recent: components["schemas"]["BriefingsReportHitView"][];
-            /**
-             * Format: int64
-             * @description Total distinct-window request hits noted and logged.
-             */
-            totalNoted: number;
-            /**
-             * Format: int64
-             * @description Total hits suppressed by the 1-hour per-address deduplication window.
-             */
-            totalSuppressed: number;
-            /** @description Number of distinct tracked peer addresses. */
-            uniquePeers: number;
-        };
-        /** @description One unauthenticated request hit recorded by report mode. */
-        BriefingsReportHitView: {
-            /** @description Remote IP string or `"unknown"`. */
-            address: string;
-            /**
-             * Format: int64
-             * @description Unix timestamp in seconds when noted.
-             */
-            notedAt: number;
-            /** @description Requested HTTP path. */
-            path: string;
-        };
-        /** @description Response returned by `GET /api/plugins/briefings/runs`. */
-        BriefingsRunsResponse: {
-            /** @description Persisted briefing and digest runs, newest first. */
-            runs: components["schemas"]["BriefingsRunView"][];
-        };
-        /** @description Persisted briefing or digest execution record in `plugin_briefings_runs`. */
-        BriefingsRunView: {
-            /**
-             * Format: int64
-             * @description Creation Unix timestamp in seconds.
-             */
-            createdAt: number;
-            /** @description Whether this run is eligible for `before_turn_context` injection. */
-            includeInContext: boolean;
-            /** @description Briefing run kind (`meeting_prep`, `nightly_review`, `morning_brief`, ...). */
-            kind: string;
-            /**
-             * Format: int64
-             * @description Optional target room identifier.
-             */
-            roomId?: number | null;
-            /** @description Unique run identifier. */
-            runId: string;
-            /** @description Run status (`completed`, `dispatched`, `preview`). */
-            status: string;
-            /** @description Bounded markdown/plain summary. */
-            summary: string;
-            /**
-             * Format: int64
-             * @description Optional linked task identifier.
-             */
-            taskId?: number | null;
-            /** @description Concise display title. */
-            title: string;
-        };
-        /** @description Recent inbound calendar or routine trigger observed by `on_signal_event`. */
-        BriefingsSignalView: {
-            /** @description Briefings classification (`routine_trigger`, `calendar_trigger`, `briefing_signal`). */
-            classifiedAs: string;
-            /** @description Producer signal kind. */
-            kind: string;
-            /**
-             * Format: int64
-             * @description Ingestion Unix timestamp in seconds.
-             */
-            receivedAt: number;
-            /**
-             * Format: int64
-             * @description Optional target room identifier.
-             */
-            roomId?: number | null;
-            /** @description Unique signal identifier. */
-            signalId: string;
-            /** @description Signal producer (`routine`, `calendar`, `wake:routine`, ...). */
-            source: string;
-            /** @description Concise signal summary. */
-            summary: string;
-            /** @description Normalized urgency (`low`, `normal`, `high`, `critical`). */
-            urgency: string;
-        };
-        /** @description Workspace-wide Briefings status and telemetry returned by `GET /api/plugins/briefings/summary`. */
-        BriefingsSummaryResponse: {
-            /** @description Active meeting preps, newest updated first. */
-            activePreps: components["schemas"]["BriefingsPrepView"][];
-            /** @description Count of active meeting preps (`status == "active"`). */
-            activePrepsCount: number;
-            /** @description Effective configuration and feature switches. */
-            config: components["schemas"]["BriefingsConfigView"];
-            /**
-             * Format: int64
-             * @description Total `ContextFrame`s emitted via `before_turn_context` in this process.
-             */
-            contextFramesServed: number;
-            /** @description Whether `BriefingsPlugin` has completed `init`. */
-            initialized: boolean;
-            /** @description Pending facts awaiting owner confirmation seen via `MemoryReader`. */
-            pendingFactsCount: number;
-            /** @description Active rules on trial seen via `MemoryReader`. */
-            pendingTrialsCount: number;
-            /** @description Recent briefing and digest runs, newest first. */
-            recentRuns: components["schemas"]["BriefingsRunView"][];
-            /** @description Total persisted runs returned in `recent_runs`. */
-            recentRunsCount: number;
-            /** @description Recent calendar/routine signals, newest first. */
-            recentSignals: components["schemas"]["BriefingsSignalView"][];
-            /** @description Report-mode access digest snapshot. */
-            reportDigest: components["schemas"]["BriefingsReportDigestView"];
-            /**
-             * Format: int64
-             * @description Total signal events inspected via `on_signal_event` in this process.
-             */
-            signalEventsObserved: number;
-            /** @description Total persisted briefing signals returned in `recent_signals`. */
-            signalsCount: number;
-            /**
-             * Format: int64
-             * @description Total task events inspected via `on_task_event` in this process.
-             */
-            taskEventsObserved: number;
-            /** @description Total tracked meeting preps across all statuses. */
-            totalPrepsCount: number;
-            /** @description Untriaged correction candidates seen via `MemoryReader`. */
-            untriagedCandidatesCount: number;
-            /** @description Upcoming meetings seen in the immediate prep window via `CalendarReader`. */
-            upcomingMeetingsCount: number;
         };
         /**
          * @description One of: agent, owner. A newer server may send another word; clients keep it as it is.
@@ -11375,209 +10807,6 @@ export interface components {
             /** @description Its title. */
             title: string;
         };
-        /** @description Partial update request for `POST /api/plugins/dark/config`. */
-        DarkConfigUpdateRequest: {
-            /** @description Allow fallback to cloud model when local is offline or fails before first token. */
-            allowCloudFallback?: boolean | null;
-            /**
-             * Format: int32
-             * @description Local model max generation tokens (`256..=32768`).
-             */
-            localMaxTokens?: number | null;
-            /**
-             * Format: double
-             * @description Local model repetition penalty (`0.5..=2.0`).
-             */
-            localRepeatPenalty?: number | null;
-            /**
-             * Format: double
-             * @description Local model sampling temperature (`0.0..=2.0`).
-             */
-            localTemperature?: number | null;
-            /**
-             * Format: int32
-             * @description Local model top-k (`1..=200`).
-             */
-            localTopK?: number | null;
-            /** @description Prefer local model first when configured. */
-            preferLocal?: boolean | null;
-        };
-        /** @description Persisted local-first routing and local-model sampling policy for `DarkPlugin`. */
-        DarkConfigView: {
-            /** @description Whether the cloud model is allowed when local is down or fails before writing text. */
-            allowCloudFallback: boolean;
-            /**
-             * Format: int32
-             * @description Local model max generation tokens (`256..=32768`, default `8192`).
-             */
-            localMaxTokens: number;
-            /**
-             * Format: double
-             * @description Local model repetition penalty (`0.5..=2.0`, default `1.05`).
-             */
-            localRepeatPenalty: number;
-            /**
-             * Format: double
-             * @description Local model sampling temperature (`0.0..=2.0`, default `0.1`).
-             */
-            localTemperature: number;
-            /**
-             * Format: int32
-             * @description Local model top-k sampling (`1..=200`, default `50`).
-             */
-            localTopK: number;
-            /** @description Whether the local model is tried before cloud fallback when configured. */
-            preferLocal: boolean;
-        };
-        /** @description An event of the answer's stream: one of its fields. */
-        DarkEvent: {
-            /** @description The next piece of the answer. */
-            delta?: string | null;
-            done?: components["schemas"]["DarkMessage"] | null;
-            /** @description Why there is no answer. */
-            error?: string | null;
-            /** @description The model is reasoning before it answers. */
-            thinking?: boolean | null;
-        };
-        /** @description Structural isolation guarantees enforced for the off-the-record room. */
-        DarkIsolationGuaranteesView: {
-            /** @description Always `true`: `dark.db` is excluded from server database backups. */
-            excludedFromBackups: boolean;
-            /** @description Separate SQLite database filename (`dark.db`, excluded from backups). */
-            isolatedFileName: string;
-            /** @description Whether `dark.db` currently exists on disk (checked without opening it). */
-            storeInitialized: boolean;
-            /** @description Always `true`: `DarkPlugin` registers zero assistant MCP tools. */
-            zeroAssistantTools: boolean;
-            /** @description Always `true`: `DarkPlugin` registers zero turn or memory lifecycle hooks. */
-            zeroTurnHooks: boolean;
-        };
-        /** @description A message in the Dark room. */
-        DarkMessage: {
-            /** @description When. */
-            at: components["schemas"]["Timestamp"];
-            /** @description Its id. */
-            id: components["schemas"]["DarkMessageId"];
-            /** @description Who wrote it. */
-            role: components["schemas"]["DarkRole"];
-            /** @description What it says (an answer is markdown). */
-            text: string;
-        };
-        /**
-         * Format: int64
-         * @description A message in the Dark room.
-         */
-        DarkMessageId: number;
-        /** @description Persisted routing policy revision row in `plugin_dark_policy_revisions`. */
-        DarkPolicyRevisionView: {
-            /** @description Whether cloud fallback is enabled. */
-            allowCloudFallback: boolean;
-            /**
-             * Format: int32
-             * @description Local max tokens.
-             */
-            localMaxTokens: number;
-            /**
-             * Format: double
-             * @description Local sampling repetition penalty.
-             */
-            localRepeatPenalty: number;
-            /**
-             * Format: double
-             * @description Local sampling temperature.
-             */
-            localTemperature: number;
-            /**
-             * Format: int32
-             * @description Local sampling top-k.
-             */
-            localTopK: number;
-            /** @description Whether local model is tried first. */
-            preferLocal: boolean;
-            /** @description Unique revision identifier. */
-            revisionId: string;
-            /**
-             * Format: int64
-             * @description Timestamp in Unix seconds.
-             */
-            updatedAt: number;
-        };
-        /** @description `POST /api/dark`: a message to the model. */
-        DarkRequest: {
-            /** @description The message; not blank. */
-            text: string;
-        };
-        /** @description Response returned by `GET /api/plugins/dark/revisions`. */
-        DarkRevisionsResponse: {
-            /** @description Policy revision history, newest first. */
-            revisions: components["schemas"]["DarkPolicyRevisionView"][];
-        };
-        /**
-         * @description One of: user, assistant. A newer server may send another word; clients keep it as it is.
-         * @example user
-         * @example assistant
-         */
-        DarkRole: string;
-        /** @description `GET /api/dark`. */
-        DarkRoom: {
-            /** @description An answer is being written now (one from a message sent earlier, perhaps). */
-            busy: boolean;
-            /** @description What was said, oldest first. */
-            chat: components["schemas"]["DarkMessage"][];
-            /** @description The model that answers, in words. */
-            model: string;
-            /** @description Where what the person writes goes, in words. */
-            where?: string | null;
-        };
-        /** @description Non-sensitive live model routing metadata for `/api/dark`. */
-        DarkRoutingStatusView: {
-            /** @description Whether a Dark room reply or clear operation is currently running. */
-            busy: boolean;
-            /** @description Configured cloud fallback label. */
-            cloudLabel: string;
-            /** @description Whether a local model endpoint is configured. */
-            localConfigured: boolean;
-            /** @description Configured local model label, if any. */
-            localLabel?: string | null;
-        };
-        /** @description Non-sensitive Dark Room plugin status returned by `GET /api/plugins/dark/summary`. */
-        DarkSummaryResponse: {
-            /** @description Current Dark Room routing & local sampling policy. */
-            config: components["schemas"]["DarkConfigView"];
-            /** @description Isolation invariants verified by the kernel. */
-            isolation: components["schemas"]["DarkIsolationGuaranteesView"];
-            /** @description Canonical plugin identifier (`"dark"`). */
-            pluginId: string;
-            /** @description Number of policy revisions stored in `plugin_dark_policy_revisions`. */
-            revisionsCount: number;
-            /** @description Non-sensitive model routing status. */
-            routing: components["schemas"]["DarkRoutingStatusView"];
-            /** @description Aggregate in-memory counters. */
-            telemetry: components["schemas"]["DarkTelemetryView"];
-        };
-        /** @description Aggregate in-memory counters (never persisted alongside prompts or chat history). */
-        DarkTelemetryView: {
-            /**
-             * Format: int64
-             * @description Room clears executed in this process.
-             */
-            clears: number;
-            /**
-             * Format: int64
-             * @description Replies served via cloud fallback in this process.
-             */
-            cloudFallbacks: number;
-            /**
-             * Format: int64
-             * @description Policy revisions persisted in `plugin_dark_policy_revisions`.
-             */
-            configUpdates: number;
-            /**
-             * Format: int64
-             * @description Replies served by the local model in this process.
-             */
-            localReplies: number;
-        };
         /**
          * Format: date
          * @description A calendar day, as the server writes it: `2026-11-24`.
@@ -12836,11 +12065,6 @@ export interface components {
             updatedAt: components["schemas"]["Timestamp"];
         };
         /**
-         * @description How Focus currently reads turns, as the status API reports it.
-         * @enum {string}
-         */
-        ExtractionMode: "auto_lite" | "perceive_local" | "custom_endpoint" | "llm_structured" | "manual_and_tasks_only";
-        /**
          * @description One of: state, project, area, owner, deadline, hard, decide, goal, hut, fresh, plan, size, priority, link. A newer server may send another word; clients keep it as it is.
          * @example state
          * @example project
@@ -13185,217 +12409,12 @@ export interface components {
          * @example expired
          */
         FlowState: string;
-        /** @description Provisional off-topic candidate awaiting reinforcement or manual promotion. */
-        FocusCandidateView: {
-            /**
-             * Format: float
-             * @description Semantic extractor confidence in `[0, 1]`.
-             */
-            confidence?: number | null;
-            /**
-             * Format: int64
-             * @description Creation Unix timestamp in seconds.
-             */
-            createdAt: number;
-            /** @description One-sentence goal the extractor synthesized. */
-            goalSummary?: string | null;
-            /** @description Candidate identifier. */
-            id: string;
-            /** @description Extracted lowercase keywords. */
-            keywords: string[];
-            /**
-             * Format: int64
-             * @description Most recent reinforcement Unix timestamp in seconds.
-             */
-            lastSeenAt: number;
-            /** @description Synthesized provisional title. */
-            provisionalTitle: string;
-            /** @description Number of supporting turns observed. */
-            reinforcements: number;
-            /** @description Steps the extractor proposed. */
-            steps: string[];
-        };
-        /** @description `PUT /api/plugins/focus/config`: Focus on or off. */
-        FocusConfigUpdate: {
-            /** @description On or off. */
-            enabled: boolean;
-        };
-        /**
-         * @description `GET /api/plugins/focus/config`: whether Focus is on, and what it reads with now. How it
-         *     reads is the host's built-in AI setting, shared by its built-in services.
-         */
-        FocusConfigView: {
-            /** @description Whether Focus is on. */
-            enabled: boolean;
-            /** @description What is in effect now. */
-            status: components["schemas"]["FocusExtractionStatusView"];
-        };
-        /** @description Request body for `POST /api/plugins/focus/edges`. */
-        FocusEdgeCreateRequest: {
-            /** @description Source node identifier (blocking step/frame for precedence, parent frame for dominance). */
-            fromId: string;
-            /** @description Source node kind (`frame` or `step`; defaults by edge kind). */
-            fromKind?: string | null;
-            /** @description DAG edge kind (`precedence` or `dominance`). */
-            kind: string;
-            /**
-             * Format: int64
-             * @description Target room identifier (defaults to `1`).
-             */
-            roomId?: number | null;
-            /** @description Target node identifier (blocked step/frame for precedence, child frame for dominance). */
-            toId: string;
-            /** @description Target node kind (`frame` or `step`; defaults by edge kind). */
-            toKind?: string | null;
-            /**
-             * Format: double
-             * @description Positive associative/rollup weight (`> 0.0`, defaults to `1.0`).
-             */
-            weight?: number | null;
-        };
-        /** @description Serialized representation of one `FocusEdge` in the dual `Precedence`/`Dominance` DAG. */
-        FocusEdgeView: {
-            /** @description Source node identifier. */
-            fromId: string;
-            /** @description Source node kind (`frame` or `step`). */
-            fromKind: string;
-            /** @description Edge relation (`precedence` or `dominance`). */
-            kind: string;
-            /** @description Target node identifier. */
-            toId: string;
-            /** @description Target node kind (`frame` or `step`). */
-            toKind: string;
-            /**
-             * Format: double
-             * @description Positive associative/rollup weight.
-             */
-            weight: number;
-        };
         /** @description A line of a Focus item's timeline. */
         FocusEvent: {
             /** @description When. */
             at: components["schemas"]["Timestamp"];
             /** @description What happened. */
             text: string;
-        };
-        /** @description How Focus reads turns: the active semantic extraction mode, reported honestly. */
-        FocusExtractionStatusView: {
-            /**
-             * Format: int64
-             * @description Turns read since start that left Focus unchanged.
-             */
-            abstainedTurns: number;
-            configuredMode?: components["schemas"]["FocusReadingMode"] | null;
-            /** @description Whether Focus is on (off: it reads nothing and adds nothing to turns). */
-            enabled?: boolean;
-            /** @description Why the chosen mode isn't the one in effect, in plain words. */
-            hint?: string | null;
-            /**
-             * @description Short label for the mode in effect (`Ember Lite`, `Local on this device`,
-             *     `Your own model`, `Manual only`), or `Off`.
-             */
-            label: string;
-            /** @description Why the latest turn was left alone. */
-            lastAbstainReason?: string | null;
-            /**
-             * @description The mode in effect now: `auto_lite`, `perceive_local`, `custom_endpoint`,
-             *     `llm_structured` or `manual_and_tasks_only`.
-             */
-            mode: components["schemas"]["ExtractionMode"];
-            /** @description Perceive observes turns with a live, calibrated backend. */
-            perceiveReady: boolean;
-            /** @description A structured model endpoint is configured. */
-            structuredConfigured: boolean;
-        };
-        /** @description Request body for `POST /api/plugins/focus/frames`. */
-        FocusFrameActionRequest: {
-            /** @description Action: `create`, `activate`, `suspend`, `complete`, `archive`, `pop`, `promote_candidate`, or `dismiss_candidate`. */
-            action: string;
-            /** @description Candidate identifier (required for `promote_candidate` and `dismiss_candidate`). */
-            candidateId?: string | null;
-            /** @description Explicit frame constraints. */
-            constraints?: string[] | null;
-            /** @description Frame identifier (optional on `create`, required for `activate`/`suspend`/`complete`/`archive`). */
-            frameId?: string | null;
-            /** @description Explicit routing keywords. */
-            keywords?: string[] | null;
-            /** @description Whether the frame is pinned during MCKP packing. */
-            pinned?: boolean | null;
-            /** @description Whether `create` or `promote_candidate` immediately pushes onto the stack (defaults to `true`). */
-            push?: boolean | null;
-            /**
-             * Format: int64
-             * @description Target room identifier (defaults to `1`).
-             */
-            roomId?: number | null;
-            /** @description Concise goal summary. */
-            summary?: string | null;
-            /** @description Target status when `action = "pop"` (`completed`, `suspended`, `archived`; defaults to `completed`). */
-            targetStatus?: string | null;
-            /** @description Frame title (required for `create`). */
-            title?: string | null;
-        };
-        /** @description Serialized representation of one `FocusFrame` plus DAG progress and ACT-R activation. */
-        FocusFrameView: {
-            /**
-             * Format: double
-             * @description Normalized ACT-R cognitive activation in `[0.0, 1.0]`.
-             */
-            activation: number;
-            /** @description Count of blocked non-terminal steps on this frame. */
-            blockedStepCount: number;
-            /**
-             * Format: double
-             * @description Completed step + child weight.
-             */
-            completedWeight: number;
-            /** @description Invariant constraints attached to the frame. */
-            constraints: string[];
-            /** @description Non-archived descendant frames in the `Dominance` DAG. */
-            descendantCount: number;
-            /** @description Unique frame identifier. */
-            id: string;
-            /** @description Canonical keywords used by routing. */
-            keywords: string[];
-            /** @description Where the frame came from: `task`, `semantic`, `manual` or `legacy`. */
-            origin: string;
-            /** @description Whether this frame receives a packing floor tier. */
-            pinned: boolean;
-            /**
-             * Format: double
-             * @description Relative importance multiplier (`> 0.0`).
-             */
-            priority: number;
-            /**
-             * Format: double
-             * @description Weighted bottom-up DAG completion ratio in `[0.0, 1.0]`.
-             */
-            progress: number;
-            /** @description Count of unblocked `todo` / `doing` steps on this frame. */
-            readyStepCount: number;
-            /** @description Recent turns attached to this frame. */
-            recentTurnCount: number;
-            /** @description Lifecycle status (`active`, `suspended`, `completed`, `archived`). */
-            status: string;
-            /** @description Goal summary. */
-            summary: string;
-            /**
-             * Format: int64
-             * @description Linked task number when the frame mirrors a task's plan (`task-<n>` frames).
-             */
-            taskId?: number | null;
-            /** @description Frame title. */
-            title: string;
-            /**
-             * Format: double
-             * @description Total non-skipped step + child weight.
-             */
-            totalWeight: number;
-            /**
-             * Format: int64
-             * @description Last modification Unix timestamp in seconds.
-             */
-            updatedAt: number;
         };
         /** @description Something the assistant keeps an eye on behind the scenes (a Focus item). */
         FocusItem: {
@@ -13436,248 +12455,6 @@ export interface components {
             kind: string;
             /** @description In plain words. */
             label: string;
-        };
-        /**
-         * @description How the owner chose for the built-in services, Focus among them, to read their messages.
-         * @enum {string}
-         */
-        FocusReadingMode: "auto_lite" | "perceive_local" | "custom_endpoint" | "manual_and_tasks_only";
-        /** @description Complete Focus Stack + DAG state returned for a room by `/api/plugins/focus/*`. */
-        FocusRoomStateResponse: {
-            /** @description Active frame at the top of the focus stack, if any. */
-            activeFrameId?: string | null;
-            /** @description Provisional off-topic candidates awaiting promotion or dismissal. */
-            candidates: components["schemas"]["FocusCandidateView"][];
-            /** @description All dual-DAG edges (`precedence` and `dominance`). */
-            edges: components["schemas"]["FocusEdgeView"][];
-            /** @description How Focus reads turns right now. */
-            extraction: components["schemas"]["FocusExtractionStatusView"];
-            /** @description All registered frames in this room. */
-            frames: components["schemas"]["FocusFrameView"][];
-            /** @description Recent scored inbound signals for this room. */
-            recentSignals: components["schemas"]["FocusSignalView"][];
-            /** @description Suspended frames below the active top, ordered from next-to-resume downward. */
-            returnStack: components["schemas"]["FocusStackEntryView"][];
-            /**
-             * Format: int64
-             * @description Room identifier.
-             */
-            roomId: number;
-            /** @description Scope key (`room:<id>`). */
-            scopeId: string;
-            /** @description Ordered focus stack from bottom `[0]` to top `[len - 1]`. */
-            stack: string[];
-            /** @description All registered steps across frames in this room. */
-            steps: components["schemas"]["FocusStepView"][];
-            /**
-             * Format: int64
-             * @description Last updated Unix timestamp in seconds.
-             */
-            updatedAt: number;
-        };
-        /** @description Per-scope summary entry inside [`FocusSummaryResponse`]. */
-        FocusScopeSummary: {
-            /** @description Active frame ID on top of the stack, if any. */
-            activeFrameId?: string | null;
-            /** @description Active frame title, if any. */
-            activeFrameTitle?: string | null;
-            /** @description Pending provisional candidates in this scope. */
-            candidateCount: number;
-            /** @description Total frames in this scope. */
-            frameCount: number;
-            /**
-             * Format: int64
-             * @description Associated room ID when room-scoped.
-             */
-            roomId?: number | null;
-            /** @description Persisted scope key. */
-            scopeId: string;
-            /**
-             * Format: int64
-             * @description Last updated Unix timestamp in seconds.
-             */
-            updatedAt: number;
-        };
-        /** @description Recent inbound signal scored against a room's active Focus stack. */
-        FocusSignalView: {
-            /** @description Signal kind. */
-            kind: string;
-            /**
-             * Format: int64
-             * @description Unix timestamp in seconds when scored.
-             */
-            scoredAt: number;
-            /** @description Signal identifier. */
-            signalId: string;
-            /** @description Signal producer source. */
-            source: string;
-            /** @description Concise signal summary. */
-            summary: string;
-            /**
-             * Format: double
-             * @description Highest affinity score in `[0.0, 1.0]`.
-             */
-            topAffinity: number;
-            /** @description Highest-scoring frame ID, if any frames exist. */
-            topFrameId?: string | null;
-            /** @description Urgency (`low`, `normal`, `high`, `critical`). */
-            urgency: string;
-        };
-        /** @description Summary view of a suspended or active entry on the Grosz & Sidner return stack. */
-        FocusStackEntryView: {
-            /** @description Number of blocked non-terminal steps directly on this frame. */
-            blockedStepCount: number;
-            /** @description Frame identifier. */
-            frameId: string;
-            /**
-             * Format: double
-             * @description Weighted progress ratio in `[0.0, 1.0]`.
-             */
-            progress: number;
-            /** @description Number of actionable unblocked steps directly on this frame. */
-            readyStepCount: number;
-            /** @description Lifecycle status (`active`, `suspended`, `completed`, `archived`). */
-            status: string;
-            /** @description Human-readable frame title. */
-            title: string;
-        };
-        /** @description Request body for `POST /api/plugins/focus/steps`. */
-        FocusStepMutationRequest: {
-            /** @description Action: `add` or `update`. */
-            action: string;
-            /** @description Owning frame identifier (required on `add`). */
-            frameId?: string | null;
-            /** @description Optional status note or blocker explanation. */
-            notes?: string | null;
-            /**
-             * Format: int64
-             * @description Target room identifier (defaults to `1`).
-             */
-            roomId?: number | null;
-            /** @description Step status (`todo`, `doing`, `done`, `blocked`, `skipped`). */
-            status?: string | null;
-            /** @description Step identifier (optional on `add`; required on `update`). */
-            stepId?: string | null;
-            /** @description Step title (required on `add`). */
-            title?: string | null;
-            /**
-             * Format: double
-             * @description Optional positive progress weight (`> 0.0`).
-             */
-            weight?: number | null;
-        };
-        /** @description Serialized representation of one `FocusStep` including DAG readiness and blocker IDs. */
-        FocusStepView: {
-            /** @description Unsatisfied blocker node references (`step:...` or `frame:...`). */
-            blockedBy: string[];
-            /** @description Owning frame identifier. */
-            frameId: string;
-            /** @description Step identifier. */
-            id: string;
-            /** @description Optional status note or blocker explanation. */
-            notes?: string | null;
-            /** @description True when non-terminal (`todo`/`doing`) and unblocked in the Precedence/Dominance DAG. */
-            ready: boolean;
-            /** @description Step lifecycle status (`todo`, `doing`, `done`, `blocked`, `skipped`). */
-            status: string;
-            /** @description Step title. */
-            title: string;
-            /**
-             * Format: int64
-             * @description Last modification Unix timestamp in seconds.
-             */
-            updatedAt: number;
-            /**
-             * Format: double
-             * @description Relative progress weight.
-             */
-            weight: number;
-        };
-        /** @description Workspace-wide Focus health and frontier summary returned by `GET /api/plugins/focus/summary`. */
-        FocusSummaryResponse: {
-            /** @description Active frames currently at stack top across scopes. */
-            activeFrames: number;
-            /** @description How Focus reads turns right now. */
-            extraction: components["schemas"]["FocusExtractionStatusView"];
-            /** @description Whether `FocusPlugin` has completed `init`. */
-            initialized: boolean;
-            /** @description Most recent Sticky-CRP routing outcome label, if any. */
-            lastRouteDecision?: string | null;
-            /**
-             * Format: int64
-             * @description Total turns routed via `after_turn` in this process.
-             */
-            routedTurns: number;
-            /** @description Tracked room scopes. */
-            scopes: components["schemas"]["FocusScopeSummary"][];
-            /**
-             * Format: int64
-             * @description Total signals scored via `on_signal_event` in this process.
-             */
-            signalsScored: number;
-            /** @description Task-linked Focus frontiers across rooms. */
-            taskFrontiers: components["schemas"]["FocusTaskFrontier"][];
-            /**
-             * Format: int64
-             * @description Total task lifecycle syncs via `on_task_event` in this process.
-             */
-            taskSyncs: number;
-            /** @description Unpromoted provisional candidates across scopes. */
-            totalCandidates: number;
-            /** @description Total frames across all persisted scopes. */
-            totalFrames: number;
-        };
-        /** @description What one hygiene sweep removed. */
-        FocusSweepReport: {
-            /** @description Semantic candidates beyond the visible cap. */
-            cappedCandidates: number;
-            /** @description Semantic candidates past their time to live. */
-            expiredCandidates: number;
-            /** @description Candidates the old word-slicing extractor made. */
-            legacyCandidates: number;
-            /** @description Step-less frames promoted from legacy candidates or titled as acknowledgements. */
-            legacyFrames: number;
-            /** @description Old single "current plan line" pseudo-steps, replaced by real plan steps. */
-            legacyTaskSteps: number;
-            /** @description Step-less task frames (placeholders until the task has a plan). */
-            placeholderTaskFrames: number;
-        };
-        /** @description Result of `POST /api/plugins/focus/rooms/{id}/sweep`. */
-        FocusSweepResponse: {
-            /** @description What was removed. */
-            report: components["schemas"]["FocusSweepReport"];
-            /** @description The room's state after the sweep. */
-            state: components["schemas"]["FocusRoomStateResponse"];
-        };
-        /** @description Task-linked Focus frontier telemetry surfaced to `task.badge` and `GET /summary`. */
-        FocusTaskFrontier: {
-            /** @description Blocked step count. */
-            blockedStepCount: number;
-            /** @description Focus frame ID (`task-<id>`). */
-            frameId: string;
-            /** @description True when this task frame currently sits on top of the room's focus stack. */
-            isActiveOnStack: boolean;
-            /**
-             * Format: double
-             * @description Weighted DAG progress ratio in `[0.0, 1.0]`.
-             */
-            progress: number;
-            /** @description Ready actionable step count. */
-            readyStepCount: number;
-            /**
-             * Format: int64
-             * @description Room ID owning this focus frame.
-             */
-            roomId: number;
-            /** @description Frame lifecycle status. */
-            status: string;
-            /**
-             * Format: int64
-             * @description Linked OpenSecond task ID.
-             */
-            taskId: number;
-            /** @description Frame title. */
-            title: string;
         };
         /**
          * @description A thread the assistant handed work to and follows: its end is news for the assistant at
@@ -19202,502 +17979,6 @@ export interface components {
          * @example keywords
          */
         ParseSource: string;
-        /** @description Request payload for `POST /api/plugins/perceive/analyze`. */
-        PerceiveAnalyzeRequest: {
-            /** @description Optional open proposals visible for confirmation grounding. */
-            openProposals?: components["schemas"]["PerceiveOpenProposalInput"][];
-            /** @description Whether to persist the decision into `plugin_perceive_decisions` (defaults to `true`). */
-            persist?: boolean | null;
-            /**
-             * Format: int64
-             * @description Target room identifier (defaults to `1`, the main room).
-             */
-            roomId?: number | null;
-            /** @description Sender display name (defaults to `"Owner"`). */
-            senderName?: string | null;
-            /** @description Message text to perceive through the active backend. */
-            text: string;
-        };
-        /** @description Response returned by `POST /api/plugins/perceive/analyze`. */
-        PerceiveAnalyzeResponse: {
-            /** @description Verified claims cleared into `GroundHandoff::raw_claims`. */
-            acceptedClaims: components["schemas"]["PerceiveClaimView"][];
-            /** @description Verified perception decision summary. */
-            decision: components["schemas"]["PerceiveDecisionView"];
-            /** @description Whether strict GBNF grammar constraints were active. */
-            gbnfConstrained: boolean;
-            /** @description Model identifier reported by the backend. */
-            modelId: string;
-            /** @description Suggested salience bucket for `opensecond-wake`. */
-            wakeCategory: string;
-        };
-        /** @description External model weight & `SHA-256` verification summary (never bundles weights). */
-        PerceiveArtifactStatusView: {
-            /** @description Actual streaming `SHA-256` digest computed from `model_path`, if read. */
-            actualSha256?: string | null;
-            /** @description Latest manifest/checksum verification error, if any. */
-            error?: string | null;
-            /** @description Expected `SHA-256` digest from config, `manifest.json`, or `calibration.json`. */
-            expectedSha256?: string | null;
-            /** @description `true` when an external `manifest.json` was loaded. */
-            manifestLoaded: boolean;
-            /** @description Model identifier declared inside `manifest.json`, if loaded. */
-            manifestModelId?: string | null;
-            /** @description Filesystem path of loaded `manifest.json`, if any. */
-            manifestPath?: string | null;
-            /**
-             * Format: int32
-             * @description Schema version declared inside `manifest.json`, if loaded.
-             */
-            manifestSchemaVersion?: number | null;
-            /** @description Lowercase `SHA-256` digest of the loaded `manifest.json` file, if any. */
-            manifestSha256?: string | null;
-            /** @description Model version tag declared inside `manifest.json` (for example `"v2"`), if loaded. */
-            manifestVersion?: string | null;
-            /** @description Configured external `GGUF` path, if any. */
-            modelPath?: string | null;
-            /** @description Recommended model identifier (`"perceive-1.7b"`). */
-            recommendedModelId: string;
-            /** @description Recommended model release tag (`"v2"`). */
-            recommendedModelVersion: string;
-            /** @description Recommended `GGUF` quantizations. */
-            recommendedQuantizations: string[];
-            /**
-             * Format: int64
-             * @description Verified file size in bytes, if read.
-             */
-            sizeBytes?: number | null;
-            /** @description `true` when a local `GGUF` file passed `SHA-256` verification. */
-            verified: boolean;
-            /** @description Always `false`: binary model weights are never bundled in the repository. */
-            weightsBundled: boolean;
-        };
-        /** @description Live backend readiness status returned inside [`PerceiveSummaryResponse`]. */
-        PerceiveBackendStatusView: {
-            /** @description `true` when an active local or hosted backend is configured. */
-            configured: boolean;
-            /** @description Concise readiness message. */
-            detail: string;
-            /** @description Active backend mode. */
-            kind: components["schemas"]["BackendKind"];
-            /** @description Non-sensitive human-readable backend label. */
-            label: string;
-            /**
-             * Format: double
-             * @description Measured probe round-trip latency in milliseconds, if attempted.
-             */
-            latencyMs?: number | null;
-            /** @description `true` when the latest backend probe succeeded (always `false` when disabled). */
-            reachable: boolean;
-        };
-        /** @description Request payload for `POST /api/plugins/perceive/calibration/reload`. */
-        PerceiveCalibrationReloadRequest: {
-            /** @description Optional external `calibration.json` path override (empty string clears). */
-            calibrationPath?: string | null;
-            /** @description Optional expected 64-hex `SHA-256` checksum override (empty string clears). */
-            expectedSha256?: string | null;
-            /** @description Optional external `manifest.json` path override (empty string clears). */
-            manifestPath?: string | null;
-            /** @description Optional external local `GGUF` artifact path override (empty string clears). */
-            modelPath?: string | null;
-            /** @description Whether to reset per-room online `Platt` updates back to the loaded artifact priors. */
-            resetOnlinePlatt?: boolean | null;
-        };
-        /** @description Result returned by `POST /api/plugins/perceive/calibration/reload`. */
-        PerceiveCalibrationReloadResponse: {
-            /** @description External artifact manifest and `SHA-256` verification state after reload. */
-            artifact: components["schemas"]["PerceiveArtifactStatusView"];
-            /** @description Active calibration and conformal thresholds after reload. */
-            calibration: components["schemas"]["PerceiveCalibrationView"];
-            /** @description Live grounding fan-out readiness after reload. */
-            grounding: components["schemas"]["PerceiveGroundingStatusView"];
-            /** @description `true` when per-room online `Platt` calibrators were reset to artifact priors. */
-            onlinePlattReset: boolean;
-            /** @description Always `true` when artifacts verified and reloaded cleanly. */
-            reloaded: boolean;
-        };
-        /** @description Calibration parameters currently governing the 3-way Bayes/conformal cascade. */
-        PerceiveCalibrationView: {
-            /** @description Held-out calibration sample count `calibration_n`. */
-            calibrationN: number;
-            /** @description Filesystem path of loaded `calibration.json`, if any. */
-            calibrationPath?: string | null;
-            /** @description Lowercase `SHA-256` digest of the loaded `calibration.json` file, if any. */
-            calibrationSha256?: string | null;
-            /** @description Active confidence feature name (`decision_composite`, etc.). */
-            confidenceFeature: string;
-            /** @description Expected `GGUF` `SHA-256` bound inside `calibration.json`, if declared. */
-            ggufSha256?: string | null;
-            /** @description `true` when parameters were loaded from an external `calibration.json` artifact. */
-            loaded: boolean;
-            /**
-             * Format: double
-             * @description Minimum decision-token `mutation_gate_margin` floor.
-             */
-            minMutationMargin: number;
-            /** @description Target model identifier declared inside `calibration.json`, if any. */
-            modelId?: string | null;
-            /** @description Target model release version declared inside `calibration.json`, if any. */
-            modelVersion?: string | null;
-            /** @description Number of online `Platt` updates applied from operator feedback. */
-            onlineUpdates: number;
-            /**
-             * Format: double
-             * @description Active `Platt` intercept.
-             */
-            plattIntercept: number;
-            /**
-             * Format: double
-             * @description L2 regularization penalty applied during online `Platt` updates.
-             */
-            plattL2Reg: number;
-            /**
-             * Format: double
-             * @description Active `Platt` slope.
-             */
-            plattSlope: number;
-            /**
-             * Format: int32
-             * @description Schema version declared inside `calibration.json`, if any.
-             */
-            schemaVersion?: number | null;
-            /** @description Source identifier (`"calibration.json"` or `"bunyan-perceive-default"`). */
-            source: string;
-            /**
-             * Format: double
-             * @description Target split-conformal miscoverage risk level `alpha` in `(0, 1)`.
-             */
-            targetRiskAlpha: number;
-            /**
-             * Format: double
-             * @description Upper local-acceptance conformal threshold (`tau_high`).
-             */
-            tauHigh: number;
-            /**
-             * Format: double
-             * @description Lower abstention threshold (`tau_low`).
-             */
-            tauLow: number;
-        };
-        /** @description Span-verified claim cleared into `GroundHandoff`. */
-        PerceiveClaimView: {
-            /** @description Predicate/attribute key. */
-            attribute: string;
-            /** @description Resolved canonical entity name. */
-            entity: string;
-            /** @description Verbatim UTF-8 source quote. */
-            evidenceQuote: string;
-            /** @description End byte offset of `evidence_quote`. */
-            evidenceSpanEnd: number;
-            /** @description Start byte offset of `evidence_quote`. */
-            evidenceSpanStart: number;
-            /** @description Polarity (`assert` or `retract`). */
-            polarity: string;
-            /** @description Claimed value. */
-            value: string;
-        };
-        /** @description Partial update request for `POST /api/plugins/perceive/config`. */
-        PerceiveConfigUpdateRequest: {
-            /** @description Environment variable name holding optional hosted bearer token (empty string clears). */
-            apiKeyEnv?: string | null;
-            backend?: components["schemas"]["BackendKind"] | null;
-            /** @description External `calibration.json` path (empty string clears). */
-            calibrationPath?: string | null;
-            /** @description Expected 64-hex `SHA-256` checksum (empty string clears). */
-            expectedSha256?: string | null;
-            /** @description Hosted Perceive HTTPS URL (empty string clears). */
-            hostedEndpointUrl?: string | null;
-            /**
-             * Format: int64
-             * @description Inference timeout in milliseconds (`250..=30000`).
-             */
-            inferenceTimeoutMs?: number | null;
-            /** @description Enable or disable `before_turn_context` annotations. */
-            injectTurnContext?: boolean | null;
-            /** @description Local `llama.cpp` server URL (empty string clears). */
-            localEndpointUrl?: string | null;
-            /** @description External `manifest.json` path (empty string clears). */
-            manifestPath?: string | null;
-            /** @description Max context tokens injected by `before_turn_context` (`64..=1000`). */
-            maxContextTokens?: number | null;
-            /** @description Model identifier override. */
-            modelId?: string | null;
-            /** @description External local GGUF artifact path (empty string clears). */
-            modelPath?: string | null;
-            /** @description Model version tag override. */
-            modelVersion?: string | null;
-            /** @description Enable or disable asynchronous `after_turn` observation. */
-            observeTurns?: boolean | null;
-            /** @description Optional quantization tag (empty string clears). */
-            quantization?: string | null;
-        };
-        /** @description Persisted configuration for `PerceivePlugin` (stores paths and env var names only, never secrets). */
-        PerceiveConfigView: {
-            /** @description Environment variable name holding optional hosted bearer token (never stores raw secret). */
-            apiKeyEnv?: string | null;
-            /** @description Active inference backend mode (`disabled` by default on fresh installs). */
-            backend: components["schemas"]["BackendKind"];
-            /** @description Optional path to `calibration.json` (`tau_low`, `tau_high`, Platt parameters). */
-            calibrationPath?: string | null;
-            /** @description Optional expected 64-char hex `SHA-256` digest for the local GGUF artifact. */
-            expectedSha256?: string | null;
-            /** @description Hosted Perceive endpoint URL when `backend == "hosted_http"`. */
-            hostedEndpointUrl?: string | null;
-            /**
-             * Format: int64
-             * @description Per-call inference timeout in milliseconds (`250..=30000`, default `2500`).
-             */
-            inferenceTimeoutMs: number;
-            /** @description Whether `before_turn_context` injects cached dual-track perception context and anchors. */
-            injectTurnContext: boolean;
-            /** @description Local `llama-server` endpoint URL when `backend == "local_llama_cpp"`. */
-            localEndpointUrl?: string | null;
-            /** @description Optional path to `manifest.json` describing external GGUF artifacts. */
-            manifestPath?: string | null;
-            /** @description Maximum estimated tokens contributed by `before_turn_context` frames (`64..=1000`). */
-            maxContextTokens: number;
-            /** @description Configured model identifier (defaults to `perceive-1.7b`). */
-            modelId: string;
-            /** @description External local GGUF file path (weights are never bundled in the repository). */
-            modelPath?: string | null;
-            /** @description Configured model version tag (defaults to `v2`). */
-            modelVersion: string;
-            /** @description Whether `after_turn` evaluates completed turns asynchronously off the reply critical path. */
-            observeTurns: boolean;
-            /** @description Optional quantization tag (`Q4_K_M`, `Q8_0`, etc.). */
-            quantization?: string | null;
-        };
-        /** @description Response returned by `GET /api/plugins/perceive/decisions`. */
-        PerceiveDecisionsResponse: {
-            /** @description Recent dual-track perception decisions, newest first. */
-            decisions: components["schemas"]["PerceiveDecisionView"][];
-        };
-        /** @description Concise persisted dual-track perception decision record. */
-        PerceiveDecisionView: {
-            /**
-             * Format: double
-             * @description Calibrated probability in `(0, 1)`.
-             */
-            calibratedConfidence: number;
-            /** @description 3-way cascade verdict (`accept_local`, `escalate`, or `abstain`). */
-            cascadeAction: string;
-            /**
-             * Format: int64
-             * @description UTC timestamp in Unix seconds.
-             */
-            createdAt: number;
-            /** @description Unique decision identifier (`dec:...`). */
-            decisionId: string;
-            /** @description Classified Track A dialogue act, if parsed cleanly. */
-            dialogueAct?: string | null;
-            /** @description Originating envelope identifier. */
-            envelopeId: string;
-            /**
-             * Format: double
-             * @description Observed inference latency in milliseconds, if reported.
-             */
-            latencyMs?: number | null;
-            /** @description Classified Track A epistemic modality, if parsed cleanly. */
-            modality?: string | null;
-            /** @description Verified Track A claims cleared into `GroundHandoff::raw_claims`. */
-            mutatedClaims: number;
-            /**
-             * Format: double
-             * @description Semantic `mutation_gate_margin` on `should_mutate_belief`.
-             */
-            mutationGateMargin: number;
-            /** @description Leaked or unverified candidate claims quarantined by the mutation gate. */
-            quarantinedClaims: number;
-            /**
-             * Format: double
-             * @description Raw decision-token score prior to Platt scaling.
-             */
-            rawConfidenceScore: number;
-            /** @description `true` when the cascade recommended frontier escalation. */
-            requiresEscalation: boolean;
-            /**
-             * Format: int64
-             * @description Room identifier parsed from scope, if applicable.
-             */
-            roomId?: number | null;
-            /** @description `true` when GBNF forced-syntax saturation hid lower decision certainty. */
-            saturated: boolean;
-            /** @description Multi-tenant scope (`room:<id>`). */
-            scope: string;
-            /** @description Unconditional Track B social tone. */
-            socialTone: string;
-            /** @description Unconditional Track B context summary note. */
-            summaryNotes: string;
-        };
-        /** @description Online Platt feedback update request for `POST /api/plugins/perceive/feedback`. */
-        PerceiveFeedbackRequest: {
-            /** @description Target decision identifier (`dec:...`). */
-            decisionId: string;
-            /**
-             * Format: int64
-             * @description Room identifier owning the decision (defaults to `1`).
-             */
-            roomId?: number | null;
-            /** @description Ground-truth outcome (`true` if local perception was accurate). */
-            wasCorrect: boolean;
-        };
-        /** @description Updated online Platt calibration state returned by `POST /api/plugins/perceive/feedback`. */
-        PerceiveFeedbackResponse: {
-            /** @description Updated decision identifier. */
-            decisionId: string;
-            /** @description Total online feedback updates in this scope. */
-            feedbackCount: number;
-            /**
-             * Format: double
-             * @description Updated Platt intercept.
-             */
-            plattIntercept: number;
-            /**
-             * Format: double
-             * @description Updated Platt slope.
-             */
-            plattSlope: number;
-            /** @description Scope where calibration updated (`room:<id>`). */
-            scope: string;
-            /** @description Recorded outcome label. */
-            wasCorrect: boolean;
-        };
-        /**
-         * @description Deterministic dual-track GBNF grammar and Draft 2020-12 JSON Schema returned by
-         *     `GET /api/plugins/perceive/grammar`.
-         */
-        PerceiveGrammarResponse: {
-            /** @description `llama.cpp` GBNF grammar enforcing `track_b` before `track_a`. */
-            gbnfGrammar: string;
-            /** @description Draft 2020-12 JSON Schema matching `gbnf_grammar`. */
-            jsonSchema: unknown;
-            /** @description Recommended model identifier (`perceive-1.7b`). */
-            recommendedModelId: string;
-            /** @description Recommended model release (`v2`). */
-            recommendedModelVersion: string;
-            /** @description Recommended GGUF quantizations. */
-            recommendedQuantizations: string[];
-            /**
-             * Format: int32
-             * @description Wire schema version (`1`).
-             */
-            schemaVersion: number;
-            /** @description Always `false` (no model weights bundled in the repository). */
-            weightsBundled: boolean;
-        };
-        /** @description Live chat-grounding fan-out readiness and delivery counters across downstream consumers. */
-        PerceiveGroundingStatusView: {
-            /** @description `true` when turn observation, a non-disabled backend, and calibration are all active. */
-            active: boolean;
-            /** @description Registered downstream grounding consumer plugin identifiers (`beliefs`, `memory`, etc.). */
-            consumers: string[];
-            /** @description Concise explanation when live grounding is currently inactive. */
-            inactiveReason?: string | null;
-            /**
-             * Format: int64
-             * @description Total grounding packet observations delivered to downstream consumers.
-             */
-            packetsDelivered: number;
-            /**
-             * Format: int64
-             * @description Total `GroundingPacket` deliveries emitted by `after_turn`.
-             */
-            packetsEmitted: number;
-        };
-        /** @description Active proposal supplied to `POST /api/plugins/perceive/analyze`. */
-        PerceiveOpenProposalInput: {
-            /** @description Unique proposal identifier. */
-            proposalId: string;
-            /** @description Proposal author display name. */
-            proposer: string;
-            /** @description Proposal message text. */
-            text: string;
-        };
-        /** @description Live backend readiness and calibration check returned by `GET /api/plugins/perceive/probe`. */
-        PerceiveProbeResponse: {
-            /** @description Latest manifest, calibration, or `SHA-256` verification error, if any. */
-            artifactError?: string | null;
-            /** @description `true` when a local `GGUF` artifact passed `SHA-256` verification. */
-            artifactVerified: boolean;
-            /** @description Live backend status and probe result (`reachable == false` when disabled). */
-            backend: components["schemas"]["PerceiveBackendStatusView"];
-            /** @description `true` when an external `calibration.json` artifact is loaded. */
-            calibrationLoaded: boolean;
-            /**
-             * Format: int64
-             * @description UTC probe timestamp in Unix seconds.
-             */
-            checkedAt: number;
-            /** @description `true` when calibrated live chat grounding is active. */
-            groundingActive: boolean;
-        };
-        /** @description Complete non-sensitive status payload returned by `GET /api/plugins/perceive/summary`. */
-        PerceiveSummaryResponse: {
-            /** @description External artifact manifest and `SHA-256` verification state. */
-            artifact: components["schemas"]["PerceiveArtifactStatusView"];
-            /** @description Live backend status and probe result. */
-            backend: components["schemas"]["PerceiveBackendStatusView"];
-            /** @description Active calibration and conformal thresholds. */
-            calibration: components["schemas"]["PerceiveCalibrationView"];
-            /** @description Persisted configuration. */
-            config: components["schemas"]["PerceiveConfigView"];
-            /** @description Live chat-grounding fan-out readiness and delivery counters. */
-            grounding: components["schemas"]["PerceiveGroundingStatusView"];
-            /** @description Canonical plugin identifier (`"perceive"`). */
-            pluginId: string;
-            /** @description Total perception decisions stored in `plugin_perceive_decisions`. */
-            storedDecisionsCount: number;
-            /** @description Cumulative runtime telemetry. */
-            telemetry: components["schemas"]["PerceiveTelemetryView"];
-        };
-        /** @description Cumulative runtime telemetry counters for `PerceivePlugin`. */
-        PerceiveTelemetryView: {
-            /**
-             * Format: int64
-             * @description Decisions withheld safely (`Abstain`).
-             */
-            abstained: number;
-            /**
-             * Format: int64
-             * @description Decisions cleared by the 3-way cascade (`AcceptLocal`).
-             */
-            acceptedLocal: number;
-            /**
-             * Format: int64
-             * @description Backend call/timeout failures handled fail-open without blocking turns.
-             */
-            backendFailures: number;
-            /**
-             * Format: int64
-             * @description Decisions routed to escalation (`Escalate`).
-             */
-            escalated: number;
-            /**
-             * Format: int64
-             * @description Online Platt feedback updates recorded.
-             */
-            feedbackUpdates: number;
-            /**
-             * Format: int64
-             * @description Verified Track A claims cleared into `GroundHandoff::raw_claims`.
-             */
-            mutatedClaims: number;
-            /**
-             * Format: int64
-             * @description Candidate Track A claims quarantined by the strict mutation gate.
-             */
-            quarantinedClaims: number;
-            /**
-             * Format: int64
-             * @description Generations flagged by `diagnose_sequence_saturation` under GBNF syntax saturation.
-             */
-            saturationWarnings: number;
-            /**
-             * Format: int64
-             * @description Total perception decisions evaluated in this process.
-             */
-            totalDecisions: number;
-        };
         /**
          * @description One of: ask, dontAsk. A newer server may send another word; clients keep it as it is.
          * @example ask
@@ -25907,597 +24188,6 @@ export interface components {
             /** @description The lists. */
             lists: components["schemas"]["Waitlist"][];
         };
-        /** @description `POST /config`: what to change (anything left out stays). */
-        WakeConfigUpdate: {
-            /**
-             * Format: double
-             * @description `G` (0 to 100).
-             */
-            actGain?: number | null;
-            /** @description Kinds that always wake in Active mode. */
-            alwaysWakeKinds?: string[] | null;
-            /**
-             * Format: double
-             * @description `κ` (0 to 100).
-             */
-            askEffort?: number | null;
-            /** @description Ask outcome on or off. */
-            askEnabled?: boolean | null;
-            /**
-             * Format: double
-             * @description `V_min` minimum stakes for Ask (0 to 100).
-             */
-            askMinStakes?: number | null;
-            /**
-             * Format: double
-             * @description `VoC` base cost (0.1 to 50).
-             */
-            baseCost?: number | null;
-            /**
-             * Format: int64
-             * @description Longest a deferred or dropped batch waits in Active mode, in seconds (60 to 86,400).
-             */
-            digestAfterSecs?: number | null;
-            /** @description Forgetting on or off. */
-            forgetting?: boolean | null;
-            /**
-             * Format: double
-             * @description `M` (0 to 100).
-             */
-            missCost?: number | null;
-            mode?: components["schemas"]["WakeMode"] | null;
-            /**
-             * Format: double
-             * @description Quiet-hours surcharge (0 to 100).
-             */
-            quietHoursPenalty?: number | null;
-            /**
-             * Format: double
-             * @description `C` (0 to 100).
-             */
-            wrongActCost?: number | null;
-        };
-        /** @description The gate's settings. */
-        WakeConfigView: {
-            /**
-             * Format: double
-             * @description `G`: gain of a right action.
-             */
-            actGain: number;
-            /**
-             * Format: double
-             * @description `1 − κ/(G+C)`: action rate needed to wake unasked.
-             */
-            actThreshold: number;
-            /** @description Kinds that always wake in Active mode. */
-            alwaysWakeKinds: string[];
-            /**
-             * Format: double
-             * @description `κ`: the owner's effort of one question.
-             */
-            askEffort: number;
-            /** @description Whether the Ask outcome is on. */
-            askEnabled: boolean;
-            /**
-             * Format: double
-             * @description `V_min`: minimum stakes required for the Ask outcome.
-             */
-            askMinStakes: number;
-            /**
-             * Format: double
-             * @description `κ/(G+M)`: addressed probability needed to ask.
-             */
-            askThreshold: number;
-            /**
-             * Format: double
-             * @description `VoC` base cost of a wake (fitted).
-             */
-            baseCost: number;
-            /**
-             * Format: double
-             * @description CUSUM change-detection alarm threshold in nats (`0` when forgetting is off).
-             */
-            cusumThreshold: number;
-            /**
-             * Format: int64
-             * @description Longest a dropped batch waits in Active mode, in seconds.
-             */
-            digestAfterSecs: number;
-            /** @description Whether calibration forgets (7-day half-life) and detects source changes. */
-            forgetting: boolean;
-            /**
-             * Format: double
-             * @description Forgetting half-life in seconds (`0` when forgetting is off).
-             */
-            forgettingHalfLifeSecs: number;
-            /**
-             * Format: int64
-             * @description Default minimum labelled samples required to safely apply fitted cost constants.
-             */
-            minFitSamples: number;
-            /**
-             * Format: double
-             * @description `M`: cost of a miss.
-             */
-            missCost: number;
-            /** @description Off, shadow (decide and keep receipts, wake as before) or active (apply verdicts). */
-            mode: components["schemas"]["WakeMode"];
-            /**
-             * Format: double
-             * @description Quiet-hours surcharge on a wake (fitted).
-             */
-            quietHoursPenalty: number;
-            /**
-             * Format: double
-             * @description `C`: cost of a wasted wake.
-             */
-            wrongActCost: number;
-        };
-        /** @description A gate's verdicts on the fit's samples. */
-        WakeConfusionView: {
-            /**
-             * Format: int64
-             * @description Skipped, replied.
-             */
-            missed: number;
-            /**
-             * Format: double
-             * @description Share of wakes that replied.
-             */
-            precision?: number | null;
-            /**
-             * Format: double
-             * @description Share of replies kept.
-             */
-            recall?: number | null;
-            /**
-             * Format: int64
-             * @description Skipped, `NO_REPLY`.
-             */
-            saved: number;
-            /**
-             * Format: int64
-             * @description Woke, replied.
-             */
-            trueWakes: number;
-            /**
-             * Format: int64
-             * @description Woke, `NO_REPLY`.
-             */
-            wastedWakes: number;
-        };
-        /** @description One event's part in a receipt. */
-        WakeEventView: {
-            /**
-             * Format: double
-             * @description Addressed probability `α`.
-             */
-            alpha: number;
-            /**
-             * Format: double
-             * @description `p · DelayLoss`.
-             */
-            benefit: number;
-            /** @description `wake_now`, `ask`, `coalesce`, `defer_until`, `drop` or `fail_open`. */
-            decision: string;
-            /**
-             * Format: int64
-             * @description The event.
-             */
-            eventId: number;
-            /** @description Its kind. */
-            kind: string;
-            /**
-             * Format: double
-             * @description Calibrated action rate `p`.
-             */
-            p: number;
-            /** @description Why. */
-            reason: string;
-            /**
-             * Format: double
-             * @description Wake cost plus the source's offset.
-             */
-            threshold: number;
-        };
-        /** @description `POST /fit/apply`: fit and safely apply cost constants over a labelled window. */
-        WakeFitApplyRequest: {
-            /** @description Whether to apply the fitted `base_cost` when sufficiently sampled (default true). */
-            applyBaseCost?: boolean | null;
-            /** @description Whether to apply the fitted `quiet_hours_penalty` when sufficiently sampled (default true). */
-            applyQuietHoursPenalty?: boolean | null;
-            /**
-             * Format: int32
-             * @description Window in days (1 to 90; 7 by default).
-             */
-            days?: number | null;
-            /**
-             * Format: int64
-             * @description Minimum labelled samples required per constant (20 to 10,000; 20 by default).
-             */
-            minSamples?: number | null;
-            /** @description Reject when the fitted constants fail to reduce loss over current constants (default true). */
-            requireImprovement?: boolean | null;
-        };
-        /** @description Result of `POST /fit/apply`. */
-        WakeFitApplyResponse: {
-            /** @description Whether the gate configuration was updated. */
-            applied: boolean;
-            /**
-             * Format: double
-             * @description Applied `base_cost`, if updated.
-             */
-            appliedBaseCost?: number | null;
-            /**
-             * Format: double
-             * @description Applied `quiet_hours_penalty`, if updated.
-             */
-            appliedQuietHoursPenalty?: number | null;
-            /** @description Updated settings. */
-            config: components["schemas"]["WakeConfigView"];
-            /**
-             * Format: double
-             * @description Loss with previous constants.
-             */
-            currentLoss: number;
-            /**
-             * Format: int32
-             * @description Window evaluated, in days.
-             */
-            days: number;
-            /**
-             * Format: double
-             * @description Loss with candidate constants.
-             */
-            fittedLoss: number;
-            /**
-             * Format: int64
-             * @description Minimum labelled samples enforced.
-             */
-            minSamples: number;
-            /**
-             * Format: double
-             * @description Previous `base_cost`.
-             */
-            previousBaseCost: number;
-            /**
-             * Format: double
-             * @description Previous `quiet_hours_penalty`.
-             */
-            previousQuietHoursPenalty: number;
-            /**
-             * Format: int64
-             * @description Total joined receipts evaluated.
-             */
-            samples: number;
-        };
-        /** @description `GET /fit`: the cost constants that best explain the window's outcomes. */
-        WakeFitResponse: {
-            /**
-             * Format: double
-             * @description Fitted base cost (none: too few daytime samples).
-             */
-            baseCost?: number | null;
-            /** @description Whether at least one fitted constant met the sample floor. */
-            canApply: boolean;
-            /** @description With the constants in effect. */
-            current: components["schemas"]["WakeConfusionView"];
-            /**
-             * Format: double
-             * @description Base cost in effect.
-             */
-            currentBaseCost: number;
-            /**
-             * Format: double
-             * @description `λ_FP · wasted + λ_FN · missed` with the constants in effect.
-             */
-            currentLoss: number;
-            /**
-             * Format: double
-             * @description Quiet surcharge in effect.
-             */
-            currentQuietHoursPenalty: number;
-            /**
-             * Format: int32
-             * @description The window, in days.
-             */
-            days: number;
-            /**
-             * Format: int64
-             * @description Labelled daytime samples in the window.
-             */
-            daytimeSamples: number;
-            /** @description With the fitted constants. */
-            fitted: components["schemas"]["WakeConfusionView"];
-            /**
-             * Format: double
-             * @description The same with the fitted ones.
-             */
-            fittedLoss: number;
-            /**
-             * Format: int64
-             * @description Minimum labelled samples required before auto-applying fitted constants.
-             */
-            minSamples: number;
-            /**
-             * Format: double
-             * @description Fitted quiet surcharge (none: too few quiet-hours samples).
-             */
-            quietHoursPenalty?: number | null;
-            /**
-             * Format: int64
-             * @description Labelled quiet-hours samples in the window.
-             */
-            quietSamples: number;
-            /** @description An equal-budget random gate. */
-            random: components["schemas"]["WakeRandomView"];
-            /**
-             * Format: int64
-             * @description Joined receipts fitted on.
-             */
-            samples: number;
-            /** @description Waking on everything (today without the gate). */
-            wakeAll: components["schemas"]["WakeConfusionView"];
-        };
-        /**
-         * @description How the gate takes part in waking.
-         * @enum {string}
-         */
-        WakeMode: "off" | "shadow" | "active";
-        /** @description An equal-budget random gate. */
-        WakeRandomView: {
-            /**
-             * Format: double
-             * @description Expected loss.
-             */
-            expectedLoss: number;
-            /**
-             * Format: double
-             * @description Expected precision (the base rate).
-             */
-            precision: number;
-            /**
-             * Format: double
-             * @description Expected recall (the share woken).
-             */
-            recall: number;
-        };
-        /** @description `GET /receipts`. */
-        WakeReceiptsResponse: {
-            /** @description Newest first. */
-            receipts: components["schemas"]["WakeReceiptView"][];
-        };
-        /** @description One receipt. */
-        WakeReceiptView: {
-            /** @description What the wake rule did: `wake`, `ask` or `hold`. */
-            applied: string;
-            /**
-             * Format: int64
-             * @description When (epoch seconds).
-             */
-            at: number;
-            /**
-             * Format: double
-             * @description Base cost in effect.
-             */
-            baseCost: number;
-            /**
-             * Format: double
-             * @description `Σ benefit`.
-             */
-            benefit: number;
-            /** @description The events. */
-            events: components["schemas"]["WakeEventView"][];
-            /** @description `wake:<receipt id>` (the Lab's receipt id). */
-            id: string;
-            /**
-             * Format: double
-             * @description Wake cost without base and quiet surcharge, plus the lowest offset.
-             */
-            measuredCost: number;
-            /**
-             * Format: int64
-             * @description The message the wake started as, once posted.
-             */
-            messageId?: number | null;
-            /** @description Mode it was made in. */
-            mode: components["schemas"]["WakeMode"];
-            /** @description `replied`, `worked`, `no_reply` or `cut`, once known. */
-            outcome?: string | null;
-            /** @description Why Active woke anyway, if it did. */
-            overrideReason?: string | null;
-            /** @description Quiet hours. */
-            quiet: boolean;
-            /**
-             * Format: int64
-             * @description The room.
-             */
-            roomId: number;
-            /**
-             * Format: int64
-             * @description Tool uses in that turn.
-             */
-            toolCount?: number | null;
-            /** @description `wake`, `ask`, `defer` or `drop`. */
-            verdict: string;
-        };
-        /** @description Counts of the gate's verdicts against the real outcomes. */
-        WakeScoreView: {
-            /**
-             * Format: int64
-             * @description Wakes sent with Ask framing.
-             */
-            appliedAsk: number;
-            /**
-             * Format: int64
-             * @description Ask-framed wakes that ended `NO_REPLY`.
-             */
-            askNoReply: number;
-            /**
-             * Format: int64
-             * @description Ask-framed wakes where the turn replied or worked.
-             */
-            askReplied: number;
-            /**
-             * Format: int64
-             * @description Receipts joined to a reply or `NO_REPLY`.
-             */
-            joined: number;
-            /**
-             * Format: int64
-             * @description Gate deferred or dropped, turn replied (delayed, not lost).
-             */
-            missed: number;
-            /**
-             * Format: double
-             * @description Share of the gate's wakes that replied.
-             */
-            precision?: number | null;
-            /**
-             * Format: double
-             * @description An equal-budget random gate's precision (the base rate).
-             */
-            randomPrecision?: number | null;
-            /**
-             * Format: double
-             * @description `NO_REPLY` share of the real wakes.
-             */
-            realNoReplyRate?: number | null;
-            /**
-             * Format: double
-             * @description Share of replying turns the gate kept.
-             */
-            recall?: number | null;
-            /**
-             * Format: int64
-             * @description Real turns that replied or worked quietly.
-             */
-            replied: number;
-            /**
-             * Format: int64
-             * @description Gate deferred or dropped, turn was `NO_REPLY`.
-             */
-            saved: number;
-            /**
-             * Format: int64
-             * @description Gate woke, turn replied.
-             */
-            trueWakes: number;
-            /**
-             * Format: int64
-             * @description Gate woke, turn was `NO_REPLY`.
-             */
-            wastedWakes: number;
-            /**
-             * Format: int64
-             * @description Of those, quiet turns that used tools.
-             */
-            worked: number;
-            /**
-             * Format: int64
-             * @description Ask.
-             */
-            wouldAsk: number;
-            /**
-             * Format: int64
-             * @description Defer.
-             */
-            wouldDefer: number;
-            /**
-             * Format: int64
-             * @description Drop.
-             */
-            wouldDrop: number;
-            /**
-             * Format: int64
-             * @description The gate's verdicts: wake.
-             */
-            wouldWake: number;
-        };
-        /** @description One calibrated source (room and event kind). */
-        WakeSourceView: {
-            /**
-             * Format: int64
-             * @description Wakes that replied.
-             */
-            acted: number;
-            /**
-             * Format: int64
-             * @description Source changes detected.
-             */
-            changePoints: number;
-            /**
-             * Format: double
-             * @description Downward CUSUM statistic (nats).
-             */
-            cusumDown: number;
-            /**
-             * Format: double
-             * @description Upward CUSUM statistic (nats).
-             */
-            cusumUp: number;
-            /**
-             * Format: double
-             * @description Time-discounted posterior action rate under forgetting as of now.
-             */
-            effectivePosterior: number;
-            /**
-             * Format: double
-             * @description Time-discounted threshold offset under forgetting as of now.
-             */
-            effectiveThresholdOffset: number;
-            /**
-             * Format: int64
-             * @description Epoch seconds of the most recent outcome update, if any.
-             */
-            lastUpdatedAt?: number | null;
-            /**
-             * Format: int64
-             * @description Wakes that ended `NO_REPLY`.
-             */
-            noReply: number;
-            /**
-             * Format: double
-             * @description Posterior action rate (classic counts).
-             */
-            posterior: number;
-            /** @description `room:<id>/<kind>`. */
-            source: string;
-            /**
-             * Format: double
-             * @description Calibrated threshold offset.
-             */
-            thresholdOffset: number;
-            /**
-             * Format: double
-             * @description Discounted acted evidence weight.
-             */
-            weightedActed: number;
-            /**
-             * Format: double
-             * @description Discounted `NO_REPLY` evidence weight.
-             */
-            weightedNoReply: number;
-        };
-        /** @description `GET /summary`. */
-        WakeSummaryResponse: {
-            /** @description Settings. */
-            config: components["schemas"]["WakeConfigView"];
-            /**
-             * Format: int32
-             * @description The window, in days.
-             */
-            days: number;
-            /**
-             * Format: int64
-             * @description Receipts in the window.
-             */
-            receipts: number;
-            /** @description The scoreboard. */
-            score: components["schemas"]["WakeScoreView"];
-            /** @description Calibrated sources, busiest first (at most 50). */
-            sources: components["schemas"]["WakeSourceView"][];
-        };
         /** @description A walk task and its target. */
         WalkTask: {
             /** @description The task. */
@@ -32699,133 +30389,6 @@ export interface operations {
             };
         };
     };
-    page__get_api_dark: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The room */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DarkRoom"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    say: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DarkRequest"];
-            };
-        };
-        responses: {
-            /** @description A text/event-stream whose every event's data is a DarkEvent, the last one `done` or `error` */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": components["schemas"]["DarkEvent"];
-                };
-            };
-            /** @description Nothing said, or a body that isn't JSON */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No signed-in device (in either auth mode) */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description A reply is still being written */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The body is over the server's limit */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    clear: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Cleared */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OkReply"];
-                };
-            };
-            /** @description No signed-in device (in either auth mode) */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description A reply is still being written */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
     register: {
         parameters: {
             query?: never;
@@ -35157,7 +32720,7 @@ export interface operations {
             };
         };
     };
-    post_sweep__post_api_plugins_beliefs_sweep: {
+    post_sweep: {
         parameters: {
             query?: never;
             header?: never;
@@ -35177,213 +32740,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SweepResponse"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_config: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BriefingsConfigUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated Briefings configuration */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BriefingsConfigView"];
-                };
-            };
-            /** @description Invalid configuration values */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_digests: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BriefingsDigestGenerateRequest"];
-            };
-        };
-        responses: {
-            /** @description Generated briefing digest */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BriefingsDigestResponse"];
-                };
-            };
-            /** @description Invalid digest request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_preps: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BriefingsPrepActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated Briefings summary after prep action */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BriefingsSummaryResponse"];
-                };
-            };
-            /** @description Invalid prep action or payload */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Target prep item was not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_runs: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Optional run kind filter (e.g., `meeting_prep`, `nightly_review`, `morning_brief`). */
-                kind: string | null;
-                /** @description Maximum number of runs to return (`1..=100`, defaults to `25`). */
-                limit: number | null;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Persisted briefing and digest runs */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BriefingsRunsResponse"];
-                };
-            };
-            /** @description Invalid query parameter */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_summary__get_api_plugins_briefings_summary: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Briefings plugin status and summary */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BriefingsSummaryResponse"];
                 };
             };
             /** @description Sign-in is enforced and there is no session */
@@ -35577,118 +32933,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompactSummary"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_config__post_api_plugins_dark_config: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DarkConfigUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated Dark Room routing policy */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DarkConfigView"];
-                };
-            };
-            /** @description Invalid configuration values */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_revisions__get_api_plugins_dark_revisions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Maximum number of policy revisions to return (`1..=50`, defaults to `20`). */
-                limit: number | null;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Dark Room policy revision history */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DarkRevisionsResponse"];
-                };
-            };
-            /** @description Invalid query parameter */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_summary__get_api_plugins_dark_summary: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Non-sensitive Dark Room status and policy */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DarkSummaryResponse"];
                 };
             };
             /** @description Sign-in is enforced and there is no session */
@@ -36053,359 +33297,6 @@ export interface operations {
             };
             /** @description Loopback endpoint unreachable, returned redirect, or failed */
             502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_config: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Focus on or off, and its status */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FocusConfigView"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Focus can't be turned off here */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    put_config: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FocusConfigUpdate"];
-            };
-        };
-        responses: {
-            /** @description Focus on or off, and its status */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FocusConfigView"];
-                };
-            };
-            /** @description A body that isn't { enabled } */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No signed-in device */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Focus can't be turned off here */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_edges: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FocusEdgeCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated Focus stack and DAG state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FocusRoomStateResponse"];
-                };
-            };
-            /** @description Invalid edge or DAG cycle detected */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Referenced frame or step node was not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_frames: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FocusFrameActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated Focus stack and DAG state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FocusRoomStateResponse"];
-                };
-            };
-            /** @description Invalid frame action or transition */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Target frame or candidate was not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_sweep: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Room id */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description What was removed and the room's state after it */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FocusSweepResponse"];
-                };
-            };
-            /** @description Invalid room id */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_state: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Target room identifier (defaults to `1`, the main owner room). */
-                room: number | null;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Room Focus stack and DAG state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FocusRoomStateResponse"];
-                };
-            };
-            /** @description Invalid room parameter */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_steps: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FocusStepMutationRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated Focus stack and DAG state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FocusRoomStateResponse"];
-                };
-            };
-            /** @description Invalid step mutation */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Owning frame or target step was not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_summary: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Cross-room Focus summary and task frontiers */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FocusSummaryResponse"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -36952,7 +33843,7 @@ export interface operations {
             };
         };
     };
-    post_config__post_api_plugins_memory_config: {
+    post_config: {
         parameters: {
             query?: never;
             header?: never;
@@ -37522,7 +34413,7 @@ export interface operations {
             };
         };
     };
-    get_summary__get_api_plugins_memory_summary: {
+    get_summary: {
         parameters: {
             query?: never;
             header?: never;
@@ -37551,7 +34442,7 @@ export interface operations {
             };
         };
     };
-    get_config__get_api_plugins_ops_config: {
+    get_config: {
         parameters: {
             query?: never;
             header?: never;
@@ -37589,7 +34480,7 @@ export interface operations {
             };
         };
     };
-    put_config__put_api_plugins_ops_config: {
+    put_config: {
         parameters: {
             query?: never;
             header?: never;
@@ -37883,236 +34774,190 @@ export interface operations {
             };
         };
     };
-    post_analyze: {
+    handle_list_briefings: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PerceiveAnalyzeRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Verified dual-track perception decision and fan-out summary */
+            /** @description Composed briefings and pending items */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["PerceiveAnalyzeResponse"];
-                };
-            };
-            /** @description Invalid analysis request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Perception backend is disabled or unreachable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
+                content?: never;
             };
         };
     };
-    post_calibration_reload: {
+    handle_compose_briefing: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PerceiveCalibrationReloadRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Reloaded and verified Perceive calibration artifacts */
+            /** @description Composed briefing */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["PerceiveCalibrationReloadResponse"];
-                };
-            };
-            /** @description Invalid artifact path, malformed JSON, or SHA-256 checksum mismatch */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
+                content?: never;
             };
         };
     };
-    post_config__post_api_plugins_perceive_config: {
+    handle_get_dark: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PerceiveConfigUpdateRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Updated Perceive configuration */
+            /** @description Dark policy */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["PerceiveConfigView"];
-                };
-            };
-            /** @description Invalid configuration values or insecure endpoint URL */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
+                content?: never;
             };
         };
     };
-    get_decisions: {
+    handle_set_dark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated dark policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_record_feedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Feedback recorded and source calibration updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_get_focus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Focus state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_set_focus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated focus state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_list_routines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured routines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_create_routine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Routine created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_delete_routine: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Maximum rows to return (`1..=100`, defaults to `20`). */
-                limit: number | null;
-                /** @description Optional room filter (`>= 1`). */
-                roomId: number | null;
+                /** @description Routine identifier */
+                id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Persisted dual-track perception decisions */
+            /** @description Routine deletion status */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["PerceiveDecisionsResponse"];
-                };
-            };
-            /** @description Invalid query parameter */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
+                content?: never;
             };
         };
     };
-    post_feedback: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PerceiveFeedbackRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated online Platt calibration parameters */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PerceiveFeedbackResponse"];
-                };
-            };
-            /** @description Invalid feedback request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Referenced decision_id not found in retained scope history */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_grammar: {
+    handle_ingest_signal: {
         parameters: {
             query?: never;
             header?: never;
@@ -38121,27 +34966,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Canonical GBNF grammar and Draft 2020-12 JSON Schema */
+            /** @description Proactive decision */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["PerceiveGrammarResponse"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
+                content?: never;
             };
         };
     };
-    get_probe: {
+    handle_status: {
         parameters: {
             query?: never;
             header?: never;
@@ -38150,27 +34984,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Live Perceive backend readiness probe */
+            /** @description Proactive engine status */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["PerceiveProbeResponse"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
+                content?: never;
             };
         };
     };
-    get_summary__get_api_plugins_perceive_summary: {
+    handle_tick: {
         parameters: {
             query?: never;
             header?: never;
@@ -38179,23 +35002,105 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Perceive plugin status, calibration, and artifact verification summary */
+            /** @description Routine tick results */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["PerceiveSummaryResponse"];
-                };
+                content?: never;
             };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
+        };
+    };
+    handle_list_timeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proactive decision timeline */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
+                content?: never;
+            };
+        };
+    };
+    handle_toggle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated global kill-switch state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
                 };
+                content?: never;
+            };
+        };
+    };
+    handle_list_watches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured watches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_create_watch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Watch created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handle_delete_watch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Watch identifier */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Watch deletion status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -38327,201 +35232,6 @@ export interface operations {
             };
             /** @description Tasks plugin is unbound or failed to compute summary */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_config__post_api_plugins_wake_config: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WakeConfigUpdate"];
-            };
-        };
-        responses: {
-            /** @description The settings now */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WakeConfigView"];
-                };
-            };
-            /** @description A value is out of range */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_fit: {
-        parameters: {
-            query?: {
-                /** @description Days back from now. */
-                days?: number;
-                /** @description Receipts listed at most (200 by default, 1,000 at most). */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The fit */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WakeFitResponse"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    post_fit_apply: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WakeFitApplyRequest"];
-            };
-        };
-        responses: {
-            /** @description Fitted cost constants applied */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WakeFitApplyResponse"];
-                };
-            };
-            /** @description Invalid fit/apply parameters */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Insufficient labelled samples or non-improving fit */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_receipts__get_api_plugins_wake_receipts: {
-        parameters: {
-            query?: {
-                /** @description Days back from now. */
-                days?: number;
-                /** @description Receipts listed at most (200 by default, 1,000 at most). */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The receipts */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WakeReceiptsResponse"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_summary__get_api_plugins_wake_summary: {
-        parameters: {
-            query?: {
-                /** @description Days back from now. */
-                days?: number;
-                /** @description Receipts listed at most (200 by default, 1,000 at most). */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Settings, scoreboard and sources */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WakeSummaryResponse"];
-                };
-            };
-            /** @description Sign-in is enforced and there is no session */
-            401: {
                 headers: {
                     [name: string]: unknown;
                 };

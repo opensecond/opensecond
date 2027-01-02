@@ -390,60 +390,6 @@ async fn a_session_that_dies_fails_its_turn_and_comes_back_on_the_same_conversat
 }
 
 #[tokio::test]
-async fn no_reply_puts_nothing_in_the_chat_and_an_event_reaches_the_session() {
-    let cli = FakeCli::new(|_, line| {
-        if !is_user(line) {
-            return Vec::new();
-        }
-        let said = line["message"]["content"].as_str().unwrap_or_default();
-        let answer = if said.starts_with("Event:") {
-            "NO_REPLY"
-        } else {
-            "Hi"
-        };
-        vec![init("s-1"), result(answer)]
-    });
-    let app = TestApp::with_agent(agent(&cli, config(&[]))).await;
-    app.state
-        .routines()
-        .unwrap()
-        .set(Some(&[]), None)
-        .await
-        .unwrap();
-    let session = app.sign_in().await;
-    let told = app
-        .call(
-            Call::post("/api/events")
-                .token(&session)
-                .json(&json!({ "text": "The nightly job finished", "kind": "job" })),
-        )
-        .await;
-    assert_eq!(told.status, 200);
-    // Not urgent: it gathers for 90 s before it wakes the room.
-    app.state.wake().tick().await.unwrap();
-    app.settle().await;
-    assert!(cli.said().is_empty(), "none");
-    app.advance_minutes(2);
-    app.state.wake().tick().await.unwrap();
-    app.settle().await;
-    assert_eq!(cli.said(), ["Event: - [job] The nightly job finished"]);
-    let state: State = app
-        .call(Call::get(paths::STATE).token(&session))
-        .await
-        .read_as();
-    assert_eq!(state.pending, 0, "the event was read");
-    let texts: Vec<&str> = state.chat.iter().map(|line| line.text.as_str()).collect();
-    assert_eq!(texts, ["- [job] The nightly job finished"]);
-    assert!(state.chat[0].event);
-    assert!(
-        state
-            .did
-            .iter()
-            .any(|line| line.text == "Checked · nothing for the owner")
-    );
-}
-
-#[tokio::test]
 async fn sessions_open_at_once_are_capped_and_main_s_stays() {
     let cli = echoing();
     let mut settings = config(&[]);
@@ -526,31 +472,6 @@ async fn a_session_in_a_turn_counts_toward_the_cap() {
     assert_eq!(cli.stopped(), [1]);
     app.state.stopping().cancel();
     assert!(talk.finish(std::time::Duration::from_secs(5)).await);
-}
-
-#[tokio::test]
-async fn a_room_s_idle_session_closes_at_the_tick() {
-    let cli = echoing();
-    let app = TestApp::with_agent(agent(&cli, config(&[]))).await;
-    app.state
-        .routines()
-        .unwrap()
-        .set(Some(&[]), None)
-        .await
-        .unwrap();
-    let db = opensecond_db::Database::connect(&app.url).await.unwrap();
-    let room = db.rooms().create("Atlas", app.clock_now()).await.unwrap();
-    let talk = app.state.talk();
-    for room in [RoomId::MAIN, room.id] {
-        talk.talk(room, "hi".to_owned(), None).await.unwrap();
-        app.settle().await;
-    }
-    app.advance_minutes(29);
-    app.state.wake().tick().await.unwrap();
-    assert!(cli.stopped().is_empty(), "not idle long enough");
-    app.advance_minutes(2);
-    app.state.wake().tick().await.unwrap();
-    assert_eq!(cli.stopped(), [1], "Atlas's closed, Main's stays");
 }
 
 #[tokio::test]

@@ -18,23 +18,17 @@ pub(crate) async fn plugins_route_lists_registered_plugins_and_requires_sign_in(
     let reply = app.call(Call::get(paths::PLUGINS).token(&session)).await;
     assert_eq!(reply.status, 200);
     let page: PluginsPage = reply.read_as();
-    assert_eq!(page.plugins.len(), 27);
+    assert_eq!(page.plugins.len(), 22);
     for (id, prefix) in [
-        ("focus", Some("/api/plugins/focus")),
-        ("briefings", Some("/api/plugins/briefings")),
         ("memory", Some("/api/plugins/memory")),
         ("health", Some("/api/plugins/health")),
-        ("dark", Some("/api/plugins/dark")),
-        ("perceive", Some("/api/plugins/perceive")),
         ("jisr", Some("/api/plugins/jisr")),
         ("beliefs", Some("/api/plugins/beliefs")),
-        ("wake", Some("/api/plugins/wake")),
         ("compact", Some("/api/plugins/compact")),
         ("ops", Some("/api/plugins/ops")),
         ("onboarding", Some("/api/onboarding")),
         ("calendar", Some("/api/calendar")),
         ("voice", Some("/api/voice")),
-        ("routines", None),
         ("notes", Some("/api/notes")),
         ("family", Some("/family")),
         ("theme", Some("/api/theme")),
@@ -53,6 +47,10 @@ pub(crate) async fn plugins_route_lists_registered_plugins_and_requires_sign_in(
         assert_eq!(plugin.route_prefix.as_deref(), prefix, "{id}");
         assert_eq!(plugin.health.status, PluginHealthStatus::Healthy, "{id}");
     }
+    let proactive = page.plugins.iter().find(|p| p.id == "proactive").unwrap();
+    assert!(!proactive.enabled, "proactive should default to disabled");
+    assert_eq!(proactive.route_prefix, None);
+    assert_eq!(proactive.health.status, PluginHealthStatus::Disabled);
 }
 
 #[tokio::test]
@@ -116,7 +114,7 @@ pub(crate) async fn builtin_plugin_toggle_gates_routes_and_validates_requests() 
         disabled_body.plugin.health.status,
         PluginHealthStatus::Disabled
     );
-    assert_eq!(disabled_body.plugins.len(), 27);
+    assert_eq!(disabled_body.plugins.len(), 22);
 
     assert_eq!(
         app.send(Call::get("/api/tasks").token(&session).request())
@@ -164,7 +162,7 @@ pub(crate) async fn minimal_fresh_install_starts_clean_and_hot_enables_tasks() {
     let reply = app.call(Call::get(paths::PLUGINS).token(&session)).await;
     assert_eq!(reply.status, 200);
     let page: PluginsPage = reply.read_as();
-    assert_eq!(page.plugins.len(), 27);
+    assert_eq!(page.plugins.len(), 22);
 
     let enabled_ids: Vec<&str> = page
         .plugins
@@ -244,9 +242,12 @@ pub(crate) async fn minimal_fresh_install_preserves_existing_workspace_on_upgrad
         .with_default_policy(PluginDefaultPolicy::MinimalFreshInstall);
         upgraded.boot().await.unwrap();
         let listed = upgraded.list().await;
-        assert_eq!(listed.len(), 27);
+        assert_eq!(listed.len(), 22);
         assert!(
-            listed.iter().all(|p| p.enabled),
+            listed
+                .iter()
+                .filter(|p| p.id != "proactive")
+                .all(|p| p.enabled),
             "existing workspace upgrade must keep all previously active extensions enabled"
         );
     }

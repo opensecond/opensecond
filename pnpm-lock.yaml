@@ -230,68 +230,53 @@ importers:
         specifier: workspace:*
         version: link:../../packages/design-tokens
       '@opensecond/ext-agents':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/agents/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/agents/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
-      '@opensecond/ext-briefings':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/briefings/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/briefings/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/agents/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/agents/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-browser':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/browser/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/browser/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/browser/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/browser/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-calendar':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/calendar/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/calendar/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/calendar/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/calendar/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-cloud-vm':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/cloud-vm/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/cloud-vm/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/cloud-vm/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/cloud-vm/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-compact':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/compact/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/compact/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/compact/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/compact/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-connectors':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/connectors/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/connectors/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
-      '@opensecond/ext-dark':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/dark/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/dark/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/connectors/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/connectors/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-diary':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/diary/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/diary/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
-      '@opensecond/ext-focus':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/focus/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/focus/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/diary/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/diary/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-health':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/health/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/health/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-lab':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/lab/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/lab/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/lab/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/lab/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-memory':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/memory/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/memory/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/memory/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/memory/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-onboarding':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/onboarding/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/onboarding/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/onboarding/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/onboarding/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-ops':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/ops/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/ops/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
-      '@opensecond/ext-perceive':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/perceive/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/perceive/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
-      '@opensecond/ext-routines':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/routines/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/routines/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/ops/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/ops/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+      '@opensecond/ext-proactive':
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/proactive/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/proactive/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-screen':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/screen/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/screen/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/screen/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/screen/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-tasks':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/tasks/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/tasks/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/tasks/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/tasks/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-theme':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/theme/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/theme/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
-      '@opensecond/ext-wake':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/wake/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/wake/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/theme/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/theme/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines
@@ -473,65 +458,50 @@ importers:
         specifier: workspace:*
         version: link:../../packages/design-tokens
       '@opensecond/ext-agents':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/agents/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/agents/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
-      '@opensecond/ext-briefings':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/briefings/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/briefings/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/agents/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/agents/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-browser':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/browser/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/browser/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/browser/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/browser/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-calendar':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/calendar/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/calendar/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/calendar/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/calendar/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-cloud-vm':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/cloud-vm/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/cloud-vm/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/cloud-vm/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/cloud-vm/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-compact':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/compact/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/compact/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/compact/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/compact/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-connectors':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/connectors/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/connectors/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
-      '@opensecond/ext-dark':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/dark/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/dark/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/connectors/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/connectors/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-diary':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/diary/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/diary/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
-      '@opensecond/ext-focus':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/focus/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/focus/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/diary/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/diary/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-health':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/health/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/health/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-memory':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/memory/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/memory/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/memory/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/memory/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-onboarding':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/onboarding/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/onboarding/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/onboarding/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/onboarding/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-ops':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/ops/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/ops/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
-      '@opensecond/ext-perceive':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/perceive/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/perceive/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
-      '@opensecond/ext-routines':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/routines/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/routines/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/ops/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/ops/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+      '@opensecond/ext-proactive':
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/proactive/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/proactive/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-screen':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/screen/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/screen/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/screen/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/screen/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/ext-tasks':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/tasks/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/tasks/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/tasks/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/tasks/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)
       '@opensecond/ext-theme':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/theme/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/theme/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
-      '@opensecond/ext-wake':
-        specifier: github:opensecond/extensions#a597d8672197137655c2a3a2b3f5feb33373fa13&path:extensions/wake/client
-        version: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/wake/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
+        specifier: github:opensecond/extensions#46cc9a84ebb4190765833bbb9f60c339f4897deb&path:extensions/theme/client
+        version: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/theme/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)
       '@opensecond/tool-lines':
         specifier: workspace:*
         version: link:../../packages/tool-lines
@@ -2364,8 +2334,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@opensecond/ext-agents@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/agents/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/agents/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-agents@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/agents/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/agents/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2377,16 +2347,8 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-briefings@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/briefings/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/briefings/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
-    version: 0.1.0
-    engines: {node: ^22.18.0}
-    peerDependencies:
-      '@opensecond/api-types': '*'
-      '@opensecond/client-kernel': '*'
-
-  '@opensecond/ext-browser@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/browser/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/browser/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-browser@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/browser/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/browser/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2398,8 +2360,8 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-calendar@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/calendar/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/calendar/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-calendar@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/calendar/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/calendar/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2411,8 +2373,8 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-cloud-vm@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/cloud-vm/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/cloud-vm/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-cloud-vm@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/cloud-vm/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/cloud-vm/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2424,32 +2386,24 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-compact@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/compact/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/compact/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-compact@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/compact/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/compact/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
       '@opensecond/api-types': '*'
       '@opensecond/client-kernel': '*'
 
-  '@opensecond/ext-connectors@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/connectors/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/connectors/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-connectors@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/connectors/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/connectors/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
       '@opensecond/api-types': '*'
       '@opensecond/client-kernel': '*'
 
-  '@opensecond/ext-dark@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/dark/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/dark/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
-    version: 0.1.0
-    engines: {node: ^22.18.0}
-    peerDependencies:
-      '@opensecond/api-types': '*'
-      '@opensecond/client-kernel': '*'
-
-  '@opensecond/ext-diary@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/diary/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/diary/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-diary@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/diary/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/diary/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2461,8 +2415,16 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-focus@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/focus/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/focus/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-health@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/health/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/health/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-lab@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/lab/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/lab/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2474,16 +2436,8 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-health@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/health/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/health/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
-    version: 0.1.0
-    engines: {node: ^22.18.0}
-    peerDependencies:
-      '@opensecond/api-types': '*'
-      '@opensecond/client-kernel': '*'
-
-  '@opensecond/ext-lab@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/lab/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/lab/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-memory@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/memory/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/memory/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2495,8 +2449,16 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-memory@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/memory/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/memory/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-onboarding@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/onboarding/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/onboarding/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
+    version: 0.1.0
+    engines: {node: ^22.18.0}
+    peerDependencies:
+      '@opensecond/api-types': '*'
+      '@opensecond/client-kernel': '*'
+
+  '@opensecond/ext-ops@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/ops/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/ops/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2508,16 +2470,8 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-onboarding@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/onboarding/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/onboarding/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
-    version: 0.1.0
-    engines: {node: ^22.18.0}
-    peerDependencies:
-      '@opensecond/api-types': '*'
-      '@opensecond/client-kernel': '*'
-
-  '@opensecond/ext-ops@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/ops/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/ops/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-proactive@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/proactive/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/proactive/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2529,32 +2483,16 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-perceive@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/perceive/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/perceive/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-screen@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/screen/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/screen/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
       '@opensecond/api-types': '*'
       '@opensecond/client-kernel': '*'
 
-  '@opensecond/ext-routines@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/routines/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/routines/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
-    version: 0.1.0
-    engines: {node: ^22.18.0}
-    peerDependencies:
-      '@opensecond/api-types': '*'
-      '@opensecond/client-kernel': '*'
-
-  '@opensecond/ext-screen@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/screen/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/screen/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
-    version: 0.1.0
-    engines: {node: ^22.18.0}
-    peerDependencies:
-      '@opensecond/api-types': '*'
-      '@opensecond/client-kernel': '*'
-
-  '@opensecond/ext-tasks@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/tasks/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/tasks/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-tasks@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/tasks/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/tasks/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -2566,16 +2504,8 @@ packages:
       react:
         optional: true
 
-  '@opensecond/ext-theme@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/theme/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/theme/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
-    version: 0.1.0
-    engines: {node: ^22.18.0}
-    peerDependencies:
-      '@opensecond/api-types': '*'
-      '@opensecond/client-kernel': '*'
-
-  '@opensecond/ext-wake@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/wake/client':
-    resolution: {gitHosted: true, integrity: sha512-9ECbOazJxnBQt9KR4zfpzmZYK8LNau1nti31P3DHlt3d6UxPQwmDN1srP4Vw+q5wXTfQMvtO4zph98RAqUq0MQ==, path: extensions/wake/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13}
+  '@opensecond/ext-theme@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/theme/client':
+    resolution: {gitHosted: true, integrity: sha512-91jdrBcvN/8dZlJd/5YmPX5VFd3WFjPiA2IA+w+lXe8MvoN/b05eBR1l1MwhBsxT1Vact0KMH/I7dtnhYgoWyQ==, path: extensions/theme/client, tarball: https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb}
     version: 0.1.0
     engines: {node: ^22.18.0}
     peerDependencies:
@@ -8593,7 +8523,7 @@ snapshots:
   '@noxcturnal/noxcturnal-win32-x64-msvc@0.1.14':
     optional: true
 
-  '@opensecond/ext-agents@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/agents/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-agents@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/agents/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8601,12 +8531,7 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-briefings@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/briefings/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
-    dependencies:
-      '@opensecond/api-types': link:packages/api-types
-      '@opensecond/client-kernel': link:packages/client-kernel
-
-  '@opensecond/ext-browser@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/browser/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-browser@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/browser/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8614,7 +8539,7 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-calendar@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/calendar/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-calendar@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/calendar/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8622,7 +8547,7 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-cloud-vm@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/cloud-vm/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-cloud-vm@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/cloud-vm/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8630,22 +8555,17 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-compact@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/compact/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+  '@opensecond/ext-compact@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/compact/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
 
-  '@opensecond/ext-connectors@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/connectors/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+  '@opensecond/ext-connectors@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/connectors/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
 
-  '@opensecond/ext-dark@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/dark/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
-    dependencies:
-      '@opensecond/api-types': link:packages/api-types
-      '@opensecond/client-kernel': link:packages/client-kernel
-
-  '@opensecond/ext-diary@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/diary/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-diary@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/diary/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8653,7 +8573,12 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-focus@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/focus/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-health@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-lab@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/lab/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8661,12 +8586,7 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-health@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/health/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
-    dependencies:
-      '@opensecond/api-types': link:packages/api-types
-      '@opensecond/client-kernel': link:packages/client-kernel
-
-  '@opensecond/ext-lab@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/lab/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-memory@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/memory/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8674,7 +8594,12 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-memory@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/memory/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-onboarding@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/onboarding/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+    dependencies:
+      '@opensecond/api-types': link:packages/api-types
+      '@opensecond/client-kernel': link:packages/client-kernel
+
+  '@opensecond/ext-ops@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/ops/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8682,12 +8607,7 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-onboarding@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/onboarding/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
-    dependencies:
-      '@opensecond/api-types': link:packages/api-types
-      '@opensecond/client-kernel': link:packages/client-kernel
-
-  '@opensecond/ext-ops@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/ops/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-proactive@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/proactive/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8695,22 +8615,12 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-perceive@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/perceive/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+  '@opensecond/ext-screen@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/screen/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
 
-  '@opensecond/ext-routines@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/routines/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
-    dependencies:
-      '@opensecond/api-types': link:packages/api-types
-      '@opensecond/client-kernel': link:packages/client-kernel
-
-  '@opensecond/ext-screen@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/screen/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
-    dependencies:
-      '@opensecond/api-types': link:packages/api-types
-      '@opensecond/client-kernel': link:packages/client-kernel
-
-  '@opensecond/ext-tasks@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/tasks/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
+  '@opensecond/ext-tasks@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/tasks/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)(@opensecond/design-tokens@packages+design-tokens)(react@19.3.0)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel
@@ -8718,12 +8628,7 @@ snapshots:
     optionalDependencies:
       react: 19.3.0
 
-  '@opensecond/ext-theme@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/theme/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
-    dependencies:
-      '@opensecond/api-types': link:packages/api-types
-      '@opensecond/client-kernel': link:packages/client-kernel
-
-  '@opensecond/ext-wake@https://codeload.github.com/opensecond/extensions/tar.gz/a597d8672197137655c2a3a2b3f5feb33373fa13#path:extensions/wake/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
+  '@opensecond/ext-theme@https://codeload.github.com/opensecond/extensions/tar.gz/46cc9a84ebb4190765833bbb9f60c339f4897deb#path:extensions/theme/client(@opensecond/api-types@packages+api-types)(@opensecond/client-kernel@packages+client-kernel)':
     dependencies:
       '@opensecond/api-types': link:packages/api-types
       '@opensecond/client-kernel': link:packages/client-kernel

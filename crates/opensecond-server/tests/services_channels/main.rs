@@ -43,12 +43,6 @@ mod fake_mac;
     dead_code,
     reason = "shared harness across server and services test binaries"
 )]
-#[path = "../server/fake_model.rs"]
-mod fake_model;
-#[expect(
-    dead_code,
-    reason = "shared harness across server and services test binaries"
-)]
 #[path = "../server/fake_personal.rs"]
 mod fake_personal;
 #[expect(
@@ -71,18 +65,14 @@ mod fake_runner;
 mod messaging_fakes;
 
 mod awareness;
-mod channel_lead_event_wake;
 mod imported_rows;
 mod intake_routing;
 mod link_command;
 mod memory_runtime;
 mod memory_settings;
 mod messaging_guard;
-mod morning_brief;
-mod news_wakes;
 mod push_fcm;
 mod push_looking;
 mod slack;
 mod slack_live;
 mod voice_notes;
-mod wake_tools;

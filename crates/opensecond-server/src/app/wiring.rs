@@ -180,9 +180,6 @@ fn wire_targets_and_talk(
     tm.rooms.use_hooks(f.plugins.hooks().clone());
     tm.rooms.use_agent_turns(agent_turns.clone());
     tm.rooms.use_targets(room_targets.clone());
-    tm.wake.use_targets(room_targets.clone());
-    tm.wake.use_hooks(f.plugins.hooks().clone());
-    f.delegation.use_wake(tm.wake.clone());
     f.core
         .guard
         .use_memory(ui.learning.clone(), tm.facts.clone());
@@ -306,7 +303,7 @@ fn build_state_service(
             room_context: ui.room_context.clone(),
             builds: ui.builds.clone(),
             threads: ui.threads.clone(),
-            wake: tm.wake.clone(),
+            events: db.events(),
             log: db.log(),
             awareness: AwarenessService::new(ui.threads.clone()),
             messages: db.messages(),
@@ -705,6 +702,7 @@ pub(super) fn assemble_inner(
             rooms: tm.rooms,
             history: f.history,
             messages: db.messages(),
+            events: db.events(),
             message_traces: db.message_traces(),
             pinned_messages: db.pinned_messages(),
             uploads: f.uploads,
@@ -723,9 +721,7 @@ pub(super) fn assemble_inner(
             release_builds: db.release_builds(),
             nodes: ui.node_service,
             threads: ui.threads,
-            scheduled: tm.scheduled,
             delegation: f.delegation,
-            wake: tm.wake,
             context: tm.context,
             task_plans: deps.task_plans,
         },

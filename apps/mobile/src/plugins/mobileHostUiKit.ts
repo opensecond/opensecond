@@ -2,7 +2,6 @@ import type { HostNavigation, HostSettingsTarget } from "@opensecond/client-kern
 import type { BrowserMobileUiKit, BrowserPickedFile, BrowserWebViewProps, WebViewHandle } from "@opensecond/ext-browser/mobile";
 import type { CloudVmMobileUiKit } from "@opensecond/ext-cloud-vm/mobile";
 import type { DiaryMobileUiKit } from "@opensecond/ext-diary/mobile";
-import type { FocusMobileUiKit } from "@opensecond/ext-focus/mobile";
 import type { MemoryMobileUiKit } from "@opensecond/ext-memory/mobile";
 import type { OpsMobileUiKit } from "@opensecond/ext-ops/mobile";
 import { createElement, useMemo, type ComponentType, type ReactNode, type RefObject } from "react";
@@ -160,34 +159,6 @@ function announceAccessibility(text: string): void {
 
 function withOptionalTestId(testID: string | undefined, element: ReactNode): ReactNode {
   return testID ? createElement(RN.View, { testID }, element) : element;
-}
-
-/** Builds the native UI kit injected into `@opensecond/ext-focus/mobile` views. */
-export function useFocusMobileUiKit(): FocusMobileUiKit {
-  const { scheme, colors, spacing, radius } = useTheme();
-  return useMemo<FocusMobileUiKit>(
-    () => ({
-      View: RN.View as unknown as FocusMobileUiKit["View"],
-      Text: UI.Text as unknown as FocusMobileUiKit["Text"],
-      Pressable: RN.Pressable as unknown as FocusMobileUiKit["Pressable"],
-      Screen: UI.Screen as unknown as FocusMobileUiKit["Screen"],
-      Section: ({ title, footer, children }) =>
-        createElement(
-          UI.Section as ComponentType<{ title?: string; footer?: string; children?: ReactNode }>,
-          { title, footer },
-          children ?? null,
-        ),
-      ListRow: UI.ListRow as unknown as FocusMobileUiKit["ListRow"],
-      Toggle: UI.Toggle,
-      Button: UI.Button,
-      Chip: UI.Chip,
-      Loading: UI.Loading,
-      ErrorState: UI.ErrorState,
-      usePullRefresh: UI.usePullRefresh,
-      theme: { scheme, colors, spacing, radius },
-    }),
-    [scheme, colors, spacing, radius],
-  );
 }
 
 /** Builds the native UI kit injected into `@opensecond/ext-cloud-vm/mobile` views. */

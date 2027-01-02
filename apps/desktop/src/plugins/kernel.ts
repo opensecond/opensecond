@@ -32,36 +32,23 @@ import {
   type SyncRuntimeExtensionsResult,
 } from "@opensecond/client-kernel";
 import type { ClientPerfBuffer } from "@opensecond/client-kernel/perf";
-import { BRIEFINGS_PLUGIN_ID, createBriefingsDesktopManifest } from "@opensecond/ext-briefings/manifest";
-import type { BriefingsExtensionSlotRegistration } from "@opensecond/ext-briefings/plugin";
 import { COMPACT_PLUGIN_ID, createCompactManifest } from "@opensecond/ext-compact/manifest";
 import { JISR_PLUGIN_ID, createJisrDesktopManifest } from "@opensecond/ext-connectors/manifest";
 import type { JisrExtensionSlotRegistration } from "@opensecond/ext-connectors/plugin";
-import { DARK_PLUGIN_ID, createDarkDesktopManifest } from "@opensecond/ext-dark/manifest";
-import { FOCUS_PLUGIN_ID, createFocusDesktopManifest } from "@opensecond/ext-focus/manifest";
-import { createFocusExtension, type FocusExtensionSlotRegistration } from "@opensecond/ext-focus/plugin";
 import { HEALTH_PLUGIN_ID, createHealthDesktopManifest } from "@opensecond/ext-health/manifest";
 import type { HealthExtensionSlotRegistration } from "@opensecond/ext-health/plugin";
 import type { MemoryExtensionSlotRegistration } from "@opensecond/ext-memory/plugin";
-import { PERCEIVE_PLUGIN_ID, createPerceiveDesktopManifest } from "@opensecond/ext-perceive/manifest";
-import type { PerceiveExtensionSlotRegistration } from "@opensecond/ext-perceive/plugin";
-import { ROUTINES_PLUGIN_ID, createRoutinesManifest } from "@opensecond/ext-routines/manifest";
 import { THEME_PLUGIN_ID, createThemeDesktopManifest } from "@opensecond/ext-theme/manifest";
-import { WAKE_PLUGIN_ID, createWakeDesktopManifest } from "@opensecond/ext-wake/manifest";
-import type { WakeExtensionSlotRegistration } from "@opensecond/ext-wake/plugin";
-import { createWakeSummaryStore, type WakeSummaryStore } from "@opensecond/ext-wake/store";
 import type { StoreApi } from "zustand/vanilla";
 import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import type { DesktopRoute, SettingsPane } from "@/app/routes.ts";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import type { ConnectionMode, WorkspaceState } from "@/state/workspaceStore/types.ts";
 import { registerAgentsDesktopPlugin } from "./agents/index.ts";
-import { desktopBriefingsSummaryStore } from "./briefings/briefingsSummaryCache.ts";
 import { BROWSER_PLUGIN_ID, registerBrowserDesktopPlugin } from "./browser/index.ts";
 import { registerCalendarDesktopPlugin } from "./calendar/index.ts";
 import { CLOUD_VM_PLUGIN_ID, registerCloudVmDesktopPlugin } from "./cloudVm/index.ts";
 import { DIARY_PLUGIN_ID, registerDiaryDesktopPlugin } from "./diary/index.ts";
-import { bindDesktopFocusRoomStore, desktopFocusRoomStore } from "./focus/roomFocusState.ts";
 import { desktopHealthSummaryStore } from "./health/healthSummaryCache.ts";
 import { createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource } from "./hostHttp.ts";
 import { createDesktopHostUi } from "./hostUi.ts";
@@ -77,14 +64,11 @@ import { registerLabDesktopPlugin } from "./lab/index.ts";
 import { MEMORY_PLUGIN_ID, registerMemoryDesktopPlugin } from "./memory/index.ts";
 import { desktopMemorySummaryStore } from "./memory/memorySummaryCache.ts";
 import { registerOnboardingDesktopPlugin } from "./onboarding/index.ts";
-import { desktopPerceiveSummaryStore } from "./perceive/perceiveSummaryCache.ts";
+import { registerProactiveDesktopPlugin } from "./proactive/index.ts";
 import type { PluginSlotComponentProps } from "./registry.ts";
 import { bindTasksStateToWorkspace } from "./tasks/bindTasksState.ts";
 import { registerTasksDesktopPlugin } from "./tasks/index.ts";
 import { resetTasksState } from "./tasks/tasksStateStore.ts";
-
-/** Shared singleton backing Wake settings and `@opensecond/ext-wake` live refreshes. */
-export const desktopWakeSummaryStore: WakeSummaryStore = createWakeSummaryStore();
 
 export { HOST_MESSAGE_BLOCKS_TOKEN, createDesktopHostHttp, getDesktopHostHttpForClient, type DesktopHttpSource };
 
@@ -114,7 +98,6 @@ export interface CreateDesktopKernelOptions {
 type DesktopSlotComponent = ComponentType<PluginSlotComponentProps>;
 
 const DEFAULT_STORAGE_PREFIX = "opensecond:host:";
-const FOCUS_RAIL_OPEN_EVENT = "opensecond:focus-rail-open";
 
 const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
   "ember appearance devices extensions connections sharing privacy advanced account chrome aboutYou credentials agents activity updates where".split(
@@ -128,34 +111,14 @@ const SIMPLE_ROUTE_KINDS: ReadonlySet<DesktopRoute["kind"]> = new Set(
 
 const loadBuiltInSlots = () => import("./builtInSlotsLazy.ts");
 
-const FOCUS_SLOT_LOADERS: readonly FocusExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "focus-stack-rail", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusRightRail })) },
-  { slotId: "focus-task-badge", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusTaskBadge })) },
-  { slotId: "focus-commands", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusCommandPalette })) },
-  { slotId: "focus-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.FocusSettingsPanel })) },
-];
-
 const HEALTH_SLOT_LOADERS: readonly HealthExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "health-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.HealthSettingsPanel })) },
   { slotId: "health-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.HealthSidebarSection })) },
 ];
 
-const BRIEFINGS_SLOT_LOADERS: readonly BriefingsExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "briefings-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.BriefingsSettingsPanel })) },
-  { slotId: "briefings-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.BriefingsSidebarSection })) },
-];
-
 const MEMORY_SLOT_LOADERS: readonly MemoryExtensionSlotRegistration<DesktopSlotComponent>[] = [
   { slotId: "memory-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.MemorySettingsPanel })) },
   { slotId: "memory-sidebar", loader: () => loadBuiltInSlots().then((m) => ({ default: m.MemorySidebarSection })) },
-];
-
-const PERCEIVE_SLOT_LOADERS: readonly PerceiveExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "perceive-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.PerceiveSettingsPanel })) },
-];
-
-const WAKE_SLOT_LOADERS: readonly WakeExtensionSlotRegistration<DesktopSlotComponent>[] = [
-  { slotId: "wake-settings", loader: () => loadBuiltInSlots().then((m) => ({ default: m.WakeSettingsPanel })) },
 ];
 
 const JISR_SLOT_LOADERS: readonly JisrExtensionSlotRegistration<DesktopSlotComponent>[] = [
@@ -346,18 +309,6 @@ export function createDesktopHostNavigation(
       });
       return;
     }
-    if (routeId === "Focus" || routeId === "focus") {
-      const roomId = typeof params?.roomId === "number" && Number.isFinite(params.roomId) ? params.roomId : state.activeRoom;
-      state.navigate({ kind: "room", roomId });
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent(FOCUS_RAIL_OPEN_EVENT, {
-            detail: { roomId, ...(params?.openCreate === true ? { openCreate: true } : {}) },
-          }),
-        );
-      }
-      return;
-    }
     if (routeId === "room") {
       const roomId = typeof params?.roomId === "number" && Number.isFinite(params.roomId) ? params.roomId : state.activeRoom;
       state.navigate({ kind: "room", roomId });
@@ -400,11 +351,6 @@ export function createDesktopHostNavigation(
       getStore()?.getState().goBack();
     },
   };
-}
-
-function resolveKernelPreview(kernel: ClientKernel): boolean {
-  const store = kernel.getService(DESKTOP_STORE_TOKEN);
-  return store ? store.getState().connectionMode === "preview" : false;
 }
 
 function resolveKernelHttp(kernel: ClientKernel): HostHttpClient | undefined {
@@ -457,30 +403,12 @@ function ensureDesktopServices(kernel: ClientKernel, services?: Partial<DesktopS
   }
 }
 
-function bindDesktopFocusRoomStoreToKernel(kernel: ClientKernel): void {
-  bindDesktopFocusRoomStore({
-    getHttp: () => resolveKernelHttp(kernel),
-    isPreview: () => resolveKernelPreview(kernel),
-  });
-}
-
-/** Registers all 19 built-in Desktop extensions onto `kernel` using canonical Desktop manifests and lazy dynamic imports. */
+/** Registers all 14 built-in Desktop extensions onto `kernel` using canonical Desktop manifests and lazy dynamic imports. */
 export function registerDesktopExtensions(kernel: ClientKernel): void {
   const hasPlugin = (id: string): boolean => kernel.listPlugins().some((entry) => entry.manifest.id === id);
 
   registerAgentsDesktopPlugin(kernel);
-
-  if (!hasPlugin(FOCUS_PLUGIN_ID)) {
-    kernel.registerPlugin(
-      createFocusExtension<DesktopSlotComponent>({
-        manifest: createFocusDesktopManifest(),
-        store: desktopFocusRoomStore,
-        getHttp: () => resolveKernelHttp(kernel),
-        preview: () => resolveKernelPreview(kernel),
-        slots: FOCUS_SLOT_LOADERS,
-      }),
-    );
-  }
+  registerProactiveDesktopPlugin(kernel);
 
   if (!hasPlugin(HEALTH_PLUGIN_ID)) {
     const manifest = createHealthDesktopManifest();
@@ -495,50 +423,11 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
     });
   }
 
-  if (!hasPlugin(BRIEFINGS_PLUGIN_ID)) {
-    const manifest = createBriefingsDesktopManifest();
-    kernel.registerLazyPlugin(manifest, async () => {
-      const { createBriefingsExtension } = await import("@opensecond/ext-briefings/plugin");
-      return createBriefingsExtension<DesktopSlotComponent>({
-        manifest,
-        store: desktopBriefingsSummaryStore,
-        getHttp: () => resolveKernelHttp(kernel),
-        slots: resolveLazySlotLoaders(kernel, BRIEFINGS_PLUGIN_ID, BRIEFINGS_SLOT_LOADERS),
-      });
-    });
-  }
-
   registerMemoryDesktopPlugin(
     kernel,
     () => resolveKernelHttp(kernel),
     () => resolveLazySlotLoaders(kernel, MEMORY_PLUGIN_ID, MEMORY_SLOT_LOADERS),
   );
-
-  if (!hasPlugin(PERCEIVE_PLUGIN_ID)) {
-    const manifest = createPerceiveDesktopManifest();
-    kernel.registerLazyPlugin(manifest, async () => {
-      const { createPerceiveExtension } = await import("@opensecond/ext-perceive/plugin");
-      return createPerceiveExtension<DesktopSlotComponent>({
-        manifest,
-        store: desktopPerceiveSummaryStore,
-        getHttp: () => resolveKernelHttp(kernel),
-        slots: resolveLazySlotLoaders(kernel, PERCEIVE_PLUGIN_ID, PERCEIVE_SLOT_LOADERS),
-      });
-    });
-  }
-
-  if (!hasPlugin(WAKE_PLUGIN_ID)) {
-    const manifest = createWakeDesktopManifest();
-    kernel.registerLazyPlugin(manifest, async () => {
-      const { createWakeExtension } = await import("@opensecond/ext-wake/plugin");
-      return createWakeExtension<DesktopSlotComponent>({
-        manifest,
-        store: desktopWakeSummaryStore,
-        getHttp: () => resolveKernelHttp(kernel),
-        slots: resolveLazySlotLoaders(kernel, WAKE_PLUGIN_ID, WAKE_SLOT_LOADERS),
-      });
-    });
-  }
 
   if (!hasPlugin(JISR_PLUGIN_ID)) {
     const manifest = createJisrDesktopManifest();
@@ -549,17 +438,6 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
         store: desktopJisrStatusStore,
         getHttp: () => resolveKernelHttp(kernel),
         slots: resolveLazySlotLoaders(kernel, JISR_PLUGIN_ID, JISR_SLOT_LOADERS),
-      });
-    });
-  }
-
-  if (!hasPlugin(DARK_PLUGIN_ID)) {
-    const manifest = createDarkDesktopManifest();
-    kernel.registerLazyPlugin(manifest, async () => {
-      const { createDarkExtension } = await import("@opensecond/ext-dark/plugin");
-      return createDarkExtension<DesktopSlotComponent>({
-        manifest,
-        getHttp: () => resolveKernelHttp(kernel),
       });
     });
   }
@@ -594,18 +472,6 @@ export function registerDesktopExtensions(kernel: ClientKernel): void {
   }
 
   registerOnboardingDesktopPlugin(kernel, () => resolveKernelHttp(kernel));
-
-  if (!hasPlugin(ROUTINES_PLUGIN_ID)) {
-    const manifest = lazyExtensionManifest(createRoutinesManifest, ["onSlot:settings_panel", "onEvent:routines.*"]);
-    kernel.registerLazyPlugin(manifest, async () => {
-      const { createRoutinesExtension } = await import("@opensecond/ext-routines/plugin");
-      return createRoutinesExtension<DesktopSlotComponent>({
-        manifest,
-        getHttp: () => resolveKernelHttp(kernel),
-      });
-    });
-  }
-
   registerTasksDesktopPlugin(kernel);
 
   if (!hasPlugin(THEME_PLUGIN_ID)) {
@@ -689,7 +555,6 @@ export function createDesktopKernel(options: CreateDesktopKernelOptions = {}): C
 }
 
 function activateDesktopKernelRef(kernel: ClientKernel): void {
-  bindDesktopFocusRoomStoreToKernel(kernel);
   setDesktopKernel(kernel);
   setDesktopMessageBlockResolver((kind) => kernel.getService(HOST_MESSAGE_BLOCKS_TOKEN)?.resolve(kind));
 }
@@ -705,12 +570,8 @@ export function dispatchDesktopLifecycle(event: ClientLifecycleEvent): Promise<L
 
 /** Replaces the shared `desktopKernel` with a fresh instance for deterministic test isolation. */
 export function resetDesktopKernelForTests(options: CreateDesktopKernelOptions = {}): ClientKernel {
-  desktopFocusRoomStore.reset();
   desktopHealthSummaryStore.reset();
-  desktopBriefingsSummaryStore.reset();
   desktopMemorySummaryStore.reset();
-  desktopPerceiveSummaryStore.reset();
-  desktopWakeSummaryStore.reset();
   desktopJisrStatusStore.reset();
   resetTasksState();
   desktopKernel = createDesktopKernel(options);

@@ -189,7 +189,7 @@ export const serverHttp = http.inUse;
 // The account's sign-in token for Ember Lite: handed to Home in memory, never kept on the phone (src/account/liteToken.ts).
 export const liteTokenForwarder = createLiteTokenForwarder({
   getToken: getAccountBearerToken,
-  put: (token) => api.focus.putLiteToken(token),
+  put: (token) => http.inUse.put("/api/account/lite-token", { token }),
   log: logError,
 });
 export const api = createApi(http.inUse, { liteToken: () => liteTokenForwarder.peekToken() });
