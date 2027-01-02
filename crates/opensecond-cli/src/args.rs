@@ -80,6 +80,9 @@ pub(crate) enum Command {
     /// The huts: the computers your ember works on.
     #[command(subcommand)]
     Huts(HutsCommand),
+    /// Distributed multi-machine batch job queue (`submit`, `status`, `log`, `cancel`, `machines`, `lanes`).
+    #[command(subcommand)]
+    Queue(QueueCommand),
     /// The rooms, with what waits in each and the model answering there.
     Rooms,
     /// The ember's model: the default and each room's, or change one (`model set gemini`,
@@ -776,6 +779,140 @@ pub(crate) struct ProvisionDestroyArgs {
     /// Also delete the non-secret run record after destroying the server.
     #[arg(long)]
     pub(crate) delete: bool,
+}
+
+/// `opensecond queue …`.
+#[derive(Debug, Subcommand)]
+pub(crate) enum QueueCommand {
+    /// Submit a build, test, Playwright, mobile, or GPU command to the shared fleet queue.
+    Submit(Box<QueueSubmitArgs>),
+    /// Show the fleet queue overview or one job's detailed status and per-machine blockers.
+    Status(QueueStatusArgs),
+    /// Read or follow a job's secret-redacted output log.
+    Log(QueueLogArgs),
+    /// Cancel a queued or running job.
+    Cancel(QueueCancelArgs),
+    /// List paired queue machines or switch a machine on/off.
+    Machines(QueueMachinesArgs),
+    /// List fairness lanes or pause/resume a lane.
+    Lanes(QueueLanesArgs),
+}
+
+/// `opensecond queue submit`.
+#[derive(Debug, Args)]
+pub(crate) struct QueueSubmitArgs {
+    /// Fairness lane name (defaults to `default`).
+    #[arg(long)]
+    pub(crate) lane: Option<String>,
+    /// Priority tier (`top`, `high`, `normal`, `background`).
+    #[arg(long)]
+    pub(crate) priority: Option<String>,
+    /// Workload kind (`check`, `unit`, `spec`, `build`, `measure`, `gate`, `mobile`, `custom`).
+    #[arg(long)]
+    pub(crate) kind: Option<String>,
+    /// Requested core ceiling (`1..=64`).
+    #[arg(long, default_value_t = 2)]
+    pub(crate) cores: u16,
+    /// Initial duration estimate in minutes (`1..=1440`).
+    #[arg(long, default_value_t = 5)]
+    pub(crate) minutes: u16,
+    /// Hard watchdog timeout in minutes (required for `--exclusive`).
+    #[arg(long = "max-minutes")]
+    pub(crate) max_minutes: Option<u16>,
+    /// Hard required capabilities (repeatable, e.g., `--needs browser --needs gpu`).
+    #[arg(long)]
+    pub(crate) needs: Vec<String>,
+    /// Soft preferred capabilities (repeatable, e.g., `--prefers gpu`).
+    #[arg(long)]
+    pub(crate) prefers: Vec<String>,
+    /// GPU pages requested when needing or preferring `gpu`.
+    #[arg(long = "gpu-pages")]
+    pub(crate) gpu_pages: Option<u16>,
+    /// Drain an entire machine before starting (requires `--max-minutes`).
+    #[arg(long)]
+    pub(crate) exclusive: bool,
+    /// Pin execution to one specific paired machine name.
+    #[arg(long)]
+    pub(crate) pin: Option<String>,
+    /// Start only after this predecessor job exits 0.
+    #[arg(long)]
+    pub(crate) after: Option<String>,
+    /// Start after this predecessor job ends (regardless of exit code).
+    #[arg(long = "after-end")]
+    pub(crate) after_end: Option<String>,
+    /// Pin to whichever machine runs the referenced job.
+    #[arg(long)]
+    pub(crate) same: Option<String>,
+    /// Replace any older queued job sharing this deduplication key.
+    #[arg(long = "replace-key")]
+    pub(crate) replace_key: Option<String>,
+    /// Source mode (`commit` or `workspace`).
+    #[arg(long)]
+    pub(crate) mode: Option<String>,
+    /// Git repository URL/slug for `--mode commit`.
+    #[arg(long)]
+    pub(crate) repo: Option<String>,
+    /// Exact commit SHA for `--mode commit`.
+    #[arg(long)]
+    pub(crate) commit: Option<String>,
+    /// Local workspace path for `--mode workspace`.
+    #[arg(long)]
+    pub(crate) workspace: Option<String>,
+    /// Artifact globs to collect on completion (repeatable).
+    #[arg(long)]
+    pub(crate) keep: Vec<String>,
+    /// Block until the job finishes and exit non-zero if it fails.
+    #[arg(long)]
+    pub(crate) wait: bool,
+    /// Command to execute on the selected runner (pass after `--`).
+    #[arg(last = true, required = true)]
+    pub(crate) command: Vec<String>,
+}
+
+/// `opensecond queue status`.
+#[derive(Debug, Args)]
+pub(crate) struct QueueStatusArgs {
+    /// Optional job id to inspect in detail.
+    pub(crate) id: Option<String>,
+}
+
+/// `opensecond queue log`.
+#[derive(Debug, Args)]
+pub(crate) struct QueueLogArgs {
+    /// Job id whose redacted log to read.
+    pub(crate) id: String,
+    /// Keep polling until the job finishes.
+    #[arg(short, long)]
+    pub(crate) follow: bool,
+}
+
+/// `opensecond queue cancel`.
+#[derive(Debug, Args)]
+pub(crate) struct QueueCancelArgs {
+    /// Job id to cancel.
+    pub(crate) id: String,
+}
+
+/// `opensecond queue machines`.
+#[derive(Debug, Args)]
+pub(crate) struct QueueMachinesArgs {
+    /// Switch this paired machine ON for queue placement.
+    #[arg(long, conflicts_with = "off")]
+    pub(crate) on: Option<String>,
+    /// Switch this paired machine OFF for queue placement.
+    #[arg(long, conflicts_with = "on")]
+    pub(crate) off: Option<String>,
+}
+
+/// `opensecond queue lanes`.
+#[derive(Debug, Args)]
+pub(crate) struct QueueLanesArgs {
+    /// Pause dispatching waiting jobs from this fairness lane.
+    #[arg(long, conflicts_with = "resume")]
+    pub(crate) pause: Option<String>,
+    /// Resume dispatching waiting jobs from this fairness lane.
+    #[arg(long, conflicts_with = "pause")]
+    pub(crate) resume: Option<String>,
 }
 
 /// Supported coding agent clients for `opensecond setup <client>`.

@@ -107,6 +107,7 @@ const EXTENSION_CATEGORY_BY_ID: Readonly<Record<string, ExtensionCategoryId>> = 
   beliefs: "assistant",
   ops: "developer",
   lab: "developer",
+  jobq: "developer",
 };
 
 /** Maps a plugin identifier to its display category in Settings -> Extensions. */

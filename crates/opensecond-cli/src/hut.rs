@@ -148,6 +148,22 @@ pub(crate) trait Hut: Send + Sync {
     fn facts(&self) -> Result<FactsPage, Error>;
     /// Sends one raw JSON-RPC 2.0 MCP message to `POST /mcp/external` with an inbound token.
     fn mcp_external(&self, token: &str, body: &[u8]) -> Result<McpExternalReply, Error>;
+    /// Authenticated `GET` to `/api/plugins/<id>/*` returning JSON.
+    fn plugin_get_json(&self, path: &str, query: &str) -> Result<serde_json::Value, Error>;
+    /// Authenticated `GET` to `/api/plugins/<id>/*` returning UTF-8 text.
+    fn plugin_get_text(&self, path: &str, query: &str) -> Result<String, Error>;
+    /// Authenticated `POST` to `/api/plugins/<id>/*` with a JSON body.
+    fn plugin_post_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error>;
+    /// Authenticated `PATCH` to `/api/plugins/<id>/*` with a JSON body.
+    fn plugin_patch_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error>;
 }
 
 impl Hut for Client {
@@ -349,5 +365,29 @@ impl Hut for Client {
 
     fn mcp_external(&self, token: &str, body: &[u8]) -> Result<McpExternalReply, Error> {
         Client::mcp_external(self, token, body)
+    }
+
+    fn plugin_get_json(&self, path: &str, query: &str) -> Result<serde_json::Value, Error> {
+        Client::plugin_get_json(self, path, query)
+    }
+
+    fn plugin_get_text(&self, path: &str, query: &str) -> Result<String, Error> {
+        Client::plugin_get_text(self, path, query)
+    }
+
+    fn plugin_post_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        Client::plugin_post_json(self, path, body)
+    }
+
+    fn plugin_patch_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        Client::plugin_patch_json(self, path, body)
     }
 }

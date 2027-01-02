@@ -296,6 +296,13 @@ async fn call(
                 return Ok(result(ToolOutput::error(why)));
             }
         }
+    } else if let Some(caller) = &ctx.inbound
+        && crate::services::connections::inbound::is_external_jobq_tool(&name)
+    {
+        if let Err(err_result) = admit_external_jobq(caller, &name) {
+            return Ok(err_result);
+        }
+        None
     } else {
         // Every call that touches a connection goes through the one gate (ADR 0046): lifecycle,
         // Space, policy, then the call, then its ledger row.
@@ -351,23 +358,50 @@ async fn call(
         }
     };
     if let Some(pass) = pass {
-        let error = output.is_error.then(|| {
-            output
-                .content
-                .iter()
-                .find_map(|c| match c {
-                    opensecond_api::mcp::Content::Text { text } => {
-                        Some(text.chars().take(300).collect())
-                    }
-                    opensecond_api::mcp::Content::Image { .. } => None,
-                })
-                .unwrap_or_default()
-        });
-        if let Some(connections) = ctx.app.connections() {
-            connections.finish(pass, error).await;
-        }
+        finish_connection_pass(&ctx.app, pass, &output).await;
     }
     Ok(result(output))
+}
+
+fn admit_external_jobq(
+    caller: &crate::services::connections::inbound::InboundCaller,
+    name: &str,
+) -> Result<(), CallToolResult> {
+    let allowed =
+        if crate::services::connections::inbound::EXTERNAL_JOBQ_WRITE_TOOLS.contains(&name) {
+            caller.has_scope(opensecond_api::inbound::SCOPE_TOOLS)
+        } else {
+            caller.has_connection_scope()
+        };
+    if allowed {
+        Ok(())
+    } else {
+        Err(result(ToolOutput::error(format!(
+            "insufficient_scope: {name} requires mcp:tools scope."
+        ))))
+    }
+}
+
+async fn finish_connection_pass(
+    app: &crate::app::AppState,
+    pass: crate::services::connections::Pass,
+    output: &ToolOutput,
+) {
+    let error = output.is_error.then(|| {
+        output
+            .content
+            .iter()
+            .find_map(|c| match c {
+                opensecond_api::mcp::Content::Text { text } => {
+                    Some(text.chars().take(300).collect())
+                }
+                opensecond_api::mcp::Content::Image { .. } => None,
+            })
+            .unwrap_or_default()
+    });
+    if let Some(connections) = app.connections() {
+        connections.finish(pass, error).await;
+    }
 }
 
 fn result(output: ToolOutput) -> CallToolResult {

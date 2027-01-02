@@ -658,6 +658,37 @@ impl Hut for FakeHut {
             body: serde_json::to_vec(&payload).unwrap_or_default(),
         })
     }
+
+    fn plugin_get_json(&self, _path: &str, _query: &str) -> Result<serde_json::Value, Error> {
+        Ok(serde_json::json!({
+            "summary": { "running": 0, "waiting": 0, "machinesOn": 0, "machinesTotal": 0, "alerts": [] },
+            "machines": [],
+            "running": [],
+            "waiting": [],
+            "lanes": [],
+            "history": [],
+        }))
+    }
+
+    fn plugin_get_text(&self, _path: &str, _query: &str) -> Result<String, Error> {
+        Ok(String::new())
+    }
+
+    fn plugin_post_json(
+        &self,
+        _path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        Ok(body.clone())
+    }
+
+    fn plugin_patch_json(
+        &self,
+        _path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        Ok(body.clone())
+    }
 }
 
 fn sample_provision_summary() -> ProvisionSpecSummary {

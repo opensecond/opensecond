@@ -18,6 +18,8 @@ const READONLY_BLOCKED_TOOLS: &[&str] = &[
     "add_event",
     "add_reminder",
     "mcp_call",
+    "jobq_submit",
+    "jobq_cancel",
 ];
 
 /// Runs the stdio JSON-RPC bridge targeting `<server>/mcp/external`.

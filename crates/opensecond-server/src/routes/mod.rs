@@ -673,11 +673,14 @@ async fn plugin_route_auth(
     next.run(Request::from_parts(parts, body)).await
 }
 
-fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
+fn api_for(state: &AppState, only_enabled: bool) -> OpenApiRouter<AppState> {
     let mut router = api();
     let mut connections_core_mounted = false;
     let mut workspace_mounted = false;
     for mounted in state.plugins().mounted_routes() {
+        if only_enabled && !state.plugins().is_plugin_enabled(&mounted.plugin_id) {
+            continue;
+        }
         // Keep `/api/spaces*` and core `/api/connections/*` routes in their published OpenAPI
         // path position (immediately before the connections browse plugin) while mounting
         // unconditionally even if plugins are disabled.
@@ -720,7 +723,7 @@ fn api_for(state: &AppState) -> OpenApiRouter<AppState> {
 
 /// Every route for `state`, including mounted plugin sub-routers.
 pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
-    let (router, _) = api_for(state).split_for_parts();
+    let (router, _) = api_for(state, false).split_for_parts();
     router.fallback(not_found)
 }
 
@@ -731,6 +734,9 @@ pub fn openapi() -> Document {
     let mut connections_core_mounted = false;
     let mut workspace_mounted = false;
     for plugin in crate::plugins::builtin_plugins() {
+        if !plugin.manifest().default_enabled {
+            continue;
+        }
         if !connections_core_mounted
             && plugin.manifest().id == opensecond_plugin_connections::CONNECTIONS_PLUGIN_ID
         {
@@ -765,7 +771,7 @@ pub fn openapi() -> Document {
 
 /// The `OpenAPI` document including any mounted `/api/plugins/<id>/*` routes.
 pub(crate) fn openapi_for(state: &AppState) -> Document {
-    api_for(state).split_for_parts().1
+    api_for(state, true).split_for_parts().1
 }
 
 /// The document as it is served and committed: pretty-printed JSON with a final newline.

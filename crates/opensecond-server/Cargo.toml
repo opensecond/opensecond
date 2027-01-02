@@ -108,6 +108,7 @@ opensecond-plugin-family = { workspace = true }
 opensecond-plugin-focus = { workspace = true }
 opensecond-plugin-hands = { workspace = true }
 opensecond-plugin-health = { workspace = true }
+opensecond-plugin-jobq = { workspace = true }
 opensecond-plugin-lab = { workspace = true }
 opensecond-plugin-connectors = { workspace = true }
 opensecond-plugin-memory = { workspace = true }

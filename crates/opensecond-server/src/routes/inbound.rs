@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use opensecond_api::error::ErrorBody;
 use opensecond_api::inbound::{
     InboundClientCreate, InboundClientCreated, InboundClientsPage, InboundMemoryConfig,
-    ProtectedResourceMetadata, SCOPE_MEMORY_READ, SCOPE_MEMORY_WRITE,
+    ProtectedResourceMetadata, SCOPE_MEMORY_READ, SCOPE_MEMORY_WRITE, SCOPE_TOOLS,
 };
 use opensecond_api::mcp::{RpcRequest, RpcResponse};
 use opensecond_core::memory::external::ExternalMemorySettings;
@@ -26,8 +26,9 @@ use crate::mcp::{self, Answer};
 use crate::services::connections::ConnectionError;
 use crate::services::connections::ConnectionService;
 use crate::services::connections::inbound::{
-    EXTERNAL_MEMORY_READ_TOOLS, EXTERNAL_MEMORY_WRITE_TOOLS, EXTERNAL_TOOLS, InboundCaller,
-    InboundRefusal, is_external_memory_tool,
+    EXTERNAL_JOBQ_READ_TOOLS, EXTERNAL_JOBQ_WRITE_TOOLS, EXTERNAL_MEMORY_READ_TOOLS,
+    EXTERNAL_MEMORY_WRITE_TOOLS, EXTERNAL_TOOLS, InboundCaller, InboundRefusal,
+    is_external_jobq_tool, is_external_memory_tool,
 };
 
 fn connections_or_503(app: &AppState) -> Result<&ConnectionService, Box<Response>> {
@@ -138,7 +139,7 @@ pub(super) async fn mcp_external(
             return (rejection.status(), Json(reply)).into_response();
         }
     };
-    let tools = external_tools(&app);
+    let tools = external_tools(&app, &caller);
     let memory_settings = connections
         .external_memory_settings()
         .await
@@ -177,9 +178,21 @@ pub(super) async fn mcp_external(
 }
 
 /// The tools outside clients get: the room's connection-bound tools plus the Space-scoped
-/// external memory tools (filtered per-caller and kill-switch on `tools/list`).
-fn external_tools(app: &AppState) -> ToolSet {
-    app.plugins().tools().external_tools(&EXTERNAL_TOOLS)
+/// external memory tools (filtered per-caller and kill-switch on `tools/list`), plus enabled
+/// `jobq` extension tools gated by `mcp:read` / `mcp:tools`.
+fn external_tools(app: &AppState, caller: &InboundCaller) -> ToolSet {
+    let mut set = app.plugins().tools().external_tools(&EXTERNAL_TOOLS);
+    if caller.has_connection_scope() {
+        let mut jobq_set = app
+            .plugins()
+            .tools()
+            .with_plugin_tools(ToolSet::new(Vec::new()), "jobq");
+        if !caller.has_scope(SCOPE_TOOLS) {
+            jobq_set = jobq_set.without(&EXTERNAL_JOBQ_WRITE_TOOLS);
+        }
+        set.extend(jobq_set.into_all_tools());
+    }
+    set
 }
 
 /// Filters a `tools/list` result to the caller's scopes and external memory opt-in, and attaches
@@ -204,12 +217,15 @@ fn with_space_argument(
         Vec::new()
     };
     let show_connections = caller.has_connection_scope();
+    let show_tools = caller.has_scope(SCOPE_TOOLS);
     let show_mem_read = !memory_spaces.is_empty() && caller.has_scope(SCOPE_MEMORY_READ);
     let show_mem_write = !memory_spaces.is_empty() && caller.has_scope(SCOPE_MEMORY_WRITE);
     tools.retain(|tool| {
         let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
-        if EXTERNAL_TOOLS.contains(&name) {
+        if EXTERNAL_TOOLS.contains(&name) || EXTERNAL_JOBQ_READ_TOOLS.contains(&name) {
             show_connections
+        } else if EXTERNAL_JOBQ_WRITE_TOOLS.contains(&name) {
+            show_tools
         } else if EXTERNAL_MEMORY_READ_TOOLS.contains(&name) {
             show_mem_read
         } else if EXTERNAL_MEMORY_WRITE_TOOLS.contains(&name) {
@@ -219,10 +235,11 @@ fn with_space_argument(
         }
     });
     for tool in tools {
-        let is_memory = tool
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(is_external_memory_tool);
+        let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
+        if is_external_jobq_tool(name) {
+            continue;
+        }
+        let is_memory = is_external_memory_tool(name);
         let enum_spaces = if is_memory { &memory_spaces } else { &spaces };
         if let Some(properties) = tool
             .pointer_mut("/inputSchema/properties")
