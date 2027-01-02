@@ -513,7 +513,8 @@ describe("picker footer and fold", () => {
         },
       }),
     );
-    fireEvent.click(await screen.findByTestId("picker-runs-on-trigger"));
+    await screen.findByTestId("model-picker");
+    fireEvent.click(screen.getByTestId("picker-runs-on-trigger"));
     expect(screen.getByRole("button", { name: /Home \(PC\)/ })).toBeDisabled();
     expect(screen.getByText(why)).toBeInTheDocument();
   });
@@ -530,7 +531,8 @@ describe("picker footer and fold", () => {
         },
       }),
     );
-    const runs = await screen.findByTestId("picker-runs-on-trigger");
+    await screen.findByTestId("model-picker");
+    const runs = screen.getByTestId("picker-runs-on-trigger");
     fireEvent.click(runs);
     fireEvent.click(screen.getByRole("button", { name: /Home \(PC\)/ }));
     expect(await screen.findByText("No runner called pc")).toBeInTheDocument();
