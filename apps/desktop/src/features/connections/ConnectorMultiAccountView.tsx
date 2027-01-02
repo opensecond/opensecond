@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent } from "react";
 import type { ConnectorRoutingView, WhenUnsurePolicy } from "@/api/types.ts";
 import { Button, Icon, Input, LogoTile, Select, cn } from "@/design-system/index.ts";
 import { markForConnector } from "./connectorMarks.ts";
+import { GmailGuideButton } from "./GmailSetupGuide.tsx";
 
 export interface MultiAccountCardModel {
   id: string;
@@ -177,6 +178,7 @@ export function ConnectorMultiAccountView({
           </h1>
           <p className="mt-1 text-list text-[var(--eh-text-muted)]">One connection, one set of rules for each account</p>
         </div>
+        {connector === "gmail" && <GmailGuideButton />}
         <Button variant="secondary" size="lg" data-testid="multi-account-add-btn" onClick={onAddAccount}>
           Add an account
         </Button>

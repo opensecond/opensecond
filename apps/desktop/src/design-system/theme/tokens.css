@@ -122,6 +122,12 @@
   color-scheme: light dark;
 }
 
+/* Electron exposes the usable title bar width when Windows draws its own caption buttons. */
+[data-windows-overlay] header:has(.eh-theme-toggle),
+header.eh-caption-space {
+  padding-right: max(160px, calc(100vw - env(titlebar-area-width, 100vw) + 16px));
+}
+
 :root[data-scheme="dark"] {
   --eh-pill-waiting-bg: rgba(255, 184, 77, 0.12);
   --eh-pill-waiting-ink: #ffd085;

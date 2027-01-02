@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { ConnectionActivity, ConnectionView, DependencyLinkView, GroupPolicy, SpaceView } from "@/api/types.ts";
 import { Badge, Button, Icon, LogoTile, cn, useToast } from "@/design-system/index.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { GmailGuideButton } from "./GmailSetupGuide.tsx";
 import { openThreadInPane } from "@/features/chat/sidebar/openThread.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { formatAuthLabel, formatDecisionLabel, formatHealthLabel, markForConnector } from "./connectorMarks.ts";
@@ -70,6 +71,7 @@ export interface ConnectionDetailProps {
   initialConnection?: ConnectionView;
   spaces?: readonly SpaceView[];
   onBack: () => void;
+  backLabel?: string;
   onBackToApps?: () => void;
   onSignIn: () => void;
   /** Opens this connection's full setup, when it has one. */
@@ -93,6 +95,7 @@ export function ConnectionDetail({
   initialConnection,
   spaces = [],
   onBack,
+  backLabel = "Apps",
   onBackToApps,
   onSignIn,
   onSettings,
@@ -388,7 +391,7 @@ export function ConnectionDetail({
               className="hover:text-[var(--eh-text)]"
               onClick={parentConnector && onBackToApps ? onBackToApps : onBack}
             >
-              Apps
+              {backLabel}
             </button>
             {parentConnector ? (
               <>
@@ -414,6 +417,7 @@ export function ConnectionDetail({
           {subtitle && <p className="mt-1 truncate text-list text-[var(--eh-text-muted)]">{subtitle}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {conn?.connector === "gmail" && <GmailGuideButton label={title} />}
           {(isLive && conn) || (previewAccount && onPreviewUpdate) ? (
             <Button
               variant="secondary"

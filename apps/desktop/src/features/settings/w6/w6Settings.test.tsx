@@ -58,6 +58,7 @@ describe("Settings frame (W6)", () => {
       "settings-nav-agents",
       "settings-nav-privacy",
       "settings-nav-account",
+      "settings-nav-email",
       "settings-nav-chrome",
       "settings-nav-devices",
       "settings-nav-activity",
@@ -92,10 +93,11 @@ describe("Settings frame (W6)", () => {
     expect(store.getState().route).toEqual({ kind: "settings", pane: "ember" });
   });
 
-  it("draws Where it lives full width, without the section column", () => {
+  it("keeps the sections visible while viewing Where it lives", () => {
     renderSettings({ pane: "where" });
     expect(screen.getByTestId("where-it-lives-pane")).toBeInTheDocument();
-    expect(screen.queryByTestId("settings-rail")).toBeNull();
+    expect(screen.getByTestId("settings-nav-where")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("settings-nav-email")).toBeVisible();
     expect(screen.getByTestId("settings-crumb-section")).toHaveTextContent("Where it lives");
   });
 

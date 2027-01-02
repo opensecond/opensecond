@@ -4,6 +4,7 @@ import { Icon, type IconName, useToast } from "@/design-system/index.ts";
 import { WarmButton, WarmPage, WarmSelect } from "@/design-system/warm/Warm.tsx";
 import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { GmailGuideButton } from "./GmailSetupGuide.tsx";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AppTile } from "./AppsBrowse.tsx";
@@ -225,6 +226,17 @@ export function AppConnectFlow({ app }: { app: string }) {
     setSignedIn(true);
   };
 
+  // Use one consent form for Outlook, including additional mailboxes. The
+  // generic app page presents calendar actions before access is selected.
+  if (isLive && app === "outlook" && catalogEntry?.id === "outlook") {
+    return (
+      <WarmPage testId="app-connect-flow" look="w7.2-outlook">
+        <WarmPageHeader crumbs={[{ label: "Apps", onClick: back }, { label: "Outlook" }]} />
+        <ConnectFlowDialog entry={null} catalogEntry={catalogEntry} spaces={spaces} defaultSpaceId={activeSpaceId || 1} onClose={back} />
+      </WarmPage>
+    );
+  }
+
   return (
     <WarmPage testId="app-connect-flow" look={`w7.2-${app}`}>
       <WarmPageHeader
@@ -242,6 +254,7 @@ export function AppConnectFlow({ app }: { app: string }) {
                   {expired.app}&apos;s sign-in expired{expired.at ? ` at ${expired.at}` : ""}
                 </b>
                 <p>{expired.detail}</p>
+                {expired.connector === "gmail" && <GmailGuideButton label={expired.app} />}
               </div>
               <WarmButton
                 tone="quiet"
