@@ -301,16 +301,18 @@ export default defineConfig({
             /[\\/]src[\\/]plugins[\\/](?:health|briefings|memory|perceive|jisr|dark)[\\/](?:healthSummaryCache|briefingsSummaryCache|memorySummaryCache|perceiveSummaryCache|jisrSummaryCache|darkSummaryCache)\.ts$/.test(
               id,
             ) ||
-            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|manifest|lifecycle|host|ui|runtimeExtensions|messageBlocks|contributions)\.ts$/.test(
+            /[\\/]packages[\\/]client-kernel[\\/]src[\\/](?:registry|lifecycle|host|ui|runtimeExtensions|messageBlocks|contributions)\.ts$/.test(
               id,
             ) ||
-            /[\\/]src[\\/]plugins[\\/]agents[\\/]index\.ts$/.test(id) ||
+            /[\\/]src[\\/]plugins[\\/](?:agents|memory|proactive|lab|onboarding)[\\/]index\.ts$/.test(id) ||
             /[\\/]src[\\/]api[\\/]client[\\/]agentsApiRuntime\.ts$/.test(id) ||
-            /[\\/]@opensecond[\\/]ext-agents[\\/]dist[\\/](?:api|manifest|store|plugin)\.js$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-agents[\\/]dist[\\/](?:api|store|plugin)\.js$/.test(id) ||
             /[\\/]src[\\/]plugins[\\/]tasks[\\/](?:index|bindTasksState)\.ts$/.test(id) ||
             /[\\/]src[\\/]api[\\/]client[\\/]tasksApiRuntime\.ts$/.test(id) ||
             /[\\/]@opensecond[\\/]ext-tasks[\\/]dist[\\/]api(?:[\\/][^\\/]+)?\.js$/.test(id) ||
-            /[\\/]@opensecond[\\/]ext-(?!tasks[\\/]dist[\\/](?:work-items|needs|model|mirror))[^\\/]+[\\/]dist[\\/][^\\/]+\.js$/.test(id) ||
+            /[\\/]@opensecond[\\/]ext-(?!tasks[\\/]dist[\\/](?:work-items|needs|model|mirror))[^\\/]+[\\/]dist[\\/](?!manifest\.js$)[^\\/]+\.js$/.test(
+              id,
+            ) ||
             /[\\/]packages[\\/]ext-[^\\/]+[\\/]src[\\/][^\\/]+\.ts$/.test(id)
           ) {
             return "desktop-kernel-lazy";
