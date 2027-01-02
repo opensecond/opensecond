@@ -350,7 +350,15 @@ impl TalkService {
                         None,
                     );
                 }
-                self.note_failure(room).await?;
+                let cause = std::error::Error::source(&error)
+                    .and_then(|e| e.downcast_ref::<crate::services::claude::ClaudeError>());
+                if let Some(reason @ crate::services::claude::ClaudeError::CodexRunnerRequired) =
+                    cause
+                {
+                    self.failure_event(room, reason.to_string()).await?;
+                } else {
+                    self.note_failure(room).await?;
+                }
                 Ok(Err(Ended::Settled))
             }
             Err(join) => {
@@ -367,6 +375,10 @@ impl TalkService {
     }
 
     pub(super) async fn note_failure(&self, room: RoomId) -> Result<(), TalkError> {
+        self.failure_event(room, FAILED.to_owned()).await
+    }
+
+    async fn failure_event(&self, room: RoomId, text: String) -> Result<(), TalkError> {
         let note = self
             .inner
             .messages
@@ -374,7 +386,7 @@ impl TalkService {
                 NewMessage {
                     room,
                     author: Author::Event,
-                    text: FAILED.to_owned(),
+                    text,
                     reply_to: None,
                 },
                 self.inner.clock.now(),

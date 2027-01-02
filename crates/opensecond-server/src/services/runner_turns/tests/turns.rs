@@ -80,6 +80,39 @@ async fn append_owner_msg(
 }
 
 #[tokio::test]
+async fn pinned_main_answers_on_the_selected_runner() {
+    use opensecond_api::room_target::{PinnedTarget, RoomTarget, RoomTargetChange};
+    let dir = tempfile::tempdir().unwrap();
+    let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
+    let db = Database::connect(&url).await.unwrap();
+    let now = Timestamp::from_second(1_770_000_000).unwrap();
+    let clock = Arc::new(MutableClock(Mutex::new(now)));
+    let runner = Arc::new(FakeHutRunner::new(false));
+    let (huts, targets, _, live) = setup_huts(&db, runner, clock).await;
+    let room = RoomId::MAIN;
+    targets
+        .change(
+            room,
+            RoomTargetChange {
+                target: Some(RoomTarget::Pinned(PinnedTarget {
+                    machine: "workstation".into(),
+                    cwd: "~/api".to_owned(),
+                    worktree: false,
+                })),
+                server_once: false,
+            },
+        )
+        .await
+        .unwrap();
+    let msg = append_owner_msg(&db, room, "Hello", now).await;
+    let reply = huts
+        .respond(owner_turn(room, msg, "Hello"), LiveSink::new(live, room))
+        .await
+        .unwrap();
+    assert_eq!(reply.as_deref(), Some("All fixed on workstation!"));
+}
+
+#[tokio::test]
 async fn runs_turn_on_hut_streams_masked_trace_and_closes_idle() {
     let dir = tempfile::tempdir().unwrap();
     let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();

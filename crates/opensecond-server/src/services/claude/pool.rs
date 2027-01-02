@@ -30,6 +30,7 @@ pub(super) struct ResolvedTurnCompute {
     pub(super) mode: Option<opensecond_core::providers::RuntimeMode>,
     pub(super) account: Option<String>,
     pub(super) automatic_account: bool,
+    pub(super) requires_codex_runner: bool,
 }
 
 fn non_empty(value: &str) -> Option<String> {
@@ -210,6 +211,7 @@ impl ClaudeAssistant {
                 .filter(|id| self.can_take_in(id, allowed))
                 .map(str::to_owned),
             automatic_account: false,
+            requires_codex_runner: false,
         };
         let Some(compute) = self.compute.get() else {
             return out;
@@ -269,6 +271,12 @@ impl ClaudeAssistant {
                     out.model = Some(model);
                 }
                 out.effort = resolved.options.get(models::REASONING).cloned();
+            } else if room == RoomId::MAIN
+                && !is_event
+                && candidate.driver == ComputeDriverKind::Codex
+            {
+                // Never send an interactive Main prompt to a different account/provider.
+                out.requires_codex_runner = true;
             } else {
                 tracing::warn!(
                     %room,

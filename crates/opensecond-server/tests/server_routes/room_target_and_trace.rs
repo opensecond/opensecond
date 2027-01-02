@@ -173,12 +173,12 @@ pub(crate) async fn room_target_routes_validate_pinning_and_report_badges() {
         404
     );
 
-    // Main and agent rooms report pinnable: false and refuse pinning with 400.
+    // Main accepts an explicit pin. Configured agent rooms remain protected.
     let main_page: RoomTargetPage = app
         .call(Call::get(&paths::room_target(api_room_id(RoomId::MAIN))).token(&session))
         .await
         .read_as();
-    assert!(!main_page.pinnable);
+    assert!(main_page.pinnable);
     assert_eq!(main_page.current.label, "Server");
     assert_eq!(
         app.call(
@@ -188,7 +188,7 @@ pub(crate) async fn room_target_routes_validate_pinning_and_report_badges() {
         )
         .await
         .status,
-        400
+        200
     );
     assert_eq!(
         app.call(

@@ -1,5 +1,5 @@
 //! Where each room's turns run (ADR 0038): resolving `auto` or pinned hut targets, building
-//! header badges and picker pages, rejecting pins on Main/agent/family rooms, and persisting
+//! header badges and picker pages, rejecting pins on agent/family rooms, and persisting
 //! target changes.
 
 use std::collections::HashSet;
@@ -35,7 +35,7 @@ use crate::services::talk::TalkService;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RoomTargetError {
-    /// The request cannot be applied (`Main`, agent room, family room, unknown hut, or blank cwd).
+    /// The request cannot be applied (agent room, family room, unknown hut, or blank cwd).
     #[error("{0}")]
     Refused(String),
     /// The requested room does not exist.
@@ -955,15 +955,15 @@ mod tests {
         clippy::too_many_lines,
         reason = "verifies pinning rules, MAIN/agent protection, and token revocation together"
     )]
-    async fn pins_normal_room_rejects_main_and_greys_gemini_without_acp() {
+    async fn pins_normal_room_and_main_and_greys_gemini_without_acp() {
         let dir = tempfile::tempdir().unwrap();
         let url = opensecond_db::DatabaseUrl::from_path(&dir.path().join("opensecond.db")).unwrap();
         let db = Database::connect(&url).await.unwrap();
         let now = Timestamp::from_second(1_770_000_000).unwrap();
         let (service, room, execution_tokens) = setup(&db, now).await;
 
-        // Main cannot be pinned.
-        let err = service
+        // Main requires an explicit choice of computer.
+        let main = service
             .change(
                 RoomId::MAIN,
                 RoomTargetChange {
@@ -976,8 +976,9 @@ mod tests {
                 },
             )
             .await
-            .unwrap_err();
-        assert!(matches!(err, RoomTargetError::Refused(_)));
+            .unwrap();
+        assert!(main.pinnable);
+        assert_eq!(main.current.machine, Some("workstation".into()));
 
         let tok = execution_tokens
             .issue_or_reuse_chat(

@@ -179,8 +179,91 @@ impl CodexEngine {
             vec!["app-server".to_owned()]
         };
         out.extend(extra.iter().cloned());
+        // A model login grants inference only. Room integrations use the scoped
+        // OpenSecond endpoint, even when the same mailbox is linked to ChatGPT.
+        out.extend(["--disable", "apps", "--disable", "plugins"].map(str::to_owned));
         out
     }
+}
+
+// Codex merges empty tables with inherited settings. Disable each ambient server
+// before app-server starts (including resumes), without modifying the user's CLI.
+fn connector_args(launch: &Launch) -> io::Result<Vec<String>> {
+    use opensecond_api::wire::mcp::{SERVER_NAME, SESSION_HEADER, SESSION_VAR, TOKEN_VAR};
+
+    let home = launch
+        .set_env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "CODEX_HOME")
+        .map(|(_, path)| PathBuf::from(path))
+        .ok_or_else(|| io::Error::other("Codex requires an explicit account home"))?;
+    let mut paths = vec![home.join("config.toml")];
+    paths.extend(
+        launch
+            .cwd
+            .ancestors()
+            .map(|dir| dir.join(".codex/config.toml")),
+    );
+    let mut names = std::collections::BTreeSet::new();
+    for path in paths {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let config = toml_edit::Document::parse(raw)
+            .map_err(|_| io::Error::other("Cannot isolate tools in invalid Codex configuration"))?;
+        if let Some(servers) = config
+            .get("mcp_servers")
+            .and_then(toml_edit::Item::as_table_like)
+        {
+            for (name, _) in servers.iter() {
+                if !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                {
+                    return Err(io::Error::other(
+                        "Cannot safely override this Codex MCP server name",
+                    ));
+                }
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    let mut args = Vec::new();
+    for name in names {
+        if name == SERVER_NAME
+            && launch
+                .mcp_servers
+                .as_ref()
+                .is_some_and(|m| m.get(SERVER_NAME).is_some())
+        {
+            return Err(io::Error::other(
+                "Codex already defines the reserved OpenSecond MCP server",
+            ));
+        }
+        args.extend(["-c".to_owned(), format!("mcp_servers.{name}.enabled=false")]);
+    }
+    // Only the server-supplied room endpoint may use the scoped token. Never put
+    // credentials in process arguments or write them to the user's config.
+    if launch.set_env.iter().any(|(key, _)| key == TOKEN_VAR)
+        && let Some(server) = launch.mcp_servers.as_ref().and_then(|m| m.get(SERVER_NAME))
+        && let Some(url) = server.get("url").and_then(Value::as_str)
+    {
+        let parsed = url::Url::parse(url).map_err(|_| io::Error::other("Invalid room MCP URL"))?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(io::Error::other("Invalid room MCP endpoint"));
+        }
+        args.extend(["-c".to_owned(), format!(
+            r#"mcp_servers.{SERVER_NAME}={{url={},bearer_token_env_var="{TOKEN_VAR}",env_http_headers={{"{SESSION_HEADER}"="{SESSION_VAR}"}}}}"#,
+            json!(parsed.as_str())
+        )]);
+    }
+    Ok(args)
 }
 
 impl Engine for CodexEngine {
@@ -189,8 +272,13 @@ impl Engine for CodexEngine {
         launch: &Launch,
     ) -> Result<(Agent, mpsc::UnboundedReceiver<AgentOutput>), EngineError> {
         let command = launch.program.as_ref().unwrap_or(&self.command);
+        let connectors = connector_args(launch).map_err(|source| EngineError::Start {
+            command: command.display().to_string(),
+            source,
+        })?;
         let mut cmd = Command::new(command);
         cmd.args(self.args(launch))
+            .args(connectors)
             .current_dir(&launch.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1298,6 +1386,47 @@ fn codex_result_of(item: &Value) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codex_login_does_not_grant_provider_apps_or_plugins() {
+        let engine = CodexEngine::new("codex".into(), vec![]);
+        let args = engine.args(&Launch::default());
+        for feature in ["apps", "plugins"] {
+            assert!(args.windows(2).any(|pair| pair == ["--disable", feature]));
+        }
+    }
+
+    #[test]
+    fn only_the_room_bridge_gets_the_room_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        std::fs::write(
+            home.join("config.toml"),
+            "[mcp_servers.outlook]\ncommand='mail'",
+        )
+        .unwrap();
+        let launch = Launch {
+            cwd: home.to_owned(),
+            set_env: vec![
+                ("CODEX_HOME".into(), home.display().to_string()),
+                ("OPENSECOND_MCP_TOKEN".into(), "private-value".into()),
+            ],
+            mcp_servers: Some(
+                json!({"opensecond":{"type":"http","url":"http://127.0.0.1:18990/mcp/hut"}}),
+            ),
+            ..Launch::default()
+        };
+        let args = connector_args(&launch).unwrap().join(" ");
+        assert!(args.contains("mcp_servers.outlook.enabled=false"));
+        assert!(args.contains("OPENSECOND_MCP_TOKEN"));
+        assert!(!args.contains("private-value"));
+        std::fs::write(
+            home.join("config.toml"),
+            "[mcp_servers.opensecond]\ncommand='impersonator'",
+        )
+        .unwrap();
+        assert!(connector_args(&launch).is_err());
+    }
 
     #[cfg(unix)]
     #[test]
