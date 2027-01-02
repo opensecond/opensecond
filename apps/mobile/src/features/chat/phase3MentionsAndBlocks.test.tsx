@@ -8,8 +8,6 @@ import type {
   MemoryAttributionItem,
   SpawnedThreadBlockData,
 } from "@opensecond/client-sync/mentionsAndActions";
-import { HATCH_SUGGESTION_CHIPS } from "@opensecond/client-sync/mentionsAndActions";
-import type { MentionCandidate } from "./mentions";
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
   renderToStaticMarkup: (element: ReactElement) => string;
@@ -178,8 +176,8 @@ vi.mock("react-native", () => {
 });
 
 vi.mock("@/ui", async () => {
-  const actualChip = await vi.importActual<typeof import("@/ui/AgentMentionChip")>("@/ui/AgentMentionChip");
-  const cast = await vi.importActual<typeof import("@/ui/cast")>("@/ui/cast");
+  const actualChip = await vi.importActual<typeof import("@/ui/MentionBadge")>("@/ui/MentionBadge");
+  const cast = await vi.importActual<typeof import("@/ui/coreCast")>("@/ui/coreCast");
   const { Markdown } = await import("@/ui/Markdown");
   return {
     ...actualChip,
@@ -210,129 +208,11 @@ vi.mock("./QuoteView", () => ({ QuoteView: () => null }));
 vi.mock("./RefChips", () => ({ RefChips: () => null }));
 vi.mock("./ThreadUpdateRow", () => ({ ThreadUpdateRow: () => null }));
 vi.mock("./AnchorThreadLine", () => ({ AnchorThreadLine: () => null }));
-vi.mock("./DelegationGroupCard", () => ({ DelegationGroupCard: () => null }));
 vi.mock("./chatCard", () => ({ chatInk: () => ({ card: "#1E1C19", card2: "#282522", line: "#333", line2: "#444" }) }));
-vi.mock("@/features/agents/spaceTeammates", () => ({ avatarTileBg: () => "#222" }));
 
-const { MentionList } = await import("./MentionList");
-const { HatchBotSheet } = await import("./HatchBotSheet");
 const { MoveDeviceSheet } = await import("./MoveDeviceSheet");
 const { ActionPromptBlockView, BotHatchedBlockView, MemoryAttributionLine, SpawnedThreadBlockView } = await import("./Phase3Blocks");
 const { AssistantBubble } = await import("./Bubbles");
-
-describe("MentionList scrollable 60+ bots and pinned + New bot", () => {
-  beforeEach(() => {
-    captured.length = 0;
-  });
-
-  it("renders all 65 candidates without capping at 6, uses 44px rows, bounded ScrollView, colored @Name, and pinned + New bot footer", () => {
-    const items: MentionCandidate[] = Array.from({ length: 65 }, (_, i) => ({
-      id: `bot-${i}`,
-      name: `Bot ${i}`,
-      kind: "agent",
-      here: i < 40,
-      handle: `Bot-${i}`,
-    }));
-    const onPick = vi.fn();
-    const onNewBot = vi.fn();
-
-    const html = renderToStaticMarkup(<MentionList items={items} onPick={onPick} onNewBot={onNewBot} />);
-
-    // All 65 bots rendered (no .slice(0, 6) cap)
-    expect(html).toContain('data-testid="mention-candidate-bot-0"');
-    expect(html).toContain('data-testid="mention-candidate-bot-39"');
-    expect(html).toContain('data-testid="mention-candidate-bot-40"');
-    expect(html).toContain('data-testid="mention-candidate-bot-64"');
-    expect(html).toContain("@Bot 0");
-    expect(html).toContain("@Bot 64");
-
-    // Bounded ScrollView with keyboardShouldPersistTaps="always"
-    expect(html).toContain('data-testid="mention-list-scroll"');
-    expect(html).toContain('data-keyboard="always"');
-    expect(html).toContain('data-max-height="264"');
-
-    // Crisp 44px minimum row height
-    const candidateRows = captured.filter(
-      (el) => el.type === "Pressable" && typeof el.props.testID === "string" && el.props.testID.startsWith("mention-candidate-"),
-    );
-    expect(candidateRows).toHaveLength(65);
-    const firstStyle = (candidateRows[0]!.props.style as (state: { pressed: boolean }) => unknown[])({ pressed: false }).flat(Infinity);
-    expect(firstStyle).toEqual(expect.arrayContaining([expect.objectContaining({ minHeight: 44 })]));
-
-    // Pinned + New bot footer fires callback
-    expect(html).toContain('data-testid="mobile-mention-new-bot-btn"');
-    expect(html).toContain("+ New bot");
-    const newBotBtn = captured.find((el) => el.type === "Pressable" && el.props.testID === "mobile-mention-new-bot-btn");
-    expect(newBotBtn).toBeDefined();
-    (newBotBtn!.props.onPress as () => void)();
-    expect(onNewBot).toHaveBeenCalledTimes(1);
-
-    // Footer is outside ScrollView
-    expect(html.indexOf('data-testid="mobile-mention-new-bot-btn"')).toBeGreaterThan(html.indexOf('data-testid="mention-list-scroll"'));
-  });
-
-  it("still renders + New bot when items are empty", () => {
-    const html = renderToStaticMarkup(<MentionList items={[]} onPick={vi.fn()} onNewBot={vi.fn()} />);
-    expect(html).toContain('data-testid="mobile-mention-new-bot-btn"');
-    expect(html).not.toContain('data-testid="mention-list-scroll"');
-  });
-});
-
-describe("HatchBotSheet zero-form flow", () => {
-  beforeEach(() => {
-    captured.length = 0;
-    mockApiPost.mockReset();
-  });
-
-  it("renders heading, 3 starter chips, input, and submit button", () => {
-    const html = renderToStaticMarkup(<HatchBotSheet visible onClose={vi.fn()} />);
-    expect(html).toContain("What should your new bot do?");
-    expect(html).toContain('data-testid="mobile-hatch-bot-input"');
-    expect(html).toContain('data-testid="mobile-hatch-bot-submit"');
-    expect(HATCH_SUGGESTION_CHIPS.length).toBeGreaterThanOrEqual(3);
-    for (const chip of HATCH_SUGGESTION_CHIPS.slice(0, 3)) {
-      expect(html).toContain(chip);
-    }
-  });
-
-  it("renders inline hatched bot preview with Connect, Open chat, and Later actions", () => {
-    const hatched: BotHatchedBlockData = {
-      kind: "bot_hatched",
-      agentId: "ci-watch",
-      name: "CI Watcher",
-      purpose: "Summarizes failing builds and links logs.",
-      dmRoomId: 42,
-      suggestedConnector: "github",
-    };
-    const onConnect = vi.fn();
-    const onOpenChat = vi.fn();
-    const onLater = vi.fn();
-    const onClose = vi.fn();
-
-    const html = renderToStaticMarkup(
-      <HatchBotSheet visible onClose={onClose} initialHatched={hatched} onConnect={onConnect} onOpenChat={onOpenChat} onLater={onLater} />,
-    );
-
-    expect(html).toContain('data-testid="mobile-hatch-bot-preview"');
-    expect(html).toContain("CI Watcher");
-    expect(html).toContain("Summarizes failing builds and links logs.");
-    expect(html).toContain("Connect");
-    expect(html).toContain("Open chat");
-    expect(html).toContain("Later");
-
-    const connectBtn = captured.find((el) => el.type === "Pressable" && el.props.testID === "mobile-hatch-bot-connect");
-    const openChatBtn = captured.find((el) => el.type === "Pressable" && el.props.testID === "mobile-hatch-bot-open-chat");
-    const laterBtn = captured.find((el) => el.type === "Pressable" && el.props.testID === "mobile-hatch-bot-later");
-
-    (connectBtn!.props.onPress as () => void)();
-    (openChatBtn!.props.onPress as () => void)();
-    (laterBtn!.props.onPress as () => void)();
-
-    expect(onConnect).toHaveBeenCalledWith(hatched);
-    expect(onOpenChat).toHaveBeenCalledWith(hatched);
-    expect(onLater).toHaveBeenCalledWith(hatched);
-  });
-});
 
 describe("MoveDeviceSheet", () => {
   beforeEach(() => {

@@ -93,7 +93,7 @@ vi.mock("@/theme", () => ({
   }),
 }));
 
-vi.mock("@/ui/AgentMentionChip", () => ({
+vi.mock("@/ui/MentionBadge", () => ({
   AgentMentionChip: ({ name, testID }: { name: string; testID?: string }) => <span data-testid={testID}>@{name}</span>,
 }));
 vi.mock("@/ui/Icon", () => ({
@@ -114,12 +114,9 @@ vi.mock("@/ui", async () => {
     NeedsYouHeader,
     Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
     UNDO_WINDOW_MS,
+    castRoleFor: () => "scout",
   };
 });
-
-vi.mock("@/ui/cast", () => ({
-  castRoleFor: () => "scout",
-}));
 
 const BASE_APPROVAL: Approval = {
   id: 8801,

@@ -17,14 +17,13 @@ describe("Settings' front door", () => {
     ]);
   });
 
-  it("keeps every group and screen it opened, adds Apps, and the account only in builds with one", () => {
+  it("keeps every Core group and screen it opened, hides Agents by default, and adds Account only in builds with one", () => {
     const without = keys(frontDoorSections(now(), { homeDeviceName: null, customRooms: 0 }));
     for (const key of [
       "ember",
       "appearance",
       "apps",
       "devices",
-      "agents",
       "extensions",
       "connections",
       "credentials",
@@ -33,8 +32,10 @@ describe("Settings' front door", () => {
     ])
       expect(without).toContain(key);
     for (const key of ["about-you", "privacy", "sharing", "push", "notifications", "advanced"]) expect(without).toContain(key);
+    expect(without).not.toContain("agents");
     expect(without).not.toContain("account");
     expect(keys(frontDoorSections(now({ hasAccount: true }), { homeDeviceName: null, customRooms: 0 }))).toContain("account");
+    expect(keys(frontDoorSections(now(), { homeDeviceName: null, customRooms: 0, agentsEnabled: true }))).toContain("agents");
   });
 
   it("puts the light switch on Appearance, the home computer on Devices, and counts customized chats", () => {

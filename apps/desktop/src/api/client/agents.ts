@@ -1,4 +1,3 @@
-import { createAgentsClient } from "@opensecond/client-api/endpoints/agents";
 import type {
   Agent,
   AgentPermissions,
@@ -11,39 +10,47 @@ import type {
   TeammateImportRequest,
   TeammateImportResult,
 } from "../types.ts";
-import { toOpenSecondHttp } from "./httpAdapter.ts";
+import { loadAgentsDomainApi } from "./agentsApiLazy.ts";
+import type { DesktopAgentsApi } from "./agentsApiRuntime.ts";
 import type { ApiTransport } from "./transport.ts";
 import { T30 } from "./types.ts";
 
 export function createAgentsEndpoints(t: ApiTransport) {
-  const agents = createAgentsClient(toOpenSecondHttp(t));
+  const call =
+    <K extends keyof DesktopAgentsApi>(key: K) =>
+    async (...args: Parameters<DesktopAgentsApi[K]>): Promise<Awaited<ReturnType<DesktopAgentsApi[K]>>> => {
+      const api = await loadAgentsDomainApi(t);
+      return (api[key] as (...a: unknown[]) => unknown)(...args) as Awaited<ReturnType<DesktopAgentsApi[K]>>;
+    };
+
   return {
     /** Adds a ready-made teammate by its name (`product-friend`); servers without teammates answer 404 or 405. */
     importTeammate(slug: string): Promise<TeammateImportResult> {
       return t.post<TeammateImportResult>("teammates/import", { slug } satisfies TeammateImportRequest, T30);
     },
 
-    createAgent: agents.create,
-    deleteAgent: agents.delete,
+    createAgent: call("create"),
+    deleteAgent: call("delete"),
 
-    listAgents(queryOrSignal?: AgentsQuery | AbortSignal, maybeSignal?: AbortSignal): Promise<Agent[]> {
+    async listAgents(queryOrSignal?: AgentsQuery | AbortSignal, maybeSignal?: AbortSignal): Promise<Agent[]> {
       const signal = queryOrSignal && "aborted" in queryOrSignal ? queryOrSignal : maybeSignal;
       const query = queryOrSignal && !("aborted" in queryOrSignal) ? queryOrSignal : undefined;
-      return agents.list(query, signal);
+      const api = await loadAgentsDomainApi(t);
+      return api.list(query, signal);
     },
 
-    getAgent: agents.get,
-    getAgentDm: agents.getDm,
-    openAgentDm: agents.openDm,
-    updateAgent: agents.update,
-    replaceAgentPolicies: agents.replacePolicies,
-    updateAgentSupervision: agents.updateSupervision,
-    agentSupervisionAction: agents.supervisionAction,
-    listApprovers: agents.listApprovers,
-    createApprover: agents.createApprover,
-    deleteApprover: agents.deleteApprover,
-    getTrustedRequesters: agents.getTrustedRequesters,
-    replaceTrustedRequesters: agents.replaceTrustedRequesters,
+    getAgent: call("get"),
+    getAgentDm: call("getDm"),
+    openAgentDm: call("openDm"),
+    updateAgent: call("update"),
+    replaceAgentPolicies: call("replacePolicies"),
+    updateAgentSupervision: call("updateSupervision"),
+    agentSupervisionAction: call("supervisionAction"),
+    listApprovers: call("listApprovers"),
+    createApprover: call("createApprover"),
+    deleteApprover: call("deleteApprover"),
+    getTrustedRequesters: call("getTrustedRequesters"),
+    replaceTrustedRequesters: call("replaceTrustedRequesters"),
 
     getClaudeCliStatus(query?: { binaryPath?: string; configDir?: string }, signal?: AbortSignal): Promise<ClaudeCliStatus> {
       const params: Record<string, string> = {};
@@ -80,11 +87,11 @@ export function createAgentsEndpoints(t: ApiTransport) {
     },
 
     /** Complete Agent Info payload (`GET /api/agents/{id}/info`). */
-    getAgentInfo: agents.getInfo,
+    getAgentInfo: call("getInfo"),
     /** Partial update for Agent Info controls (`PATCH /api/agents/{id}/info`). */
-    updateAgentInfo: agents.updateInfo,
+    updateAgentInfo: call("updateInfo"),
     /** Adds an agent to a group channel from Agent Info (`POST /api/agents/{id}/groups`). */
-    addAgentToGroup: agents.addToGroup,
+    addAgentToGroup: call("addToGroup"),
   };
 }
 

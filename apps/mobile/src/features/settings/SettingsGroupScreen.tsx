@@ -151,6 +151,7 @@ function LookSection() {
 function OpensRows({ now }: { now: Now }) {
   const navigate = useNavigate();
   const memoryEnabled = usePluginEnabled("memory");
+  const agentsEnabled = usePluginEnabled("agents");
   const called = calledIn(now);
   const knows = now.facts === undefined ? "Facts, and lessons from your corrections" : `${now.facts} things`;
   return (
@@ -196,15 +197,17 @@ function OpensRows({ now }: { now: Now }) {
           />
         </Section>
       ) : null}
-      <Section title="Agents">
-        <ListRow
-          key="agents"
-          icon="people-outline"
-          title="Agents"
-          subtitle="Personas, approvers, approval policies and trusted requesters"
-          onPress={() => navigate("Agents")}
-        />
-      </Section>
+      {agentsEnabled ? (
+        <Section title="Agents">
+          <ListRow
+            key="agents"
+            icon="people-outline"
+            title="Agents"
+            subtitle="Personas, approvers, approval policies and trusted requesters"
+            onPress={() => navigate("Agents")}
+          />
+        </Section>
+      ) : null}
     </>
   );
 }

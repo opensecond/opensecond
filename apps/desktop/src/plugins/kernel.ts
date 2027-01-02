@@ -55,6 +55,7 @@ import type { PluginDescriptor, PluginLiveEvent } from "@/api/types.ts";
 import type { DesktopRoute, SettingsPane } from "@/app/routes.ts";
 import { desktopPerf } from "@/state/clientPerf.ts";
 import type { ConnectionMode, WorkspaceState } from "@/state/workspaceStore/types.ts";
+import { registerAgentsDesktopPlugin } from "./agents/index.ts";
 import { desktopBriefingsSummaryStore } from "./briefings/briefingsSummaryCache.ts";
 import { BROWSER_PLUGIN_ID, registerBrowserDesktopPlugin } from "./browser/index.ts";
 import { registerCalendarDesktopPlugin } from "./calendar/index.ts";
@@ -122,9 +123,7 @@ const SETTINGS_PANES: ReadonlySet<SettingsPane> = new Set(
 );
 
 const SIMPLE_ROUTE_KINDS: ReadonlySet<DesktopRoute["kind"]> = new Set(
-  "approvals people teammates appAccounts machines environment jobs scheduled connections connect gallery".split(
-    " ",
-  ) as DesktopRoute["kind"][],
+  "approvals people appAccounts machines environment jobs scheduled connections connect gallery".split(" ") as DesktopRoute["kind"][],
 );
 
 const loadBuiltInSlots = () => import("./builtInSlotsLazy.ts");
@@ -465,9 +464,11 @@ function bindDesktopFocusRoomStoreToKernel(kernel: ClientKernel): void {
   });
 }
 
-/** Registers all 18 built-in Desktop extensions onto `kernel` using canonical Desktop manifests and lazy dynamic imports. */
+/** Registers all 19 built-in Desktop extensions onto `kernel` using canonical Desktop manifests and lazy dynamic imports. */
 export function registerDesktopExtensions(kernel: ClientKernel): void {
   const hasPlugin = (id: string): boolean => kernel.listPlugins().some((entry) => entry.manifest.id === id);
+
+  registerAgentsDesktopPlugin(kernel);
 
   if (!hasPlugin(FOCUS_PLUGIN_ID)) {
     kernel.registerPlugin(

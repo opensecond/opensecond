@@ -4,7 +4,10 @@ import type {
   AvatarDecoratorContribution,
   AvatarDecoratorTone,
   ClientContributionEntry,
+  ComposerMentionProviderContribution,
   MessageDecoratorContribution,
+  RoomHeaderExtensionContribution,
+  RoomInspectorPanelContribution,
   RoomViewOverrideContribution,
 } from "@opensecond/client-kernel";
 import type { ChatMsg, RoomRow } from "@/api/types.ts";
@@ -34,9 +37,35 @@ export interface DesktopMessageDecoratorContext {
   readonly isDirectDm: boolean;
 }
 
+export interface DesktopComposerMentionContext {
+  readonly roomId: number | null;
+}
+
+export interface DesktopRoomHeaderExtensionContext {
+  readonly roomId: number;
+  readonly mainRoomId: number;
+  readonly threadOpen: boolean;
+}
+
+export interface DesktopRoomInspectorPanelContext {
+  readonly roomId: number;
+  readonly agentId: string | null;
+  readonly isDirectDm: boolean;
+  readonly canReturnToGroup: boolean;
+}
+
 export type DesktopRoomViewOverrideEntry = ClientContributionEntry<RoomViewOverrideContribution<DesktopRoomViewOverrideContext, ReactNode>>;
 export type DesktopAvatarDecoratorEntry = ClientContributionEntry<AvatarDecoratorContribution<DesktopAvatarDecoratorContext, ReactNode>>;
 export type DesktopMessageDecoratorEntry = ClientContributionEntry<MessageDecoratorContribution<DesktopMessageDecoratorContext, ReactNode>>;
+export type DesktopComposerMentionProviderEntry = ClientContributionEntry<
+  ComposerMentionProviderContribution<DesktopComposerMentionContext, ReactNode>
+>;
+export type DesktopRoomHeaderExtensionEntry = ClientContributionEntry<
+  RoomHeaderExtensionContribution<DesktopRoomHeaderExtensionContext, ReactNode>
+>;
+export type DesktopRoomInspectorPanelEntry = ClientContributionEntry<
+  RoomInspectorPanelContribution<DesktopRoomInspectorPanelContext, ReactNode>
+>;
 
 const EMPTY_LIST: readonly never[] = [];
 const TONE_CLASS: Record<AvatarDecoratorTone, string> = {
@@ -134,11 +163,44 @@ export function useAvatarDecorators(): readonly DesktopAvatarDecoratorEntry[] {
   }, [v]);
 }
 
+export function usePluginEnabled(pluginId: string): boolean {
+  const v = useKernelVersion();
+  void v;
+  return getDesktopKernel()?.isPluginEnabled(pluginId) ?? false;
+}
+
 export function useMessageDecorators(): readonly DesktopMessageDecoratorEntry[] {
   const v = useKernelVersion();
   return useMemo(() => {
     void v;
     const entries = getDesktopKernel()?.resolveMessageDecorators?.<DesktopMessageDecoratorContext, ReactNode>();
+    return entries?.length ? entries : EMPTY_LIST;
+  }, [v]);
+}
+
+export function useComposerMentionProviders(): readonly DesktopComposerMentionProviderEntry[] {
+  const v = useKernelVersion();
+  return useMemo(() => {
+    void v;
+    const entries = getDesktopKernel()?.resolveComposerMentionProviders?.<DesktopComposerMentionContext, ReactNode>();
+    return entries?.length ? entries : EMPTY_LIST;
+  }, [v]);
+}
+
+export function useRoomHeaderExtensions(): readonly DesktopRoomHeaderExtensionEntry[] {
+  const v = useKernelVersion();
+  return useMemo(() => {
+    void v;
+    const entries = getDesktopKernel()?.resolveRoomHeaderExtensions?.<DesktopRoomHeaderExtensionContext, ReactNode>();
+    return entries?.length ? entries : EMPTY_LIST;
+  }, [v]);
+}
+
+export function useRoomInspectorPanels(): readonly DesktopRoomInspectorPanelEntry[] {
+  const v = useKernelVersion();
+  return useMemo(() => {
+    void v;
+    const entries = getDesktopKernel()?.resolveRoomInspectorPanels?.<DesktopRoomInspectorPanelContext, ReactNode>();
     return entries?.length ? entries : EMPTY_LIST;
   }, [v]);
 }

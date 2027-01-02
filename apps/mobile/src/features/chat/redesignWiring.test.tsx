@@ -149,13 +149,13 @@ describe("end-to-end redesign wiring contracts", () => {
     expect(pickerSrc).toContain("Promise.resolve(onMoveDevice(toDevice))");
   });
 
-  it("ChatScreen wires newThread -> api.threads.create, HatchBotSheet, MoveDeviceSheet, Phase3Blocks, and scheduled send", () => {
+  it("ChatScreen wires newThread -> api.threads.create, plugin-gated LazyAgentsHatchBotSheet, MoveDeviceSheet, Phase3Blocks, and scheduled send", () => {
     const chatSrc = readSrc("src/features/chat/ChatScreen.tsx");
     expect(chatSrc).toContain("api.threads");
     expect(chatSrc).toContain(".create(req)");
-    expect(chatSrc).toContain("<HatchBotSheet");
+    expect(chatSrc).toContain("<LazyAgentsHatchBotSheet");
     expect(chatSrc).toContain("<MoveDeviceSheet");
-    expect(chatSrc).toContain("onNewBot={emberLiteActive ? undefined : () => setHatchBotOpen(true)}");
+    expect(chatSrc).toContain("onNewBot={emberLiteActive || !agentsEnabled ? undefined : () => setHatchBotOpen(true)}");
     expect(chatSrc).toContain("onActionPrompt={handleActionPrompt}");
     expect(chatSrc).toContain("/api/messages/${messageId}/actions/");
     expect(chatSrc).toContain("onPressMemoryAttribution={handlePressMemoryAttribution}");

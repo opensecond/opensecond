@@ -7,18 +7,14 @@ import {
   LIVE_DELIVERY_BUFFERED,
   failureKindOf,
   followRoomLive,
+  isMissingRoute,
   isUnsupportedThreadRoute,
   type LiveDeliveryMode,
   type AcpRegistryQuery,
+  type Agent,
   type AgentBrainView,
-  type AgentBrainWrite,
-  type AgentChange,
   type AgentDmRequest,
-  type AgentSupervisionActionRequest,
-  type AgentSupervisionChange,
   type ApprovalsQuery,
-  type Approver,
-  type ApproverChange,
   type AssignThreadRequest,
   type BuiltinAiUpdate,
   type CancelDelegationRequest,
@@ -27,10 +23,8 @@ import {
   type CloudVmWakeRequest,
   type FailoverHistoryQuery,
   type FocusConfigUpdate,
-  type NewAgentRequest,
   type PinMessageReply,
   type PinnedMessage,
-  type PoliciesRequest,
   type PickerChange,
   type PoolsPage,
   type PickerPage,
@@ -54,7 +48,6 @@ import {
   type ThreadDetail,
   type ThreadListQuery,
   type TaskPage,
-  type TrustedRequestersPage,
 } from "@/api";
 import { getNativeCryptoBackend } from "@/connect/nativeCrypto";
 import { threadDetailToTaskPage } from "@/features/chat/threadSecondScreen";
@@ -469,7 +462,10 @@ export function useCancelDelegation(parentRoomId?: number | null) {
 export function useOpenAgentDm() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, request }: { id: string; request?: AgentDmRequest }) => api.agents.openDm(id, request),
+    mutationFn: async ({ id, request }: { id: string; request?: AgentDmRequest }) => {
+      const { openAgentDmViaPlugin } = await import("@/plugins/agents/runtime");
+      return openAgentDmViaPlugin(id, request);
+    },
     onSettled: async (_data, _err, vars) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.agents }),
@@ -817,7 +813,19 @@ export function usePicker(room: number, enabled = true) {
   const providers = useProviders(enabled && needsFallback);
   const preferences = useProviderPreferences(enabled && needsFallback);
   const pools = usePools(enabled && needsFallback);
-  const brain = useAgentBrain(agentId, enabled && needsFallback);
+  const brain = useQuery({
+    queryKey: queryKeys.agentBrain(agentId),
+    queryFn: async ({ signal }): Promise<AgentBrainView | null> => {
+      try {
+        return await api.http.get<AgentBrainView>(`/api/agents/${encodeURIComponent(agentId)}/brain`, undefined, { signal });
+      } catch (err) {
+        if (isMissingRoute(err)) return null;
+        throw err;
+      }
+    },
+    enabled: enabled && needsFallback && Boolean(agentId),
+    retry: (failures, error) => !notThere(error) && failures < 2,
+  });
   const policies = useComputePolicies(enabled && needsFallback);
   const fallbackData = useMemo(
     () =>
@@ -912,8 +920,8 @@ export function useChangePicker(room: number) {
       if (change.selection) {
         const providers = client.getQueryData<ProvidersPage>(queryKeys.providers);
         const brain = client.getQueryData<AgentBrainView | null>(brainKey);
-        const savedBrain = await api.agents.setBrain(
-          agentId,
+        const savedBrain = await api.http.put<AgentBrainView>(
+          `/api/agents/${encodeURIComponent(agentId)}/brain`,
           buildBrainWriteForSelection({ selection: change.selection, providers, brain }),
         );
         client.setQueryData(brainKey, savedBrain);
@@ -1474,13 +1482,14 @@ export function useApproval(id: number) {
   });
 }
 
-/** Every agent with its settings (GET /api/agents): a payment's currency is its agent's. Asked again after a minute. */
+/** Every agent with its settings (GET /api/agents) via `@opensecond/ext-agents/api` when enabled. */
 export function useAgents(enabled = true) {
-  return useQuery({
+  return useQuery<Agent[]>({
     queryKey: queryKeys.agents,
-    initialData: () => syncEngine?.seedAgents?.() as unknown as Awaited<ReturnType<typeof api.agents.list>> | undefined,
+    initialData: () => syncEngine?.seedAgents?.() as unknown as Agent[] | undefined,
     queryFn: async ({ signal }) => {
-      const agents = await api.agents.list(signal);
+      const { listAgentsViaPlugin } = await import("@/plugins/agents/runtime");
+      const agents = await listAgentsViaPlugin(signal);
       const sid = syncEngine?.getActiveServerId?.();
       if (sid) syncEngine.ingestAgents(sid, agents);
       return agents;
@@ -1489,203 +1498,6 @@ export function useAgents(enabled = true) {
     gcTime: METADATA_GC_TIME_MS,
     enabled,
     retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** One configured agent with its channels, tools, accounts and policies (GET /api/agents/{id}). */
-export function useAgent(id: string) {
-  return useQuery({
-    queryKey: queryKeys.agent(id),
-    queryFn: ({ signal }) => api.agents.get(id, signal),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** An agent's two-role model configuration (GET /api/agents/{id}/brain); null on older servers. */
-export function useAgentBrain(id: string, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.agentBrain(id),
-    queryFn: ({ signal }) => api.agents.brain(id, signal),
-    enabled: enabled && Boolean(id),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** Updates an agent's two-role model configuration (PUT /api/agents/{id}/brain). */
-export function useUpdateAgentBrain(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (body: AgentBrainWrite) => api.agents.setBrain(id, body),
-    onSuccess: (saved) => {
-      client.setQueryData(queryKeys.agentBrain(id), saved);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agentBrain(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Creates a configured agent (POST /api/agents). */
-export function useCreateAgent() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: NewAgentRequest) => api.agents.create(request),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.agent(page.agent.id), page);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Deletes a configured agent (DELETE /api/agents/{id}). */
-export function useDeleteAgent() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.agents.remove(id),
-    onSettled: async (_data, _error, id) => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Updates a configured agent's persona or enabled toggle (PATCH /api/agents/{id}). */
-export function useUpdateAgent(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (change: AgentChange) => api.agents.update(id, change),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.agent(id), page);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Updates an agent's supervision hierarchy, budget, visibility, and escalation policy. */
-export function useUpdateAgentSupervision(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (change: AgentSupervisionChange) => api.agents.updateSupervision(id, change),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.agent(id), page);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Runs a supervision action (pause, resume, escalate, takeover, resolve) on an agent. */
-export function useAgentSupervisionAction(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: AgentSupervisionActionRequest) => api.agents.supervisionAction(id, request),
-    onSuccess: (reply) => {
-      client.setQueryData(queryKeys.agent(id), reply.agent);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.allStates }),
-      ]);
-    },
-  });
-}
-
-/** Replaces an agent's approval policies (PUT /api/agents/{id}/policies). */
-export function useReplaceAgentPolicies(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: PoliciesRequest) => api.agents.replacePolicies(id, request),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.agent(id), page);
-    },
-    onSettled: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.agent(id) }),
-        client.invalidateQueries({ queryKey: queryKeys.agents }),
-        client.invalidateQueries({ queryKey: queryKeys.allApprovals }),
-      ]);
-    },
-  });
-}
-
-/** Every external approver (GET /api/approvers). */
-export function useApprovers() {
-  return useQuery({
-    queryKey: queryKeys.approvers,
-    queryFn: ({ signal }) => api.agents.approvers(signal),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** Creates an external approver (POST /api/approvers). */
-export function useCreateApprover() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (approver: Approver) => api.agents.createApprover(approver),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.approvers }),
-  });
-}
-
-/** Updates an external approver (PATCH /api/approvers/{id}). */
-export function useUpdateApprover() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, change }: { id: string; change: ApproverChange }) => api.agents.updateApprover(id, change),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.approvers }),
-  });
-}
-
-/** Deletes an external approver (DELETE /api/approvers/{id}). */
-export function useDeleteApprover() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.agents.deleteApprover(id),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.approvers }),
-  });
-}
-
-/** All configured trusted requesters (GET /api/trusted-requesters). */
-export function useTrustedRequesters() {
-  return useQuery({
-    queryKey: queryKeys.trustedRequesters,
-    queryFn: ({ signal }) => api.agents.trustedRequesters(signal),
-    retry: (failures, error) => !notThere(error) && failures < 2,
-  });
-}
-
-/** Replaces the trusted requesters list (PUT /api/trusted-requesters). */
-export function useReplaceTrustedRequesters() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: TrustedRequestersPage) => api.agents.replaceTrustedRequesters(request),
-    onSuccess: (page) => {
-      client.setQueryData(queryKeys.trustedRequesters, page);
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.trustedRequesters }),
   });
 }
 
@@ -1969,13 +1781,10 @@ export function useRoomLive(room: number, options?: { delivery?: LiveDeliveryMod
 }
 
 export {
-  useAddAgentToGroup,
   useAddGroupMembers,
-  useAgentInfo,
   useGroupInfo,
   useMentionCandidates,
   usePatchRoom,
   useRemoveGroupMember,
-  useUpdateAgentInfo,
   useUpdateGroupMember,
 } from "./w13Queries";

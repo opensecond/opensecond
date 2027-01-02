@@ -6,6 +6,7 @@ import { isOlderServer } from "@/features/machines/machines";
 import { inBackground } from "@/log";
 import { openTask, resolveThreadRoom } from "@/navigation/openTask";
 import type { RootScreenProps } from "@/navigation/types";
+import { usePluginEnabled } from "@/plugins";
 import { prefsStore } from "@/services";
 import { useAgents, useApproval, useOpenSecondState } from "@/state/queries";
 import { useTheme } from "@/theme";
@@ -36,7 +37,8 @@ function ApprovalPage({ id, navigation }: { id: number; navigation: RootScreenPr
   const pull = usePullRefresh(query.refetch);
   const state = useOpenSecondState();
   const agents = state.data?.agents ?? [];
-  const settings = useAgents();
+  const agentsEnabled = usePluginEnabled("agents");
+  const settings = useAgents(agentsEnabled);
   const decision = useDecision(id);
   const shown = query.data;
   // The request as it is now, for a question that outlives a re-read.

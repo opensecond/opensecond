@@ -23,6 +23,7 @@ import { CompatibilityBanner } from "@/features/shell/CompatibilityBanner.tsx";
 import { UpdateBanner } from "@/features/shell/UpdateBanner.tsx";
 import { listSidebarRooms } from "@/features/shell/sidebarRooms.ts";
 import { isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { getDesktopKernelVersion, subscribeDesktopKernel } from "@/plugins/kernelRef.ts";
 import type { HutStatusSnapshot, PlatformInfo, SessionTokens } from "@/shared/ipc.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
@@ -31,10 +32,6 @@ import { RouteOutlet } from "./RouteOutlet.tsx";
 import { useEscapeLeavesSettings } from "./useEscapeLeavesSettings.ts";
 import { routeKey, routeTitle } from "./routes.ts";
 
-// The Import teammate window loads the first time it opens (from a website link or the workspace menu).
-const LazyImportTeammateDialog = lazy(() =>
-  import("@/features/teammates/ImportTeammateDialog.tsx").then((m) => ({ default: m.ImportTeammateDialog })),
-);
 // The folded sidebar's rail and its Peek (W5.2) load the first time the sidebar folds away.
 const LazyCollapsedSidebarRail = lazy(() =>
   import("@/features/shell/CollapsedSidebarRail.tsx").then((m) => ({ default: m.CollapsedSidebarRail })),
@@ -135,7 +132,8 @@ export function WorkspaceShell({
   const store = useWorkspaceStoreApi();
   const route = useWorkspace((s) => s.route);
   useEscapeLeavesSettings(route.kind === "settings");
-  const teammateImportOpen = useWorkspace((s) => s.teammateImport !== null);
+  const teammateImport = useWorkspace((s) => s.teammateImport);
+  const agentsRuntime = useAgentsRuntime();
   const state = useWorkspace((s) => s.state);
   const sidebarOpen = useWorkspace((s) => s.sidebarOpen);
   const sidebarWidth = useWorkspace((s) => s.sidebarWidth);
@@ -307,10 +305,11 @@ export function WorkspaceShell({
       <MountOnFirstOpen open={quickNoteOpen && diaryEnabled}>
         <LazyQuickNoteModal />
       </MountOnFirstOpen>
-      {teammateImportOpen && (
-        <Suspense fallback={null}>
-          <LazyImportTeammateDialog />
-        </Suspense>
+      {teammateImport && agentsRuntime && (
+        <agentsRuntime.ImportTeammateDialog
+          initialCode={teammateImport.code || undefined}
+          onClose={() => store.getState().closeTeammateImport()}
+        />
       )}
       <Suspense fallback={null}>
         <LazyAnswerPeekBanner />

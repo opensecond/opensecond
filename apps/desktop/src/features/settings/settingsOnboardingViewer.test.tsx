@@ -5,6 +5,7 @@ import { builtInTheme, ThemeProvider, ToastProvider } from "@/design-system/inde
 import { FileViewerHost } from "@/features/fileViewer/FileViewerModal.tsx";
 import { OnboardingFlow } from "@/features/onboarding/OnboardingFlow.tsx";
 import { PREVIEW_SAMPLE_FILES } from "@/features/phase4PreviewData.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
 import { BROWSER_PAGE_ROUTE_ID } from "@/plugins/browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID } from "@/plugins/diary/index.ts";
@@ -102,14 +103,22 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
   });
 
   it("holds what left the sidebar: Devices, Connections, Teammates & approvals, Memory, and Activity & scheduled", async () => {
-    const { store } = renderInApp(
-      <SettingsPage
-        isMac={false}
-        onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
-        onStopHut={() => Promise.resolve(NOOP_HUT)}
-        onMintLocalPairCode={() => Promise.resolve("PAIR-1122")}
-        onSyncServerTheme={vi.fn()}
-      />,
+    const store = createWorkspaceStore({ demoMode: "preview" });
+    await enableAgentsPluginForTest(store);
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceStoreProvider value={store}>
+            <SettingsPage
+              isMac={false}
+              onStartHut={() => Promise.resolve({ ...NOOP_HUT, running: true })}
+              onStopHut={() => Promise.resolve(NOOP_HUT)}
+              onMintLocalPairCode={() => Promise.resolve("PAIR-1122")}
+              onSyncServerTheme={vi.fn()}
+            />
+          </WorkspaceStoreProvider>
+        </ToastProvider>
+      </ThemeProvider>,
     );
 
     for (const pane of ["devices", "connections", "agents", "aboutYou", "activity"]) {
@@ -168,8 +177,8 @@ describe("Settings, Onboarding, File Viewer & Deep Links", () => {
     expect(screen.queryByTestId("onboarding-step-ready")).toBeNull();
     fireEvent.click(screen.getByTestId("onboarding-choice-ollama"));
     fireEvent.click(screen.getByRole("button", { name: /Save & start chatting/i }));
-    await screen.findByTestId("onboarding-step-teammates");
-    fireEvent.click(screen.getByTestId("onboarding-continue"));
+    // Minimal Core default (`agents` disabled): skips the optional Teammates step straight to Apps.
+    expect(screen.queryByTestId("onboarding-step-teammates")).toBeNull();
     await screen.findByTestId("onboarding-step-apps");
     fireEvent.click(screen.getByTestId("onboarding-continue"));
     await waitFor(() => expect(store.getState().route).toEqual({ kind: "room", roomId: 1 }));

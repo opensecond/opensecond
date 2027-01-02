@@ -38,7 +38,12 @@ import { useOpenSecondState, usePrioritizeVisibleRooms } from "@/state/queries";
 import { queryClient } from "@/state/query";
 import { selectRoomNotificationPrefs } from "@/state/roomNotifications";
 import { useCreateSpace, useSpaces } from "@/state/spaces";
-import { renderIsolatedContribution, useAvatarDecorators, type ActiveAvatarDecoratorPopover } from "@/plugins/contributions";
+import {
+  renderIsolatedContribution,
+  useAvatarDecorators,
+  usePluginEnabled,
+  type ActiveAvatarDecoratorPopover,
+} from "@/plugins/contributions";
 import { minTap, useTheme } from "@/theme";
 import { Button, EmptyState, GlassCircle, Icon, ListRow, Sheet, TeammateAvatar, Text, TextField, WarmGlow, usePullRefresh } from "@/ui";
 import { ChatsSearchBar, FinishedFold, HomeRowView, QuietBotsFold, SpaceChipsRow } from "./HomeParts";
@@ -125,6 +130,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
   const [quietBotsOpen, setQuietBotsOpen] = useState(false);
   const [finishedOpen, setFinishedOpen] = useState(false);
   const avatarDecorators = useAvatarDecorators();
+  const agentsEnabled = usePluginEnabled("agents");
 
   const searching = searchFocused || query !== "";
   const trimmedQuery = query.trim();
@@ -220,7 +226,7 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     [allRows, globalPartition.quietBots, mainRoomId, space],
   );
 
-  const importSlug = teammateImportSlug(query);
+  const importSlug = agentsEnabled ? teammateImportSlug(query) : null;
   const stage = homeStage({ hasState: state.data !== undefined, starting, hasServer, offline, noInternet, slowConnecting });
   const visibleRoomIds = useMemo(() => listResult.entries.map((entry) => entry.row.room), [listResult.entries]);
   usePrioritizeVisibleRooms(visibleRoomIds, stage === "ready" && !offline && !noInternet && !slowConnecting);
@@ -385,15 +391,17 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
     [rings, groupRings, space, dupNames, spaceNameById, trimmedQuery, mutedRooms, serverDrafts, avatarDecorators, openRoomChat],
   );
 
-  const showFolds = trimmedQuery === "" && (spacePartition.quietBots.length > 0 || spacePartition.finished.length > 0);
+  const showFolds = trimmedQuery === "" && ((agentsEnabled && spacePartition.quietBots.length > 0) || spacePartition.finished.length > 0);
   const listFooter = showFolds ? (
     <View testID="home-folds" style={styles.folds}>
-      <QuietBotsFold
-        rows={spacePartition.quietBots}
-        open={quietBotsOpen}
-        onToggle={() => setQuietBotsOpen((cur) => !cur)}
-        renderRow={(row) => renderHomeRow(row)}
-      />
+      {agentsEnabled ? (
+        <QuietBotsFold
+          rows={spacePartition.quietBots}
+          open={quietBotsOpen}
+          onToggle={() => setQuietBotsOpen((cur) => !cur)}
+          renderRow={(row) => renderHomeRow(row)}
+        />
+      ) : null}
       <FinishedFold
         rows={spacePartition.finished}
         open={finishedOpen}
@@ -536,33 +544,40 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
               </Text>
             </View>
           </Pressable>
-          {newChatTeammates.map((mate) => (
-            <Pressable
-              key={mate.key}
-              testID={`new-chat-teammate-${mate.room}`}
-              onPress={() => {
-                setNewChatOpen(false);
-                openRoomChat(mate.room, mate.unread);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Message ${mate.name}`}
-              style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
-            >
-              <View style={styles.sheetIcon}>
-                <TeammateAvatar role={mate.role ?? "coder"} name={mate.name} state={mate.state === "sleep" ? "sleep" : "idle"} size={36} />
-              </View>
-              <View style={styles.flex}>
-                <Text numberOfLines={1} style={[styles.sheetRowTitle, { color: colors.text }]}>
-                  {mate.name}
-                </Text>
-                {space === null && mate.space != null && spaceNameById.has(mate.space) ? (
-                  <Text variant="footnote" tone="secondary" numberOfLines={1}>
-                    {spaceNameById.get(mate.space)}
-                  </Text>
-                ) : null}
-              </View>
-            </Pressable>
-          ))}
+          {agentsEnabled
+            ? newChatTeammates.map((mate) => (
+                <Pressable
+                  key={mate.key}
+                  testID={`new-chat-teammate-${mate.room}`}
+                  onPress={() => {
+                    setNewChatOpen(false);
+                    openRoomChat(mate.room, mate.unread);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Message ${mate.name}`}
+                  style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+                >
+                  <View style={styles.sheetIcon}>
+                    <TeammateAvatar
+                      role={mate.role ?? "coder"}
+                      name={mate.name}
+                      state={mate.state === "sleep" ? "sleep" : "idle"}
+                      size={36}
+                    />
+                  </View>
+                  <View style={styles.flex}>
+                    <Text numberOfLines={1} style={[styles.sheetRowTitle, { color: colors.text }]}>
+                      {mate.name}
+                    </Text>
+                    {space === null && mate.space != null && spaceNameById.has(mate.space) ? (
+                      <Text variant="footnote" tone="secondary" numberOfLines={1}>
+                        {spaceNameById.get(mate.space)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              ))
+            : null}
           <Pressable
             testID="new-chat-channel"
             onPress={() => {
@@ -578,28 +593,30 @@ export function HomeScreen({ navigation }: TabScreenProps<"Home">) {
             </View>
             <Text style={[styles.sheetRowTitle, { color: colors.text }]}>New channel</Text>
           </Pressable>
-          <Pressable
-            testID="new-chat-teammate"
-            onPress={() => {
-              setNewChatOpen(false);
-              navigation.navigate("Chat", {
-                room: mainRoomId,
-                autoFocus: true,
-                teammateContext: {
-                  kind: "create",
-                  spaceName: space === null ? (spaceList[0]?.name ?? "Personal") : activeSpaceName,
-                },
-              });
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="New teammate"
-            style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
-          >
-            <View style={[styles.sheetCircle, { backgroundColor: colors.surfaceL3 }]}>
-              <Icon name="add-outline" size={20} color={colors.text} />
-            </View>
-            <Text style={[styles.sheetRowTitle, { color: colors.text }]}>New teammate</Text>
-          </Pressable>
+          {agentsEnabled ? (
+            <Pressable
+              testID="new-chat-teammate"
+              onPress={() => {
+                setNewChatOpen(false);
+                navigation.navigate("Chat", {
+                  room: mainRoomId,
+                  autoFocus: true,
+                  teammateContext: {
+                    kind: "create",
+                    spaceName: space === null ? (spaceList[0]?.name ?? "Personal") : activeSpaceName,
+                  },
+                });
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="New teammate"
+              style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surfaceL3 }]}
+            >
+              <View style={[styles.sheetCircle, { backgroundColor: colors.surfaceL3 }]}>
+                <Icon name="add-outline" size={20} color={colors.text} />
+              </View>
+              <Text style={[styles.sheetRowTitle, { color: colors.text }]}>New teammate</Text>
+            </Pressable>
+          ) : null}
         </View>
       </Sheet>
 

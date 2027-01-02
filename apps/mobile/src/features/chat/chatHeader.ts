@@ -1,7 +1,7 @@
 import { formatLocationLine } from "@opensecond/client-sync/unifiedList";
 import type { AgentRow, RoomNotificationIcon, RoomRow, ScopeAgent, ThreadMeta } from "@/api";
 import type { CastRole } from "@/theme/warm";
-import { castRoleFor } from "@/ui/cast";
+import { castRoleFor } from "@/ui/coreCast";
 import { resolveGroupFaces, type GroupAvatarFace } from "@/ui/groupAvatarModel";
 import type { IconName } from "@/ui/Icon";
 

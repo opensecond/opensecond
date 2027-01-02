@@ -11,19 +11,18 @@ export {
 } from "./ActivityLoader";
 export {
   AgentMentionChip,
-  MENTION_CHIP_PALETTE,
   MENTION_TAG_COLORS,
   MentionAvatar,
   mentionInitials,
   mentionTagColor,
   type AgentMentionChipProps,
+  type MentionAvatarProps,
   type MentionChipRole,
   type MentionChipSize,
   type MentionMeta,
-  type MentionPaletteEntry,
   type MentionPresence,
   type MentionToneTokens,
-} from "./AgentMentionChip";
+} from "./MentionBadge";
 export { Button, type ButtonProps, type ButtonVariant } from "./Button";
 export { Card, type CardProps } from "./Card";
 export { Chip, type ChipProps, type ChipTone } from "./Chip";
@@ -61,7 +60,7 @@ export { TextField, type TextFieldProps } from "./TextField";
 export { Toggle } from "./Toggle";
 export { UndoToast } from "./UndoToast";
 export { usePullRefresh } from "./usePullRefresh";
-export { CastFace, TeammateAvatar, type FaceInk, type TeammateAvatarProps } from "./TeammateAvatar";
+export { TeammateAvatar, registerExternalAvatarRenderer, type ExternalAvatarRenderer, type TeammateAvatarProps } from "./AvatarBadge";
 export { GroupAvatar, type GroupAvatarProps, type GroupAvatarRingSegment, type GroupAvatarRingState } from "./GroupAvatar";
 export {
   GROUP_FACE_LAYOUTS,
@@ -80,16 +79,15 @@ export {
 } from "./groupAvatarModel";
 export {
   CAST_MIDDLE,
-  CAST_STYLES,
   CRESCENT,
   FACE_SIDE,
+  avatarTileBg,
   castLabel,
   castRoleFor,
   facePlacement,
-  type BotHairstyle,
-  type BotHairstyleCode,
+  resolveCoreLookKey,
   type CastState,
-} from "./cast";
+} from "./coreCast";
 export { GlassPill, type GlassPillProps } from "./GlassPill";
 export { CastLineup } from "./CastLineup";
 export { GlassCircle, type GlassCircleProps } from "./GlassCircle";

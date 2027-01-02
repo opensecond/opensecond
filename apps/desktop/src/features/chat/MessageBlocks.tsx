@@ -4,7 +4,6 @@ import type {
   AgentsIntroBlock,
   ConnectAppsBlock,
   DecisionCardBlock,
-  DelegationGroupBlock,
   FirstStepsBlock,
   HostingChoicesBlock,
   IncidentReportBlock,
@@ -18,9 +17,7 @@ import type { DesktopRoute } from "@/app/routes.ts";
 import { Badge, Button, Icon, LogoTile, cn, useToast } from "@/design-system/index.ts";
 import { AccountPickerCard } from "./AccountPickerCard.tsx";
 import { DecisionBlockCard } from "./DecisionBlockCard.tsx";
-import { DelegationGroupCard } from "./DelegationGroupCard.tsx";
-import { SecondOpinionCard, type SecondOpinionBlock } from "./multiAgent/SecondOpinionBlock.tsx";
-import { ActionPromptCard, BotHatchedCard, SpawnedThreadCard } from "./Phase3InlineBlocks.tsx";
+import { ActionPromptCard, SpawnedThreadCard } from "./Phase3InlineBlocks.tsx";
 import { markForConnector } from "@/features/connections/connectorMarks.ts";
 import { QrMatrixSvg } from "@/features/settings/QrMatrixSvg.tsx";
 import { PluginErrorBoundary } from "@/plugins/PluginErrorBoundary.tsx";
@@ -737,16 +734,10 @@ export function MessageBlocks({
                 onDecisionAnswered={onDecisionAnswered}
               />
             );
-          case "delegation_group":
-            return <DelegationGroupCard key={`${block.kind}-${idx}`} block={block.payload as DelegationGroupBlock} roomId={roomId} />;
-          case "second_opinion":
-            return <SecondOpinionCard key={`${block.kind}-${idx}`} block={block.payload as SecondOpinionBlock} roomId={roomId} />;
           case "action_prompt":
             return <ActionPromptCard key={`${block.kind}-${idx}`} payload={block.payload} messageId={messageId} />;
           case "spawned_thread":
             return <SpawnedThreadCard key={`${block.kind}-${idx}`} payload={block.payload} onNavigate={onNavigate} />;
-          case "bot_hatched":
-            return <BotHatchedCard key={`${block.kind}-${idx}`} payload={block.payload} onNavigate={onNavigate} />;
           case "ops_report_receipt":
             return null;
           default:

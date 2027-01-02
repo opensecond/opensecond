@@ -1,15 +1,22 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRow, RoomRow } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { TeamDrawer } from "./TeamDrawer.tsx";
 import { unifiedRows } from "./UnifiedSidebar.tsx";
 
+beforeEach(async () => {
+  await enableAgentsPluginForTest();
+});
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  resetDesktopKernelForTests();
 });
 
 function room(id: number, name: string): RoomRow {

@@ -1,15 +1,22 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRow, RoomRow, SpaceView } from "@/api/types.ts";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
+import { enableAgentsPluginForTest } from "@/plugins/agents/enableAgentsForTest.ts";
+import { resetDesktopKernelForTests } from "@/plugins/kernel.ts";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { UnifiedSidebar } from "./UnifiedSidebar.tsx";
+
+beforeEach(async () => {
+  await enableAgentsPluginForTest();
+});
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.useRealTimers();
+  resetDesktopKernelForTests();
 });
 
 const NOW = new Date("2026-12-31T12:00:00Z");

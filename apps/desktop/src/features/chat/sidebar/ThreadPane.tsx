@@ -61,7 +61,6 @@ const LazyOpsReportReceiptPill = lazy(() => import("../OpsReportReceiptPill.tsx"
 const LazyThreadOutputsPanel = lazy(() => import("./ThreadOutputsPanel.tsx").then((m) => ({ default: m.ThreadOutputsPanel })));
 const LazyLiveScreenModal = lazy(() => import("@opensecond/ext-cloud-vm/desktop").then((m) => ({ default: m.LiveScreenModal })));
 const LazyMessageBlocks = lazy(() => import("../MessageBlocks.tsx").then((m) => ({ default: m.MessageBlocks })));
-const LazyDelegationGroupCard = lazy(() => import("../DelegationGroupCard.tsx").then((m) => ({ default: m.DelegationGroupCard })));
 const LazyAssignThreadPopover = lazy(() => import("./AssignThreadPopover.tsx").then((m) => ({ default: m.AssignThreadPopover })));
 const LazyReportToOpsDialog = lazy(() => import("../ReportToOpsDialog.tsx").then((m) => ({ default: m.ReportToOpsDialog })));
 
@@ -1886,18 +1885,20 @@ export function ThreadPane({
             />
           ))}
 
-          {liveDelegationBlocks.map((block) => (
-            <Suspense key={block.groupId} fallback={null}>
-              <LazyDelegationGroupCard
-                block={block}
+          {liveDelegationBlocks.length > 0 && (
+            <Suspense fallback={null}>
+              <LazyMessageBlocks
+                blocks={liveDelegationBlocks.map((block) => ({ kind: "delegation_group", payload: block }))}
                 roomId={roomId}
-                onGroupUpdated={() => {
+                onDecisionAnswered={() => {
                   setTaskReloadTick((t) => t + 1);
                   onRefreshThreads?.();
                 }}
+                onNavigate={(next) => store.getState().navigate(next)}
+                onOpenExternal={onOpenExternal}
               />
             </Suspense>
-          ))}
+          )}
 
           {isWaiting && decision && (!hasInlineDecision || Boolean(matchingApproval)) && (
             <div

@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ThinkingPhase } from "@opensecond/bot-icons/motion";
-import { Icon, cn, useTheme } from "@/design-system/index.ts";
+import { Icon, LivingEmberMark, cn, useTheme } from "@/design-system/index.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
 import { MAIN_AGENT_ID } from "@/features/shell/sidebarRooms.ts";
+import { useAgentsRuntime, type ThinkingPhase } from "@/plugins/agents/agentsRouteIds.ts";
 import { isTurnTyping, type TurnOutcome } from "@/state/liveStore.ts";
 import { AgentEmblem } from "./agent/AgentEmblem.tsx";
 import { TYPING_DEBOUNCE_MS, stackFaces, typingCaption, type WorkingTurn } from "./agent/workingGroup.ts";
-import { LivingHairBot } from "./LivingHairBot.tsx";
 import { ThinkingSheet } from "./ThinkingSheet.tsx";
 
 export const SETTLE_HAPPY_MS = 480;
@@ -23,7 +22,10 @@ function earliestStartMs(turns: readonly WorkingTurn[]): number | null {
   return Number.isFinite(min) ? min : null;
 }
 
-/** W12.6 inline waiting row: official Hair Bots playing thinking moves, shrinking into J-swap plain dots when typing, and popping back with happy eyes. */
+/**
+ * Inline waiting row: when the optional `agents` extension is enabled, delegates to the official
+ * `LivingHairBot` rig; when `agents` is off (Minimal Core default), renders a calm neutral thinking indicator.
+ */
 export function WorkingGroupRow({
   turns,
   handedOffId = null,
@@ -34,6 +36,7 @@ export function WorkingGroupRow({
   defaultPeekOpen?: boolean;
 }) {
   const { reducedMotion } = useTheme();
+  const agentsRuntime = useAgentsRuntime();
   const [peekOpen, setPeekOpen] = useState(defaultPeekOpen);
   const [cachedTurns, setCachedTurns] = useState<readonly WorkingTurn[]>(turns);
   const [settling, setSettling] = useState(false);
@@ -107,6 +110,7 @@ export function WorkingGroupRow({
   const botSize = shown.length >= 3 ? 38 : shown.length === 2 ? 42 : 46;
   const orbSize = botSize;
   const caption = typingCaption(agents.map((a) => a.name));
+  const LivingHairBot = agentsRuntime?.LivingHairBot;
 
   const togglePeek = () => {
     if (settling) return;
@@ -139,18 +143,32 @@ export function WorkingGroupRow({
           {shown.map((t, i) => {
             const a = t.agent;
             const botPhase: ThinkingPhase = settling ? "done" : isTurnTyping(t.live, t.typingState) ? "typing" : "thinking";
+            if (LivingHairBot) {
+              return (
+                <LivingHairBot
+                  key={a.id}
+                  role={castRoleFor(a.id === MAIN_AGENT_ID ? { id: a.id, name: a.name, principal: "owner" } : a)}
+                  name={a.name}
+                  size={botSize}
+                  orbSize={orbSize}
+                  index={i}
+                  phase={botPhase}
+                  reducedMotion={reducedMotion}
+                  showAura={false}
+                  data-testid={`waiting-bot-${a.id}`}
+                />
+              );
+            }
             return (
-              <LivingHairBot
+              <span
                 key={a.id}
-                role={castRoleFor(a.id === MAIN_AGENT_ID ? { id: a.id, name: a.name, principal: "owner" } : a)}
-                name={a.name}
-                size={botSize}
-                orbSize={orbSize}
-                index={i}
-                phase={botPhase}
-                showAura={false}
                 data-testid={`waiting-bot-${a.id}`}
-              />
+                data-phase={botPhase}
+                className="inline-flex items-center gap-2 rounded-full border border-[var(--eh-border-subtle)] bg-[var(--eh-surface-raised)] px-3 py-1.5 text-caption font-medium text-[var(--eh-text-muted)]"
+              >
+                <LivingEmberMark size={16} state={botPhase === "done" ? "idle" : "working"} />
+                <span>{botPhase === "typing" ? "Writing…" : botPhase === "done" ? "Done" : "Thinking…"}</span>
+              </span>
             );
           })}
           {more > 0 && (

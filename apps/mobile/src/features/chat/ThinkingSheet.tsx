@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo } from "react";
 import { Modal, PanResponder, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Animated, {
   Easing,
@@ -12,9 +12,12 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThinkingStepState } from "@/api";
+import { usePluginEnabled } from "@/plugins/contributions";
+import { LazyAgentsLivingHairBot } from "@/plugins/agents/mentionsBridge";
 import { useTheme, type CastRole } from "@/theme";
 import { Icon, Text, castRoleFor } from "@/ui";
-import { LivingHairBot, hairBotPalette } from "./LivingHairBot";
+import { coreRoleTint } from "./turnHelpers";
+import { CoreTurnBadge } from "./turnMarks";
 import type { WorkingTurn } from "./workingTurns";
 
 export interface ThinkingSheetProps {
@@ -63,6 +66,7 @@ function PulsingStepDot({ color, reduced }: { color: string; reduced: boolean })
  */
 export function ThinkingSheet({ visible, onClose, turns }: ThinkingSheetProps) {
   const { scheme } = useTheme();
+  const agentsEnabled = usePluginEnabled("agents");
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const dark = scheme === "dark";
@@ -158,10 +162,17 @@ export function ThinkingSheet({ visible, onClose, turns }: ThinkingSheetProps) {
           <View style={styles.header}>
             <View style={styles.avatarStack}>
               {cast.map((member) => {
-                const palette = hairBotPalette(member.role, scheme);
+                const palette = coreRoleTint(member.role, scheme);
+                const badgeFallback = <CoreTurnBadge id={member.key} name={member.name} size={24} />;
                 return (
                   <View key={member.key} style={[styles.avatarTile, { backgroundColor: palette.badgeBg, borderColor: palette.badgeLine }]}>
-                    <LivingHairBot role={member.role} name={member.name} size={29} orbSize={29} showAura={false} still />
+                    {agentsEnabled ? (
+                      <Suspense fallback={badgeFallback}>
+                        <LazyAgentsLivingHairBot role={member.role} name={member.name} size={29} orbSize={29} showAura={false} still />
+                      </Suspense>
+                    ) : (
+                      badgeFallback
+                    )}
                   </View>
                 );
               })}
@@ -183,7 +194,7 @@ export function ThinkingSheet({ visible, onClose, turns }: ThinkingSheetProps) {
 
           <ScrollView testID="thinking-sheet-steps" contentContainerStyle={styles.steps} bounces={false}>
             {rows.map((row) => {
-              const palette = hairBotPalette(row.role, scheme);
+              const palette = coreRoleTint(row.role, scheme);
               const isDone = row.state === "done";
               const isDoing = row.state === "doing";
               return (

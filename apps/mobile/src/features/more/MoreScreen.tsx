@@ -35,6 +35,7 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
   const homeDeviceName = usePrefs((s) => s.homeDeviceName);
   const diaryEnabled = usePluginEnabled("diary");
   const browserEnabled = usePluginEnabled("browser");
+  const agentsEnabled = usePluginEnabled("agents");
   const diagnosis = useConnection(connectionDiagnosis);
   const noInternet = diagnosis === "offline_no_internet";
   const slowConnecting = diagnosis === "slow_connecting";
@@ -119,14 +120,16 @@ export function MoreScreen({ navigation }: RootScreenProps<"More">) {
       </SettingsCard>
 
       <SettingsCard testID="profile-team" style={styles.group}>
-        <SettingsRow
-          key="agents"
-          variant="plain"
-          icon="people-outline"
-          title="Teammates & routines"
-          meta={teammates > 0 ? String(teammates) : undefined}
-          onPress={() => navigation.navigate("Agents")}
-        />
+        {agentsEnabled ? (
+          <SettingsRow
+            key="agents"
+            variant="plain"
+            icon="people-outline"
+            title="Teammates & routines"
+            meta={teammates > 0 ? String(teammates) : undefined}
+            onPress={() => navigation.navigate("Agents")}
+          />
+        ) : null}
         <SettingsRow key="apps" variant="plain" icon="grid-outline" title="Apps" onPress={() => navigation.navigate("Apps")} />
         {browserEnabled ? (
           <SettingsRow

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { MENTION_CHIP_PALETTE, mentionPresenceColor, type MentionChipRole } from "../theme/mentionTokens.ts";
+import { useTheme } from "../theme/ThemeProvider.tsx";
 import { cn } from "../utils/cn.ts";
-import { AgentMentionChip, type MentionChipRole } from "./AgentMentionChip.tsx";
 
 /** Formats elapsed waiting time in whole minutes; marks items waiting 15+ min as aged. */
 export function formatWaitingMinutes(iso: string | null | undefined, nowMs = Date.now()): { label: string; aged: boolean } | null {
@@ -15,7 +16,7 @@ export function formatWaitingMinutes(iso: string | null | undefined, nowMs = Dat
 export interface NeedsYouHeaderProps {
   agentName: string;
   role?: MentionChipRole;
-  /** Blocker or room/project context displayed beside the mention chip. */
+  /** Blocker or room/project context displayed beside the badge. */
   context?: string | null;
   /** ISO timestamp when this ask started waiting on the user. */
   askedAt?: string | null;
@@ -25,10 +26,11 @@ export interface NeedsYouHeaderProps {
 }
 
 /**
- * Unified attention card header: 28px Eclipse-Cut agent mention chip (presence="waiting"),
+ * Unified attention card header: lightweight tinted actor badge (presence="waiting"),
  * blocker/project context, and live 30s-ticking tabular-nums "Waiting N min" badge.
  */
 export function NeedsYouHeader({ agentName, role = "lead", context, askedAt, trailing, className }: NeedsYouHeaderProps) {
+  const { scheme } = useTheme();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const hasValidAskedAt = Boolean(askedAt && Number.isFinite(Date.parse(askedAt)));
 
@@ -39,13 +41,33 @@ export function NeedsYouHeader({ agentName, role = "lead", context, askedAt, tra
   }, [hasValidAskedAt]);
 
   const waiting = hasValidAskedAt ? formatWaitingMinutes(askedAt, nowMs) : null;
+  const entry = MENTION_CHIP_PALETTE[role];
+  const tone = scheme === "dark" ? entry.dark : entry.light;
+  const displayName = agentName.trim().replace(/^@/, "");
 
   return (
     <div
       className={cn("flex flex-wrap items-center gap-2 text-list text-[var(--eh-text-muted)]", className)}
       data-testid="needs-you-card-header"
     >
-      <AgentMentionChip name={agentName} role={role} size="header" presence="waiting" data-testid="needs-you-agent-chip" />
+      <span
+        data-testid="needs-you-agent-chip"
+        data-role={role}
+        data-presence="waiting"
+        style={{
+          backgroundColor: tone.fill,
+          borderColor: tone.border,
+          color: tone.ink,
+        }}
+        className="inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-list font-semibold leading-none whitespace-nowrap"
+      >
+        <span
+          aria-hidden="true"
+          style={{ backgroundColor: mentionPresenceColor("waiting", scheme) }}
+          className="h-2 w-2 shrink-0 rounded-full"
+        />
+        <span>@{displayName}</span>
+      </span>
       {context && (
         <span className="min-w-0 truncate text-list text-[var(--eh-text-muted)]" data-testid="needs-you-context">
           {context}

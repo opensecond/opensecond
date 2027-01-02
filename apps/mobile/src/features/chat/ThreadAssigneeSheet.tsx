@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { ApiError, errorCodeOf, type AgentRow, type AssignThreadRequest, type AssignThreadResponse, type ThreadAssigneeKind } from "@/api";
-import { avatarTileBg } from "@/features/agents/spaceTeammates";
 import { useTheme } from "@/theme";
-import { Button, Icon, Sheet, TeammateAvatar, Text, TextField, castRoleFor } from "@/ui";
+import { Button, Icon, Sheet, TeammateAvatar, Text, TextField, avatarTileBg, castRoleFor } from "@/ui";
 
 export interface ThreadAssigneeSheetProps {
   visible: boolean;

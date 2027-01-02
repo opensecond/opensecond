@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, ToastProvider } from "@/design-system/index.ts";
-import { LiveAgentPill, LiveAgentRailDot } from "@/features/shell/LiveAgentPill.tsx";
 import { WorkspaceStoreProvider } from "@/state/WorkspaceContext.tsx";
 import { createWorkspaceStore } from "@/state/workspaceStore.ts";
 import { QueuedMessagesTray } from "./QueuedMessagesTray.tsx";
@@ -23,7 +22,7 @@ function withProviders(ui: React.ReactNode, store = createWorkspaceStore({ demoM
   );
 }
 
-describe("P2 motion polish: QueuedMessagesTray, RoomIsland & LiveAgentPill", () => {
+describe("P2 motion polish: QueuedMessagesTray & RoomIsland", () => {
   it("wraps QueuedMessagesTray in smooth eh-tray-grid collapse/expand container", () => {
     withProviders(
       <QueuedMessagesTray
@@ -39,7 +38,7 @@ describe("P2 motion polish: QueuedMessagesTray, RoomIsland & LiveAgentPill", () 
     expect(screen.getByTestId("queued-item-1")).toHaveTextContent("Check Seattle invoice totals");
   });
 
-  it("renders amber --eh-sun waiting dot, N live · M needs you copy, and suppresses duplicate LiveAgentPill", () => {
+  it("renders amber --eh-sun waiting dot and N live · M needs you copy in RoomIsland", () => {
     const store = createWorkspaceStore({ demoMode: null });
     const base = store.getState().state!;
     store.setState({
@@ -76,21 +75,10 @@ describe("P2 motion polish: QueuedMessagesTray, RoomIsland & LiveAgentPill", () 
       },
     });
 
-    withProviders(
-      <>
-        <RoomIsland roomId={1} roomName="General" />
-        <LiveAgentPill />
-        <LiveAgentRailDot />
-      </>,
-      store,
-    );
+    withProviders(<RoomIsland roomId={1} roomName="General" />, store);
 
     const more = screen.getByTestId("room-island-more");
     expect(more.querySelector('[data-tone="waiting"]')).toHaveClass("bg-[var(--eh-sun)]");
-
-    // LiveAgentPill & RailDot are deduplicated while RoomIsland covers every live item in room 1.
-    expect(screen.queryByTestId("live-agent-pill")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("rail-live-agent")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("room-island-pill"));
     expect(screen.getByTestId("room-island-summary")).toHaveTextContent("1 live · 1 needs you");

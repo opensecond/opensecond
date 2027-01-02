@@ -1,18 +1,12 @@
 import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { ConnectionView, SpaceView } from "@/api/types.ts";
-import { Icon, InitialsTile, TEAMMATE_CAST, TeammateAvatar, useToast } from "@/design-system/index.ts";
+import { CastTile, Icon, InitialsTile, TEAMMATE_CAST, useToast } from "@/design-system/index.ts";
 import { WarmButton, WarmLabel, WarmPage, WarmSelect, WarmSettingRow, WarmSwitch } from "@/design-system/warm/Warm.tsx";
 import { connectionSourceKeys } from "@/features/privacy/intakePrivacy.ts";
 import { useIntakePrivacy } from "@/features/privacy/useIntakePrivacy.ts";
 import { WarmPageHeader } from "@/features/shell/WarmPageHeader.tsx";
 import { castRoleFor } from "@/features/shell/castRole.ts";
-import {
-  chiefOfStaffOf,
-  humanRoleSummary,
-  newTeammatePrompt,
-  openChiefWithDraft,
-  resolveAgentSpaceId,
-} from "@/features/teammates/spaceTeammates.ts";
+import { useAgentsPluginEnabled, useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { AppTile } from "@/features/connections/AppsBrowse.tsx";
@@ -83,6 +77,7 @@ function SpaceWall({
   local: readonly W7SpaceAccount[];
   reach: readonly W7SpaceAccount[];
 }) {
+  const agentsRuntime = useAgentsRuntime();
   const guard = TEAMMATE_CAST.guard;
   const vars = {
     "--a7-guard-soft": `color-mix(in srgb, ${guard.disc} 16%, var(--wk-raise))`,
@@ -116,7 +111,11 @@ function SpaceWall({
       <div className="a7-bricks">
         <Bricks />
         <span className="a7-bricks-guard">
-          <TeammateAvatar role="guard" size={54} name="Guard" />
+          {agentsRuntime ? (
+            <agentsRuntime.TeammateAvatar role="guard" size={54} name="Guard" />
+          ) : (
+            <CastTile role="guard" size={44} radius={22} name="Guard" decorative={false} />
+          )}
         </span>
       </div>
       <div className="px-5 pt-3">
@@ -255,19 +254,19 @@ export function SpacePage({ spaceId }: { spaceId?: number }) {
   };
 
   const name = model ? (draft ?? model.name) : "";
+  const agentsEnabled = useAgentsPluginEnabled();
+  const agentsRuntime = useAgentsRuntime();
   const allRooms = useWorkspace((s) => s.state?.rooms ?? []);
   const allAgents = useWorkspace((s) => s.state?.agents ?? []);
-  const workspaceState = useWorkspace((s) => s.state);
   const spaceTeammates = useMemo(
     () =>
-      model
+      model && agentsEnabled && agentsRuntime
         ? allAgents
-            .filter((a) => resolveAgentSpaceId(a, allRooms) === model.id)
+            .filter((a) => agentsRuntime.resolveAgentSpaceId(a, allRooms) === model.id)
             .sort((a, b) => Number(b.id === "main") - Number(a.id === "main") || a.name.localeCompare(b.name))
         : [],
-    [allAgents, allRooms, model],
+    [agentsEnabled, agentsRuntime, allAgents, allRooms, model],
   );
-  const chief = useMemo(() => chiefOfStaffOf(workspaceState, allAgents), [allAgents, workspaceState]);
 
   return (
     <WarmPage testId="space-page" look={`w7.4-${spaceId ?? "active"}`}>
@@ -340,52 +339,57 @@ export function SpacePage({ spaceId }: { spaceId?: number }) {
                   </WarmButton>
                 </div>
 
-                <div className="mb-2 flex items-baseline justify-between">
-                  <WarmLabel>Teammates in this space</WarmLabel>
-                  <button
-                    type="button"
-                    className="wk-lnk text-caption font-semibold"
-                    data-testid="space-add-teammate"
-                    onClick={() => openChiefWithDraft(store, chief, newTeammatePrompt(model.name))}
-                  >
-                    + New teammate
-                  </button>
-                </div>
-                <div className="wk-card wk-rows mb-5" data-testid="space-teammates">
-                  {spaceTeammates.length === 0 ? (
-                    <p className="py-4 text-list text-[var(--eh-text-muted)]">
-                      No teammates in {model.name} yet. Tell {chief.name} who you need.
-                    </p>
-                  ) : (
-                    spaceTeammates.map((ag) => (
-                      <WarmSettingRow
-                        key={ag.id}
-                        testId={`space-teammate-${ag.id}`}
-                        lead={
-                          <TeammateAvatar
-                            role={ag.id === "main" ? "lead" : castRoleFor({ id: ag.id, name: ag.name })}
-                            size={32}
-                            decorative
+                {agentsEnabled && agentsRuntime && (
+                  <>
+                    <div className="mb-2 flex items-baseline justify-between">
+                      <WarmLabel>Teammates in this space</WarmLabel>
+                      <button
+                        type="button"
+                        className="wk-lnk text-caption font-semibold"
+                        data-testid="space-add-teammate"
+                        onClick={() => agentsRuntime.openChiefWithNewTeammateDraft(model.name)}
+                      >
+                        + New teammate
+                      </button>
+                    </div>
+                    <div className="wk-card wk-rows mb-5" data-testid="space-teammates">
+                      {spaceTeammates.length === 0 ? (
+                        <p className="py-4 text-list text-[var(--eh-text-muted)]">
+                          No teammates in {model.name} yet. Tell your assistant who you need.
+                        </p>
+                      ) : (
+                        spaceTeammates.map((ag) => (
+                          <WarmSettingRow
+                            key={ag.id}
+                            testId={`space-teammate-${ag.id}`}
+                            lead={
+                              <CastTile
+                                role={ag.id === "main" ? "lead" : castRoleFor({ id: ag.id, name: ag.name })}
+                                size={32}
+                                radius={10}
+                                decorative
+                              />
+                            }
+                            title={ag.id === "main" ? `${ag.name} · Main assistant` : ag.name}
+                            detail={agentsRuntime.humanRoleSummary(ag, model.name)}
+                            control={
+                              <button
+                                type="button"
+                                className="wk-lnk font-semibold"
+                                onClick={() => {
+                                  const dmId = ag.dmRoomId ?? ag.room;
+                                  if (dmId != null) store.getState().selectRoom(dmId);
+                                }}
+                              >
+                                Chat
+                              </button>
+                            }
                           />
-                        }
-                        title={ag.id === "main" ? `${ag.name} · Main assistant` : ag.name}
-                        detail={humanRoleSummary(ag, model.name)}
-                        control={
-                          <button
-                            type="button"
-                            className="wk-lnk font-semibold"
-                            onClick={() => {
-                              const dmId = ag.dmRoomId ?? ag.room;
-                              if (dmId != null) store.getState().selectRoom(dmId);
-                            }}
-                          >
-                            Chat
-                          </button>
-                        }
-                      />
-                    ))
-                  )}
-                </div>
+                        ))
+                      )}
+                    </div>
+                  </>
+                )}
 
                 <div className="mb-2 flex items-baseline justify-between">
                   <WarmLabel>Accounts in this space</WarmLabel>

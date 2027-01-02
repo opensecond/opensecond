@@ -26,10 +26,10 @@ import { W6AssistantLook } from "./w6/W6AssistantLook.tsx";
 import { W6DevicesView, useLiveDevices } from "./w6/W6Devices.tsx";
 import { W6ModelsChromeView, chromeFromServer } from "./w6/W6ModelsChrome.tsx";
 import { W6More } from "./w6/W6Parts.tsx";
-import { W6TeammatesPrivacy, useCastStrip } from "./w6/W6TeammatesPrivacy.tsx";
-import { W6_DEMO_ACTIVITY, W6_DEMO_CAST, W6_DEMO_DECISIONS, W6_DEMO_DEVICES, W6_DEMO_MODELS } from "./w6/w6Demo.ts";
+import { W6_DEMO_ACTIVITY, W6_DEMO_DEVICES, W6_DEMO_MODELS } from "./w6/w6Demo.ts";
 import type { W6ModelsChrome } from "./w6/w6Model.ts";
 import { WhereItLivesPane } from "./where/WhereItLivesPane.tsx";
+import { useAgentsPluginEnabled, useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { isTasksPluginEnabled, TASKS_ROUTE_IDS } from "@/plugins/tasks/tasksRouteIds.ts";
 
 const LazyPluginRouteView = lazy(() => import("@/plugins/PluginRouteView.tsx").then((m) => ({ default: m.PluginRouteView })));
@@ -232,6 +232,7 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const store = useWorkspaceStoreApi();
   const demo = useWarmDemo();
+  const agentsEnabled = useAgentsPluginEnabled();
   const [pane, setPane] = useState<SettingsPane>(initialPluginId ? "connections" : (initialPane ?? "ember"));
   const [search, setSearch] = useState("");
   const [anchor, setAnchor] = useState<string | null>(null);
@@ -243,6 +244,12 @@ export function SettingsPage({
   }, [initialPane, initialPluginId]);
 
   useEffect(() => {
+    if (!agentsEnabled && pane === "agents") {
+      setPane("privacy");
+    }
+  }, [agentsEnabled, pane]);
+
+  useEffect(() => {
     const el = contentRef.current;
     if (!el) return;
     const target = anchor ? el.querySelector<HTMLElement>(`#${anchor}`) : null;
@@ -250,10 +257,12 @@ export function SettingsPage({
     else el.scrollTop = 0;
   }, [anchor, pane]);
 
+  const visibleNav = useMemo(() => (agentsEnabled ? SETTINGS_NAV : SETTINGS_NAV.filter((n) => n.id !== "agents")), [agentsEnabled]);
+
   const filteredNav = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? SETTINGS_NAV.filter((n) => n.label.toLowerCase().includes(q) || n.keywords.toLowerCase().includes(q)) : SETTINGS_NAV;
-  }, [search]);
+    return q ? visibleNav.filter((n) => n.label.toLowerCase().includes(q) || n.keywords.toLowerCase().includes(q)) : visibleNav;
+  }, [search, visibleNav]);
 
   const select = (item: NavMeta) => {
     setPane(item.id);
@@ -261,8 +270,9 @@ export function SettingsPage({
     store.getState().navigate({ kind: "settings", pane: item.id });
   };
 
-  const active = entryFor(pane);
-  const title = active.page ? PAGE_TITLE[active.page] : active.label;
+  const active = entryFor(pane === "agents" && !agentsEnabled ? "privacy" : pane);
+  const title =
+    active.page === "teamPrivacy" && !agentsEnabled ? "Privacy & notifications" : active.page ? PAGE_TITLE[active.page] : active.label;
   const full = pane === "where";
 
   return (
@@ -402,12 +412,18 @@ function ModelsChromePane({ demo }: { demo: boolean }) {
   );
 }
 
-/** W6.5: approvals, privacy and notifications on one page; the full rules fold under it. */
+/** W6.5: privacy & notifications (and teammates rules when the optional `agents` extension is enabled). */
 function TeamPrivacyPane({ demo, initialAgentId, opened }: { demo: boolean; initialAgentId?: string; opened: SettingsPane }) {
-  const cast = useCastStrip(demo ? W6_DEMO_CAST : null);
+  const agentsEnabled = useAgentsPluginEnabled();
+  const agentsRuntime = useAgentsRuntime();
+
+  if (!agentsEnabled) {
+    return <SettingsPrivacyPane />;
+  }
+
   return (
     <>
-      <W6TeammatesPrivacy decisions={demo ? W6_DEMO_DECISIONS : null} cast={cast} demo={demo} />
+      {agentsRuntime ? <agentsRuntime.W6TeammatesPrivacy demo={demo} initialAgentId={initialAgentId} opened={opened} /> : null}
       {!demo && (
         <>
           <W6More label="Every teammate's rules and approvers" testId="w6-more-agents" open={opened === "agents" && !!initialAgentId}>

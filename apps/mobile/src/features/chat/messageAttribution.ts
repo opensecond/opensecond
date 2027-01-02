@@ -1,6 +1,6 @@
 import type { AgentRow, ChatMsg, RoomRow } from "@/api";
 import type { CastRole } from "@/theme";
-import { castRoleFor } from "@/ui/cast";
+import { castRoleFor } from "@/ui/coreCast";
 
 export interface ResolvedMobileMessageAuthor {
   agentId: string | null;

@@ -9,6 +9,7 @@ import { desktopPerf } from "@/state/clientPerf.ts";
 import { useWarmDemo } from "@/state/warmDemo.ts";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
+import { isAgentsPluginEnabled, TEAMMATES_PAGE_ROUTE_ID } from "@/plugins/agents/agentsRouteIds.ts";
 import { BROWSER_PAGE_ROUTE_ID, isBrowserPluginEnabled } from "@/plugins/browser/index.ts";
 import { CALENDAR_PAGE_ROUTE_ID, isCalendarPluginEnabled } from "@/plugins/calendar/index.ts";
 import { DIARY_PAGE_ROUTE_ID, DIARY_QUICK_NOTE_ROUTE_ID, isDiaryPluginEnabled } from "@/plugins/diary/index.ts";
@@ -434,15 +435,30 @@ export function SpotlightDialog({ isMac, devToolsEnabled = false }: SpotlightDia
       );
     }
 
+    const agentsEnabled = isAgentsPluginEnabled();
     // Settings panes that used to sit in the sidebar: each opens straight to its pane.
     const settingsPanes: Array<[SettingsPane, string, string, IconName]> = [
       ["extensions", "Extensions", "Enable or disable official extensions like Tasks, Calendar, Diary, Browser, and Focus.", "layers"],
       ["connections", "Connections", "Connected apps, model accounts, plugins, and integrations.", "plug-zap"],
       ["devices", "Devices & servers", "Your home device, paired computers, and pairing codes.", "laptop"],
-      ["agents", "Teammates & approvals", "Teammates and agents, approval policies, trusted approvers.", "bot"],
+      ...(agentsEnabled
+        ? ([["agents", "Teammates & approvals", "Teammates and agents, approval policies, trusted approvers.", "bot"]] as Array<
+            [SettingsPane, string, string, IconName]
+          >)
+        : []),
       ["aboutYou", "Memory", "What OpenSecond remembers about you, lessons, and exports.", "heart-handshake"],
       ["activity", "Activity & scheduled", "Background jobs, workers, services, watches, and scheduled runs.", "activity"],
     ];
+    if (agentsEnabled) {
+      items.push({
+        id: "view-teammates",
+        section: "Views",
+        label: "Teammates",
+        subtitle: "Who works with you, what each one knows, and what it may do.",
+        icon: mutedIcon("users"),
+        run: () => go({ kind: "extension", routeId: TEAMMATES_PAGE_ROUTE_ID }),
+      });
+    }
     for (const [pane, label, subtitle, icon] of settingsPanes) {
       items.push({
         id: pane === "connections" ? "view-connections" : `settings-${pane}`,

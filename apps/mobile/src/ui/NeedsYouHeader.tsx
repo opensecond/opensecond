@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { useTheme } from "@/theme";
-import { AgentMentionChip, type MentionChipRole } from "./AgentMentionChip";
+import { AgentMentionChip, type MentionChipRole } from "./MentionBadge";
 import { Text } from "./Text";
 
 /** Formats elapsed waiting time in whole minutes; marks items waiting 15+ min as aged. */

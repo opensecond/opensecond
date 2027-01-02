@@ -1,22 +1,21 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type Ref } from "react";
-import type { BusySendMode } from "@/api/types.ts";
 import {
-  BotIconMark,
-  Button,
-  Chip,
-  DropdownMenu,
-  IconButton,
-  Textarea,
-  Tooltip,
-  cn,
-  useToast,
-  Icon,
-  type IconName,
-} from "@/design-system/index.ts";
+  Suspense,
+  lazy,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ClipboardEvent,
+  type Ref,
+} from "react";
+import type { BusySendMode } from "@/api/types.ts";
+import { Button, Chip, DropdownMenu, IconButton, Textarea, Tooltip, cn, useToast, Icon, type IconName } from "@/design-system/index.ts";
 import { isHeicFile } from "@/features/fileViewer/heicClient.ts";
 import { castRoleFor } from "@/features/shell/castRole.ts";
-import { clearTeammateChatContext, useTeammateChatContext } from "@/features/teammates/teammateChatContext.ts";
 import { getDesktopBridge } from "@/platform/bridge.ts";
+import { useAgentsRuntime } from "@/plugins/agents/agentsRouteIds.ts";
 import { PluginSlot } from "@/plugins/PluginSlot.tsx";
 import { useWorkspace, useWorkspaceStoreApi } from "@/state/WorkspaceContext.tsx";
 import type { ComposerAttachment, ReplyTarget } from "@/state/workspaceStore.ts";
@@ -245,7 +244,12 @@ export function Composer({
   const roomAttachments = useWorkspace((s) => s.attachments[roomKey] ?? EMPTY_ATTACHMENTS);
   const roomSending = useWorkspace((s) => Boolean(s.sendingRooms[roomKey]));
   const busySendMode = useWorkspace((s) => s.busySendMode);
-  const teammateCtx = useTeammateChatContext(roomKey);
+  const agentsRuntime = useAgentsRuntime();
+  const teammateCtx = useSyncExternalStore(
+    (listener) => (agentsRuntime ? agentsRuntime.subscribeTeammateChatContext(listener) : () => undefined),
+    () => (agentsRuntime ? agentsRuntime.getTeammateChatContext(roomKey) : null),
+    () => null,
+  );
   const activeTeammateCtx = target ? null : teammateCtx;
 
   // One adapter for both: the room's own chat state, or the page's target.
@@ -957,7 +961,7 @@ export function Composer({
           </div>
         )}
 
-        {activeTeammateCtx && (
+        {activeTeammateCtx && agentsRuntime && (
           <div
             data-testid="composer-teammate-context"
             className="flex items-center gap-1.5 px-4 pt-2.5 text-caption text-[var(--eh-text-faint)]"
@@ -965,7 +969,7 @@ export function Composer({
             {activeTeammateCtx.kind === "adjust" ? (
               <>
                 Adjusting
-                <BotIconMark
+                <agentsRuntime.BotIconMark
                   role={castRoleFor({ id: activeTeammateCtx.agentId ?? "", name: activeTeammateCtx.agentName ?? "" })}
                   size={15}
                 />
@@ -979,7 +983,7 @@ export function Composer({
               type="button"
               data-testid="composer-teammate-context-dismiss"
               aria-label="Clear teammate context"
-              onClick={() => clearTeammateChatContext(roomKey)}
+              onClick={() => agentsRuntime.clearTeammateChatContext(roomKey)}
               className="ml-auto p-1 hover:text-[var(--eh-text)]"
             >
               <Icon name="x" className="h-3 w-3" aria-hidden="true" />

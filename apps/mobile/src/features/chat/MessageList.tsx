@@ -2,7 +2,7 @@ import type { ClientKernel } from "@opensecond/client-kernel";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import type { PullBackCheckMessage } from "@opensecond/client-sync/scheduledAndGestures";
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -41,15 +41,17 @@ import {
   matchMessageDecorators,
   renderIsolatedContribution,
   useMessageDecorators,
+  usePluginEnabled,
   type MobileMessageDecoratorContext,
   type MobileMessageDecoratorEntry,
 } from "@/plugins/contributions";
+import { resolveMobileKernelMessageBlockRenderer } from "@/plugins/kernel";
+import { LazyAgentsLivingHairBot, replyingTo } from "@/plugins/agents/mentionsBridge";
 import { OWN_LIVE_KEY, liveAgentKey, type TurnOutcome } from "@/state/live";
 import type { Pending } from "@/state/talk";
 import { MOTION, makeUpwardSettle, useTheme, type CastRole } from "@/theme";
 import { ActionSheet, Button, Icon, Loading, Text, type MentionMeta, type SheetAction } from "@/ui";
 import { copyText } from "@/ui/markdownParse";
-import { USER_TURN_GAP, workedDurationMs } from "./agentSurfaces";
 import { AssistantBubble, Stamp, UserBubble } from "./Bubbles";
 import { ColdOpenPreview } from "./ColdOpenPreview";
 import { SCROLL_TO_BOTTOM_GAP } from "./composerSurface";
@@ -68,8 +70,6 @@ import {
 import { QuickReplies } from "./QuickReplies";
 import { quickRepliesOf } from "./quickReplyChips";
 import { canQuoteMessage } from "./quoteSelection";
-import { DelegationGroupCard } from "./DelegationGroupCard";
-import { replyingTo } from "./mentions";
 import { resolveMobileMessageAuthor } from "./messageAttribution";
 import { buildOpsMenuDescriptor, getOpsReportReceiptBlock, hasIncidentReportBlock } from "./opsBlocks";
 import { buildRows, type Row } from "./rows";
@@ -79,9 +79,9 @@ import { useWarmChat } from "./warmChat";
 import type { ActionPromptBlockData, BotHatchedBlockData, MemoryAttributionItem } from "@opensecond/client-sync/mentionsAndActions";
 import { parseBotHatchedBlock } from "./Phase3Blocks";
 import { Welcome } from "./Welcome";
-import { LivingHairBot } from "./LivingHairBot";
 import { isLegacyWorkerBriefMessage, resolveThreadLiveLine } from "./threadChatModel";
-import { MAIN_AGENT_ID } from "./liveAgents";
+import { MAIN_AGENT_ID, USER_TURN_GAP, workedDurationMs } from "./turnHelpers";
+import { CoreThinkingIndicator } from "./turnMarks";
 import { LiveTurns, SETTLE_TOTAL_MS, TurnOutcomeRow } from "./WorkingGroup";
 import { splitLiveTurns, type WorkingTurn } from "./workingTurns";
 
@@ -1252,23 +1252,25 @@ export function MessageList(props: MessageListProps) {
     [spacing.lg, spacing.md, insets.bottom, insets.top, opening],
   );
   const scrollIndicatorInsets = useMemo(() => ({ top: insets.bottom, bottom: insets.top }), [insets.bottom, insets.top]);
-  const listHeader = useMemo(
-    () =>
-      props.liveDelegations && props.liveDelegations.length > 0 ? (
-        <View style={{ gap: spacing.sm, paddingTop: spacing.xs }}>
-          {props.liveDelegations.map((block) => (
-            <DelegationGroupCard
-              key={block.groupId}
-              block={block}
-              agents={props.agents}
-              onOpenThread={props.onOpenThread}
-              onCancelGroup={props.onCancelDelegation}
-            />
-          ))}
-        </View>
-      ) : undefined,
-    [props.liveDelegations, props.agents, props.onOpenThread, props.onCancelDelegation, spacing.sm, spacing.xs],
-  );
+  const listHeader = useMemo(() => {
+    if (!props.liveDelegations || props.liveDelegations.length === 0) return undefined;
+    const delegationRenderer = resolveMobileKernelMessageBlockRenderer("delegation_group");
+    if (!delegationRenderer) return undefined;
+    const cards = props.liveDelegations
+      .map((block) =>
+        delegationRenderer(
+          { kind: "delegation_group", payload: block },
+          {
+            agents: props.agents,
+            onOpenThread: props.onOpenThread,
+            onCancelDelegation: props.onCancelDelegation,
+          },
+        ),
+      )
+      .filter((node) => node != null);
+    if (cards.length === 0) return undefined;
+    return <View style={{ gap: spacing.sm, paddingTop: spacing.xs }}>{cards as ReactNode[]}</View>;
+  }, [props.liveDelegations, props.agents, props.onOpenThread, props.onCancelDelegation, spacing.sm, spacing.xs]);
   const anchorAlreadyShown = useMemo(() => {
     const anchor = props.threadOrigin?.anchorMessage;
     const first = displayChat?.[0];
@@ -1861,6 +1863,8 @@ function ThreadLiveLineRow({
   onPress?: () => void;
 }) {
   const { colors } = useTheme();
+  const agentsEnabled = usePluginEnabled("agents");
+  const indicatorFallback = <CoreThinkingIndicator name={agentName} phase={phase} paused={paused} />;
   return (
     <Pressable
       testID="thread-live-line"
@@ -1870,7 +1874,13 @@ function ThreadLiveLineRow({
       accessibilityLiveRegion="polite"
       style={({ pressed }) => [styles.liveLine, pressed && { opacity: 0.65 }]}
     >
-      <LivingHairBot role={agentRole} name={agentName} size={28} orbSize={28} phase={phase} paused={paused} />
+      {agentsEnabled ? (
+        <Suspense fallback={indicatorFallback}>
+          <LazyAgentsLivingHairBot role={agentRole} name={agentName} size={28} orbSize={28} phase={phase} paused={paused} />
+        </Suspense>
+      ) : (
+        indicatorFallback
+      )}
       <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.liveLineText}>
         {line}
       </Text>

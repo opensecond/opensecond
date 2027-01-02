@@ -11,7 +11,6 @@ const EnvironmentDetailPage = lazy(() =>
   import("./activity/EnvironmentDetailPage.tsx").then((m) => ({ default: m.EnvironmentDetailPage })),
 );
 const JobDetailPage = lazy(() => import("./activity/JobDetailPage.tsx").then((m) => ({ default: m.JobDetailPage })));
-const TeammatesPage = lazy(() => import("./teammates/TeammatesPage.tsx").then((m) => ({ default: m.TeammatesPage })));
 const AppConnectPage = lazy(() => import("./connections/AppConnectPage.tsx").then((m) => ({ default: m.AppConnectPage })));
 const AppAccountsPage = lazy(() => import("./connections/AppAccountsPage.tsx").then((m) => ({ default: m.AppAccountsPage })));
 const SpacePage = lazy(() => import("./spaces/SpacePage.tsx").then((m) => ({ default: m.SpacePage })));
@@ -32,8 +31,6 @@ export function renderPhase4Route(route: DesktopRoute, ctx: Phase4RouteContext):
       return <PeoplePage />;
     case "person":
       return <PeoplePage initialPersonId={route.personId} />;
-    case "teammates":
-      return <TeammatesPage />;
     case "appConnect":
       return <AppConnectPage app={route.app} />;
     case "appAccounts":

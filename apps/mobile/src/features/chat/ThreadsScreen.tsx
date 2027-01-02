@@ -11,7 +11,7 @@ import { useActions, useChat, useLive, useLiveTurns } from "@/state/hooks";
 import { liveLine } from "@/state/live";
 import { useOpenSecondState } from "@/state/queries";
 import { assistantName, rosterName, rosterOf } from "./channels";
-import { liveAgentLabel } from "./liveAgents";
+import { liveAgentLabel } from "./turnHelpers";
 import { ISSUES_THREAD_GROUPS, listedSpaceIssues, listedThreads, type ListedThread } from "./roomThreads";
 import { chatFiles, discussion, pinnedChips } from "./threadsContext";
 import { ThreadsPage } from "./ThreadsView";

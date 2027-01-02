@@ -12,7 +12,7 @@ import { parseInstant } from "@/format/time";
 import { visible } from "@/features/approvals/model";
 import { resolveIssueAgentId, ringIssueStateOf } from "@/features/team/rings";
 import type { CastRole } from "@/theme/warm";
-import { castRoleFor } from "@/ui/cast";
+import { castRoleFor } from "@/ui/coreCast";
 import { plainText } from "@/ui/markdownParse";
 import { hasActiveRunner, isLogArtifact, planComplete, threadState } from "./threadSecondScreen";
 

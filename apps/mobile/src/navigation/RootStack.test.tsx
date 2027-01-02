@@ -53,6 +53,11 @@ const dynamicScreenFiles = new Map<string, string>([
   ["LiveScreen", "../../node_modules/@opensecond/ext-cloud-vm/dist/mobile/LiveScreenScreen.js"],
   ["Diary", "../../node_modules/@opensecond/ext-diary/dist/mobile/DiaryScreen.js"],
   ["QuickNote", "../../node_modules/@opensecond/ext-diary/dist/mobile/QuickNoteScreen.js"],
+  ["Agents", "../../node_modules/@opensecond/ext-agents/dist/mobile/AgentsScreen.js"],
+  ["AgentDetail", "../../node_modules/@opensecond/ext-agents/dist/mobile/AgentDetailScreen.js"],
+  ["AgentInfo", "../../node_modules/@opensecond/ext-agents/dist/mobile/AgentInfoScreen.js"],
+  ["AgentThinking", "../../node_modules/@opensecond/ext-agents/dist/mobile/AgentThinkingScreen.js"],
+  ["ImportTeammate", "../../node_modules/@opensecond/ext-agents/dist/mobile/ImportTeammateScreen.js"],
 ]);
 for (const [, names, path] of source("./RootStack.tsx").matchAll(
   /import \{ ([^}]*Screen[^}]*) \} from "@\/((?:features|plugins)\/[^"]+)";/g,
@@ -219,7 +224,6 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     "GroupInfo",
     "AgentInfo",
     "Apps",
-    "TeamDrawer",
     "Settings",
     "Agents",
     "Notifications",
@@ -243,7 +247,7 @@ describe("consistent iOS left-edge swipe-back on pushed stack routes", () => {
     expect(opts.fullScreenGestureEnabled).toBe(false);
   });
 
-  it.each(["Chat", "More", "Threads", "Browser", "GroupInfo", "AgentInfo", "Apps", "TeamDrawer", "Settings", "Agents", "Notifications"])(
+  it.each(["Chat", "More", "Threads", "Browser", "GroupInfo", "AgentInfo", "Apps", "Settings", "Agents", "Notifications"])(
     "hides the native stack header statically on floating-chrome screen %s",
     (name) => {
       expect(optionsOf(screens.get(name)!).headerShown, name).toBe(false);

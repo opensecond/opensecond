@@ -1,4 +1,4 @@
-import { TEAMMATE_CAST, type TeammateRole } from "./cast.ts";
+import { TEAMMATE_CAST, type TeammateRole } from "./castPalette.ts";
 
 export type MentionChipRole = TeammateRole | "human";
 export type MentionPresence = "online" | "busy" | "waiting";

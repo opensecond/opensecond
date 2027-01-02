@@ -1,34 +1,52 @@
 import type { ClientPlugin, ClientPluginManifest } from "@opensecond/client-kernel";
-import { createElement } from "react";
-import type { RootScreenProps } from "@/navigation/types";
-import { MOBILE_SESSION_TOKEN, MOBILE_SYNC_ENGINE_TOKEN, type MobilePluginSlotComponent } from "../tokens";
+import { AGENTS_MOBILE_ROUTE_IDS, createAgentsMobileManifest, type AgentsMobileRouteId } from "@opensecond/ext-agents/manifest";
+import { createElement, lazy, Suspense } from "react";
+import {
+  HOST_MESSAGE_BLOCKS_TOKEN,
+  MOBILE_SESSION_TOKEN,
+  MOBILE_SYNC_ENGINE_TOKEN,
+  type MobilePluginRouteComponent,
+  type MobilePluginSlotComponent,
+} from "../tokens";
 
-export const agentsManifest: ClientPluginManifest = {
-  id: "agents",
-  name: "Agents",
-  version: "0.1.0",
-  description: "Space teammates directory, agent profiles, and configuration.",
-  platforms: ["mobile"],
-  capabilities: ["ui_slots", "lifecycle", "services"],
-  dependsOn: ["rooms"],
-  uiSlots: [
-    {
-      slot: "sidebar_section",
-      slotId: "agents-roster",
-      title: "Teammates",
-      route: "Agents",
-      priority: 85,
-    },
-  ],
-  defaultEnabled: true,
-};
+/** Canonical route identifiers owned by the Mobile Agents extension (`@opensecond/ext-agents`). */
+export const AGENTS_ROUTE_IDS = AGENTS_MOBILE_ROUTE_IDS;
 
-function isAgentsScreenProps(
-  context: Readonly<Record<string, unknown>> | undefined,
-): context is { navigation: RootScreenProps<"Agents">["navigation"]; route: RootScreenProps<"Agents">["route"] } {
-  return Boolean(context && "navigation" in context && "route" in context);
+const LazyAgentsRouteHost = lazy(async () => {
+  const mod = await import("./runtime");
+  return { default: mod.AgentsRouteHost };
+});
+
+const LazyAgentsSettingsSlotView = lazy(async () => {
+  const mod = await import("./runtime");
+  return { default: mod.AgentsSettingsSlotView };
+});
+
+const LazyAgentsDelegationBlockHost = lazy(async () => {
+  const mod = await import("./runtime");
+  return { default: mod.AgentsDelegationBlockHost };
+});
+
+function createRouteLoader(routeId: AgentsMobileRouteId): () => Promise<{ default: MobilePluginRouteComponent }> {
+  return async () => {
+    const RouteComponent: MobilePluginRouteComponent = ({ params, navigation, route, kernel }) => {
+      if (!navigation && !route) return null;
+      return createElement(Suspense, { fallback: null }, createElement(LazyAgentsRouteHost, { routeId, params, navigation, kernel }));
+    };
+    return { default: RouteComponent };
+  };
 }
 
+/**
+ * Canonical Mobile manifest for `@opensecond/ext-agents`.
+ * Defaults to `serverManaged: true` and `defaultEnabled: false` so brand-new Minimal Core installs stay
+ * completely free of Bots & Teammates chrome until enabled.
+ */
+export const agentsManifest: ClientPluginManifest = createAgentsMobileManifest({
+  dependsOn: ["rooms"],
+});
+
+/** Thin lazy Mobile host adapter backed by `@opensecond/ext-agents/mobile` + `@opensecond/ext-agents/api`. */
 export const agentsPlugin: ClientPlugin = {
   manifest: agentsManifest,
   hooks: {
@@ -40,13 +58,35 @@ export const agentsPlugin: ClientPlugin = {
     },
   },
   setup(ctx) {
-    ctx.registerSlot<MobilePluginSlotComponent>("agents-roster", async () => {
-      const { AgentsScreen } = await import("@/features/agents/AgentsScreen");
+    // 1. Dynamic routes & deep-link aliases (`Agents`, `AgentDetail`, `AgentInfo`, `AgentThinking`, `ImportTeammate`)
+    for (const routeId of Object.values(AGENTS_MOBILE_ROUTE_IDS)) {
+      ctx.addDisposable(ctx.registerRoute<MobilePluginRouteComponent>(routeId, createRouteLoader(routeId)));
+    }
+
+    // 2. Settings UI slot
+    ctx.registerSlot<MobilePluginSlotComponent>("agents-settings", async () => {
       const SlotView: MobilePluginSlotComponent = ({ context }) => {
-        if (!isAgentsScreenProps(context)) return null;
-        return createElement(AgentsScreen, { navigation: context.navigation, route: context.route });
+        if (!context || !("navigation" in context) || !context.navigation) return null;
+        return createElement(Suspense, { fallback: null }, createElement(LazyAgentsSettingsSlotView, { context }));
       };
       return { default: SlotView };
     });
+
+    // 3. Message block renderer (`delegation_group`)
+    const messageBlocks = ctx.getService(HOST_MESSAGE_BLOCKS_TOKEN);
+    if (messageBlocks) {
+      ctx.addDisposable(
+        messageBlocks.register("delegation_group", (block, blockCtx) =>
+          createElement(
+            Suspense,
+            { fallback: null },
+            createElement(LazyAgentsDelegationBlockHost, {
+              block,
+              context: blockCtx as Readonly<Record<string, unknown>> | undefined,
+            }),
+          ),
+        ),
+      );
+    }
   },
 };

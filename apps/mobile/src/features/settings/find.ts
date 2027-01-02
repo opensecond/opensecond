@@ -59,10 +59,13 @@ function row(entry: Entry, line: string, words: string[]): Row {
 export interface FindOptions {
   /** Whether the `memory` extension is enabled; defaults to `true` when omitted. */
   readonly memoryEnabled?: boolean;
+  /** Whether the `agents` extension is enabled; defaults to `true` when omitted in standalone searches. */
+  readonly agentsEnabled?: boolean;
 }
 
 function entryAvailable(entry: Entry, options?: FindOptions): boolean {
   if (options?.memoryEnabled === false && "screen" in entry.to && entry.to.screen === "AboutYou") return false;
+  if (options?.agentsEnabled === false && "screen" in entry.to && entry.to.screen === "Agents") return false;
   return true;
 }
 

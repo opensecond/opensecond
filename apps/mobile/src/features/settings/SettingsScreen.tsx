@@ -29,10 +29,11 @@ export function SettingsScreen({ navigation }: RootScreenProps<"Settings">) {
   const homeDeviceName = usePrefs((s) => s.homeDeviceName);
   const customRooms = useRoomNotificationsStore((s) => Object.keys(s.byRoom).length);
   const memoryEnabled = usePluginEnabled("memory");
+  const agentsEnabled = usePluginEnabled("agents");
   const [query, setQuery] = useState("");
   const typed = query.trim() !== "";
-  const found = typed ? search(query, now, { memoryEnabled }) : null;
-  const rows = found ? found.rows : suggestions(now, { memoryEnabled });
+  const found = typed ? search(query, now, { memoryEnabled, agentsEnabled }) : null;
+  const rows = found ? found.rows : suggestions(now, { memoryEnabled, agentsEnabled });
   const open = (to: FrontDoorTo) => {
     if ("group" in to) navigation.navigate("SettingsGroup", to.focus ? { group: to.group, focus: to.focus } : { group: to.group });
     else if (to.screen === "Account") navigation.navigate("Account");
@@ -40,7 +41,7 @@ export function SettingsScreen({ navigation }: RootScreenProps<"Settings">) {
     else if (to.screen === "Apps") navigation.navigate("Apps");
     else navigation.navigate(to.screen);
   };
-  const sections = frontDoorSections(now, { homeDeviceName, customRooms, memoryEnabled });
+  const sections = frontDoorSections(now, { homeDeviceName, customRooms, memoryEnabled, agentsEnabled });
 
   return (
     <FloatingPage

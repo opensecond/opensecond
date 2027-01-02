@@ -1,0 +1,305 @@
+import { useEffect } from "react";
+import { StyleSheet, View } from "react-native";
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
+import { useTheme } from "@/theme";
+import { CAST_COLORS } from "@/theme/warm";
+import { Icon, Text, castRoleFor } from "@/ui";
+import { MAIN_AGENT_ID, helperHueColor, type CoreThinkingPhase, type HelperGlyph } from "./turnHelpers";
+
+function monogramOf(name: string): string {
+  const words = name
+    .trim()
+    .split(/[\s_-]+/)
+    .filter(Boolean);
+  const letters = words.slice(0, 2).map((w) => [...w][0] ?? "");
+  return letters.join("").toUpperCase() || "A";
+}
+
+const GRID = [0, 1, 2];
+
+function LiveDot({ delay, working, reduced }: { delay: number; working: boolean; reduced: boolean }) {
+  const { colors } = useTheme();
+  const opacity = useSharedValue(working ? 0.22 : 0.5);
+  useEffect(() => {
+    if (!working || reduced) {
+      cancelAnimation(opacity);
+      opacity.value = working ? 0.7 : 0.5;
+      return;
+    }
+    opacity.value = withDelay(
+      delay,
+      withRepeat(
+        withSequence(
+          withTiming(0.92, { duration: 700, easing: Easing.inOut(Easing.sin) }),
+          withTiming(0.22, { duration: 1300, easing: Easing.inOut(Easing.sin) }),
+        ),
+        -1,
+        false,
+      ),
+    );
+    return () => cancelAnimation(opacity);
+  }, [delay, working, reduced, opacity]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return <Animated.View style={[styles.dot, { backgroundColor: working ? colors.text : colors.textTertiary }, style]} />;
+}
+
+/** The quiet dotted live mark: a 3×3 grid, a slow wave while working. */
+export function LiveMark({ working = true }: { working?: boolean }) {
+  const reduced = useReducedMotion();
+  return (
+    <View style={styles.grid} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {GRID.map((row) => (
+        <View key={row} style={styles.gridRow}>
+          {GRID.map((col) => (
+            <LiveDot key={col} delay={(row + col) * 160} working={working} reduced={reduced} />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** Quiet breathing ring around an emblem while running a live turn. */
+export function ActivityRing({ size, reduced }: { size: number; reduced: boolean }) {
+  const { colors } = useTheme();
+  const breath = useSharedValue(0);
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(breath);
+      breath.value = 0.5;
+      return;
+    }
+    breath.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
+        withTiming(0, { duration: 1200, easing: Easing.inOut(Easing.sin) }),
+      ),
+      -1,
+      false,
+    );
+    return () => cancelAnimation(breath);
+  }, [reduced, breath]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.45 + breath.value * 0.45,
+  }));
+  const ring = size + 6;
+  return (
+    <Animated.View
+      testID="agent-activity-ring"
+      pointerEvents="none"
+      style={[
+        styles.ring,
+        { width: ring, height: ring, borderRadius: ring / 2, left: -3, top: -3, borderColor: colors.textSecondary },
+        style,
+      ]}
+    />
+  );
+}
+
+/** Lightweight neutral Core monogram emblem (zero bot-icon imports). */
+export function CoreTurnBadge({ id, name, size = 18, active = false }: { id: string; name: string; size?: number; active?: boolean }) {
+  const { scheme } = useTheme();
+  const reduced = useReducedMotion();
+  const role = castRoleFor({ id, name, lead: id === MAIN_AGENT_ID });
+  const disc = CAST_COLORS[scheme][role] ?? CAST_COLORS[scheme].lead;
+  const initials = monogramOf(name);
+  const fontSize = Math.max(8, Math.round(size * (initials.length > 1 ? 0.38 : 0.48)));
+  return (
+    <View testID={`agent-emblem-${id}`} style={{ width: size, height: size }} importantForAccessibility="no-hide-descendants">
+      {active ? <ActivityRing size={size} reduced={reduced} /> : null}
+      <View style={[styles.emblem, { width: size, height: size, borderRadius: size / 2, backgroundColor: disc }]}>
+        <Text allowFontScaling={false} style={{ color: "#1C1712", fontSize, lineHeight: size, fontWeight: "700" }}>
+          {initials}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+const STATIC_TYPING_OPACITIES = [0.4, 0.7, 1] as const;
+
+function TypingDot({ index, reduced, paused }: { index: number; reduced: boolean; paused?: boolean }) {
+  const { colors } = useTheme();
+  const wave = useSharedValue(0);
+  useEffect(() => {
+    if (reduced || paused) {
+      cancelAnimation(wave);
+      wave.value = 0;
+      return;
+    }
+    wave.value = withDelay(
+      index * 140,
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 300, easing: Easing.inOut(Easing.sin) }),
+          withTiming(0, { duration: 300, easing: Easing.inOut(Easing.sin) }),
+          withTiming(0, { duration: 600 }),
+        ),
+        -1,
+        false,
+      ),
+    );
+    return () => cancelAnimation(wave);
+  }, [index, reduced, paused, wave]);
+  const style = useAnimatedStyle(() =>
+    reduced || paused
+      ? { opacity: STATIC_TYPING_OPACITIES[index] ?? 0.7 }
+      : { opacity: 0.35 + wave.value * 0.6, transform: [{ translateY: -wave.value * 2.5 }] },
+  );
+  return <Animated.View style={[styles.typingDot, { backgroundColor: colors.textSecondary }, style]} />;
+}
+
+/** Three monochrome typing dots in a staggered float; still when motion is reduced. */
+export function TypingDots({ paused = false }: { paused?: boolean }) {
+  const reduced = useReducedMotion();
+  return (
+    <View testID="typing-dots" style={styles.typing} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {GRID.map((i) => (
+        <TypingDot key={i} index={i} reduced={reduced} paused={paused} />
+      ))}
+    </View>
+  );
+}
+
+/** Lightweight neutral Core thinking indicator rendered when the optional `agents` extension is disabled. */
+export function CoreThinkingIndicator({
+  name,
+  phase = "thinking",
+  paused = false,
+  testID,
+}: {
+  readonly name: string;
+  readonly phase?: CoreThinkingPhase;
+  readonly paused?: boolean;
+  readonly testID?: string;
+}) {
+  const { colors } = useTheme();
+  const label = phase === "typing" ? `${name}, typing` : phase === "done" ? `${name}, done` : `${name}, thinking`;
+  return (
+    <View
+      testID={testID}
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={label}
+      style={[
+        styles.thinkingPill,
+        {
+          backgroundColor: colors.surfaceRaised,
+          borderColor: colors.border,
+        },
+      ]}
+    >
+      {phase === "done" ? <Icon name="checkmark" size={14} color={colors.done} weight="bold" /> : <TypingDots paused={paused} />}
+    </View>
+  );
+}
+
+/** Plain muted phase word beside the live mark or a neutral badge. */
+export function PhaseWord({ label, agent }: { label: string; agent?: { id: string; name: string } | null }) {
+  if (agent) {
+    return (
+      <View
+        testID="phase-word"
+        style={styles.row}
+        accessibilityRole="text"
+        accessibilityLabel={`Working: ${agent.name} · ${label}`}
+        accessibilityLiveRegion="polite"
+      >
+        <CoreTurnBadge id={agent.id} name={agent.name} active />
+        <View style={[styles.row, styles.shrink, { gap: 0 }]}>
+          <Text testID="phase-agent" variant="chat" weight="600" numberOfLines={1} style={styles.name}>
+            {agent.name}
+          </Text>
+          <Text variant="chat" tone="tertiary">
+            {" · "}
+          </Text>
+          <View style={styles.shrink}>
+            <Text variant="chat" tone="secondary" numberOfLines={1}>
+              {label}
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View
+      testID="phase-word"
+      style={styles.row}
+      accessibilityRole="text"
+      accessibilityLabel={`Working: ${label}`}
+      accessibilityLiveRegion="polite"
+    >
+      <LiveMark />
+      <View style={styles.shrink}>
+        <Text variant="chat" tone="secondary" numberOfLines={1}>
+          {label}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/** A helper chip: a 28pt pill with its hue disc and glyph, then a plain status word. */
+export function HelperChip({ name, hue, glyph, status }: { name: string; hue: number; glyph: HelperGlyph; status: string }) {
+  const { colors } = useTheme();
+  return (
+    <View testID="helper-chip" style={styles.row} accessibilityLabel={`Helper ${name}, ${status}`}>
+      <View style={[styles.chip, { backgroundColor: colors.surfaceL3, borderColor: colors.border }]}>
+        <View style={[styles.disc, { backgroundColor: helperHueColor(colors, hue) }]}>
+          <Icon name={glyph} size={10} color={colors.background} />
+        </View>
+        <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.shrink}>
+          {name}
+        </Text>
+      </View>
+      <Text variant="footnote" tone="tertiary">
+        {status}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", gap: 8 },
+  shrink: { flexShrink: 1, minWidth: 0 },
+  grid: { width: 18, height: 18, justifyContent: "space-between", padding: 2 },
+  gridRow: { flexDirection: "row", justifyContent: "space-between" },
+  dot: { width: 3, height: 3, borderRadius: 1.5 },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 28,
+    maxWidth: 192,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingLeft: 6,
+    paddingRight: 8,
+  },
+  disc: { width: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  emblem: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  ring: { position: "absolute", borderWidth: 1.25 },
+  typing: { flexDirection: "row", alignItems: "center", gap: 4, height: 12 },
+  typingDot: { width: 6, height: 6, borderRadius: 3 },
+  thinkingPill: {
+    height: 36,
+    minWidth: 52,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  name: { flexShrink: 0, maxWidth: "60%" },
+});
